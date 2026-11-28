@@ -1,0 +1,386 @@
+import Foundation
+
+public enum PurahThemeMaterialPreset: String, Codable, Sendable, CaseIterable, Equatable {
+    case liquidGlass = "liquidGlass"
+    case frostedTonal = "frostedTonal"
+    case mattePaper = "mattePaper"
+    case slateNeon = "slateNeon"
+
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .liquidGlass
+    }
+}
+
+public enum PurahThemeTypographyStyle: String, Codable, Sendable, CaseIterable, Equatable {
+    case rounded, sans, monospaced, serif
+
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .rounded
+    }
+}
+
+public enum PurahThemeBorderStyle: String, Codable, Sendable, CaseIterable, Equatable {
+    case refractiveDoubleRim = "refractiveDoubleRim"
+    case razorHairline = "razorHairline"
+    case bevelTactile = "bevelTactile"
+    case runeAccent = "runeAccent"
+
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .refractiveDoubleRim
+    }
+}
+
+public enum PurahPodAccentPolicy: String, Codable, Sendable, CaseIterable, Equatable {
+    case perPod, monochrome
+
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .perPod
+    }
+}
+
+public struct PurahThemeGeometry: Codable, Sendable, Equatable {
+    public var drawerOuterRadius: Double
+    public var steppedOuterRadius: Double
+    public var drawerPadding: Double
+    public var cardRadius: Double
+    public var controlRadius: Double
+    public var borderWidth: Double
+
+    public init(
+        drawerOuterRadius: Double = 10,
+        steppedOuterRadius: Double = 8,
+        drawerPadding: Double = 10,
+        cardRadius: Double = 8,
+        controlRadius: Double = 6,
+        borderWidth: Double = 0.8
+    ) {
+        self.drawerOuterRadius = drawerOuterRadius
+        self.steppedOuterRadius = steppedOuterRadius
+        self.drawerPadding = drawerPadding
+        self.cardRadius = cardRadius
+        self.controlRadius = controlRadius
+        self.borderWidth = borderWidth
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            drawerOuterRadius: try container.decodeIfPresent(Double.self, forKey: .drawerOuterRadius) ?? 10,
+            steppedOuterRadius: try container.decodeIfPresent(Double.self, forKey: .steppedOuterRadius) ?? 8,
+            drawerPadding: try container.decodeIfPresent(Double.self, forKey: .drawerPadding) ?? 10,
+            cardRadius: try container.decodeIfPresent(Double.self, forKey: .cardRadius) ?? 8,
+            controlRadius: try container.decodeIfPresent(Double.self, forKey: .controlRadius) ?? 6,
+            borderWidth: try container.decodeIfPresent(Double.self, forKey: .borderWidth) ?? 0.8
+        )
+    }
+
+    public func concentricInnerRadius(inset: Double, minimum: Double = 4) -> Double {
+        max(minimum, drawerOuterRadius - max(0, inset))
+    }
+}
+
+public struct PurahThemeTerminalPalette: Codable, Sendable, Equatable {
+    public var foregroundHex: String
+    public var caretHex: String
+    public var selectionHex: String
+    public var ansi16Hex: [String]
+
+    public init(
+        foregroundHex: String,
+        caretHex: String,
+        selectionHex: String,
+        ansi16Hex: [String]
+    ) {
+        self.foregroundHex = foregroundHex
+        self.caretHex = caretHex
+        self.selectionHex = selectionHex
+        self.ansi16Hex = ansi16Hex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            foregroundHex: try container.decodeIfPresent(String.self, forKey: .foregroundHex) ?? "#FFFFFF",
+            caretHex: try container.decodeIfPresent(String.self, forKey: .caretHex) ?? "#FFFFFF",
+            selectionHex: try container.decodeIfPresent(String.self, forKey: .selectionHex) ?? "#888888",
+            ansi16Hex: try container.decodeIfPresent([String].self, forKey: .ansi16Hex) ?? []
+        )
+    }
+
+    public func normalizedANSI16(fallback: PurahThemeTerminalPalette) -> [String] {
+        let safeFallback = (0..<16).map { index -> String in
+            guard index < fallback.ansi16Hex.count, HexColor.parse(fallback.ansi16Hex[index]) != nil else {
+                return fallback.foregroundHex
+            }
+            return fallback.ansi16Hex[index]
+        }
+        return (0..<16).map { index -> String in
+            guard index < ansi16Hex.count, HexColor.parse(ansi16Hex[index]) != nil else {
+                return safeFallback[index]
+            }
+            return ansi16Hex[index]
+        }
+    }
+}
+
+public struct PurahThemeVariant: Codable, Sendable, Equatable {
+    public var surface0Hex: String
+    public var surface1Hex: String
+    public var surface2Hex: String
+    public var surface3Hex: String
+    public var surface4Hex: String
+    public var drawerFillHex: String
+    public var drawerFillOpacity: Double
+    public var cardFillHex: String
+    public var cardFillOpacity: Double
+    public var controlFillHex: String
+    public var controlFillOpacity: Double
+    public var controlElevatedFillHex: String
+    public var controlElevatedFillOpacity: Double
+    public var hairlineBorderHex: String
+    public var hairlineBorderOpacity: Double
+    public var specularBorderHex: String
+    public var specularBorderOpacity: Double
+    public var primaryInkHex: String
+    public var secondaryInkHex: String
+    public var primaryAccentHex: String
+    public var warningAccentHex: String
+    public var dangerAccentHex: String
+    public var successAccentHex: String
+    public var auroraEnabled: Bool
+    public var auroraStrength: Double
+    public var glowEnabled: Bool
+    public var glowStrength: Double
+    public var shadowOpacity: Double
+    public var shadowRadius: Double
+    public var podPalette: [String: String]
+    public var terminal: PurahThemeTerminalPalette
+
+    public init(
+        surface0Hex: String,
+        surface1Hex: String,
+        surface2Hex: String,
+        surface3Hex: String,
+        surface4Hex: String,
+        drawerFillHex: String,
+        drawerFillOpacity: Double,
+        cardFillHex: String,
+        cardFillOpacity: Double,
+        controlFillHex: String,
+        controlFillOpacity: Double,
+        controlElevatedFillHex: String,
+        controlElevatedFillOpacity: Double,
+        hairlineBorderHex: String,
+        hairlineBorderOpacity: Double,
+        specularBorderHex: String,
+        specularBorderOpacity: Double,
+        primaryInkHex: String,
+        secondaryInkHex: String,
+        primaryAccentHex: String,
+        warningAccentHex: String,
+        dangerAccentHex: String,
+        successAccentHex: String,
+        auroraEnabled: Bool,
+        auroraStrength: Double,
+        glowEnabled: Bool,
+        glowStrength: Double,
+        shadowOpacity: Double,
+        shadowRadius: Double,
+        podPalette: [String: String],
+        terminal: PurahThemeTerminalPalette
+    ) {
+        self.surface0Hex = surface0Hex
+        self.surface1Hex = surface1Hex
+        self.surface2Hex = surface2Hex
+        self.surface3Hex = surface3Hex
+        self.surface4Hex = surface4Hex
+        self.drawerFillHex = drawerFillHex
+        self.drawerFillOpacity = drawerFillOpacity
+        self.cardFillHex = cardFillHex
+        self.cardFillOpacity = cardFillOpacity
+        self.controlFillHex = controlFillHex
+        self.controlFillOpacity = controlFillOpacity
+        self.controlElevatedFillHex = controlElevatedFillHex
+        self.controlElevatedFillOpacity = controlElevatedFillOpacity
+        self.hairlineBorderHex = hairlineBorderHex
+        self.hairlineBorderOpacity = hairlineBorderOpacity
+        self.specularBorderHex = specularBorderHex
+        self.specularBorderOpacity = specularBorderOpacity
+        self.primaryInkHex = primaryInkHex
+        self.secondaryInkHex = secondaryInkHex
+        self.primaryAccentHex = primaryAccentHex
+        self.warningAccentHex = warningAccentHex
+        self.dangerAccentHex = dangerAccentHex
+        self.successAccentHex = successAccentHex
+        self.auroraEnabled = auroraEnabled
+        self.auroraStrength = auroraStrength
+        self.glowEnabled = glowEnabled
+        self.glowStrength = glowStrength
+        self.shadowOpacity = shadowOpacity
+        self.shadowRadius = shadowRadius
+        self.podPalette = podPalette
+        self.terminal = terminal
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            surface0Hex: try container.decodeIfPresent(String.self, forKey: .surface0Hex) ?? "#000000",
+            surface1Hex: try container.decodeIfPresent(String.self, forKey: .surface1Hex) ?? "#101010",
+            surface2Hex: try container.decodeIfPresent(String.self, forKey: .surface2Hex) ?? "#171717",
+            surface3Hex: try container.decodeIfPresent(String.self, forKey: .surface3Hex) ?? "#202020",
+            surface4Hex: try container.decodeIfPresent(String.self, forKey: .surface4Hex) ?? "#282828",
+            drawerFillHex: try container.decodeIfPresent(String.self, forKey: .drawerFillHex) ?? "#141414",
+            drawerFillOpacity: try container.decodeIfPresent(Double.self, forKey: .drawerFillOpacity) ?? 0.78,
+            cardFillHex: try container.decodeIfPresent(String.self, forKey: .cardFillHex) ?? "#1A1A1A",
+            cardFillOpacity: try container.decodeIfPresent(Double.self, forKey: .cardFillOpacity) ?? 0.86,
+            controlFillHex: try container.decodeIfPresent(String.self, forKey: .controlFillHex) ?? "#202020",
+            controlFillOpacity: try container.decodeIfPresent(Double.self, forKey: .controlFillOpacity) ?? 0.82,
+            controlElevatedFillHex: try container.decodeIfPresent(String.self, forKey: .controlElevatedFillHex) ?? "#252525",
+            controlElevatedFillOpacity: try container.decodeIfPresent(Double.self, forKey: .controlElevatedFillOpacity) ?? 0.88,
+            hairlineBorderHex: try container.decodeIfPresent(String.self, forKey: .hairlineBorderHex) ?? "#FFFFFF",
+            hairlineBorderOpacity: try container.decodeIfPresent(Double.self, forKey: .hairlineBorderOpacity) ?? 0.16,
+            specularBorderHex: try container.decodeIfPresent(String.self, forKey: .specularBorderHex) ?? "#FFFFFF",
+            specularBorderOpacity: try container.decodeIfPresent(Double.self, forKey: .specularBorderOpacity) ?? 0.22,
+            primaryInkHex: try container.decodeIfPresent(String.self, forKey: .primaryInkHex) ?? "#FFFFFF",
+            secondaryInkHex: try container.decodeIfPresent(String.self, forKey: .secondaryInkHex) ?? "#AAAAAA",
+            primaryAccentHex: try container.decodeIfPresent(String.self, forKey: .primaryAccentHex) ?? "#2F6FED",
+            warningAccentHex: try container.decodeIfPresent(String.self, forKey: .warningAccentHex) ?? "#FF9F0A",
+            dangerAccentHex: try container.decodeIfPresent(String.self, forKey: .dangerAccentHex) ?? "#FF3B30",
+            successAccentHex: try container.decodeIfPresent(String.self, forKey: .successAccentHex) ?? "#30D158",
+            auroraEnabled: try container.decodeIfPresent(Bool.self, forKey: .auroraEnabled) ?? false,
+            auroraStrength: try container.decodeIfPresent(Double.self, forKey: .auroraStrength) ?? 0.2,
+            glowEnabled: try container.decodeIfPresent(Bool.self, forKey: .glowEnabled) ?? false,
+            glowStrength: try container.decodeIfPresent(Double.self, forKey: .glowStrength) ?? 0.2,
+            shadowOpacity: try container.decodeIfPresent(Double.self, forKey: .shadowOpacity) ?? 0.24,
+            shadowRadius: try container.decodeIfPresent(Double.self, forKey: .shadowRadius) ?? 28,
+            podPalette: try container.decodeIfPresent([String:String].self, forKey: .podPalette) ?? [:],
+            terminal: try container.decodeIfPresent(PurahThemeTerminalPalette.self, forKey: .terminal) ?? PurahThemeTerminalPalette(
+                foregroundHex: "#FFFFFF",
+                caretHex: "#FFFFFF",
+                selectionHex: "#888888",
+                ansi16Hex: []
+            )
+        )
+    }
+}
+
+public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
+    public var schemaVersion: Int
+    public var id: String
+    public var name: String
+    public var author: String
+    public var version: String
+    public var summary: String
+    public var materialPreset: PurahThemeMaterialPreset
+    public var borderStyle: PurahThemeBorderStyle
+    public var typographyStyle: PurahThemeTypographyStyle
+    public var podAccentPolicy: PurahPodAccentPolicy
+    public var geometry: PurahThemeGeometry
+    public var dark: PurahThemeVariant?
+    public var light: PurahThemeVariant?
+    public var isBuiltIn: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, name, author, version, summary
+        case materialPreset, borderStyle, typographyStyle, podAccentPolicy, geometry
+        case dark, light
+    }
+
+    public init(
+        schemaVersion: Int = 1,
+        id: String,
+        name: String,
+        author: String = "Community",
+        version: String = "1.0.0",
+        summary: String = "",
+        materialPreset: PurahThemeMaterialPreset,
+        borderStyle: PurahThemeBorderStyle,
+        typographyStyle: PurahThemeTypographyStyle,
+        podAccentPolicy: PurahPodAccentPolicy,
+        geometry: PurahThemeGeometry = .init(),
+        dark: PurahThemeVariant?,
+        light: PurahThemeVariant?,
+        isBuiltIn: Bool = false
+    ) {
+        self.schemaVersion = schemaVersion
+        self.id = id
+        self.name = name
+        self.author = author
+        self.version = version
+        self.summary = summary
+        self.materialPreset = materialPreset
+        self.borderStyle = borderStyle
+        self.typographyStyle = typographyStyle
+        self.podAccentPolicy = podAccentPolicy
+        self.geometry = geometry
+        self.dark = dark
+        self.light = light
+        self.isBuiltIn = isBuiltIn
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            schemaVersion: try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1,
+            id: try container.decodeIfPresent(String.self, forKey: .id) ?? "",
+            name: try container.decodeIfPresent(String.self, forKey: .name) ?? "",
+            author: try container.decodeIfPresent(String.self, forKey: .author) ?? "Community",
+            version: try container.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0",
+            summary: try container.decodeIfPresent(String.self, forKey: .summary) ?? "",
+            materialPreset: try container.decodeIfPresent(PurahThemeMaterialPreset.self, forKey: .materialPreset) ?? .liquidGlass,
+            borderStyle: try container.decodeIfPresent(PurahThemeBorderStyle.self, forKey: .borderStyle) ?? .refractiveDoubleRim,
+            typographyStyle: try container.decodeIfPresent(PurahThemeTypographyStyle.self, forKey: .typographyStyle) ?? .rounded,
+            podAccentPolicy: try container.decodeIfPresent(PurahPodAccentPolicy.self, forKey: .podAccentPolicy) ?? .perPod,
+            geometry: try container.decodeIfPresent(PurahThemeGeometry.self, forKey: .geometry) ?? .init(),
+            dark: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .dark),
+            light: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .light),
+            isBuiltIn: false
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(schemaVersion, forKey: .schemaVersion)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(author, forKey: .author)
+        try container.encode(version, forKey: .version)
+        try container.encode(summary, forKey: .summary)
+        try container.encode(materialPreset, forKey: .materialPreset)
+        try container.encode(borderStyle, forKey: .borderStyle)
+        try container.encode(typographyStyle, forKey: .typographyStyle)
+        try container.encode(podAccentPolicy, forKey: .podAccentPolicy)
+        try container.encode(geometry, forKey: .geometry)
+        try container.encodeIfPresent(dark, forKey: .dark)
+        try container.encodeIfPresent(light, forKey: .light)
+    }
+
+    public var supportedAppearances: [AppAppearanceMode] {
+        [.dark, .light].filter { mode in
+            switch mode {
+            case .dark: return dark != nil
+            case .light: return light != nil
+            case .system: return false
+            }
+        }
+    }
+
+    public func resolvedVariant(forDark isDark: Bool, fallback: PurahThemePack = BuiltInThemePacks.liquidNative) -> PurahThemeVariant {
+        let preferred = isDark ? dark : light
+        let fallbackVariant = isDark ? fallback.dark : fallback.light
+        return preferred ?? fallbackVariant ?? (fallback.dark ?? fallback.light)
+            ?? (isDark ? BuiltInThemePacks.liquidNative.dark : BuiltInThemePacks.liquidNative.light)!
+    }
+
+    public func previewSwatches(forDark isDark: Bool) -> [String] {
+        let variant = resolvedVariant(forDark: isDark)
+        return [
+            variant.surface0Hex,
+            variant.surface2Hex,
+            variant.drawerFillHex,
+            variant.primaryAccentHex,
+            variant.primaryInkHex
+        ]
+    }
+}

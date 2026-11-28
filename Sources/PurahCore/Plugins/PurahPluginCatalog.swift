@@ -16,19 +16,101 @@ import Observation
 /// (`id`, `displayName`, `systemIcon`, `defaultEdge`, `preferredZone`) and
 /// lenient about presentation fields, so an older client can read a catalog
 /// written for a newer one.
+public struct PurahThemeCatalogEntry: Identifiable, Codable, Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let author: String
+    public let version: String
+    public let summary: String
+    public let downloadUrl: String?
+    public let previewSwatches: [String]
+    public let supportedAppearances: [String]
+    public let podAccentPolicy: PurahPodAccentPolicy
+    public let tags: [String]
+    public let website: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, author, version, summary, downloadUrl
+        case previewSwatches, supportedAppearances, podAccentPolicy, tags, website
+    }
+
+    public init(
+        id: String,
+        name: String,
+        author: String = "Community",
+        version: String = "1.0.0",
+        summary: String = "",
+        downloadUrl: String?,
+        previewSwatches: [String],
+        supportedAppearances: [String],
+        podAccentPolicy: PurahPodAccentPolicy,
+        tags: [String],
+        website: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.author = author
+        self.version = version
+        self.summary = summary
+        self.downloadUrl = downloadUrl
+        self.previewSwatches = previewSwatches
+        self.supportedAppearances = supportedAppearances
+        self.podAccentPolicy = podAccentPolicy
+        self.tags = tags
+        self.website = website
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        author = try container.decodeIfPresent(String.self, forKey: .author) ?? "Community"
+        version = try container.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0"
+        summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        downloadUrl = try container.decodeIfPresent(String.self, forKey: .downloadUrl)
+        previewSwatches = try container.decodeIfPresent([String].self, forKey: .previewSwatches) ?? []
+        supportedAppearances = try container.decodeIfPresent([String].self, forKey: .supportedAppearances) ?? []
+        podAccentPolicy = try container.decodeIfPresent(PurahPodAccentPolicy.self, forKey: .podAccentPolicy) ?? .perPod
+        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        website = try container.decodeIfPresent(String.self, forKey: .website)
+    }
+}
+
+private struct LossyPurahThemeCatalogEntry: Codable, Sendable {
+    let value: PurahThemeCatalogEntry?
+
+    init(value: PurahThemeCatalogEntry?) {
+        self.value = value
+    }
+
+    init(from decoder: Decoder) throws {
+        self.init(value: try? PurahThemeCatalogEntry(from: decoder))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try value?.encode(to: encoder)
+    }
+}
+
 public struct PurahPluginCatalog: Codable, Sendable, Equatable {
     /// Schema version. A future major bump can change entry shape; clients
     /// older than the catalog still decode the entries they understand.
     public var schemaVersion: Int
     public var entries: [PurahPluginManifest]
+    public let themes: [PurahThemeCatalogEntry]
 
-    public init(schemaVersion: Int = 1, entries: [PurahPluginManifest]) {
+    public init(
+        schemaVersion: Int = 1,
+        entries: [PurahPluginManifest],
+        themes: [PurahThemeCatalogEntry] = []
+    ) {
         self.schemaVersion = schemaVersion
         self.entries = entries
+        self.themes = themes
     }
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, plugins
+        case schemaVersion, plugins, themes
     }
 
     public init(from decoder: Decoder) throws {
@@ -37,12 +119,15 @@ public struct PurahPluginCatalog: Codable, Sendable, Equatable {
         // `plugins` is the wire name: it reads naturally in a catalog file and
         // keeps the JSON independent of our internal type names.
         entries = try container.decodeIfPresent([PurahPluginManifest].self, forKey: .plugins) ?? []
+        let lossyThemes = (try? container.decodeIfPresent([LossyPurahThemeCatalogEntry].self, forKey: .themes)) ?? []
+        themes = lossyThemes.compactMap(\.value)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(schemaVersion, forKey: .schemaVersion)
         try container.encode(entries, forKey: .plugins)
+        try container.encode(themes, forKey: .themes)
     }
 
     /// Entries that carry no code reference are rejected: a catalog row that
@@ -58,7 +143,17 @@ public struct PurahPluginCatalog: Codable, Sendable, Equatable {
     public func deduplicated() -> PurahPluginCatalog {
         var seen = Set<String>()
         let unique = entries.filter { seen.insert($0.id).inserted }
-        return PurahPluginCatalog(schemaVersion: schemaVersion, entries: unique)
+        return PurahPluginCatalog(schemaVersion: schemaVersion, entries: unique, themes: themes)
+    }
+
+    public var installableThemeEntries: [PurahThemeCatalogEntry] {
+        deduplicatedThemes().filter { ($0.downloadUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+    }
+
+    public func deduplicatedThemes() -> [PurahThemeCatalogEntry] {
+        var seen = Set<String>()
+        let unique = themes.filter { seen.insert($0.id).inserted }
+        return unique
     }
 }
 
@@ -136,6 +231,7 @@ public final class PluginCatalogService: Sendable {
     /// Remote entries only. `PluginMarketManager` merges these after the
     /// built-in catalog.
     public private(set) var remoteEntries: [PurahPluginManifest] = []
+    public private(set) var remoteThemes: [PurahThemeCatalogEntry] = []
     public private(set) var lastRefresh: Date?
 
     /// `nil` disables remote fetching entirely (tests, offline builds).
@@ -143,6 +239,7 @@ public final class PluginCatalogService: Sendable {
     @ObservationIgnored private var inFlight: Task<Void, Never>?
 
     private static let cacheKey = "purah.market.remoteCatalog"
+    private static let themeCacheKey = "purah.market.remoteThemeCatalog"
     private static let cacheDateKey = "purah.market.remoteCatalogDate"
     @ObservationIgnored private let userDefaults: UserDefaults
 
@@ -223,6 +320,7 @@ public final class PluginCatalogService: Sendable {
     private func apply(_ catalog: PurahPluginCatalog) {
         let deduped = catalog.deduplicated()
         remoteEntries = deduped.entries
+        remoteThemes = catalog.deduplicatedThemes().filter { !BuiltInThemePacks.builtInIDs.contains($0.id) }
         lastRefresh = Date()
         state = .loaded(entryCount: remoteEntries.count)
         persistCache()
@@ -239,20 +337,28 @@ public final class PluginCatalogService: Sendable {
     }
 
     private func persistCache() {
-        guard let data = try? JSONEncoder().encode(remoteEntries) else { return }
-        userDefaults.set(data, forKey: Self.cacheKey)
+        if let data = try? JSONEncoder().encode(remoteEntries) {
+            userDefaults.set(data, forKey: Self.cacheKey)
+        }
+        if let data = try? JSONEncoder().encode(remoteThemes) {
+            userDefaults.set(data, forKey: Self.themeCacheKey)
+        }
         userDefaults.set(Date().timeIntervalSince1970, forKey: Self.cacheDateKey)
     }
 
     private func restoreCachedEntries() {
-        guard let data = userDefaults.data(forKey: Self.cacheKey),
-              let entries = try? JSONDecoder().decode([PurahPluginManifest].self, from: data) else {
-            return
+        if let data = userDefaults.data(forKey: Self.cacheKey),
+           let entries = try? JSONDecoder().decode([PurahPluginManifest].self, from: data) {
+            remoteEntries = entries
         }
-        remoteEntries = entries
+        if let data = userDefaults.data(forKey: Self.themeCacheKey),
+           let themes = try? JSONDecoder().decode([PurahThemeCatalogEntry].self, from: data) {
+            remoteThemes = themes.filter { !BuiltInThemePacks.builtInIDs.contains($0.id) }
+        }
+        guard remoteEntries.count > 0 || remoteThemes.count > 0 else { return }
         if let stamp = userDefaults.object(forKey: Self.cacheDateKey) as? TimeInterval {
             lastRefresh = Date(timeIntervalSince1970: stamp)
         }
-        state = .loaded(entryCount: entries.count)
+        state = .loaded(entryCount: remoteEntries.count)
     }
 }

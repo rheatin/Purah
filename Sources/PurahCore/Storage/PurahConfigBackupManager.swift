@@ -66,17 +66,35 @@ public struct PurahConfigurationBackup: Codable, Equatable, Sendable {
     public var appVersion: String
     public var exportedAt: Date
     public var settings: [String: PurahConfigValue]
+    public let importedThemes: [PurahThemePack]?
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, appVersion, exportedAt, settings, importedThemes
+    }
 
     public init(
         schemaVersion: Int = 1,
         appVersion: String = "0.2.0",
         exportedAt: Date = Date(),
-        settings: [String: PurahConfigValue] = [:]
+        settings: [String: PurahConfigValue] = [:],
+        importedThemes: [PurahThemePack]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.appVersion = appVersion
         self.exportedAt = exportedAt
         self.settings = settings
+        self.importedThemes = importedThemes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            schemaVersion: try container.decode(Int.self, forKey: .schemaVersion),
+            appVersion: try container.decode(String.self, forKey: .appVersion),
+            exportedAt: try container.decode(Date.self, forKey: .exportedAt),
+            settings: try container.decode([String: PurahConfigValue].self, forKey: .settings),
+            importedThemes: try container.decodeIfPresent([PurahThemePack].self, forKey: .importedThemes)
+        )
     }
 }
 
@@ -103,7 +121,8 @@ public enum PurahConfigBackupManager {
     public static func exportBackupData(
         from store: PurahWorkspaceStore,
         defaults: UserDefaults = .standard,
-        includeSecrets: Bool = false
+        includeSecrets: Bool = false,
+        themeStore: ThemePackStore? = nil
     ) throws -> Data {
         store.savePersistentState()
 
@@ -128,7 +147,8 @@ public enum PurahConfigBackupManager {
             schemaVersion: currentSchemaVersion,
             appVersion: PurahCore.version,
             exportedAt: Date(),
-            settings: settings
+            settings: settings,
+            importedThemes: themeStore.map { $0.importedPacks.isEmpty ? nil : $0.importedPacks } ?? nil
         )
 
         let encoder = JSONEncoder()
@@ -158,7 +178,8 @@ public enum PurahConfigBackupManager {
         _ data: Data,
         into store: PurahWorkspaceStore,
         defaults: UserDefaults = .standard,
-        allowSecrets: Bool = false
+        allowSecrets: Bool = false,
+        themeStore: ThemePackStore? = nil
     ) throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -210,6 +231,15 @@ public enum PurahConfigBackupManager {
                     }
                 }
             }
+        }
+
+        if let themeStore, let importedThemes = backup.importedThemes, !importedThemes.isEmpty {
+            for pack in importedThemes where !BuiltInThemePacks.builtInIDs.contains(pack.id) {
+                if let data = try? JSONEncoder().encode(pack) {
+                    _ = try? themeStore.importThemePack(from: data)
+                }
+            }
+            themeStore.reloadImportedThemes()
         }
 
         store.loadPersistentState()

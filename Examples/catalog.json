@@ -21,5 +21,20 @@
       "isCommunity": false,
       "downloadUrl": "https://github.com/rheatin/Purah/releases/download/example-plugin-v1.0.0/ZenCounter.dylib"
     }
+  ],
+  "themes": [
+    {
+      "id": "com.example.nordic-frost",
+      "name": "Nordic Frost",
+      "author": "Example Studio",
+      "version": "1.0.0",
+      "summary": "A cool aurora-free reference theme.",
+      "downloadUrl": "https://example.com/themes/nordic-frost.purahtheme",
+      "previewSwatches": ["#0B1220", "#16243A", "#1F3552", "#7DD3FC", "#F8FAFC"],
+      "supportedAppearances": ["dark", "light"],
+      "podAccentPolicy": "perPod",
+      "tags": ["cold", "minimal"],
+      "website": "https://example.com/nordic-frost"
+    }
   ]
 }
