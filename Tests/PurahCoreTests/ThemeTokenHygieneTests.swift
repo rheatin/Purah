@@ -1,5 +1,8 @@
 import Testing
 import Foundation
+import SwiftUI
+import AppKit
+@testable import PurahUI
 
 @Suite("Theme Token Hygiene")
 struct ThemeTokenHygieneTests {
@@ -46,5 +49,35 @@ struct ThemeTokenHygieneTests {
             return total + regex.numberOfMatches(in: source, range: range)
         }
         #expect(matches == 0)
+    }
+
+    @Test("Liquid drawer backdrop never stacks SwiftUI .glassEffect on borderless NSPanel drawers")
+    func testLiquidGlassModifierAvoidsDualBackdropOverwrite() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/PurahUI/Theme/LiquidGlassModifier.swift")
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let codeOnly = source
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+        #expect(!codeOnly.contains(".glassEffect("), "SwiftUI .glassEffect on borderless nonactivating NSPanel drops blur on frame #1 and overwrites lower NSVisualEffectView")
+    }
+
+    @Test("Active behind-window blur backdrop preserves alpha=1.0, active state, and click-through across color schemes")
+    @MainActor
+    func testActiveBlurBackdropInvariants() {
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            let view = PurahActiveBlurBackdropView.makeConfiguredView(colorScheme: scheme)
+            #expect(view.blendingMode == .behindWindow)
+            #expect(view.state == .active)
+            #expect(view.material == .hudWindow)
+            #expect(view.alphaValue == 1.0, "alphaValue < 1.0 on NSVisualEffectView leaks unblurred text")
+            #expect(view.hitTest(NSPoint(x: 10, y: 10)) == nil, "Backdrop must never block click-through")
+            let expectedName: NSAppearance.Name = (scheme == .dark) ? .darkAqua : .aqua
+            #expect(view.appearance?.name == expectedName)
+        }
     }
 }
