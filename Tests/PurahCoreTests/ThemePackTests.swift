@@ -320,4 +320,19 @@ struct ThemePackTests {
         #expect(restored.activeThemePackId == "obsidian-mono")
         #expect(restored.forceMonochromePods == true)
     }
+
+    @Test("Stale activeThemePackId normalizes back to liquid-native on init and reload")
+    func testStaleActiveThemePackIdNormalizesToLiquidNative() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_stale_id"))
+        defaults.set("com.missing.deleted-theme", forKey: ThemePackStore.activeThemePackIdKey)
+
+        let store = try makeThemeStore(directoryName: "stale-id", defaults: defaults)
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == ThemePackStore.liquidNativeId)
+
+        defaults.set("com.another.ghost-theme", forKey: ThemePackStore.activeThemePackIdKey)
+        store.reloadPreferencesFromDefaults()
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == ThemePackStore.liquidNativeId)
+    }
 }

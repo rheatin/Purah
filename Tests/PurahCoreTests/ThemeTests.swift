@@ -196,4 +196,58 @@ struct ThemeTests {
         let third = ThemeManager(defaults: defaults)
         #expect(third.appearanceMode == .light)
     }
+
+    @Test("Batch 1C settings views instantiate across market segments")
+    func testBatch1CSettingsViewsInstantiate() {
+        let store = PurahWorkspaceStore(userDefaults: TestDefaults.make(TestDefaults.uniqueName("batch_1c_views")))
+
+        _ = PluginMarketplaceView(store: store)
+        _ = PluginMarketplaceView(store: store, segment: .constant(.themes))
+        _ = GeneralSettingsView(store: store)
+        _ = GeneralSettingsView(store: store) {
+            ThemeManager.shared.selectThemePack(id: BuiltInThemePacks.obsidianMono.id)
+        }
+    }
+
+    @Test("reloadFromDefaults restores preferences and imported packs from disk")
+    func testReloadFromDefaultsRestoresThemeState() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_reload_defaults"))
+        let packStore = makePackStore(defaults: defaults, name: "reload")
+        let manager = ThemeManager(defaults: defaults, packStore: packStore)
+
+        let imported = PurahThemePack(
+            id: "com.example.reload",
+            name: "Reload Theme",
+            summary: "Reloaded from defaults",
+            materialPreset: .frostedTonal,
+            borderStyle: .razorHairline,
+            typographyStyle: .sans,
+            podAccentPolicy: .monochrome,
+            dark: PurahThemeVariant(
+                surface0Hex: "#101010", surface1Hex: "#101010", surface2Hex: "#101010", surface3Hex: "#101010", surface4Hex: "#101010",
+                drawerFillHex: "#101010", drawerFillOpacity: 0.8, cardFillHex: "#101010", cardFillOpacity: 0.9,
+                controlFillHex: "#101010", controlFillOpacity: 0.8, controlElevatedFillHex: "#101010", controlElevatedFillOpacity: 0.9,
+                hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.1, specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.2,
+                primaryInkHex: "#FFFFFF", secondaryInkHex: "#AAAAAA", primaryAccentHex: "#2F6FED",
+                warningAccentHex: "#FF9F0A", dangerAccentHex: "#FF3B30", successAccentHex: "#30D158",
+                auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
+                shadowOpacity: 0.2, shadowRadius: 20,
+                podPalette: [:],
+                terminal: BuiltInThemePacks.defaultDarkTerminal
+            ),
+            light: nil
+        )
+        _ = try packStore.importThemePack(from: JSONEncoder().encode(imported))
+
+        defaults.set(imported.id, forKey: ThemePackStore.activeThemePackIdKey)
+        defaults.set(true, forKey: ThemePackStore.forceMonochromePodsKey)
+
+        manager.reloadFromDefaults()
+
+        #expect(manager.activeThemePackId == imported.id)
+        #expect(manager.activeThemePack.id == imported.id)
+        #expect(manager.forceMonochromePods)
+        #expect(manager.availableThemePacks.contains { $0.id == imported.id })
+        #expect(packStore.effectivePodAccentPolicy == .monochrome)
+    }
 }

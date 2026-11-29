@@ -6,11 +6,13 @@ import PurahCore
 
 public struct GeneralSettingsView: View {
     public let store: PurahWorkspaceStore
+    private let onBrowseThemesInMarket: (() -> Void)?
 
     @State private var showingResetAlert = false
     @State private var showingOnboardingAlert = false
     @State private var statusMessage: String?
     @State private var isErrorMessage = false
+    @Environment(\.colorScheme) private var colorScheme
     /// Bound straight to the updater's key so the toggle and the launch check
     /// can never disagree about whether auto-checking is on.
     @AppStorage(AppUpdaterManager.autoCheckDefaultsKey) private var autoCheckUpdates = true
@@ -19,8 +21,12 @@ public struct GeneralSettingsView: View {
         ThemeManager.shared
     }
 
-    public init(store: PurahWorkspaceStore) {
+    public init(
+        store: PurahWorkspaceStore,
+        onBrowseThemesInMarket: (() -> Void)? = nil
+    ) {
         self.store = store
+        self.onBrowseThemesInMarket = onBrowseThemesInMarket
     }
 
     public var body: some View {
@@ -92,6 +98,7 @@ public struct GeneralSettingsView: View {
                             titleForOption: { $0.localizationKey.localized },
                             iconForOption: { $0.systemIcon }
                         )
+                        themeSummaryRow
                     }
                 }
 
@@ -330,7 +337,10 @@ public struct GeneralSettingsView: View {
         PurahExportPathManager.updateLastDirectory(from: url)
 
         do {
-            let data = try PurahConfigBackupManager.exportBackupData(from: store)
+            let data = try PurahConfigBackupManager.exportBackupData(
+                from: store,
+                themeStore: ThemeManager.shared.packStore
+            )
             try data.write(to: url, options: .atomic)
             withAnimation {
                 isErrorMessage = false
@@ -359,7 +369,12 @@ public struct GeneralSettingsView: View {
 
         do {
             let data = try Data(contentsOf: url)
-            try PurahConfigBackupManager.importBackupData(data, into: store)
+            try PurahConfigBackupManager.importBackupData(
+                data,
+                into: store,
+                themeStore: ThemeManager.shared.packStore
+            )
+            ThemeManager.shared.reloadFromDefaults()
             withAnimation {
                 isErrorMessage = false
                 statusMessage = "Configuration successfully imported from \(url.lastPathComponent)"
@@ -378,6 +393,60 @@ public struct GeneralSettingsView: View {
             isErrorMessage = false
             statusMessage = "Reset to factory defaults completed"
         }
+        ThemeManager.shared.reloadFromDefaults()
+    }
+
+    @ViewBuilder
+    private var themeSummaryRow: some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let pack = ThemeManager.shared.activeThemePack
+
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(pack.name)
+                    .font(.system(size: 11.5, weight: .semibold, design: tokens.fontDesign))
+                    .foregroundColor(Color.primary)
+                if !pack.summary.isEmpty {
+                    Text(pack.summary)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 5) {
+                ForEach([tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent].indices, id: \.self) { index in
+                    let color = [tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent][index]
+                    Circle()
+                        .fill(color)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(tokens.hairlineBorder, lineWidth: 0.5))
+                }
+            }
+            if onBrowseThemesInMarket != nil {
+                Button("general.theme.browseMarket".localized) {
+                    onBrowseThemesInMarket?()
+                }
+                .buttonStyle(.tactile)
+            }
+        }
+        .padding(.top, 2)
+
+        Toggle(isOn: Binding(
+            get: { ThemeManager.shared.forceMonochromePods },
+            set: { ThemeManager.shared.forceMonochromePods = $0 }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("general.theme.monochrome".localized)
+                    .font(.system(size: 11.5, weight: .medium, design: tokens.fontDesign))
+                    .foregroundColor(Color.primary)
+                Text("general.theme.monochrome.subtitle".localized)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .toggleStyle(.switch)
     }
 
 }

@@ -116,6 +116,19 @@ public final class ThemeManager {
         }
     }
 
+    public func reloadFromDefaults() {
+        packStore.reloadPreferencesFromDefaults()
+        activeThemePackId = packStore.activeThemePackId
+        if let rawMode = defaults.string(forKey: Self.appearanceModeKey),
+           let savedMode = AppAppearanceMode(rawValue: rawMode) {
+            appearanceMode = savedMode
+        } else {
+            appearanceMode = .system
+        }
+        applySystemAppearance()
+        refreshThemeDependentViews()
+    }
+
     public func resolvedVariant(for colorScheme: ColorScheme) -> PurahThemeVariant {
         activeThemePack.resolvedVariant(forDark: colorScheme == .dark)
     }

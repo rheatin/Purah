@@ -61,6 +61,7 @@ public final class ThemePackStore: Sendable {
         if initialImportedPacks.isEmpty {
             reloadImportedThemes()
         }
+        normalizeActiveThemePackIdIfNeeded()
     }
 
     public var allPacks: [PurahThemePack] {
@@ -150,6 +151,19 @@ public final class ThemePackStore: Sendable {
                 }
                 return pack
             }
+    }
+
+    public func reloadPreferencesFromDefaults() {
+        reloadImportedThemes()
+        activeThemePackId = userDefaults.string(forKey: Self.activeThemePackIdKey) ?? Self.liquidNativeId
+        forceMonochromePods = userDefaults.bool(forKey: Self.forceMonochromePodsKey)
+        normalizeActiveThemePackIdIfNeeded()
+    }
+
+    private func normalizeActiveThemePackIdIfNeeded() {
+        guard !allPacks.contains(where: { $0.id == activeThemePackId }) else { return }
+        activeThemePackId = Self.liquidNativeId
+        userDefaults.set(Self.liquidNativeId, forKey: Self.activeThemePackIdKey)
     }
 
     public func setActiveThemePack(id: String) {

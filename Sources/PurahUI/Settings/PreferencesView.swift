@@ -169,6 +169,7 @@ public struct PreferencesView: View {
     @State private var focus = SettingsFocusHandoff()
     @State private var focusClearTask: Task<Void, Never>?
     @State private var isRepoBadgeHovered = false
+    @State private var marketSegment: PurahMarketSegment = .pods
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -448,7 +449,10 @@ public struct PreferencesView: View {
         case .layout:
             VisualLayoutSimulatorView(store: store)
         case .general:
-            GeneralSettingsView(store: store)
+            GeneralSettingsView(store: store) {
+                marketSegment = .themes
+                selection = .market
+            }
         case .motion:
             InteractionSettingsView(
                 store: store,
@@ -456,7 +460,7 @@ public struct PreferencesView: View {
                 focusNonce: focus.nonce
             )
         case .market:
-            PluginMarketplaceView(store: store)
+            PluginMarketplaceView(store: store, segment: $marketSegment)
         case .permissions:
             SystemAccessSettingsView(store: store)
         case .system:

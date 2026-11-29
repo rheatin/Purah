@@ -9,10 +9,33 @@ public struct IdentifiablePluginId: Identifiable {
     public init(id: String) { self.id = id }
 }
 
+public enum PurahMarketSegment: String, CaseIterable, Identifiable, Sendable {
+    case pods
+    case themes
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public var localizedTitle: String {
+        switch self {
+        case .pods: return "market.segment.pods".localized
+        case .themes: return "market.segment.themes".localized
+        }
+    }
+}
+
 @MainActor
 public struct PluginMarketplaceView: View {
     public let store: PurahWorkspaceStore
     public let marketManager: PluginMarketManager
+    private let externalSegment: Binding<PurahMarketSegment>?
+
+    enum ThemeImportModal: String, Identifiable, Sendable {
+        case file
+        case paste
+
+        nonisolated var id: String { rawValue }
+    }
 
     private enum MarketActiveModal: Identifiable {
         case securityReview(PurahPluginManifest)
@@ -40,6 +63,11 @@ public struct PluginMarketplaceView: View {
     @State private var showSideloadAlert: Bool = false
     @State private var isCompiling: Bool = false
     @State private var activeDevPackageURL: URL? = nil
+    @State private var fallbackSegment: PurahMarketSegment = .pods
+    @State private var themeImportModal: ThemeImportModal? = nil
+    @State private var pastedThemeJSON: String = ""
+    @State private var confirmingDeleteThemeId: String? = nil
+    @State private var remoteThemeInstallTask: Task<Void, Never>? = nil
 
     /// Remote catalog index. Injected so previews and tests can supply a
     /// provider (or none) without touching the network.
@@ -49,14 +77,27 @@ public struct PluginMarketplaceView: View {
         ThemeManager.shared.palette
     }
 
+    private var segmentBinding: Binding<PurahMarketSegment> {
+        externalSegment ?? Binding(
+            get: { fallbackSegment },
+            set: { fallbackSegment = $0 }
+        )
+    }
+
+    private var selectedSegment: PurahMarketSegment {
+        segmentBinding.wrappedValue
+    }
+
     public init(
         store: PurahWorkspaceStore,
         marketManager: PluginMarketManager? = nil,
-        catalogService: PluginCatalogService = .shared
+        catalogService: PluginCatalogService = .shared,
+        segment: Binding<PurahMarketSegment>? = nil
     ) {
         self.store = store
         self.marketManager = marketManager ?? store.marketManager
         self.catalogService = catalogService
+        self.externalSegment = segment
     }
 
     private var allCatalog: [PurahPluginManifest] {
@@ -100,6 +141,25 @@ public struct PluginMarketplaceView: View {
         }
         .onDisappear {
             catalogService.cancel()
+            remoteThemeInstallTask?.cancel()
+            remoteThemeInstallTask = nil
+        }
+        .onChange(of: selectedSegment) { _, _ in
+            remoteThemeInstallTask?.cancel()
+            remoteThemeInstallTask = nil
+        }
+        .sheet(item: Binding(
+            get: { themeImportModal.map { ThemeImportSheetID(kind: $0) } },
+            set: { themeImportModal = $0?.kind }
+        )) { sheet in
+            if sheet.kind == .paste {
+                ThemePasteImportSheet(palette: palette) { json in
+                    importPastedThemeJSON(json)
+                    themeImportModal = nil
+                } onCancel: {
+                    themeImportModal = nil
+                }
+            }
         }
         .sheet(item: $activeModal) { modal in
             switch modal {
@@ -186,6 +246,13 @@ public struct PluginMarketplaceView: View {
                 }
 
                 Spacer(minLength: 12)
+
+                PurahThemedSegmentedPicker(
+                    options: PurahMarketSegment.allCases,
+                    selection: segmentBinding,
+                    titleForOption: { $0.localizedTitle }
+                )
+                .frame(width: 140)
             }
 
             HStack(spacing: 8) {
@@ -220,7 +287,42 @@ public struct PluginMarketplaceView: View {
 
                 Spacer(minLength: 8)
 
-                if let devPkg = activeDevPackageURL {
+                if selectedSegment == .themes {
+                    Menu {
+                        Button {
+                            importThemeFile()
+                        } label: {
+                            Label("market.theme.importFile".localized, systemImage: "doc.badge.plus")
+                        }
+
+                        Button {
+                            themeImportModal = .paste
+                        } label: {
+                            Label("market.theme.pasteJSON".localized, systemImage: "doc.on.clipboard")
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(palette.primaryAccent)
+                            Text("market.theme.import".localized)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(palette.surfaceBackground)
+                        .cornerRadius(6)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(palette.borderColor.opacity(0.45), lineWidth: 1)
+                        )
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("market.theme.import".localized)
+                } else if let devPkg = activeDevPackageURL {
                     Button {
                         handleSelectedPluginURL(devPkg)
                     } label: {
@@ -250,54 +352,56 @@ public struct PluginMarketplaceView: View {
                     .accessibilityLabel("help.recompilePackage".localized)
                 }
 
-                Menu {
-                    Button {
-                        activeModal = .scaffold
-                    } label: {
-                        Label("marketplace.newTemplate".localized, systemImage: "sparkles.rectangle.stack")
-                    }
+                if selectedSegment != .themes {
+                    Menu {
+                        Button {
+                            activeModal = .scaffold
+                        } label: {
+                            Label("marketplace.newTemplate".localized, systemImage: "sparkles.rectangle.stack")
+                        }
 
-                    Button {
-                        activeModal = .gitInstall
-                    } label: {
-                        Label("marketplace.installFromGit".localized, systemImage: "arrow.down.doc")
-                    }
+                        Button {
+                            activeModal = .gitInstall
+                        } label: {
+                            Label("marketplace.installFromGit".localized, systemImage: "arrow.down.doc")
+                        }
 
-                    Divider()
+                        Divider()
 
-                    Button {
-                        loadLocalPlugin()
+                        Button {
+                            loadLocalPlugin()
+                        } label: {
+                            Label("marketplace.loadLocal".localized, systemImage: "folder.badge.gearshape")
+                        }
                     } label: {
-                        Label("marketplace.loadLocal".localized, systemImage: "folder.badge.gearshape")
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(palette.primaryAccent)
+                            Text("marketplace.addPlugin".localized)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(palette.surfaceBackground)
+                        .cornerRadius(6)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(palette.borderColor.opacity(0.45), lineWidth: 1)
+                        )
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(palette.primaryAccent)
-                        Text("marketplace.addPlugin".localized)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundColor(.secondary)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(palette.surfaceBackground)
-                    .cornerRadius(6)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(palette.borderColor.opacity(0.45), lineWidth: 1)
-                    )
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .disabled(isCompiling)
+                    .help("marketplace.addPlugin".localized)
+                    .accessibilityLabel("marketplace.addPlugin".localized)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .disabled(isCompiling)
-                .help("marketplace.addPlugin".localized)
-                .accessibilityLabel("marketplace.addPlugin".localized)
 
                 Button {
                     Task {
@@ -401,7 +505,9 @@ public struct PluginMarketplaceView: View {
 
             // 2. Cards Scroll View
             ScrollView(.vertical, showsIndicators: true) {
-                if catalogService.catalogURL == nil {
+                if selectedSegment == .themes {
+                    themeMarketContent
+                } else if catalogService.catalogURL == nil {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle.fill")
                             .foregroundColor(.secondary)
@@ -458,6 +564,253 @@ public struct PluginMarketplaceView: View {
                     .padding(.bottom, 18)
                 }
             }
+        }
+    }
+
+    // MARK: - Theme Market
+    private var themeMarketContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !store.customPodColors.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "paintpalette")
+                        .foregroundColor(.orange)
+                    Text("market.theme.customPodNotice".localized)
+                        .font(.system(size: 11))
+                    Spacer()
+                    Button("market.theme.applyThemePodColors".localized) {
+                        store.customPodColors.removeAll()
+                        store.savePersistentState()
+                        feedbackBanner = "market.theme.customPodsCleared".localized
+                    }
+                    .buttonStyle(.tactile)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.12))
+                .cornerRadius(7)
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+            }
+
+            themeSection(
+                title: "market.theme.section.builtIn".localized,
+                packs: BuiltInThemePacks.all.filter(matchesThemeSearch)
+            )
+
+            let imported = ThemeManager.shared.importedThemePacks.filter(matchesThemeSearch)
+            if !imported.isEmpty {
+                themeSection(title: "market.theme.section.imported".localized, packs: imported)
+            }
+
+            let localIDs = Set(BuiltInThemePacks.all.map(\.id))
+                .union(ThemeManager.shared.importedThemePacks.map(\.id))
+            let remote = catalogService.remoteThemes.filter {
+                !localIDs.contains($0.id) && matchesThemeCatalogEntry($0)
+            }
+            if !remote.isEmpty {
+                themeCatalogSection(title: "market.theme.section.remote".localized, entries: remote)
+            }
+
+            if BuiltInThemePacks.all.allSatisfy({ !matchesThemeSearch($0) })
+                && imported.isEmpty
+                && remote.isEmpty {
+                Text("market.theme.noMatches".localized)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 36)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, feedbackBanner == nil ? 14 : 6)
+        .padding(.bottom, 18)
+    }
+
+    private func themeSection(title: String, packs: [PurahThemePack]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.secondary)
+            LazyVGrid(
+                columns: [
+                    GridItem(.adaptive(minimum: 310, maximum: 380), spacing: 12)
+                ],
+                spacing: 12
+            ) {
+                ForEach(packs) { pack in
+                    themePackCard(pack)
+                }
+            }
+        }
+    }
+
+    private func themeCatalogSection(title: String, entries: [PurahThemeCatalogEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.secondary)
+            LazyVGrid(
+                columns: [
+                    GridItem(.adaptive(minimum: 310, maximum: 380), spacing: 12)
+                ],
+                spacing: 12
+            ) {
+                ForEach(entries) { entry in
+                    remoteThemeCard(entry)
+                }
+            }
+        }
+    }
+
+    private func matchesThemeSearch(_ pack: PurahThemePack) -> Bool {
+        matchesQuery([pack.name, pack.author, pack.summary, pack.id])
+    }
+
+    private func matchesThemeCatalogEntry(_ entry: PurahThemeCatalogEntry) -> Bool {
+        matchesQuery([entry.name, entry.author, entry.summary, entry.id])
+    }
+
+    private func matchesQuery(_ values: [String]) -> Bool {
+        let query = searchFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        return values.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func themePackCard(_ pack: PurahThemePack) -> some View {
+        ThemePackMarketCard(
+            pack: pack,
+            isActive: ThemeManager.shared.activeThemePack.id == pack.id,
+            isImported: ThemeManager.shared.importedThemePacks.contains { $0.id == pack.id },
+            confirmingDelete: confirmingDeleteThemeId == pack.id
+        ) {
+            ThemeManager.shared.selectThemePack(id: pack.id)
+            feedbackBanner = "market.theme.applied".localized
+        } onExport: {
+            exportThemePack(pack)
+        } onDelete: {
+            if confirmingDeleteThemeId == pack.id {
+                deleteImportedTheme(pack)
+            } else {
+                confirmingDeleteThemeId = pack.id
+            }
+        }
+    }
+
+    private func deleteImportedTheme(_ pack: PurahThemePack) {
+        do {
+            try ThemeManager.shared.deleteImportedThemePack(id: pack.id)
+            confirmingDeleteThemeId = nil
+            feedbackBanner = String(format: "market.theme.deleted".localized, pack.name)
+        } catch {
+            sideloadError = "market.theme.deleteFailed".localized + "\n\(error.localizedDescription)"
+            showSideloadAlert = true
+        }
+    }
+
+    private func remoteThemeCard(_ entry: PurahThemeCatalogEntry) -> some View {
+        RemoteThemeMarketCard(entry: entry) {
+            remoteThemeInstallTask?.cancel()
+            remoteThemeInstallTask = Task {
+                await installRemoteTheme(entry)
+            }
+        }
+    }
+
+    @MainActor
+    private func importThemeFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [
+            UTType(filenameExtension: "purahtheme") ?? .json,
+            .json,
+        ]
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let maxBytes = 2_000_000
+            if let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               fileSize > maxBytes {
+                throw URLError(.dataLengthExceedsMaximum)
+            }
+            let data = try Data(contentsOf: url)
+            guard data.count <= maxBytes else {
+                throw URLError(.dataLengthExceedsMaximum)
+            }
+            let pack = try ThemeManager.shared.importThemePack(from: data)
+            feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+        } catch {
+            sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+            showSideloadAlert = true
+        }
+    }
+
+    @MainActor
+    private func importPastedThemeJSON(_ json: String) {
+        do {
+            let pack = try ThemeManager.shared.importThemePack(from: Data(json.utf8))
+            feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+        } catch {
+            sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+            showSideloadAlert = true
+        }
+    }
+
+    @MainActor
+    private func exportThemePack(_ pack: PurahThemePack) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(pack.id).purahtheme"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try ThemeManager.shared.exportThemePack(id: pack.id).write(to: url, options: .atomic)
+            feedbackBanner = "market.theme.exported".localized
+        } catch {
+            sideloadError = "market.theme.exportFailed".localized + "\n\(error.localizedDescription)"
+            showSideloadAlert = true
+        }
+    }
+
+    private func installRemoteTheme(_ entry: PurahThemeCatalogEntry) async {
+        guard let urlString = entry.downloadUrl,
+              let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            sideloadError = "market.theme.invalidURL".localized
+            showSideloadAlert = true
+            return
+        }
+        let maxBytes = 2_000_000
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(from: url)
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200...299).contains(httpResponse.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            let expectedBytes = httpResponse.expectedContentLength
+            if expectedBytes > Int64(maxBytes) {
+                throw URLError(.dataLengthExceedsMaximum)
+            }
+            var data = Data()
+            if expectedBytes > 0 {
+                data.reserveCapacity(Int(expectedBytes))
+            }
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                data.append(byte)
+                if data.count > maxBytes {
+                    throw URLError(.dataLengthExceedsMaximum)
+                }
+            }
+            try Task.checkCancellation()
+            let pack = try ThemeManager.shared.importThemePack(from: data)
+            feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+        } catch is CancellationError {
+            return
+        } catch let error as URLError where error.code == .cancelled {
+            return
+        } catch {
+            sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+            showSideloadAlert = true
         }
     }
 
@@ -1791,5 +2144,189 @@ struct PluginScaffoldGeneratorSheet: View {
                 errorMessage = String(format: "marketplace.scaffold.errorGenerate".localized, error.localizedDescription)
             }
         }
+    }
+}
+
+@MainActor
+fileprivate struct ThemeImportSheetID: Identifiable {
+    let kind: PluginMarketplaceView.ThemeImportModal
+    nonisolated var id: String { kind.rawValue }
+}
+
+@MainActor
+fileprivate struct ThemePasteImportSheet: View {
+    let palette: ThemePalette
+    let onImport: (String) -> Void
+    let onCancel: () -> Void
+    @State private var json: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("market.theme.pasteJSON".localized)
+                .font(.headline)
+            TextEditor(text: $json)
+                .font(.system(.footnote, design: .monospaced))
+                .frame(minHeight: 240)
+                .padding(8)
+                .background(palette.surfaceBackground.opacity(0.8))
+                .cornerRadius(8)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderColor.opacity(0.4), lineWidth: 1))
+            HStack {
+                Spacer()
+                Button("common.cancel".localized, action: onCancel)
+                Button("market.theme.import".localized) {
+                    onImport(json)
+                }
+                .disabled(json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .background(palette.background)
+    }
+}
+
+@MainActor
+fileprivate struct ThemePackMarketCard: View {
+    let pack: PurahThemePack
+    let isActive: Bool
+    let isImported: Bool
+    let confirmingDelete: Bool
+    let onApply: () -> Void
+    let onExport: () -> Void
+    let onDelete: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(themePack: pack, colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                themeSwatch(tokens.surface0)
+                themeSwatch(tokens.surface2)
+                themeSwatch(tokens.primaryAccent)
+                themeSwatch(tokens.warningAccent)
+                themeSwatch(tokens.dangerAccent)
+                Spacer()
+                if isActive {
+                    themeTag("market.theme.active".localized, color: .green)
+                } else if isImported {
+                    themeTag("market.theme.importedBadge".localized, color: .blue)
+                } else {
+                    themeTag("market.theme.builtIn".localized, color: .secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(pack.name)
+                        .font(.system(size: 13, weight: .bold))
+                        .lineLimit(1)
+                    Text("v\(pack.version)")
+                        .font(.system(size: 8.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+                Text(pack.author)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                if !pack.summary.isEmpty {
+                    Text(pack.summary)
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                }
+            }
+
+            HStack(spacing: 6) {
+                themeTag(pack.materialPreset.rawValue, color: .secondary)
+                themeTag(pack.podAccentPolicy.rawValue, color: .secondary)
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                Button(isActive ? "market.theme.active".localized : "market.theme.apply".localized, action: onApply)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isActive)
+                Button("market.theme.export".localized, action: onExport)
+                    .buttonStyle(.bordered)
+                if isImported {
+                    if confirmingDelete {
+                        Button("market.theme.confirmDelete".localized, role: .destructive, action: onDelete)
+                    } else {
+                        Button("market.theme.delete".localized, role: .destructive, action: onDelete)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(tokens.cardFill)
+        .cornerRadius(10)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(tokens.cardBorder, lineWidth: 1))
+    }
+
+    private func themeSwatch(_ color: Color) -> some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(color)
+            .frame(width: 20, height: 12)
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+    }
+
+    private func themeTag(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 8.5, weight: .semibold))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.14))
+            .foregroundColor(color == .secondary ? .secondary : color)
+            .cornerRadius(3)
+    }
+}
+
+@MainActor
+fileprivate struct RemoteThemeMarketCard: View {
+    let entry: PurahThemeCatalogEntry
+    let onInstall: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach(entry.previewSwatches.prefix(5), id: \.self) { hex in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(hex: hex))
+                        .frame(width: 20, height: 12)
+                }
+                Spacer()
+                Text(entry.podAccentPolicy.rawValue)
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(.system(size: 13, weight: .bold))
+                    .lineLimit(1)
+                Text("\(entry.author) · v\(entry.version)")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                Text(entry.summary)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+            HStack {
+                Button("market.theme.install".localized, action: onInstall)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(12)
+        .background(PurahSurfaceTokens(colorScheme: colorScheme).cardFill)
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(PurahSurfaceTokens(colorScheme: colorScheme).cardBorder, lineWidth: 1)
+        )
     }
 }
