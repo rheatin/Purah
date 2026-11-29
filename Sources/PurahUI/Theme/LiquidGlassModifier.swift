@@ -61,10 +61,54 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
         self.accentColor = accentColor
     }
 
+    @ViewBuilder
     public func body(content: Content) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let isDark = tokens.isDark
         let isLiquidGlass = tokens.materialPreset == .liquidGlass
+
+        #if compiler(>=6.2)
+        if isLiquidGlass && !reduceTransparency, #available(macOS 26.0, *) {
+            let secondary = accentColor.harmonicSecondary()
+            content
+                .background(
+                    LinearGradient(
+                        stops: [
+                            .init(color: accentColor.opacity(isDark ? 0.10 : 0.045), location: 0.0),
+                            .init(color: secondary.opacity(isDark ? 0.055 : 0.022), location: 0.65),
+                            .init(color: Color.clear, location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .clipShape(shape)
+                )
+                .glassEffect(
+                    .clear.tint(isDark ? Color.black.opacity(0.16) : Color.white.opacity(0.18)),
+                    in: shape
+                )
+                .contentShape(shape)
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.28 : 0.08),
+                    radius: isDark ? 16 : 18,
+                    x: 0,
+                    y: isDark ? 5 : 6
+                )
+        } else {
+            fallbackDrawerBody(content: content, tokens: tokens, isDark: isDark, isLiquidGlass: isLiquidGlass)
+        }
+        #else
+        fallbackDrawerBody(content: content, tokens: tokens, isDark: isDark, isLiquidGlass: isLiquidGlass)
+        #endif
+    }
+
+    @ViewBuilder
+    private func fallbackDrawerBody(
+        content: Content,
+        tokens: PurahSurfaceTokens,
+        isDark: Bool,
+        isLiquidGlass: Bool
+    ) -> some View {
         content
             .background(
                 auroraBackground(tokens: tokens)
@@ -103,8 +147,8 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                     if isDark {
                         Rectangle().fill(.ultraThinMaterial)
                     } else {
-                        Rectangle().fill(.regularMaterial)
-                        Rectangle().fill(Color.white.opacity(0.54))
+                        Rectangle().fill(.ultraThinMaterial)
+                        Rectangle().fill(Color.white.opacity(0.32))
                     }
                 case .frostedTonal:
                     Rectangle().fill(.regularMaterial)
@@ -287,16 +331,17 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
             if reduceTransparency {
                 Rectangle().fill(tokens.surface1)
             } else if isLiquidGlass {
-                // Exact Liquid Native parity: translucent tinted card over drawer blur
+                // Airy translucent tint lets the drawer's native Liquid Glass refraction
+                // shine cleanly through inner rows without nesting a second glass buffer.
                 if isDark {
-                    Color(NSColor.controlBackgroundColor).opacity(0.45)
+                    Color.white.opacity(0.055)
                 } else {
-                    Color.white.opacity(0.76)
+                    Color.white.opacity(0.38)
                 }
                 LinearGradient(
                     stops: [
-                        .init(color: accent.opacity(isDark ? 0.12 : 0.045), location: 0.0),
-                        .init(color: secondary.opacity(isDark ? 0.08 : 0.025), location: 0.70),
+                        .init(color: accent.opacity(isDark ? 0.10 : 0.04), location: 0.0),
+                        .init(color: secondary.opacity(isDark ? 0.06 : 0.02), location: 0.70),
                         .init(color: Color.clear, location: 1.0)
                     ],
                     startPoint: .topLeading,
