@@ -25,16 +25,26 @@ struct ThemeTokenHygieneTests {
         let occurrences = try Self.drawerPanelSources().reduce(0) {
             $0 + $1.components(separatedBy: "Color(hex:").count - 1
         }
-        #expect(occurrences <= 76)
+        #expect(occurrences <= 28)
     }
 
-    @Test("Drawer panels keep raw corner radius below the budget")
-    func testDrawerPanelRawCornerBudget() throws {
+    @Test("Drawer panels never hardcode design: .rounded overrides")
+    func testDrawerPanelZeroHardcodedRoundedDesign() throws {
         let occurrences = try Self.drawerPanelSources().reduce(0) {
-            let rounded = $1.components(separatedBy: ".cornerRadius(").count - 1
-            let initializer = $1.components(separatedBy: "cornerRadius:").count - 1
-            return $0 + rounded + initializer
+            $0 + $1.components(separatedBy: "design: .rounded").count - 1
         }
-        #expect(occurrences <= 212)
+        #expect(occurrences == 0)
+    }
+
+    @Test("Drawer panels route >=4pt card and control radii through theme geometry tokens")
+    func testDrawerPanelZeroHardcodedControlOrCardCornerLiterals() throws {
+        let regex = try NSRegularExpression(
+            pattern: #"(\.cornerRadius\(|cornerRadius:\s*)(4|5|6|7|8|9|1[0-9]|2[0-9])\b"#
+        )
+        let matches = try Self.drawerPanelSources().reduce(0) { total, source in
+            let range = NSRange(source.startIndex..<source.endIndex, in: source)
+            return total + regex.numberOfMatches(in: source, range: range)
+        }
+        #expect(matches == 0)
     }
 }

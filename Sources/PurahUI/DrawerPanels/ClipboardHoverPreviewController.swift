@@ -54,23 +54,23 @@ public struct ClipboardHoverApertureView: View {
         .background(
             ZStack {
                 if isDark {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(Color(NSColor.windowBackgroundColor).opacity(0.92))
                 } else {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(.regularMaterial)
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(Color.white.opacity(0.68))
                 }
             }
             .overlay(
                 ZStack {
                     if !isDark {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                             .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.0)
                             .padding(0.75)
                     }
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .strokeBorder(tokens.hairlineBorder, lineWidth: 0.9)
                 }
             )
@@ -90,7 +90,7 @@ public struct ClipboardHoverApertureView: View {
                     .padding(.vertical, 1.5)
                     .background(palette.primaryAccent.opacity(0.22))
                     .foregroundColor(palette.primaryAccent)
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 Button {
                     onClosePinned?()
@@ -114,8 +114,8 @@ public struct ClipboardHoverApertureView: View {
                     .foregroundColor(Color(hex: hex))
                     .font(.caption)
                 Text("clipboard.colorInspection".localized)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.style == .native ? .primary : .white)
+                    .font(tokens.monoFont(size: 12, weight: .bold))
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Spacer()
                 Text("COLOR")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
@@ -123,17 +123,17 @@ public struct ClipboardHoverApertureView: View {
                     .padding(.vertical, 1.5)
                     .background(Color(hex: hex).opacity(0.2))
                     .foregroundColor(Color(hex: hex))
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 pinnedHeaderBadge
             }
 
             // Big tactile swatch
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(Color(hex: hex))
                 .frame(height: 70)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .stroke(Color.white.opacity(0.3), lineWidth: 1)
                 )
                 .shadow(color: Color(hex: hex).opacity(0.35), radius: 6, x: 0, y: 3)
@@ -145,7 +145,7 @@ public struct ClipboardHoverApertureView: View {
                         .foregroundColor(.secondary)
                     Text(hex.uppercased())
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(palette.style == .native ? .primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                 }
 
                 HStack {
@@ -186,11 +186,12 @@ public struct ClipboardHoverApertureView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "photo.fill")
-                    .foregroundColor(Color(hex: "#FF9F0A"))
+                    .foregroundColor(tokens.warningAccent)
                     .font(.caption)
                 Text(shelfFile?.name ?? "Image Quick Look")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.style == .native ? .primary : .white)
+                    .font(tokens.displayFont(size: 12, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                 Spacer()
                 Text(String(format: "clipboard.preview.dimensions".localized, w, h))
@@ -199,7 +200,7 @@ public struct ClipboardHoverApertureView: View {
                     .padding(.vertical, 2)
                     .background(Color.blue.opacity(0.18))
                     .foregroundColor(.blue)
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 pinnedHeaderBadge
             }
@@ -210,9 +211,9 @@ public struct ClipboardHoverApertureView: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: 340, maxHeight: 240)
                     .background(isDark ? Color.black.opacity(0.45) : Color.black.opacity(0.05))
-                    .cornerRadius(8)
+                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                             .stroke(tokens.cardBorder, lineWidth: 0.9)
                     )
             }
@@ -237,11 +238,11 @@ public struct ClipboardHoverApertureView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "doc.text.fill")
-                    .foregroundColor(Color(hex: "#FF9F0A"))
+                    .foregroundColor(tokens.warningAccent)
                     .font(.caption)
                 Text(shelfFile?.name ?? "Text Snippet Full Preview")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.style == .native ? .primary : .white)
+                    .font(tokens.monoFont(size: 12, weight: .bold))
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                 Spacer()
                 Text(String(format: "clipboard.preview.charCount".localized, text.count))
@@ -250,7 +251,7 @@ public struct ClipboardHoverApertureView: View {
                     .padding(.vertical, 1.5)
                     .background(Color.secondary.opacity(0.15))
                     .foregroundColor(.secondary)
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 pinnedHeaderBadge
             }
@@ -264,13 +265,13 @@ public struct ClipboardHoverApertureView: View {
                     .textSelection(.enabled)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundColor(palette.style == .native ? .primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
             }
             .frame(maxWidth: 360, maxHeight: 220)
             .background(isDark ? Color.black.opacity(0.20) : Color.black.opacity(0.04))
-            .cornerRadius(6)
+            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                     .stroke(tokens.cardBorder, lineWidth: 0.9)
             )
 
@@ -298,7 +299,8 @@ public struct ClipboardHoverApertureView: View {
                     .foregroundColor(shelfInk)
                     .font(.caption)
                 Text(file.name)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 12, weight: .bold))
+                    .tracking(tokens.titleTracking)
                     .foregroundColor(.primary)
                     .lineLimit(1)
                 Spacer()
@@ -310,7 +312,7 @@ public struct ClipboardHoverApertureView: View {
                         .padding(.vertical, 2)
                         .background(shelfInk.opacity(isDark ? 0.18 : 0.12))
                         .foregroundColor(shelfInk)
-                        .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
 
                 pinnedHeaderBadge
@@ -340,6 +342,10 @@ private struct FilePreviewThumbnailView: View {
     let url: URL
     @State private var thumbnail: NSImage? = nil
     @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         let isDark = colorScheme == .dark
@@ -355,9 +361,9 @@ private struct FilePreviewThumbnailView: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(8)
             .background(isDark ? Color.black.opacity(0.25) : Color.black.opacity(0.045))
-            .cornerRadius(8)
+            .cornerRadius(CGFloat(tokens.geometry.cardRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                     .stroke(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.085), lineWidth: 0.9)
             )
             .onAppear {

@@ -48,6 +48,11 @@ public struct AIAssistantDrawerView: View {
         self.state = state
         self.store = store
     }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         let isPinned = store.isItemPinned(id: "ai")
@@ -114,7 +119,12 @@ public struct AIAssistantSteppedDrawerView: View {
     private var palette: ThemePalette { ThemeManager.shared.palette }
     /// The chip sits on the same themed card as every other pod now, so text
     /// follows the palette instead of assuming a dark navy background.
-    private var ink: Color { palette.style == .native ? Color.primary : .white }
+    private var ink: Color { tokens.hudPrimaryInk }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         let subItemId = "ai-\(role.id)"
@@ -187,7 +197,7 @@ public struct AIAssistantSteppedDrawerView: View {
             if isExpanded {
                 HStack(alignment: .center, spacing: 6 * scale) {
                     // Same 26pt tinted icon block every chip leads with.
-                    RoundedRectangle(cornerRadius: 8 * scale, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius) * scale, style: .continuous)
                         .fill(roleColor.opacity(0.18))
                         .frame(width: iconSize, height: iconSize)
                         .overlay(
@@ -241,7 +251,7 @@ public struct AIAssistantSteppedDrawerView: View {
                                 HStack(spacing: 8) {
                                     AIShimmerSingleLineView(roleColor: roleColor, widthFraction: 1.0)
                                     Text("ai.stepped.tapToStop".localized)
-                                        .font(.system(size: 8, weight: .medium, design: .rounded))
+                                        .font(tokens.bodyFont(size: 8, weight: .medium))
                                         .foregroundColor(ink.opacity(0.55))
                                         .fixedSize()
                                         .layoutPriority(1)
@@ -275,7 +285,7 @@ public struct AIAssistantSteppedDrawerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(
                         ZStack {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(isSteppedDropTargeted ? roleColor.opacity(0.14) : Color.clear)
                             GeometryReader { proxy in
                                 Color.clear
@@ -328,7 +338,7 @@ public struct AIAssistantSteppedDrawerView: View {
                                     .foregroundColor(ink.opacity(0.65))
                                     .frame(width: 16, height: 16)
                                     .background(ink.opacity(0.06))
-                                    .cornerRadius(3)
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             }
                             .buttonStyle(.plain)
                             .help("help.resetSession".localized)
@@ -348,7 +358,7 @@ public struct AIAssistantSteppedDrawerView: View {
                                     .foregroundColor(ink.opacity(0.65))
                                     .frame(width: 16, height: 16)
                                     .background(ink.opacity(0.06))
-                                    .cornerRadius(3)
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             }
                             .buttonStyle(.plain)
                             .opacity(isPreviewAvailable || isPreviewPinned ? 1 : 0.35)
@@ -627,8 +637,10 @@ public struct AISlashSuggestionsPopupView: View {
     }
 
     private var isDark: Bool { colorScheme == .dark }
-    private var ink: Color { isDark ? .white : .primary }
-
+    private var ink: Color { tokens.hudPrimaryInk }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     public var body: some View {
         let commands = state.filteredSlashCommands
         VStack(alignment: .leading, spacing: 0) {
@@ -636,9 +648,9 @@ public struct AISlashSuggestionsPopupView: View {
             HStack(spacing: 4) {
                 Image(systemName: "slash.circle.fill")
                     .font(.system(size: 9.5))
-                    .foregroundColor(palette.primaryAccent)
+                    .foregroundColor(tokens.primaryAccent)
                 Text("ai.drawer.commandsAndSkills".localized)
-                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    .font(tokens.monoFont(size: 8.5, weight: .bold))
                     .foregroundColor(ink.opacity(0.78))
                 Spacer()
                 Text("ai.drawer.navHint".localized)
@@ -687,11 +699,11 @@ public struct AISlashSuggestionsPopupView: View {
         // let all of it read through — the panel looked broken rather than
         // floating.
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(isDark ? Color(hex: "#10131A") : Color(nsColor: .windowBackgroundColor))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .stroke(ink.opacity(isDark ? 0.22 : 0.14), lineWidth: 1.0)
         )
         .shadow(color: Color.black.opacity(isDark ? 0.55 : 0.16), radius: 14, x: 0, y: -4)
@@ -705,7 +717,7 @@ public struct AISlashSuggestionsPopupView: View {
             HStack(spacing: 8) {
                 // Kind badge / Icon
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(itemColor.opacity(isSelected ? 0.35 : 0.18))
                         .frame(width: 24, height: 24)
                     Image(systemName: item.icon)
@@ -717,7 +729,7 @@ public struct AISlashSuggestionsPopupView: View {
                 VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 5) {
                         Text(item.title)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(tokens.monoFont(size: 11, weight: .bold))
                             .foregroundColor(isSelected ? ink : ink.opacity(0.90))
 
                         Text("/\(item.trigger)")
@@ -740,11 +752,11 @@ public struct AISlashSuggestionsPopupView: View {
                         case .skill(let skill):
                             Text(skill.source.displayName.uppercased())
                                 .font(.system(size: 7.5, weight: .bold))
-                                .foregroundColor(Color(hex: isDark ? "#34D399" : "#059669").opacity(0.90))
+                                .foregroundColor(tokens.successAccent.opacity(0.90))
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1.5)
                                 .background(
-                                    Capsule().fill(Color(hex: "#34D399").opacity(0.16))
+                                    Capsule().fill(tokens.successAccent.opacity(0.16))
                                 )
                         }
                     }
@@ -761,11 +773,11 @@ public struct AISlashSuggestionsPopupView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(isSelected ? itemColor.opacity(0.20) : Color.clear)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .stroke(isSelected ? itemColor.opacity(0.50) : Color.clear, lineWidth: 0.8)
             )
             .contentShape(Rectangle())
@@ -791,8 +803,10 @@ public struct AISessionHistoryManagerView: View {
     }
 
     private var isDark: Bool { colorScheme == .dark }
-    private var ink: Color { isDark ? .white : .primary }
-
+    private var ink: Color { tokens.hudPrimaryInk }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
@@ -839,7 +853,7 @@ public struct AISessionHistoryManagerView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(ink.opacity(0.06))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 // Filter Pill [All | ★ Starred]
                 HStack(spacing: 2) {
@@ -852,7 +866,7 @@ public struct AISessionHistoryManagerView: View {
                             .padding(.vertical, 2.5)
                             .background(!filterStarredOnly ? ink.opacity(0.14) : Color.clear)
                             .foregroundColor(!filterStarredOnly ? ink : .secondary)
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
 
@@ -863,15 +877,15 @@ public struct AISessionHistoryManagerView: View {
                             .font(.system(size: 9.5, weight: filterStarredOnly ? .bold : .medium))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2.5)
-                            .background(filterStarredOnly ? Color.yellow.opacity(0.24) : Color.clear)
-                            .foregroundColor(filterStarredOnly ? (isDark ? .yellow : .orange) : .secondary)
-                            .cornerRadius(4)
+                            .background(filterStarredOnly ? tokens.warningAccent.opacity(0.24) : Color.clear)
+                            .foregroundColor(filterStarredOnly ? tokens.warningAccent : .secondary)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(2)
                 .background(ink.opacity(0.06))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 // + New Button
                 Button {
@@ -885,7 +899,7 @@ public struct AISessionHistoryManagerView: View {
                         .foregroundColor(ink)
                         .padding(5)
                         .background(ink.opacity(0.08))
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
                 .help("ai.history.newChat".localized)
@@ -898,12 +912,12 @@ public struct AISessionHistoryManagerView: View {
                     }
                 } label: {
                     Text("ai.history.done".localized)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 10, weight: .semibold))
                         .foregroundColor(palette.primaryAccent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(palette.primaryAccent.opacity(0.15))
-                        .cornerRadius(5)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
             }
@@ -921,11 +935,11 @@ public struct AISessionHistoryManagerView: View {
         }
         .padding(8)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(isDark ? Color(hex: "#161922").opacity(0.98) : Color(nsColor: .windowBackgroundColor).opacity(0.97))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .stroke(ink.opacity(0.14), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(isDark ? 0.5 : 0.16), radius: 10, x: 0, y: 4)
@@ -943,7 +957,7 @@ public struct AISessionHistoryManagerView: View {
                     .font(.system(size: 10.5, weight: .bold))
                     .padding(4)
                     .background(ink.opacity(0.1))
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .onSubmit {
                         commitRename(session.id)
                     }
@@ -966,7 +980,8 @@ public struct AISessionHistoryManagerView: View {
                                 .foregroundColor(.yellow)
                         }
                         Text(session.title)
-                            .font(.system(size: 11, weight: isSelected ? .bold : .medium, design: .rounded))
+                            .font(tokens.displayFont(size: 11, weight: isSelected ? .bold : .medium))
+                            .tracking(tokens.titleTracking)
                             .foregroundColor(isSelected ? palette.primaryAccent : ink)
                             .lineLimit(1)
                     }
@@ -997,7 +1012,7 @@ public struct AISessionHistoryManagerView: View {
                             .foregroundColor(.secondary)
                             .frame(width: 20, height: 20)
                             .background(ink.opacity(0.04))
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
                     .help("help.rename".localized)
@@ -1012,7 +1027,7 @@ public struct AISessionHistoryManagerView: View {
                             .foregroundColor(session.isFavorite ? .yellow : .secondary)
                             .frame(width: 20, height: 20)
                             .background(ink.opacity(0.04))
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
                     .help("help.favorite".localized)
@@ -1027,7 +1042,7 @@ public struct AISessionHistoryManagerView: View {
                             .foregroundColor(ink.opacity(0.8))
                             .frame(width: 20, height: 20)
                             .background(ink.opacity(0.04))
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
                     .help("help.exportMarkdown".localized)
@@ -1042,7 +1057,7 @@ public struct AISessionHistoryManagerView: View {
                             .foregroundColor(.red.opacity(0.8))
                             .frame(width: 20, height: 20)
                             .background(ink.opacity(0.04))
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
                     .help("help.delete".localized)
@@ -1052,11 +1067,11 @@ public struct AISessionHistoryManagerView: View {
         }
         .padding(6)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .fill(isSelected ? palette.primaryAccent.opacity(0.12) : ink.opacity(0.03))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .stroke(isSelected ? palette.primaryAccent.opacity(0.4) : Color.clear, lineWidth: 1)
         )
     }
@@ -1122,7 +1137,11 @@ struct AIShimmerSingleLineView: View {
     var widthFraction: CGFloat = 0.72
 
     private var isDark: Bool { colorScheme == .dark }
-    private var ink: Color { isDark ? .white : .primary }
+    private var ink: Color { tokens.hudPrimaryInk }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
@@ -1132,10 +1151,10 @@ struct AIShimmerSingleLineView: View {
             GeometryReader { geo in
                 let w = geo.size.width * widthFraction
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(ink.opacity(0.08))
 
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(
                             LinearGradient(
                                 stops: [
@@ -1194,8 +1213,7 @@ struct InDrawerDropdown<Trigger: View>: View {
     @State private var clickOutsideMonitor: Any?
 
     private var isDark: Bool { colorScheme == .dark }
-    private var ink: Color { isDark ? .white : .primary }
-
+    private var ink: Color { tokens.hudPrimaryInk }
     init(
         expandsUpward: Bool = false,
         triggerHeight: CGFloat = 22,
@@ -1209,6 +1227,10 @@ struct InDrawerDropdown<Trigger: View>: View {
         self.triggerHeight = triggerHeight
         self.panelWidth = panelWidth
     }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         Button {
@@ -1295,7 +1317,7 @@ struct InDrawerDropdown<Trigger: View>: View {
     }
 
     private func optionRow(_ option: InDrawerDropdownOption) -> some View {
-        let titleFont = Font.system(size: 9.5, weight: option.isSelected ? .bold : .regular, design: .rounded)
+        let titleFont = tokens.bodyFont(size: 9.5, weight: option.isSelected ? .bold : .regular)
         let titleColor = ink.opacity(option.isSelected ? 1.0 : 0.82)
         let rowBackground = hoveringOptionID == option.id ? ink.opacity(0.08) : Color.clear
 
@@ -1314,7 +1336,7 @@ struct InDrawerDropdown<Trigger: View>: View {
             if option.isSelected {
                 Image(systemName: "checkmark")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundColor(Color(hex: isDark ? "#A78BFA" : "#7C3AED"))
+                    .foregroundColor(tokens.primaryAccent)
             }
         }
         .padding(.horizontal, 7)
@@ -1334,10 +1356,10 @@ struct InDrawerDropdown<Trigger: View>: View {
     }
 
     private var panelBackground: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
             .fill(isDark ? Color(hex: "#10131A").opacity(0.97) : Color(nsColor: .windowBackgroundColor).opacity(0.98))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .stroke(ink.opacity(0.16), lineWidth: 0.8)
             )
     }

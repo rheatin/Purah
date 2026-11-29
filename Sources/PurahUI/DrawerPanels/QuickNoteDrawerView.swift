@@ -7,6 +7,11 @@ import PurahCore
 /// Cheat sheet popover displaying Markdown syntax hints and keyboard conventions.
 public struct MarkdownTipsPopoverView: View {
     public init() {}
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -15,7 +20,7 @@ public struct MarkdownTipsPopoverView: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.accentColor)
                 Text("notes.tips.title".localized)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(tokens.monoFont(size: 11, weight: .bold))
             }
 
             Divider()
@@ -44,7 +49,7 @@ public struct MarkdownTipsPopoverView: View {
                 .foregroundColor(.primary)
             Spacer()
             Text(meaning)
-                .font(.system(size: 9, design: .rounded))
+                .font(tokens.monoFont(size: 9, weight: .regular))
                 .foregroundColor(.secondary)
         }
     }
@@ -67,6 +72,11 @@ public struct FloatingScrollToBottomButton: View {
         self.accentColor = accentColor
         self.action = action
     }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         Button(action: action) {
@@ -102,6 +112,11 @@ public struct InteractiveMarkdownPreviewView: View {
     @State private var isScrolledUp: Bool = false
     @State private var isHoveringScrollArea: Bool = false
     @State private var scrollMonitor: Any? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(
         markdown: String,
@@ -175,7 +190,8 @@ public struct InteractiveMarkdownPreviewView: View {
                                         .font(.system(size: 11))
                                         .foregroundColor(accentColor.opacity(0.75))
                                     Text("notes.empty".localized)
-                                        .font(.system(size: 11, design: .rounded))
+                                        .font(tokens.displayFont(size: 11, weight: .regular))
+                                        .tracking(tokens.titleTracking)
                                         .foregroundColor(.secondary.opacity(0.5))
                                 }
                                 .padding(10)
@@ -708,6 +724,11 @@ public struct MarkdownTableView: View {
         ThemeManager.shared.palette
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     public init(
         headers: [String],
         rows: [[String]],
@@ -850,9 +871,9 @@ public struct MarkdownTableView: View {
                     }
             }
         )
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .stroke(accentColor.opacity(0.30), lineWidth: 1)
         )
         .padding(.vertical, 2)
@@ -871,6 +892,10 @@ public struct MarkdownCodeBlockView: View {
         self.code = code
         self.accentColor = accentColor
     }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -904,12 +929,13 @@ public struct MarkdownCodeBlockView: View {
                         Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 8))
                         Text(isCopied ? "notes.copied".localized : "notes.copy".localized)
-                            .font(.system(size: 8, weight: .medium, design: .rounded))
+                            .font(tokens.displayFont(size: 8, weight: .medium))
+                            .tracking(tokens.titleTracking)
                     }
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .foregroundColor(isCopied ? .green : .secondary)
                 }
                 .buttonStyle(.plain)
@@ -931,9 +957,9 @@ public struct MarkdownCodeBlockView: View {
             }
             .background(isDark ? Color.black.opacity(0.25) : Color.black.opacity(0.04))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .stroke(accentColor.adaptiveInk(for: colorScheme).opacity(colorScheme == .dark ? 0.25 : 0.18), lineWidth: 1)
         )
         .padding(.vertical, 2)
@@ -975,6 +1001,10 @@ public struct QuickNoteDrawerView: View {
         let pluginState = (PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin)?.state ?? NotesPluginState()
         self.init(state: pluginState, store: store)
     }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         VStack(alignment: .leading, spacing: PurahItemRhythm.sectionGap) {
@@ -1017,7 +1047,7 @@ public struct QuickNoteDrawerView: View {
                     VStack(alignment: .leading, spacing: PurahItemRhythm.rowGap) {
                         if matches.isEmpty {
                             Text("notes.noMatches".localized)
-                                .font(.system(size: 9, design: .rounded))
+                                .font(tokens.bodyFont(size: 9, weight: .regular))
                                 .foregroundColor(.secondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
@@ -1034,9 +1064,10 @@ public struct QuickNoteDrawerView: View {
                                     HStack(spacing: 5) {
                                         Image(systemName: doc.isFavorite ? "star.fill" : "doc.text")
                                             .font(.system(size: 8.5))
-                                            .foregroundColor(doc.isFavorite ? Color(hex: "#FF9F0A") : noteColor)
+                                            .foregroundColor(doc.isFavorite ? tokens.warningAccent : noteColor)
                                         Text(doc.title)
-                                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                            .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                                            .tracking(tokens.titleTracking)
                                             .foregroundColor(.primary)
                                             .lineLimit(1)
                                         Spacer()
@@ -1054,7 +1085,7 @@ public struct QuickNoteDrawerView: View {
                                     .padding(.horizontal, PurahItemRhythm.rowHorizontalInset)
                                     .padding(.vertical, 5)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                             .fill(Color.primary.opacity(0.035))
                                     )
                                 }
@@ -1201,7 +1232,8 @@ public struct QuickNoteDrawerView: View {
                         .font(.system(size: 10))
                         .foregroundColor(noteColor.opacity(0.7))
                     Text("notes.empty".localized)
-                        .font(.system(size: 11, design: .rounded))
+                        .font(tokens.displayFont(size: 11, weight: .regular))
+                        .tracking(tokens.titleTracking)
                         .foregroundColor(.secondary.opacity(0.45))
                 }
                 // The editor's text container starts at the same 8pt inset, so
@@ -1271,7 +1303,7 @@ public struct QuickNoteDrawerView: View {
             HStack(spacing: 4) {
                 if let noteAIHint = state.noteAIHint {
                     Text(noteAIHint)
-                        .font(.system(size: 8, design: .rounded))
+                        .font(tokens.bodyFont(size: 8, weight: .regular))
                         .foregroundColor(.orange.opacity(0.9))
                         .lineLimit(1)
                 } else {
@@ -1279,7 +1311,7 @@ public struct QuickNoteDrawerView: View {
                         .fill(noteColor.opacity(0.85))
                         .frame(width: 4.5, height: 4.5)
                     Text(String(format: "notes.savedTime".localized, state.noteContent.lastModified.formatted(date: .omitted, time: .shortened)))
-                        .font(.system(size: 8, design: .rounded))
+                        .font(tokens.monoFont(size: 8, weight: .regular))
                         .foregroundColor(.secondary.opacity(0.7))
                 }
             }
@@ -1332,14 +1364,15 @@ public struct QuickNoteDrawerView: View {
                 Image(systemName: isCopied ? "checkmark" : "doc.on.doc.fill")
                     .font(.system(size: 8.5, weight: .bold))
                 Text(isCopied ? "notes.copied".localized : "notes.copy".localized)
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(isCopied ? Color.green : noteColor)
             )
             .foregroundColor(isCopied ? Color.slateInk : noteColor.highContrastInk)
@@ -1360,14 +1393,15 @@ public struct QuickNoteDrawerView: View {
                 Image(systemName: isExported ? "checkmark" : "square.and.arrow.up")
                     .font(.system(size: 8.5, weight: .bold))
                 Text("notes.export".localized)
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                    .tracking(tokens.titleTracking)
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(Color.primary.opacity(0.08))
             )
             .foregroundColor(.primary)
