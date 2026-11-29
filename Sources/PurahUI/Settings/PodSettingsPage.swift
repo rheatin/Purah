@@ -79,6 +79,12 @@ public struct PodSettingsPage: View {
         ThemeManager.shared.palette
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     public init(
         store: PurahWorkspaceStore,
         pluginId: String,
@@ -86,7 +92,13 @@ public struct PodSettingsPage: View {
     ) {
         self.store = store
         self.pluginId = pluginId
-        self.storageRoots = .live
+        self.storageRoots = PurahWorkspaceStore.isTestingEnvironment
+            ? PluginStorageRoots(
+                pluginsBase: PurahPluginFileStorage.testBaseDirectory,
+                clipboard: PurahPluginFileStorage.testBaseDirectory.appendingPathComponent("Clipboard", isDirectory: true),
+                vitals: PurahPluginFileStorage.testBaseDirectory.appendingPathComponent("Vitals", isDirectory: true)
+            )
+            : .live
         self.onNavigate = onNavigate
         self.onUninstalled = nil
     }
@@ -167,11 +179,13 @@ public struct PodSettingsPage: View {
                     }
                 }
                 .padding(12)
-                .background(palette.surfaceBackground)
-                .cornerRadius(10)
+                .background(
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                        .fill(tokens.cardFill)
+                )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(palette.borderColor.opacity(0.4), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
                 )
 
                 appearanceCard(
@@ -326,11 +340,13 @@ public struct PodSettingsPage: View {
             }
         }
         .padding(12)
-        .background(palette.surfaceBackground)
-        .cornerRadius(10)
+        .background(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(tokens.cardFill)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(palette.borderColor.opacity(0.4), lineWidth: 1)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
     }
 
@@ -372,11 +388,13 @@ public struct PodSettingsPage: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .background(palette.surfaceBackground)
-            .cornerRadius(10)
+            .background(
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                    .fill(tokens.cardFill)
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(palette.borderColor.opacity(0.4), lineWidth: 1)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
             )
         }
         .buttonStyle(.tactile)
@@ -468,11 +486,13 @@ public struct PodSettingsPage: View {
             }
         }
         .padding(12)
-        .background(palette.surfaceBackground)
-        .cornerRadius(10)
+        .background(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(tokens.cardFill)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(palette.borderColor.opacity(0.4), lineWidth: 1)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
     }
 

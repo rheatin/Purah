@@ -18,6 +18,10 @@ public struct PersistentTerminalDrawerView: View {
         ThemeManager.shared.palette
     }
 
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var terminalColor: Color {
         palette.podInkColor(for: "terminal", store: store, colorScheme: colorScheme)
     }
@@ -308,6 +312,11 @@ struct TerminalFontSizeButton: View {
 private struct TerminalFontSizePanel: View {
     @Bindable var state: TerminalPluginState
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var isDefault: Bool {
         state.fontSize == TerminalPluginState.defaultFontSize
     }
@@ -316,7 +325,7 @@ private struct TerminalFontSizePanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("terminal.fontSize".localized)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 10, weight: .semibold))
                     .foregroundColor(.secondary)
 
                 Spacer(minLength: 0)
@@ -329,7 +338,7 @@ private struct TerminalFontSizePanel: View {
 
             HStack(spacing: 7) {
                 Text("A")
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .font(tokens.bodyFont(size: 9, weight: .medium))
                     .foregroundColor(.secondary.opacity(0.7))
 
                 Slider(value: $state.fontSize, in: 9...22, step: 0.5)
@@ -338,7 +347,7 @@ private struct TerminalFontSizePanel: View {
                 .accessibilityValue(String(format: "%.1f pt", state.fontSize))
 
                 Text("A")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .font(tokens.bodyFont(size: 13, weight: .medium))
                     .foregroundColor(.secondary.opacity(0.7))
             }
 

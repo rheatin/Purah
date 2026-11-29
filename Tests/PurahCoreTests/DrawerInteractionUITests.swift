@@ -29,7 +29,7 @@ struct DrawerInteractionUITests {
     @Test("Canonical window coordinate math covers calendar when moved to left rail")
     @MainActor
     func testCalendarOnLeftRailCoverage() {
-        let store = PurahWorkspaceStore()
+        let store = PurahWorkspaceStore(userDefaults: TestDefaults.make(TestDefaults.uniqueName("calendar_left_coverage")))
         store.movePod(id: "calendar", to: .left)
         let totalH = 1023.0
 
@@ -419,7 +419,7 @@ struct DrawerInteractionUITests {
         let layoutItems = store.resolvedPhysicalLayout(for: .left, totalHeight: 900.0)
         guard let firstItem = layoutItems.first else { return }
         let targetY = visibleRect.maxY - CGFloat(firstItem.startY + firstItem.spanH / 2.0)
-        let edgePoint = NSPoint(x: 8.0, y: targetY)
+        let edgePoint = NSPoint(x: 2.0, y: targetY)
         let desktopPoint = NSPoint(x: 500.0, y: targetY)
 
         // 1. Hover on edge to open drawer

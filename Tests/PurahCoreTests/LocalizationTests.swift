@@ -168,7 +168,7 @@ struct LocalizationTests {
             // +1: the shelf's quota warning when starred files alone exceed it.
             // +35: external plugin marketplace scaffold and git install sheets.
             // +6: appearance mode settings card (System / Dark / Light).
-            .traditionalChinese: 1071
+            .traditionalChinese: 1113
         ]
 
         for (language, expected) in pinnedCoverage {

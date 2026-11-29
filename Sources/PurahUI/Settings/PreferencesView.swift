@@ -169,6 +169,8 @@ public struct PreferencesView: View {
     @State private var focus = SettingsFocusHandoff()
     @State private var focusClearTask: Task<Void, Never>?
     @State private var isRepoBadgeHovered = false
+    @State private var marketSegment: PurahMarketSegment = .pods
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let repositoryURL = URL(string: "https://github.com/rheatin/Purah")!
@@ -176,6 +178,10 @@ public struct PreferencesView: View {
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(
@@ -220,7 +226,9 @@ public struct PreferencesView: View {
                 .clipped()
                 .id(LocalizationManager.shared.currentLanguage)
         }
-        .background(palette.background)
+        .background(tokens.surface0.ignoresSafeArea(.all, edges: .top))
+        .fontDesign(tokens.fontDesign)
+        .tint(tokens.primaryAccent)
         .onDisappear {
             focusClearTask?.cancel()
             focusClearTask = nil
@@ -265,17 +273,19 @@ public struct PreferencesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
         }
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.55))
+        .background(tokens.surface1.ignoresSafeArea(.all, edges: .top))
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(palette.borderColor)
+                .fill(tokens.hairlineBorder)
                 .frame(width: 1)
+                .ignoresSafeArea(.all, edges: .top)
         }
     }
 
     private func railSectionTitle(_ key: String) -> some View {
-        Text(key.localized.uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+        Text(tokens.uppercaseSectionLabels ? key.localized.uppercased() : key.localized)
+            .font(tokens.monoFont(size: 9, weight: .semibold))
+            .tracking(tokens.labelTracking)
             .foregroundColor(.secondary)
             .padding(.horizontal, 9)
             .padding(.top, 4)
@@ -301,17 +311,11 @@ public struct PreferencesView: View {
                     .frame(width: 14)
 
                 Text(entry.displayName)
-                    .font(
-                        .system(
-                            size: 11.5,
-                            weight: isSelected ? .bold : .medium,
-                            design: .rounded
-                        )
-                    )
+                    .font(tokens.bodyFont(size: 11.5, weight: isSelected ? .bold : .medium))
                     .foregroundColor(
                         isSelected
-                            ? (palette.style == .native ? Color.primary : .white)
-                            : .secondary
+                            ? tokens.hudPrimaryInk
+                            : tokens.hudSecondaryInk
                     )
                     .lineLimit(1)
 
@@ -323,11 +327,11 @@ public struct PreferencesView: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? palette.surfaceBackground : Color.clear)
+                    .fill(isSelected ? tokens.cardFill : Color.clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(isSelected ? palette.borderColor : Color.clear, lineWidth: 1)
+                    .stroke(isSelected ? tokens.cardBorder : Color.clear, lineWidth: 1)
             )
             .opacity(entry.isEnabled ? 1 : 0.45)
         }
@@ -348,17 +352,11 @@ public struct PreferencesView: View {
                     .frame(width: 14)
 
                 Text(item.localizedTitle ?? "")
-                    .font(
-                        .system(
-                            size: 11.5,
-                            weight: isSelected ? .bold : .medium,
-                            design: .rounded
-                        )
-                    )
+                    .font(tokens.bodyFont(size: 11.5, weight: isSelected ? .bold : .medium))
                     .foregroundColor(
                         isSelected
-                            ? (palette.style == .native ? Color.primary : .white)
-                            : .secondary
+                            ? tokens.hudPrimaryInk
+                            : tokens.hudSecondaryInk
                     )
                     .lineLimit(1)
 
@@ -443,7 +441,10 @@ public struct PreferencesView: View {
         case .layout:
             VisualLayoutSimulatorView(store: store)
         case .general:
-            GeneralSettingsView(store: store)
+            GeneralSettingsView(store: store) {
+                marketSegment = .themes
+                selection = .market
+            }
         case .motion:
             InteractionSettingsView(
                 store: store,
@@ -451,7 +452,7 @@ public struct PreferencesView: View {
                 focusNonce: focus.nonce
             )
         case .market:
-            PluginMarketplaceView(store: store)
+            PluginMarketplaceView(store: store, segment: $marketSegment)
         case .permissions:
             SystemAccessSettingsView(store: store)
         case .system:

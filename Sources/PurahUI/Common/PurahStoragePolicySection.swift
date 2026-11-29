@@ -15,6 +15,11 @@ public struct PurahPluginSettingsCard<Trailing: View, Content: View>: View {
         ThemeManager.shared.palette
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     public init(
         title: String,
         subtitle: String? = nil,
@@ -46,8 +51,8 @@ public struct PurahPluginSettingsCard<Trailing: View, Content: View>: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundColor(.primary)
+                        .font(.system(size: 12, weight: .bold, design: tokens.fontDesign))
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     if let subtitle = subtitle, !subtitle.isEmpty {
                         Text(subtitle)
@@ -65,13 +70,14 @@ public struct PurahPluginSettingsCard<Trailing: View, Content: View>: View {
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.surfaceBackground)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(tokens.cardFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(palette.borderColor.opacity(0.35), lineWidth: 1.0)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
+        .shadow(color: tokens.contactShadow, radius: 3, x: 0, y: 1)
     }
 }
 
@@ -107,6 +113,11 @@ public struct PurahStoragePolicySection: View {
         ThemeManager.shared.palette
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     public init(
         retention: Binding<PurahRetentionPeriod>,
         quota: Binding<PurahDiskQuota>,
@@ -133,8 +144,8 @@ public struct PurahStoragePolicySection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("clipboard.settings.retentionPeriod".localized)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundColor(.primary)
+                            .font(tokens.bodyFont(size: 11, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Spacer()
                         Text(retention.displayName)
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -151,17 +162,17 @@ public struct PurahStoragePolicySection: View {
                                     }
                                 } label: {
                                     Text(period.displayName)
-                                        .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
+                                        .font(tokens.bodyFont(size: 10, weight: isSelected ? .bold : .medium))
                                         .foregroundColor(isSelected ? palette.primaryAccent : .primary)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
                                         .background(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.controlFill)
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.6)
+                                                .stroke(isSelected ? palette.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : tokens.geometry.borderWidth)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -175,8 +186,8 @@ public struct PurahStoragePolicySection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("clipboard.settings.diskQuota".localized)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundColor(.primary)
+                            .font(tokens.bodyFont(size: 11, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Spacer()
                         Text(quota.displayName)
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -193,17 +204,17 @@ public struct PurahStoragePolicySection: View {
                                     }
                                 } label: {
                                     Text(q.displayName)
-                                        .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
+                                        .font(tokens.bodyFont(size: 10, weight: isSelected ? .bold : .medium))
                                         .foregroundColor(isSelected ? palette.primaryAccent : .primary)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
                                         .background(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.controlFill)
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.6)
+                                                .stroke(isSelected ? palette.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : tokens.geometry.borderWidth)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -217,8 +228,8 @@ public struct PurahStoragePolicySection: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("clipboard.settings.autoPrune".localized)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundColor(.primary)
+                            .font(tokens.bodyFont(size: 11, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text("storage.autoPurge".localized)
                             .font(.system(size: 9.5))
                             .foregroundColor(.secondary)
@@ -279,15 +290,15 @@ public struct PurahStoragePolicySection: View {
                             Image(systemName: "folder.fill")
                                 .font(.system(size: 10))
                             Text("storage.openInFinder".localized)
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .font(tokens.bodyFont(size: 10, weight: .semibold))
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.05))
-                        .cornerRadius(6)
+                        .background(tokens.controlFill)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
-                                .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
                         )
                     }
                     .buttonStyle(.plain)
@@ -311,6 +322,10 @@ public struct PurahStoragePolicySection: View {
 public struct PurahStackedDecomposeNoticeView: View {
     public let podId: String
     public let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(podId: String, store: PurahWorkspaceStore) {
         self.podId = podId
@@ -326,8 +341,8 @@ public struct PurahStackedDecomposeNoticeView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("settings.stacked.decomposeDisabled.title".localized)
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.primary)
+                        .font(tokens.bodyFont(size: 10.5, weight: .bold))
+                        .foregroundColor(tokens.hudPrimaryInk)
                     Text("settings.stacked.decomposeDisabled.subtitle".localized)
                         .font(.system(size: 9.5))
                         .foregroundColor(.secondary)
@@ -342,12 +357,12 @@ public struct PurahStackedDecomposeNoticeView: View {
                     }
                 } label: {
                     Text("settings.stacked.unstackNow".localized)
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .font(tokens.bodyFont(size: 9.5, weight: .bold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Color.orange)
+                                .fill(tokens.warningAccent)
                         )
                         .foregroundColor(Color.slateInk)
                 }
@@ -357,11 +372,11 @@ public struct PurahStackedDecomposeNoticeView: View {
             .padding(9)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.orange.opacity(0.10))
+                    .fill(tokens.warningAccent.opacity(0.10))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.orange.opacity(0.35), lineWidth: 0.8)
+                    .stroke(tokens.warningAccent.opacity(0.35), lineWidth: 0.8)
             )
         }
     }
@@ -374,6 +389,11 @@ public struct PurahClearButton: View {
     public let isCompact: Bool
     public let helpText: String?
     public let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     @State private var isHovered: Bool = false
 
@@ -399,7 +419,7 @@ public struct PurahClearButton: View {
                     .font(.system(size: isCompact ? 8 : 9.5, weight: .semibold))
                 if let title, !title.isEmpty {
                     Text(title)
-                        .font(.system(size: isCompact ? 8.5 : 10, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: isCompact ? 8.5 : 10, weight: .semibold))
                         .lineLimit(1)
                 }
             }
@@ -408,11 +428,11 @@ public struct PurahClearButton: View {
             .padding(.vertical, isCompact ? 2.5 : 4.5)
             .background(
                 RoundedRectangle(cornerRadius: isCompact ? 5 : 6, style: .continuous)
-                    .fill(Color.red.opacity(isHovered ? 0.22 : 0.12))
+                    .fill(tokens.dangerAccent.opacity(isHovered ? 0.22 : 0.12))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: isCompact ? 5 : 6, style: .continuous)
-                    .stroke(Color.red.opacity(isHovered ? 0.55 : 0.32), lineWidth: isCompact ? 0.6 : 0.8)
+                    .stroke(tokens.dangerAccent.opacity(isHovered ? 0.55 : 0.32), lineWidth: isCompact ? 0.6 : 0.8)
             )
         }
         .buttonStyle(.tactile)

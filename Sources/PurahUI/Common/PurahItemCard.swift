@@ -22,28 +22,47 @@ public struct PurahItemCardModifier: ViewModifier {
     public var cornerRadius: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var isDark: Bool { colorScheme == .dark }
     private var effectiveAccent: Color { accent.adaptiveInk(for: colorScheme) }
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let radius = cornerRadius == PurahItemRhythm.rowCornerRadius
+            ? CGFloat(tokens.geometry.cardRadius)
+            : cornerRadius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        let glowRadius: CGFloat = tokens.glowEnabled
+            ? max(3.0, 3.0 * CGFloat(tokens.glowStrength / 0.30))
+            : 3.0
 
         content
-            // Dark mode keeps the luminous blurred ring behind hovered/active rows;
-            // Light mode trades neon bleed for a clean tactile white tile elevation.
             .background(
                 Group {
-                    if isDark {
+                    if isDark && !reduceTransparency {
                         shape
-                            .stroke(accent.opacity(isActive ? 0.45 : 0.32), lineWidth: 3)
-                            .blur(radius: 3)
+                            .stroke(accent.opacity(isActive ? 0.45 : 0.34), lineWidth: 3)
+                            .blur(radius: glowRadius)
                             .opacity(isHovered || isActive ? 1 : 0)
                     }
                 }
             )
-            .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(border, lineWidth: isSelected ? 1.4 : 0.85))
+            .background(
+                ZStack {
+                    shape.fill(baseFill(tokens: tokens))
+                    shape.fill(stateTintFill(tokens: tokens))
+                }
+            )
+            .overlay(
+                shape.strokeBorder(
+                    border(tokens: tokens),
+                    lineWidth: isSelected
+                        ? tokens.geometry.borderWidth + 0.6
+                        : tokens.geometry.borderWidth
+                )
+            )
             .shadow(
                 color: isDark ? .clear : Color.black.opacity(isHovered || isActive ? 0.07 : 0.025),
                 radius: isHovered || isActive ? 4 : 1.5,
@@ -54,31 +73,40 @@ public struct PurahItemCardModifier: ViewModifier {
             .animation(PurahMotionPolicy.hover, value: isActive)
     }
 
-    private var fill: Color {
+    private func baseFill(tokens: PurahSurfaceTokens) -> Color {
         if isDark {
-            if isSelected { return accent.opacity(0.18) }
-            if isActive { return accent.opacity(0.12) }
-            if isHovered { return accent.opacity(0.07) }
-            return Color.primary.opacity(0.03)
+            return tokens.materialPreset == .liquidGlass
+                ? Color.primary.opacity(0.035)
+                : tokens.controlFill
         } else {
-            if isSelected { return effectiveAccent.opacity(0.13) }
-            if isActive { return effectiveAccent.opacity(0.09) }
-            if isHovered { return Color.white.opacity(0.92) }
-            return Color.white.opacity(0.60)
+            return isHovered ? tokens.controlElevatedFill : tokens.cardFill
         }
     }
 
-    private var border: Color {
+    private func stateTintFill(tokens: PurahSurfaceTokens) -> Color {
+        if isDark {
+            if isSelected { return accent.opacity(0.20) }
+            if isActive { return accent.opacity(0.14) }
+            if isHovered { return accent.opacity(0.09) }
+            return .clear
+        } else {
+            if isSelected { return effectiveAccent.opacity(0.13) }
+            if isActive { return effectiveAccent.opacity(0.09) }
+            return .clear
+        }
+    }
+
+    private func border(tokens: PurahSurfaceTokens) -> Color {
         if isDark {
             if isSelected { return accent }
             if isActive { return accent.opacity(0.40) }
             if isHovered { return accent.opacity(0.55) }
-            return ThemeManager.shared.palette.borderColor.opacity(0.32)
+            return tokens.cardBorder
         } else {
             if isSelected { return effectiveAccent.opacity(0.75) }
             if isActive { return effectiveAccent.opacity(0.42) }
             if isHovered { return effectiveAccent.opacity(0.48) }
-            return Color.black.opacity(0.085)
+            return tokens.cardBorder
         }
     }
 }

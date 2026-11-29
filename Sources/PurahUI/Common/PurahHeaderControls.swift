@@ -194,13 +194,16 @@ private struct HeaderChrome<Content: View>: View {
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     private var effectiveTint: Color {
         tint.adaptiveInk(for: colorScheme)
     }
 
     private var destructiveColor: Color {
-        Color(hex: colorScheme == .dark ? PurahHeaderMetrics.destructiveHex : "#DC2626")
+        PurahSurfaceTokens(colorScheme: colorScheme).dangerAccent
     }
 
     var body: some View {
@@ -252,11 +255,12 @@ public struct PurahHeaderChip<Content: View>: View {
 
     public var body: some View {
         let effectiveTint = tint.adaptiveInk(for: colorScheme)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         content
             .padding(.horizontal, PurahHeaderMetrics.pillPaddingH)
             .padding(.vertical, PurahHeaderMetrics.pillPaddingV)
             .background(
-                RoundedRectangle(cornerRadius: PurahHeaderMetrics.pillCorner, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(effectiveTint.opacity(isSelected ? (colorScheme == .dark ? PurahHeaderMetrics.selectedFill : 0.15) : (colorScheme == .dark ? PurahHeaderMetrics.pillFill : 0.10)))
             )
             .foregroundColor(effectiveTint)
@@ -270,6 +274,10 @@ public struct PurahHeaderBadge: View {
     private let text: String
     private let tint: Color
     private let isSelected: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(_ text: String, tint: Color, isSelected: Bool = false) {
         self.text = text
@@ -280,7 +288,7 @@ public struct PurahHeaderBadge: View {
     public var body: some View {
         PurahHeaderChip(tint: tint, isSelected: isSelected) {
             Text(text)
-                .font(.system(size: PurahHeaderMetrics.pillFontSize, weight: .semibold, design: .monospaced))
+                .font(tokens.monoFont(size: PurahHeaderMetrics.pillFontSize, weight: .semibold))
                 .lineLimit(1)
         }
     }
@@ -296,6 +304,9 @@ public struct PurahHeaderMenuLabel: View {
 
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(
         text: String,
@@ -319,9 +330,10 @@ public struct PurahHeaderMenuLabel: View {
                     .font(.system(size: 8, weight: .medium))
             }
             Text(text)
-                .font(.system(size: PurahHeaderMetrics.pillFontSize,
-                              weight: isEmphasized ? .bold : .semibold,
-                              design: .rounded))
+                .font(tokens.bodyFont(
+                    size: PurahHeaderMetrics.pillFontSize,
+                    weight: isEmphasized ? .bold : .semibold
+                ))
                 .lineLimit(1)
                 .truncationMode(isEmphasized ? .tail : .middle)
                 .frame(maxWidth: maxTextWidth, alignment: .leading)
@@ -374,6 +386,9 @@ public struct PurahHeaderGroup<Content: View>: View {
     private let showsSurface: Bool
     private let content: Content
     @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(showsSurface: Bool = false, @ViewBuilder content: () -> Content) {
         self.showsSurface = showsSurface
@@ -382,19 +397,36 @@ public struct PurahHeaderGroup<Content: View>: View {
 
     public var body: some View {
         let isDark = colorScheme == .dark
+        let tokens = self.tokens
+        let isLiquidNative = tokens.materialPreset == .liquidGlass
+        let cornerRadius: CGFloat = isLiquidNative ? 7 : CGFloat(tokens.geometry.controlRadius)
+
         HStack(spacing: PurahHeaderMetrics.groupSpacing) {
             content
         }
         .padding(showsSurface ? 2 : 0)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(showsSurface ? (isDark ? Color.primary.opacity(0.05) : Color.black.opacity(0.045)) : Color.clear)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(
+                    showsSurface
+                        ? (isLiquidNative
+                            ? (isDark ? Color.primary.opacity(0.05) : Color.black.opacity(0.045))
+                            : tokens.controlFill.opacity(0.65))
+                        : Color.clear
+                )
         )
         .overlay(
             Group {
-                if showsSurface && !isDark {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.black.opacity(0.06), lineWidth: 0.6)
+                if showsSurface {
+                    if isLiquidNative {
+                        if !isDark {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color.black.opacity(0.06), lineWidth: 0.6)
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(tokens.cardBorder, lineWidth: min(0.8, tokens.geometry.borderWidth))
+                    }
                 }
             }
         )

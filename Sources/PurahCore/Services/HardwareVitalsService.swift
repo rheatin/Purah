@@ -703,7 +703,7 @@ public final class HardwareVitalsService {
         // A test process mounts the pod, and unmounting saves history. Point
         // that at a throwaway directory so a test run can never overwrite the
         // person's real telemetry file.
-        if NSClassFromString("XCTestCase") != nil {
+        if PurahWorkspaceStore.isTestingEnvironment || NSClassFromString("XCTestCase") != nil {
             return FileManager.default.temporaryDirectory
                 .appendingPathComponent(
                     "PurahTests/Vitals-\(UUID().uuidString)",

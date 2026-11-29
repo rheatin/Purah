@@ -91,6 +91,11 @@ struct NotesFindBarView: View {
         case .all: return "\(matchCount)"
         }
     }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         VStack(spacing: PurahItemRhythm.rowGap) {
@@ -101,13 +106,13 @@ struct NotesFindBarView: View {
 
                 TextField(scope.placeholder, text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 10, design: .rounded))
+                    .font(tokens.monoFont(size: 10, weight: .regular))
                     .focused($isQueryFocused)
 
                 if !countLabel.isEmpty {
                     Text(countLabel)
                         .font(.system(size: 8, weight: .semibold, design: .monospaced))
-                        .foregroundColor(matchCount == 0 ? Color(hex: "#F87171") : .secondary)
+                        .foregroundColor(matchCount == 0 ? tokens.dangerAccent : .secondary)
                         .layoutPriority(1)
                 }
 
@@ -127,7 +132,7 @@ struct NotesFindBarView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(Color.primary.opacity(0.045))
             )
 
@@ -143,17 +148,17 @@ struct NotesFindBarView: View {
 
                     TextField("notes.replace.placeholder".localized, text: $replacement)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 10, design: .rounded))
+                        .font(tokens.bodyFont(size: 10, weight: .regular))
 
                     Button("notes.find.replace".localized) { onReplace() }
                         .buttonStyle(.plain)
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .font(tokens.monoFont(size: 9, weight: .semibold))
                         .foregroundColor(accentColor)
                         .disabled(matchCount == 0)
 
                     Button("notes.find.replaceAll".localized) { onReplaceAll() }
                         .buttonStyle(.plain)
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .font(tokens.monoFont(size: 9, weight: .semibold))
                         .foregroundColor(accentColor)
                         .disabled(matchCount == 0)
                 }
@@ -172,10 +177,10 @@ struct NotesFindBarView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            in: RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .stroke(accentColor.opacity(0.14), lineWidth: 0.6)
         )
         .onAppear { isQueryFocused = true }
@@ -189,11 +194,11 @@ struct NotesFindBarView: View {
                     onScopeChange(candidate)
                 } label: {
                     Text(candidate.label)
-                        .font(.system(size: 8, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 8, weight: .semibold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(scope == candidate ? accentColor.opacity(0.18) : Color.clear)
                         )
                         .foregroundColor(scope == candidate ? accentColor : .secondary)
@@ -205,7 +210,7 @@ struct NotesFindBarView: View {
         }
         .padding(1)
         .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .fill(Color.primary.opacity(0.06))
         )
     }
@@ -222,7 +227,7 @@ struct NotesFindBarView: View {
                 .foregroundColor(isActive ? accentColor : .secondary)
                 .frame(width: 16, height: 14)
                 .background(isActive ? accentColor.opacity(0.16) : Color.clear)
-                .cornerRadius(3)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         }
         .buttonStyle(.plain)
         .help(help.localized)

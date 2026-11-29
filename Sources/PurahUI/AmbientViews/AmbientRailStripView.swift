@@ -191,6 +191,8 @@ public struct AmbientRailStripView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .left ? .leading : .trailing)
+        .fontDesign(PurahSurfaceTokens(colorScheme: colorScheme).fontDesign)
+        .tint(PurahSurfaceTokens(colorScheme: colorScheme).primaryAccent)
         .ignoresSafeArea()
         .background(AmbientRailWindowReader { window in
             hostWindowRef.window = window
@@ -280,7 +282,11 @@ public struct AmbientRailStripView: View {
     }
 
     private var drawerShape: UnevenRoundedRectangle {
-        PurahDrawerShape.composite(edge: edge)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        return PurahDrawerShape.composite(
+            edge: edge,
+            radius: CGFloat(tokens.geometry.drawerOuterRadius)
+        )
     }
 
     private var drawerTransition: AnyTransition {
@@ -466,8 +472,9 @@ public struct AmbientRailStripView: View {
                     .foregroundColor(inkColor)
                     .font(.caption)
                 Text(plugin.manifest.displayName)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(Color.primary)
+                    .font(PurahSurfaceTokens(colorScheme: colorScheme).displayFont(size: 11, weight: .bold))
+                    .tracking(PurahSurfaceTokens(colorScheme: colorScheme).titleTracking)
+                    .foregroundColor(PurahSurfaceTokens(colorScheme: colorScheme).hudPrimaryInk)
                     // A drawer header is one row. With a long accessory (a note
                     // filename) this used to wrap onto a second line and squeeze
                     // the card; the title keeps its room and the accessory

@@ -66,13 +66,10 @@ public struct AIAssistantRoleWorkbenchView: View {
     }
 
     /// Adaptive primary ink: crisp white on dark surfaces, primary label ink on light surfaces.
-    private var ink: Color {
-        isDark ? .white : .primary
-    }
-
+    private var ink: Color { tokens.hudPrimaryInk }
     /// Outer card fill for the Stage 1 input card, Edit Source card, and Follow-up Refine card.
     private var composerCardSurface: Color {
-        isDark ? Color(hex: "#141720") : Color.white.opacity(0.76)
+        tokens.controlElevatedFill
     }
 
     /// Recessed inner text well for composers, waiting stage, and reasoning blocks.
@@ -82,12 +79,12 @@ public struct AIAssistantRoleWorkbenchView: View {
 
     /// Warm amber-tinted surface for permission banners.
     private var permissionBannerSurface: Color {
-        isDark ? Color(hex: "#1F1B12").opacity(0.96) : Color(hex: "#FEF3C7").opacity(0.92)
+        tokens.warningAccent.opacity(isDark ? 0.20 : 0.16)
     }
 
     /// Floating tooltip / popover surface.
     private var floatingTooltipSurface: Color {
-        isDark ? Color(hex: "#10131A").opacity(0.95) : Color(nsColor: .windowBackgroundColor).opacity(0.96)
+        tokens.cardFill
     }
 
     private var roleColor: Color {
@@ -148,6 +145,10 @@ public struct AIAssistantRoleWorkbenchView: View {
     private var isRoleStreaming: Bool {
         state.isStreaming && (state.activeRole?.id == role.id || state.activeQuickAction?.id == role.id || state.selectedRoleId == role.id)
     }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -179,15 +180,15 @@ public struct AIAssistantRoleWorkbenchView: View {
         .background(
             Group {
                 if !showRoleSwitcher {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isDark ? Color(hex: "#181B24").opacity(0.96) : Color(nsColor: .windowBackgroundColor).opacity(0.94))
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                        .fill(tokens.controlElevatedFill.opacity(isDark ? 0.96 : 0.94))
                 }
             }
         )
         .overlay(
             Group {
                 if !showRoleSwitcher {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .stroke(ink.opacity(0.12), lineWidth: 1.0)
                 }
             }
@@ -259,10 +260,11 @@ public struct AIAssistantRoleWorkbenchView: View {
             HStack(spacing: 5) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(Color(hex: "#F59E0B"))
+                    .foregroundColor(tokens.warningAccent)
 
                 Text("\("ai.permission.requestTitle".localized) \(req.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 10, weight: .bold))
+                    .tracking(tokens.titleTracking)
                     .foregroundColor(ink)
                     .lineLimit(1)
 
@@ -279,12 +281,12 @@ public struct AIAssistantRoleWorkbenchView: View {
                     state.approvePendingPermission(allowFolder: false)
                 } label: {
                     Text("ai.permission.allow".localized)
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundColor(Color(hex: "#0F111A"))
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color(hex: "#10B981"))
-                        .cornerRadius(4)
+                        .background(tokens.successAccent)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
 
@@ -292,12 +294,12 @@ public struct AIAssistantRoleWorkbenchView: View {
                     state.approvePendingPermission(allowFolder: true)
                 } label: {
                     Text("ai.permission.allowFolder".localized)
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 9, weight: .semibold))
                         .foregroundColor(ink)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(ink.opacity(0.12))
-                        .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
 
@@ -305,24 +307,24 @@ public struct AIAssistantRoleWorkbenchView: View {
                     state.denyPendingPermission()
                 } label: {
                     Text("ai.permission.deny".localized)
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
                         .foregroundColor(ink.opacity(0.65))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(ink.opacity(0.06))
-                        .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(6)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(permissionBannerSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color(hex: "#F59E0B").opacity(0.50), lineWidth: 1.0)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .stroke(tokens.warningAccent.opacity(0.50), lineWidth: 1.0)
         )
     }
 
@@ -337,10 +339,11 @@ public struct AIAssistantRoleWorkbenchView: View {
             HStack(spacing: 5) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(Color(hex: "#F59E0B"))
+                    .foregroundColor(tokens.warningAccent)
 
                 Text(req.toolName)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 10, weight: .bold))
+                    .tracking(tokens.titleTracking)
                     .foregroundColor(ink)
                     .lineLimit(1)
 
@@ -350,9 +353,9 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(Color(hex: "#F59E0B").opacity(0.18))
-                    .foregroundColor(Color(hex: "#F59E0B"))
-                    .cornerRadius(3)
+                    .background(tokens.warningAccent.opacity(0.18))
+                    .foregroundColor(tokens.warningAccent)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
 
             Text(req.commandPreview)
@@ -373,12 +376,12 @@ public struct AIAssistantRoleWorkbenchView: View {
                     state.resolveToolPermission(.allow)
                 } label: {
                     Text("ai.permission.allow".localized)
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundColor(Color(hex: "#0F111A"))
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color(hex: "#10B981"))
-                        .cornerRadius(4)
+                        .background(tokens.successAccent)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
 
@@ -387,13 +390,13 @@ public struct AIAssistantRoleWorkbenchView: View {
                         state.resolveToolPermission(.alwaysAllow)
                     } label: {
                         Text(String(format: "ai.permission.alwaysAllow".localized, scope))
-                            .font(.system(size: 9, weight: .semibold, design: .rounded))
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
                             .foregroundColor(ink)
                             .lineLimit(1)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(ink.opacity(0.12))
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
                 }
@@ -404,33 +407,33 @@ public struct AIAssistantRoleWorkbenchView: View {
                     state.resolveToolPermission(.deny)
                 } label: {
                     Text("ai.permission.deny".localized)
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
                         .foregroundColor(ink.opacity(0.65))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(ink.opacity(0.06))
-                        .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(6)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(permissionBannerSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color(hex: "#F59E0B").opacity(0.60), lineWidth: 1.0)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .stroke(tokens.warningAccent.opacity(0.60), lineWidth: 1.0)
         )
     }
 
     // MARK: - Drop Target Overlay
     private var dropOverlayView: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: showRoleSwitcher ? 10 : 14, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(roleColor.opacity(0.18))
-            RoundedRectangle(cornerRadius: showRoleSwitcher ? 10 : 14, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .strokeBorder(style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
                 .foregroundColor(roleColor)
 
@@ -439,7 +442,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundColor(roleColor)
                 Text("ai.drop.activeHint".localized)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 11, weight: .bold))
+                    .tracking(tokens.titleTracking)
                     .foregroundColor(ink)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
@@ -471,16 +475,16 @@ public struct AIAssistantRoleWorkbenchView: View {
         }
         .padding(6)
         .background(isDark ? Color.black.opacity(0.60) : Color.white.opacity(0.75))
-        .cornerRadius(showRoleSwitcher ? 10 : 14)
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .allowsHitTesting(false)
     }
 
     @ViewBuilder
     private func dropZoneBox(isTargeted: Bool, icon: String, titleKey: String) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: showRoleSwitcher ? 8 : 10, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(isTargeted ? roleColor.opacity(0.28) : floatingTooltipSurface)
-            RoundedRectangle(cornerRadius: showRoleSwitcher ? 8 : 10, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .strokeBorder(
                     style: StrokeStyle(lineWidth: isTargeted ? 2.0 : 1.2, dash: [6, 4])
                 )
@@ -491,7 +495,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(isTargeted ? roleColor : ink.opacity(0.85))
                 Text(titleKey.localized)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(tokens.monoFont(size: 11, weight: .bold))
                     .foregroundColor(ink)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12)
@@ -504,13 +508,13 @@ public struct AIAssistantRoleWorkbenchView: View {
         HStack(spacing: 5) {
             Image(systemName: "bolt.fill")
                 .font(.system(size: 8.5, weight: .bold))
-                .foregroundColor(Color(hex: isDark ? "#34D399" : "#059669"))
+                .foregroundColor(tokens.successAccent)
             Text(skill.name)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(tokens.monoFont(size: 10, weight: .semibold))
                 .foregroundColor(ink.opacity(0.95))
             Text("/\(skill.trigger)")
                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                .foregroundColor(Color(hex: isDark ? "#34D399" : "#059669").opacity(0.85))
+                .foregroundColor(tokens.successAccent.opacity(0.85))
 
             Button {
                 withAnimation(.spring(response: 0.20, dampingFraction: 0.85)) {
@@ -531,11 +535,11 @@ public struct AIAssistantRoleWorkbenchView: View {
         .padding(.vertical, 3.5)
         .background(
             Capsule()
-                .fill(Color(hex: "#34D399").opacity(0.18))
+                .fill(tokens.successAccent.opacity(0.18))
         )
         .overlay(
             Capsule()
-                .stroke(Color(hex: "#34D399").opacity(0.45), lineWidth: 0.8)
+                .stroke(tokens.successAccent.opacity(0.45), lineWidth: 0.8)
         )
     }
 
@@ -591,7 +595,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                                 .font(.system(size: 15))
                                 .foregroundColor(ink.opacity(0.40))
                             Text("ai.source.dropOrTypeHint".localized)
-                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .font(tokens.displayFont(size: 10.5, weight: .medium))
+                                .tracking(tokens.titleTracking)
                                 .foregroundColor(ink.opacity(0.50))
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 16)
@@ -601,7 +606,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     }
                 }
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(composerWellSurface)
                 )
 
@@ -642,11 +647,11 @@ public struct AIAssistantRoleWorkbenchView: View {
             }
             .padding(6)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .fill(composerCardSurface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .stroke(roleColor.opacity(0.55), lineWidth: 1.2)
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -674,7 +679,7 @@ public struct AIAssistantRoleWorkbenchView: View {
             // 2. Bottom: Available Roles Bar
             VStack(alignment: .leading, spacing: 5) {
                 Text("ai.stage1.availableRoles".localized)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 10, weight: .semibold))
                     .foregroundColor(ink.opacity(0.55))
                     .padding(.horizontal, 1)
 
@@ -694,16 +699,17 @@ public struct AIAssistantRoleWorkbenchView: View {
                                     Image(systemName: r.systemIcon)
                                         .font(.system(size: 8.5, weight: .semibold))
                                     Text(r.title)
-                                        .font(.system(size: 10, weight: (hasInput || isSelected) ? .bold : .medium, design: .rounded))
+                                        .font(tokens.displayFont(size: 10, weight: (hasInput || isSelected) ? .bold : .medium))
+                                        .tracking(tokens.titleTracking)
                                 }
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                         .fill(isSelected ? pillColor.opacity(0.30) : ink.opacity(0.08))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                         .stroke(isSelected ? pillColor : ink.opacity(0.12), lineWidth: 0.8)
                                 )
                                 .foregroundColor(isSelected ? pillColor : ink.opacity(0.85))
@@ -794,14 +800,15 @@ public struct AIAssistantRoleWorkbenchView: View {
             Image(systemName: role.systemIcon)
                 .font(.system(size: 8.5, weight: .semibold))
             Text(role.title)
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .font(tokens.displayFont(size: 9.5, weight: .bold))
+                .tracking(tokens.titleTracking)
             Image(systemName: "chevron.down")
                 .font(.system(size: 6, weight: .bold))
         }
         .padding(.horizontal, 6)
         .frame(height: 22)
         .background(
-            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .fill(roleColor.opacity(0.18))
         )
         .foregroundColor(roleColor)
@@ -842,7 +849,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                         Image(systemName: "pencil")
                             .font(.system(size: 9.5, weight: .semibold))
                         Text("ai.source.editSource".localized)
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(tokens.displayFont(size: 10, weight: .bold))
+                            .tracking(tokens.titleTracking)
                     }
                     .foregroundColor(roleColor)
 
@@ -857,12 +865,13 @@ public struct AIAssistantRoleWorkbenchView: View {
                             Image(systemName: "xmark")
                                 .font(.system(size: 8, weight: .bold))
                             Text("ai.history.done".localized)
-                                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                .font(tokens.displayFont(size: 9, weight: .semibold))
+                                .tracking(tokens.titleTracking)
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(ink.opacity(0.12))
                         )
                         .foregroundColor(ink.opacity(0.85))
@@ -917,7 +926,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                 .frame(height: 58)
                 .padding(4)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(composerWellSurface)
                 )
                 .overlay(alignment: .topLeading) {
@@ -976,11 +985,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2.5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                         .fill(isSelected ? pillColor.opacity(0.25) : ink.opacity(0.08))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                         .stroke(isSelected ? pillColor.opacity(0.65) : Color.clear, lineWidth: 1.0)
                                 )
                                 .foregroundColor(isSelected ? pillColor : ink.opacity(0.70))
@@ -992,11 +1001,11 @@ public struct AIAssistantRoleWorkbenchView: View {
             }
             .padding(6)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .fill(composerCardSurface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .stroke(roleColor.opacity(0.40), lineWidth: 1.0)
             )
             .onExitCommand {
@@ -1043,14 +1052,15 @@ public struct AIAssistantRoleWorkbenchView: View {
                     ) {
                         HStack(spacing: 2.5) {
                             Text(currentLang.badgeLabel(sourceText: sourceText, roleId: role.id))
-                                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                .font(tokens.displayFont(size: 9, weight: .semibold))
+                                .tracking(tokens.titleTracking)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 6, weight: .bold))
                         }
                         .padding(.horizontal, 5)
                         .frame(height: 22)
                         .background(
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(roleColor.opacity(0.15))
                         )
                         .foregroundColor(roleColor)
@@ -1077,14 +1087,15 @@ public struct AIAssistantRoleWorkbenchView: View {
                     ) {
                         HStack(spacing: 2.5) {
                             Text(state.selectedPolishTone.title)
-                                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                .font(tokens.displayFont(size: 9, weight: .semibold))
+                                .tracking(tokens.titleTracking)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 6, weight: .bold))
                         }
                         .padding(.horizontal, 5)
                         .frame(height: 22)
                         .background(
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(roleColor.opacity(0.15))
                         )
                         .foregroundColor(roleColor)
@@ -1102,7 +1113,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                         sourceFocusRequest += 1
                     } label: {
                         HStack(spacing: 3.5) {
-                            RoundedRectangle(cornerRadius: 1)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                 .fill(roleColor.opacity(0.85))
                                 .frame(width: 2, height: 10)
                             Text(sourceText.replacingOccurrences(of: "\n", with: " "))
@@ -1117,7 +1128,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .padding(.horizontal, 6)
                         .frame(height: 22)
                         .background(
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(ink.opacity(0.06))
                         )
                     }
@@ -1166,7 +1177,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .padding(.horizontal, 4)
                     .frame(height: 22)
                     .background(
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                             .fill(ink.opacity(0.06))
                     )
                 }
@@ -1182,7 +1193,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                             .foregroundColor(ink.opacity(0.75))
                             .frame(width: 22, height: 22)
                             .background(
-                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .fill(ink.opacity(0.06))
                             )
                     }
@@ -1231,7 +1242,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                                     .padding(.vertical, 1.5)
                                     .background(isDiffMode ? roleColor.opacity(0.25) : Color.clear)
                                     .foregroundColor(isDiffMode ? roleColor : ink.opacity(0.6))
-                                    .cornerRadius(3)
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             }
                             .buttonStyle(.plain)
 
@@ -1244,13 +1255,13 @@ public struct AIAssistantRoleWorkbenchView: View {
                                     .padding(.vertical, 1.5)
                                     .background(!isDiffMode ? roleColor.opacity(0.25) : Color.clear)
                                     .foregroundColor(!isDiffMode ? roleColor : ink.opacity(0.6))
-                                    .cornerRadius(3)
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             }
                             .buttonStyle(.plain)
                         }
                         .padding(2)
                         .background(ink.opacity(0.06))
-                        .cornerRadius(5)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
 
                     if isDiffMode {
@@ -1368,7 +1379,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                         Image(systemName: "ellipsis.bubble")
                             .font(.system(size: 9.5))
                         Text("ai.thought.process".localized)
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .font(tokens.displayFont(size: 9.5, weight: .bold))
+                            .tracking(tokens.titleTracking)
                             .foregroundColor(ink.opacity(0.85))
                         ProgressView()
                             .controlSize(.mini)
@@ -1460,9 +1472,9 @@ public struct AIAssistantRoleWorkbenchView: View {
                         }
                     }
                     .background(composerWellSurface)
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                             .stroke(roleColor.opacity(0.30), lineWidth: 0.8)
                     )
                 }
@@ -1481,11 +1493,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(composerWellSurface)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .stroke(roleColor.opacity(0.20), lineWidth: 0.8)
                 )
             }
@@ -1510,7 +1522,7 @@ public struct AIAssistantRoleWorkbenchView: View {
 
             VStack(spacing: 2.5) {
                 Text("ai.drawer.waitingForModel".localized)
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .font(tokens.monoFont(size: 11.5, weight: .semibold))
                     .foregroundColor(ink.opacity(0.90))
 
                 Text(generatingSubtitle)
@@ -1534,7 +1546,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .controlSize(.mini)
 
                 Text("ai.drawer.waitingForModel".localized)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 10, weight: .semibold))
                     .foregroundColor(ink.opacity(0.88))
                     .lineLimit(1)
             }
@@ -1559,19 +1571,20 @@ public struct AIAssistantRoleWorkbenchView: View {
                 Image(systemName: "stop.fill")
                     .font(.system(size: 8.5, weight: .bold))
                 Text("ai.drawer.stopGeneration".localized)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 10, weight: .bold))
+                    .tracking(tokens.titleTracking)
                     .lineLimit(1)
             }
-            .foregroundColor(Color(hex: isDark ? "#FCA5A5" : "#DC2626"))
+            .foregroundColor(tokens.dangerAccent)
             .padding(.horizontal, 10)
             .padding(.vertical, 4.5)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color(hex: "#EF4444").opacity(0.20))
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                    .fill(tokens.dangerAccent.opacity(0.20))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(Color(hex: "#EF4444").opacity(0.50), lineWidth: 0.9)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                    .stroke(tokens.dangerAccent.opacity(0.50), lineWidth: 0.9)
             )
         }
         .buttonStyle(.plain)
@@ -1592,7 +1605,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                     Image(systemName: "bubble.left.and.bubble.right")
                         .font(.system(size: 9))
                     Text("ai.thought.process".localized)
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                        .tracking(tokens.titleTracking)
                     Image(systemName: isReasoningExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 8, weight: .bold))
                 }
@@ -1600,7 +1614,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                 .padding(.vertical, 2.5)
                 .background(ink.opacity(0.08))
                 .foregroundColor(ink.opacity(0.75))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
             .buttonStyle(.plain)
 
@@ -1615,7 +1629,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
                 .frame(maxHeight: 100)
                 .background(composerWellSurface)
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
         }
     }
@@ -1689,7 +1703,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
                 .padding(4)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(composerWellSurface)
                 )
 
@@ -1714,7 +1728,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                             .foregroundColor(ink.opacity(0.60))
                             .frame(width: 18, height: 18)
                             .background(
-                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .fill(ink.opacity(0.09))
                             )
                     }
@@ -1729,13 +1743,14 @@ public struct AIAssistantRoleWorkbenchView: View {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 8.5, weight: .bold))
                             Text("ai.composer.sendRefinement".localized)
-                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .font(tokens.displayFont(size: 9, weight: .bold))
+                                .tracking(tokens.titleTracking)
                         }
-                        .foregroundColor(Color(hex: "#0F111A"))
+                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
                         .background(roleColor)
-                        .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
                     .disabled(state.refineInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1745,11 +1760,11 @@ public struct AIAssistantRoleWorkbenchView: View {
             }
             .padding(6)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .fill(composerCardSurface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .stroke(roleColor.opacity(0.65), lineWidth: 1.2)
             )
             .overlay(alignment: .bottomLeading) {
@@ -1791,20 +1806,21 @@ public struct AIAssistantRoleWorkbenchView: View {
                             Image(systemName: "stop.fill")
                                 .font(.system(size: 8.5, weight: .bold))
                             Text("ai.action.stop".localized)
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .font(tokens.displayFont(size: 9.5, weight: .bold))
+                                .tracking(tokens.titleTracking)
                         }
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(Color(hex: isDark ? "#FCA5A5" : "#DC2626"))
+                        .foregroundColor(tokens.dangerAccent)
                         .padding(.horizontal, 8)
                         .frame(height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color(hex: "#EF4444").opacity(0.25))
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .fill(tokens.dangerAccent.opacity(0.25))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(Color(hex: "#EF4444").opacity(0.50), lineWidth: 0.9)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.dangerAccent.opacity(0.50), lineWidth: 0.9)
                         )
                     }
                     .buttonStyle(.plain)
@@ -1823,17 +1839,18 @@ public struct AIAssistantRoleWorkbenchView: View {
                             Image(systemName: state.capturedSelection != nil ? "arrow.triangle.2.circlepath" : "doc.on.doc.fill")
                                 .font(.system(size: 8.5, weight: .bold))
                             Text(state.capturedSelection != nil ? "ai.action.replaceSelection".localized : "ai.action.copyResult".localized)
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .font(tokens.displayFont(size: 9.5, weight: .bold))
+                                .tracking(tokens.titleTracking)
                         }
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .frame(height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(roleColor)
                         )
-                        .foregroundColor(Color(hex: "#0F111A"))
+                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1856,7 +1873,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                 ) {
                     HStack(spacing: 2.5) {
                         Text("ai.action.chainNext".localized)
-                            .font(.system(size: 9, weight: .semibold, design: .rounded))
+                            .font(tokens.displayFont(size: 9, weight: .semibold))
+                            .tracking(tokens.titleTracking)
                         Image(systemName: "chevron.up")
                             .font(.system(size: 6, weight: .bold))
                     }
@@ -1865,7 +1883,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .padding(.horizontal, 7)
                     .frame(height: 24)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                             .fill(ink.opacity(0.08))
                     )
                     .foregroundColor(ink.opacity(0.85))
@@ -1880,7 +1898,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .foregroundColor(ink.opacity(0.80))
                         .frame(width: 24, height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(isHoveringSaveNotes ? ink.opacity(0.12) : ink.opacity(0.07))
                         )
                 }
@@ -1895,16 +1913,16 @@ public struct AIAssistantRoleWorkbenchView: View {
                 .overlay(alignment: .top) {
                     if isHoveringSaveNotes {
                         Text("ai.tooltip.saveNote".localized)
-                            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
                             .foregroundColor(ink)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .fill(floatingTooltipSurface)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .stroke(ink.opacity(0.18), lineWidth: 0.8)
                             )
                             .fixedSize()
@@ -1925,7 +1943,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .foregroundColor(ink.opacity(0.80))
                         .frame(width: 24, height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(isHoveringRetry ? ink.opacity(0.12) : ink.opacity(0.07))
                         )
                 }
@@ -1940,16 +1958,16 @@ public struct AIAssistantRoleWorkbenchView: View {
                 .overlay(alignment: .top) {
                     if isHoveringRetry {
                         Text("ai.tooltip.retry".localized)
-                            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
                             .foregroundColor(ink)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .fill(floatingTooltipSurface)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .stroke(ink.opacity(0.18), lineWidth: 0.8)
                             )
                             .fixedSize()
@@ -1982,11 +2000,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                             .fill(isDark ? Color.black.opacity(0.45) : composerCardSurface)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                             .stroke(ink.opacity(0.14), lineWidth: 0.9)
                     )
                 }
@@ -2141,6 +2159,7 @@ public struct AIAssistantRoleWorkbenchView: View {
     // MARK: - Diff Attributed String Builder
     private func buildDiffAttributedString(tokens: [AITextDiffEngine.DiffToken]) -> AttributedString {
         var result = AttributedString()
+        let themeTokens = PurahSurfaceTokens(colorScheme: colorScheme)
         for token in tokens {
             var part = AttributedString(token.text)
             switch token.kind {
@@ -2151,8 +2170,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                 part.strikethroughStyle = .single
                 part.strikethroughColor = NSColor(ink.opacity(0.42))
             case .added:
-                part.foregroundColor = NSColor(Color(hex: isDark ? "#6EE7B7" : "#047857"))
-                part.backgroundColor = NSColor(Color(hex: isDark ? "#143D33" : "#D1FAE5"))
+                part.foregroundColor = NSColor(themeTokens.successAccent)
+                part.backgroundColor = NSColor(themeTokens.successAccent.opacity(0.18))
                 part.inlinePresentationIntent = .stronglyEmphasized
             }
             result.append(part)

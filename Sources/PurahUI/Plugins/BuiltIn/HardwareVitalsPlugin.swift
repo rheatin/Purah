@@ -32,8 +32,7 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         let color = VitalsColorResolver.statusColor(
             for: metric,
             vitals: state.metrics,
-            thresholds: state.thresholds,
-            palette: context.palette
+            thresholds: state.thresholds
         )
         return .gauge(
             segments: [PurahGaugeSegment(
@@ -139,8 +138,7 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         let thresholds = store?._vitalsThresholds ?? state.thresholds
         return VitalsColorResolver.overallVitalsColor(
             vitals: state.metrics,
-            thresholds: thresholds,
-            palette: ThemeManager.shared.palette
+            thresholds: thresholds
         )
     }
 
@@ -250,8 +248,7 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
     public func dynamicBarColor(context: PurahPluginContext) -> Color? {
         VitalsColorResolver.overallVitalsColor(
             vitals: state.metrics,
-            thresholds: state.thresholds,
-            palette: context.palette
+            thresholds: state.thresholds
         )
     }
 
@@ -265,8 +262,7 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
             let color = VitalsColorResolver.color(
                 for: metric,
                 vitals: metrics,
-                thresholds: state.thresholds,
-                palette: context.palette
+                thresholds: state.thresholds
             )
             let isAlerting = state.isAlerting(for: metric)
             return PurahPluginSubItem(
@@ -392,8 +388,7 @@ public struct VitalsRailBarPluginView: View {
         let color = VitalsColorResolver.statusColor(
             for: metric,
             vitals: state.metrics,
-            thresholds: state.thresholds,
-            palette: context.palette
+            thresholds: state.thresholds
         )
 
         PurahSegmentGaugeBarView(

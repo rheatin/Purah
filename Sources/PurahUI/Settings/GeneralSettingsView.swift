@@ -6,11 +6,16 @@ import PurahCore
 
 public struct GeneralSettingsView: View {
     public let store: PurahWorkspaceStore
+    private let onBrowseThemesInMarket: (() -> Void)?
 
     @State private var showingResetAlert = false
     @State private var showingOnboardingAlert = false
     @State private var statusMessage: String?
     @State private var isErrorMessage = false
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     /// Bound straight to the updater's key so the toggle and the launch check
     /// can never disagree about whether auto-checking is on.
     @AppStorage(AppUpdaterManager.autoCheckDefaultsKey) private var autoCheckUpdates = true
@@ -19,8 +24,12 @@ public struct GeneralSettingsView: View {
         ThemeManager.shared
     }
 
-    public init(store: PurahWorkspaceStore) {
+    public init(
+        store: PurahWorkspaceStore,
+        onBrowseThemesInMarket: (() -> Void)? = nil
+    ) {
         self.store = store
+        self.onBrowseThemesInMarket = onBrowseThemesInMarket
     }
 
     public var body: some View {
@@ -37,7 +46,7 @@ public struct GeneralSettingsView: View {
                                 .font(.title2)
                             Text("general.title".localized)
                                 .font(.title3.weight(.bold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
                         }
                         Text("general.subtitle".localized)
@@ -54,8 +63,8 @@ public struct GeneralSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("interaction.language.title".localized)
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text("interaction.language.subtitle".localized)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -77,8 +86,8 @@ public struct GeneralSettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("general.appearance.title".localized)
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                .foregroundColor(Color.primary)
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text("general.appearance.subtitle".localized)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -92,6 +101,7 @@ public struct GeneralSettingsView: View {
                             titleForOption: { $0.localizationKey.localized },
                             iconForOption: { $0.systemIcon }
                         )
+                        themeSummaryRow
                     }
                 }
 
@@ -100,8 +110,8 @@ public struct GeneralSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("general.display.title".localized)
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text("general.display.subtitle".localized)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -128,8 +138,8 @@ public struct GeneralSettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("general.startup.launchAtLogin.title".localized)
-                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.launchAtLogin.subtitle".localized)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -150,8 +160,8 @@ public struct GeneralSettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("general.startup.onboarding.title".localized)
-                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.onboarding.subtitle".localized)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -179,8 +189,8 @@ public struct GeneralSettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("general.startup.autoUpdate.title".localized)
-                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.autoUpdate.subtitle".localized)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -225,11 +235,11 @@ public struct GeneralSettingsView: View {
                                     Image(systemName: "square.and.arrow.up")
                                     Text("general.config.export".localized)
                                 }
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(palette.surfaceBackground.opacity(0.8))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .cornerRadius(8)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
@@ -245,11 +255,11 @@ public struct GeneralSettingsView: View {
                                     Image(systemName: "square.and.arrow.down")
                                     Text("general.config.import".localized)
                                 }
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(palette.surfaceBackground.opacity(0.8))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .cornerRadius(8)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
@@ -267,15 +277,15 @@ public struct GeneralSettingsView: View {
                                     Image(systemName: "arrow.counterclockwise")
                                     Text("general.config.reset".localized)
                                 }
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(Color.red.opacity(0.12))
-                                .foregroundColor(.red)
+                                .background(tokens.dangerAccent.opacity(0.12))
+                                .foregroundColor(tokens.dangerAccent)
                                 .cornerRadius(8)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
-                                        .stroke(Color.red.opacity(0.4), lineWidth: 1)
+                                        .stroke(tokens.dangerAccent.opacity(0.4), lineWidth: 1)
                                 )
                             }
                             .buttonStyle(.tactile)
@@ -284,7 +294,7 @@ public struct GeneralSettingsView: View {
                         if let statusMessage {
                             Text(statusMessage)
                                 .font(.caption2)
-                                .foregroundColor(isErrorMessage ? .red : palette.primaryAccent)
+                                .foregroundColor(isErrorMessage ? tokens.dangerAccent : palette.primaryAccent)
                                 .transition(.opacity)
                         }
                     }
@@ -330,7 +340,10 @@ public struct GeneralSettingsView: View {
         PurahExportPathManager.updateLastDirectory(from: url)
 
         do {
-            let data = try PurahConfigBackupManager.exportBackupData(from: store)
+            let data = try PurahConfigBackupManager.exportBackupData(
+                from: store,
+                themeStore: ThemeManager.shared.packStore
+            )
             try data.write(to: url, options: .atomic)
             withAnimation {
                 isErrorMessage = false
@@ -359,7 +372,12 @@ public struct GeneralSettingsView: View {
 
         do {
             let data = try Data(contentsOf: url)
-            try PurahConfigBackupManager.importBackupData(data, into: store)
+            try PurahConfigBackupManager.importBackupData(
+                data,
+                into: store,
+                themeStore: ThemeManager.shared.packStore
+            )
+            ThemeManager.shared.reloadFromDefaults()
             withAnimation {
                 isErrorMessage = false
                 statusMessage = "Configuration successfully imported from \(url.lastPathComponent)"
@@ -377,6 +395,80 @@ public struct GeneralSettingsView: View {
         withAnimation {
             isErrorMessage = false
             statusMessage = "Reset to factory defaults completed"
+        }
+        ThemeManager.shared.reloadFromDefaults()
+    }
+
+    @ViewBuilder
+    private var themeSummaryRow: some View {
+        let pack = ThemeManager.shared.activeThemePack
+
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(pack.name)
+                    .font(.system(size: 11.5, weight: .semibold, design: tokens.fontDesign))
+                    .foregroundColor(tokens.hudPrimaryInk)
+                if !pack.summary.isEmpty {
+                    Text(pack.summary)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            let swatches = [tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent]
+            HStack(spacing: 5) {
+                ForEach(swatches.indices, id: \.self) { index in
+                    Circle()
+                        .fill(swatches[index])
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(Color.primary.opacity(0.24), lineWidth: 1))
+                }
+            }
+            if onBrowseThemesInMarket != nil {
+                Button {
+                    onBrowseThemesInMarket?()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("general.theme.browseMarket".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(tokens.controlFill)
+                    .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.tactile)
+            }
+        }
+        .padding(.top, 2)
+
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("general.theme.monochrome".localized)
+                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                    .foregroundColor(tokens.hudPrimaryInk)
+                Text("general.theme.monochrome.subtitle".localized)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 16)
+            Toggle("", isOn: Binding(
+                get: { ThemeManager.shared.forceMonochromePods },
+                set: { ThemeManager.shared.forceMonochromePods = $0 }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(tokens.primaryAccent)
+            .accessibilityLabel("general.theme.monochrome".localized)
         }
     }
 

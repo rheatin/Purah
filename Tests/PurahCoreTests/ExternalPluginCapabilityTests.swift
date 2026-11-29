@@ -2,6 +2,7 @@
 import Testing
 import Foundation
 import AppKit
+import SwiftUI
 @testable import PurahCore
 @testable import PurahUI
 
@@ -257,6 +258,100 @@ struct ExternalPluginCapabilityTests {
         #expect(object["paletteStyle"] as? String == "sheikah")
         #expect(object["primaryAccentHex"] as? String == "#00D1FF")
         #expect(object["borderColorHex"] as? String == "#333333")
+    }
+
+    @MainActor
+    private enum HostedUpdateProbe {
+        static var calls: [(pointer: UnsafeMutableRawPointer, json: String)] = []
+    }
+
+    @Test("HostedPluginNSView mounts once, deduplicates identical payloads, updates the live pointer, and clears on dismantle")
+    @MainActor
+    func testHostedPluginViewCreatesOnceAndUpdatePointer() throws {
+        HostedUpdateProbe.calls.removeAll()
+        defer { HostedUpdateProbe.calls.removeAll() }
+
+        var createCount = 0
+        let sentinel = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
+        defer { sentinel.deallocate() }
+
+        let initialPayload = PurahABIContextPayload(
+            pluginId: "com.example.hosted",
+            edge: "right",
+            railWidth: 8,
+            slotHeight: 140,
+            drawerWidth: 290,
+            isExpanded: true,
+            isPinned: false,
+            isDark: true,
+            accentColorHex: "#FF6B6B",
+            storageDirectoryPath: "/tmp/hosted",
+            theme: PurahABIThemeTokens.resolve(pack: BuiltInThemePacks.liquidNative, isDark: true)
+        )
+        let updatedPayload = PurahABIContextPayload(
+            pluginId: "com.example.hosted",
+            edge: "right",
+            railWidth: 8,
+            slotHeight: 140,
+            drawerWidth: 290,
+            isExpanded: true,
+            isPinned: false,
+            isDark: true,
+            accentColorHex: "#D6D8DB",
+            storageDirectoryPath: "/tmp/hosted",
+            theme: PurahABIThemeTokens.resolve(pack: BuiltInThemePacks.obsidianMono, isDark: true)
+        )
+
+        let updateCallback: @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void = { ptr, cStr in
+            let json = String(cString: cStr)
+            MainActor.assumeIsolated {
+                HostedUpdateProbe.calls.append((pointer: ptr, json: json))
+            }
+        }
+
+        func makeHosted(_ payload: PurahABIContextPayload) -> HostedPluginNSView {
+            HostedPluginNSView(
+                makeView: {
+                    createCount += 1
+                    return (NSView(), sentinel)
+                },
+                payload: payload,
+                updateFn: updateCallback,
+                isIntrinsicSized: true,
+                isSettingsView: false
+            )
+        }
+
+        let controller = NSHostingController(rootView: makeHosted(initialPayload))
+        let rootView = controller.view
+        rootView.layoutSubtreeIfNeeded()
+
+        // Re-rendering with the exact same payload must not emit a duplicate C-ABI call.
+        controller.rootView = makeHosted(initialPayload)
+        rootView.layoutSubtreeIfNeeded()
+        #expect(createCount == 1)
+        #expect(HostedUpdateProbe.calls.isEmpty)
+
+        // Switching theme pushes exactly one C-ABI update with the live mounted pointer.
+        controller.rootView = makeHosted(updatedPayload)
+        rootView.layoutSubtreeIfNeeded()
+        #expect(createCount == 1)
+        #expect(HostedUpdateProbe.calls.count == 1)
+        #expect(HostedUpdateProbe.calls.first?.pointer == sentinel)
+        #expect(HostedUpdateProbe.calls.first?.json.contains("\"obsidian-mono\"") == true)
+
+        // A second render with the same updated payload is deduplicated.
+        controller.rootView = makeHosted(updatedPayload)
+        rootView.layoutSubtreeIfNeeded()
+        #expect(HostedUpdateProbe.calls.count == 1)
+
+        // Dismantle clears the mounted pointer and cached JSON so nothing can dangle.
+        let coordinator = HostedPluginNSView.Coordinator()
+        coordinator.mountedPointer = sentinel
+        coordinator.lastSentJSON = "{}"
+        HostedPluginNSView.dismantleNSView(NSView(), coordinator: coordinator)
+        #expect(coordinator.mountedPointer == nil)
+        #expect(coordinator.lastSentJSON == nil)
     }
 
     // MARK: - Hover-only alert acknowledgment

@@ -49,49 +49,131 @@ public extension Color {
     }
 }
 
+// MARK: - Guaranteed Active Behind-Window Blur Backdrop (macOS 26+ Glass Companion)
+private final class PassThroughVisualEffectView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct PurahActiveBlurBackdropView: NSViewRepresentable {
+    let colorScheme: ColorScheme
+    let alpha: CGFloat
+
+    func makeNSView(context: Context) -> PassThroughVisualEffectView {
+        let view = PassThroughVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.material = .hudWindow
+        view.isEmphasized = false
+        view.alphaValue = alpha
+        view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        return view
+    }
+
+    func updateNSView(_ view: PassThroughVisualEffectView, context: Context) {
+        if abs(view.alphaValue - alpha) > 0.001 {
+            view.alphaValue = alpha
+        }
+        let targetAppearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        if view.appearance?.name != targetAppearance?.name {
+            view.appearance = targetAppearance
+        }
+    }
+}
+
 // MARK: - Apple Music Live Lyrics Aurora Background Modifier for Drawers
 public struct LiquidDrawerBackgroundModifier: ViewModifier {
     public let shape: UnevenRoundedRectangle
     public let accentColor: Color
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(shape: UnevenRoundedRectangle, accentColor: Color) {
         self.shape = shape
         self.accentColor = accentColor
     }
 
+    @ViewBuilder
     public func body(content: Content) -> some View {
-        let isDark = colorScheme == .dark
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let isDark = tokens.isDark
+        let isLiquidGlass = tokens.materialPreset == .liquidGlass
+
+        #if compiler(>=6.2)
+        if isLiquidGlass && !reduceTransparency, #available(macOS 26.0, *) {
+            let secondary = accentColor.harmonicSecondary()
+            content
+                .background {
+                    ZStack {
+                        // Layer 1: Guaranteed frame-#1 behind-window blur at airy alpha
+                        // so wallpaper bokeh and ambient light shine cleanly through `.clear`.
+                        PurahActiveBlurBackdropView(
+                            colorScheme: colorScheme,
+                            alpha: isDark ? 0.48 : 0.55
+                        )
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+
+                        // Layer 2: Native macOS 26+ Apple Liquid Glass sheen & rim as an
+                        // independent sibling (never nesting material inside `.glassEffect`).
+                        // Pure `.clear` (no extra opaque wash) maximizes luminous translucency
+                        // while Layer 1 guarantees smooth behind-window blur on frame #1.
+                        Color.clear
+                            .glassEffect(.clear, in: shape)
+                            .glassEffectTransition(.identity)
+
+                        // Layer 3: Subtle harmonic aurora clipped independently
+                        // so no parent mask layer interferes with `.glassEffect`'s native rim.
+                        LinearGradient(
+                            stops: [
+                                .init(color: accentColor.opacity(isDark ? 0.09 : 0.04), location: 0.0),
+                                .init(color: secondary.opacity(isDark ? 0.05 : 0.02), location: 0.65),
+                                .init(color: Color.clear, location: 1.0)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .clipShape(shape)
+                    }
+                }
+                .contentShape(shape)
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.28 : 0.08),
+                    radius: isDark ? 16 : 18,
+                    x: 0,
+                    y: isDark ? 5 : 6
+                )
+        } else {
+            fallbackDrawerBody(content: content, tokens: tokens, isDark: isDark, isLiquidGlass: isLiquidGlass)
+        }
+        #else
+        fallbackDrawerBody(content: content, tokens: tokens, isDark: isDark, isLiquidGlass: isLiquidGlass)
+        #endif
+    }
+
+    @ViewBuilder
+    private func fallbackDrawerBody(
+        content: Content,
+        tokens: PurahSurfaceTokens,
+        isDark: Bool,
+        isLiquidGlass: Bool
+    ) -> some View {
         content
             .background(
-                auroraBackground
+                auroraBackground(tokens: tokens)
             )
             .clipShape(shape)
             .contentShape(shape)
             .overlay(
-                ZStack {
-                    if !isDark {
-                        // Crisp inner specular rim for authentic Light-mode frosted glass
-                        shape
-                            .strokeBorder(Color.white.opacity(0.78), lineWidth: 1.0)
-                            .padding(0.75)
-                    }
-                    // Outer refractive hairline: soft white on dark glass, crisp graphite hairline on light glass
-                    shape
-                        .strokeBorder(
-                            isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.11),
-                            lineWidth: 0.8
-                        )
-                }
+                rimOverlay(for: tokens)
             )
             .shadow(
-                color: Color.black.opacity(isDark ? 0.35 : 0.09),
-                radius: isDark ? 16 : 18,
+                color: isLiquidGlass ? Color.black.opacity(isDark ? 0.35 : 0.09) : tokens.ambientShadow,
+                radius: isLiquidGlass ? (isDark ? 16 : 18) : tokens.variant.shadowRadius,
                 x: 0,
                 y: isDark ? 5 : 6
             )
             .shadow(
-                color: isDark ? .clear : Color.black.opacity(0.05),
+                color: isLiquidGlass ? (isDark ? .clear : Color.black.opacity(0.05)) : tokens.contactShadow,
                 radius: 3,
                 x: 0,
                 y: 1
@@ -99,67 +181,188 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
     }
 
     @ViewBuilder
-    private var auroraBackground: some View {
-        let isDark = colorScheme == .dark
+    private func auroraBackground(tokens: PurahSurfaceTokens) -> some View {
+        let isDark = tokens.isDark
         let secondary = accentColor.harmonicSecondary()
+        let variant = tokens.variant
 
         ZStack {
-            // 1. Native SwiftUI system blur material: denser regularMaterial + porcelain
-            // veil in Light mode keeps text crisp over busy light desktop windows.
-            if isDark {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
+            if reduceTransparency {
+                Rectangle().fill(tokens.surface0)
             } else {
-                Rectangle()
-                    .fill(.regularMaterial)
-                Rectangle()
-                    .fill(Color.white.opacity(0.54))
+                switch tokens.materialPreset {
+                case .liquidGlass:
+                    if isDark {
+                        Rectangle().fill(.ultraThinMaterial)
+                    } else {
+                        Rectangle().fill(.ultraThinMaterial)
+                        Rectangle().fill(Color.white.opacity(0.32))
+                    }
+                case .frostedTonal:
+                    Rectangle().fill(.regularMaterial)
+                    Rectangle().fill(Color(hex: variant.drawerFillHex).opacity(0.92))
+                case .mattePaper:
+                    Rectangle().fill(Color(hex: variant.drawerFillHex).opacity(0.98))
+                case .slateNeon:
+                    Rectangle().fill(.ultraThinMaterial)
+                    Rectangle().fill(Color(hex: variant.drawerFillHex).opacity(variant.drawerFillOpacity))
+                }
+                if tokens.materialPreset == .liquidGlass || variant.auroraEnabled {
+                    LinearGradient(
+                        stops: [
+                            .init(color: accentColor.opacity(isDark ? 0.14 : 0.065), location: 0.0),
+                            .init(color: secondary.opacity(isDark ? 0.09 : 0.032), location: 0.65),
+                            .init(color: Color.clear, location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .opacity(tokens.materialPreset == .liquidGlass ? 1.0 : (variant.auroraStrength / 0.42))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rimOverlay(for tokens: PurahSurfaceTokens) -> some View {
+        let width = tokens.geometry.borderWidth
+        let isDark = tokens.isDark
+        if reduceTransparency {
+            ZStack {
+                shape.strokeBorder(
+                    tokens.borderStyle == .runeAccent
+                        ? tokens.primaryAccent.opacity(0.55)
+                        : tokens.hairlineBorder,
+                    lineWidth: width
+                )
+                if tokens.borderStyle == .runeAccent {
+                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: false)
+                        .clipShape(shape)
+                }
+            }
+        } else if tokens.borderStyle == .refractiveDoubleRim {
+            // Exact Liquid Native parity: delicate single white hairline in Dark mode;
+            // crisp inner specular rim + graphite hairline in Light mode.
+            ZStack {
+                if !isDark {
+                    shape
+                        .strokeBorder(Color.white.opacity(0.78), lineWidth: 1.0)
+                        .padding(0.75)
+                }
+                shape.strokeBorder(
+                    isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.11),
+                    lineWidth: 0.8
+                )
+            }
+        } else {
+            ZStack {
+                if tokens.borderStyle == .razorHairline {
+                    shape.strokeBorder(tokens.hairlineBorder, lineWidth: width)
+                }
+                if tokens.borderStyle == .bevelTactile {
+                    shape
+                        .strokeBorder(Color.white.opacity(isDark ? 0.10 : 0.70), lineWidth: 1)
+                        .padding(0.5)
+                }
+                shape.strokeBorder(
+                    tokens.borderStyle == .runeAccent
+                        ? tokens.primaryAccent.opacity(0.45)
+                        : tokens.hairlineBorder,
+                    lineWidth: width
+                )
+                if tokens.borderStyle == .runeAccent {
+                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: true)
+                        .clipShape(shape)
+                }
+            }
+        }
+    }
+}
+
+private struct RuneCornerOverlay: View {
+    let accentColor: Color
+    let showsGlow: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let length: CGFloat = 8
+            let inset: CGFloat = 6
+            let left = inset
+            let right = size.width - inset
+            let top = inset
+            let bottom = size.height - inset
+
+            var paths: [Path] {
+                var result: [Path] = []
+                var path = Path()
+                path.move(to: CGPoint(x: left, y: top + length))
+                path.addLine(to: CGPoint(x: left, y: top))
+                path.addLine(to: CGPoint(x: left + length, y: top))
+                result.append(path)
+
+                path = Path()
+                path.move(to: CGPoint(x: right - length, y: top))
+                path.addLine(to: CGPoint(x: right, y: top))
+                path.addLine(to: CGPoint(x: right, y: top + length))
+                result.append(path)
+
+                path = Path()
+                path.move(to: CGPoint(x: right, y: bottom - length))
+                path.addLine(to: CGPoint(x: right, y: bottom))
+                path.addLine(to: CGPoint(x: right - length, y: bottom))
+                result.append(path)
+
+                path = Path()
+                path.move(to: CGPoint(x: left + length, y: bottom))
+                path.addLine(to: CGPoint(x: left, y: bottom))
+                path.addLine(to: CGPoint(x: left, y: bottom - length))
+                result.append(path)
+                return result
             }
 
-            // 2. Translucent aurora ambient gradient (whisper-soft in Light mode so it never looks muddy)
-            LinearGradient(
-                stops: [
-                    .init(color: accentColor.opacity(isDark ? 0.14 : 0.065), location: 0.0),
-                    .init(color: secondary.opacity(isDark ? 0.09 : 0.032), location: 0.65),
-                    .init(color: Color.clear, location: 1.0)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            for path in paths {
+                context.stroke(
+                    path,
+                    with: .color(accentColor.opacity(0.82)),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                )
+            }
         }
+        .allowsHitTesting(false)
+        .shadow(color: showsGlow ? accentColor.opacity(0.30) : .clear, radius: showsGlow ? 2.5 : 0)
     }
 }
 
 // MARK: - Apple Music Aurora Card Modifier
 public struct LiquidCardBackgroundModifier: ViewModifier {
-    public let cornerRadius: CGFloat
+    public let cornerRadius: CGFloat?
     public let strokeColor: Color?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    public init(cornerRadius: CGFloat = 10, strokeColor: Color? = nil) {
+    public init(cornerRadius: CGFloat? = nil, strokeColor: Color? = nil) {
         self.cornerRadius = cornerRadius
         self.strokeColor = strokeColor
     }
 
     public func body(content: Content) -> some View {
-        let isDark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let isDark = tokens.isDark
+        let isLiquidGlass = tokens.materialPreset == .liquidGlass
+        let radius = cornerRadius ?? CGFloat(tokens.geometry.cardRadius)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let accent = strokeColor ?? Color.accentColor
 
         content
             .background(
-                auroraCardBackground(accent: accent)
+                auroraCardBackground(accent: accent, tokens: tokens)
             )
             .clipShape(shape)
             .overlay(
-                shape
-                    .strokeBorder(
-                        isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.085),
-                        lineWidth: 0.8
-                    )
+                cardRimOverlay(for: tokens, shape: shape)
             )
             .shadow(
-                color: isDark ? .clear : Color.black.opacity(0.035),
+                color: isLiquidGlass ? (isDark ? .clear : Color.black.opacity(0.035)) : tokens.contactShadow,
                 radius: 2,
                 x: 0,
                 y: 1
@@ -167,27 +370,89 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
     }
 
     @ViewBuilder
-    private func auroraCardBackground(accent: Color) -> some View {
-        let isDark = colorScheme == .dark
+    private func auroraCardBackground(accent: Color, tokens: PurahSurfaceTokens) -> some View {
+        let isDark = tokens.isDark
         let secondary = accent.harmonicSecondary()
+        let isLiquidGlass = tokens.materialPreset == .liquidGlass
 
         ZStack {
-            // Pure SwiftUI translucent fill for inner rows to eliminate redundant nested 4MB WindowServer blur buffers
-            if isDark {
-                Color(NSColor.controlBackgroundColor).opacity(0.45)
+            if reduceTransparency {
+                Rectangle().fill(tokens.surface1)
+            } else if isLiquidGlass {
+                // Airy translucent tint lets the drawer's native Liquid Glass refraction
+                // shine cleanly through inner rows without nesting a second glass buffer.
+                if isDark {
+                    Color.white.opacity(0.055)
+                } else {
+                    Color.white.opacity(0.38)
+                }
+                LinearGradient(
+                    stops: [
+                        .init(color: accent.opacity(isDark ? 0.10 : 0.04), location: 0.0),
+                        .init(color: secondary.opacity(isDark ? 0.06 : 0.02), location: 0.70),
+                        .init(color: Color.clear, location: 1.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             } else {
-                Color.white.opacity(0.76)
+                Rectangle().fill(tokens.cardFill)
+                if tokens.auroraEnabled {
+                    LinearGradient(
+                        stops: [
+                            .init(color: accent.opacity(isDark ? 0.12 : 0.045), location: 0.0),
+                            .init(color: secondary.opacity(isDark ? 0.08 : 0.025), location: 0.70),
+                            .init(color: Color.clear, location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .opacity(tokens.auroraStrength / 0.42)
+                }
             }
+        }
+    }
 
-            LinearGradient(
-                stops: [
-                    .init(color: accent.opacity(isDark ? 0.12 : 0.045), location: 0.0),
-                    .init(color: secondary.opacity(isDark ? 0.08 : 0.025), location: 0.70),
-                    .init(color: Color.clear, location: 1.0)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+    @ViewBuilder
+    private func cardRimOverlay(for tokens: PurahSurfaceTokens, shape: RoundedRectangle) -> some View {
+        if reduceTransparency {
+            shape.strokeBorder(
+                tokens.borderStyle == .runeAccent
+                    ? tokens.primaryAccent.opacity(0.45)
+                    : tokens.hairlineBorder,
+                lineWidth: tokens.geometry.borderWidth
             )
+        } else if tokens.materialPreset == .liquidGlass {
+            shape.strokeBorder(
+                tokens.isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.085),
+                lineWidth: 0.8
+            )
+        } else {
+            ZStack {
+                if tokens.borderStyle == .razorHairline {
+                    shape.strokeBorder(tokens.hairlineBorder, lineWidth: 1)
+                } else if tokens.borderStyle == .bevelTactile {
+                    shape
+                        .strokeBorder(
+                            Color.white.opacity(tokens.isDark ? 0.08 : 0.68),
+                            lineWidth: 1
+                        )
+                        .padding(0.5)
+                    shape
+                        .strokeBorder(
+                            Color.black.opacity(tokens.isDark ? 0.14 : 0.06),
+                            lineWidth: 1
+                        )
+                        .padding(-0.5)
+                }
+
+                shape.strokeBorder(
+                    tokens.borderStyle == .runeAccent
+                        ? tokens.primaryAccent.opacity(0.35)
+                        : tokens.cardBorder,
+                    lineWidth: tokens.geometry.borderWidth
+                )
+            }
         }
     }
 }
@@ -197,7 +462,7 @@ public extension View {
         modifier(LiquidDrawerBackgroundModifier(shape: shape, accentColor: accentColor))
     }
 
-    func liquidCardBackground(cornerRadius: CGFloat = 10, strokeColor: Color? = nil) -> some View {
+    func liquidCardBackground(cornerRadius: CGFloat? = nil, strokeColor: Color? = nil) -> some View {
         modifier(LiquidCardBackgroundModifier(cornerRadius: cornerRadius, strokeColor: strokeColor))
     }
 }

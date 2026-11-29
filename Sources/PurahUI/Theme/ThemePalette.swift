@@ -3,6 +3,28 @@ import SwiftUI
 import AppKit
 import PurahCore
 
+public extension PurahThemeTypographyStyle {
+    var fontDesign: Font.Design {
+        switch self {
+        case .rounded: return .rounded
+        case .sans: return .default
+        case .monospaced: return .monospaced
+        case .serif: return .serif
+        }
+    }
+}
+
+public extension PurahThemeTypographyStyle {
+    var nsFontDesign: NSFontDescriptor.SystemDesign {
+        switch self {
+        case .rounded: return .rounded
+        case .sans: return .default
+        case .monospaced: return .monospaced
+        case .serif: return .serif
+        }
+    }
+}
+
 public struct ThemePalette: Sendable {
     public let style: AppThemeStyle
     public let primaryAccent: Color
@@ -25,28 +47,22 @@ public struct ThemePalette: Sendable {
 
     @MainActor
     public func podColor(for podId: String, store: PurahWorkspaceStore? = nil) -> Color {
+        let themeManager = ThemeManager.shared
+        let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+
+        // Force-monochrome or a monochrome theme pack (e.g. Obsidian Mono)
+        // overrides per-pod dynamic telemetry colors for a unified aesthetic.
+        if themeManager.packStore.effectivePodAccentPolicy == .monochrome {
+            return Color(hex: themeManager.resolvedPodHex(for: podId, store: store, isDark: isDark))
+        }
+
         // 1. Plugin-provided dynamic real-time accent color (e.g. telemetry load color)
         if let dynamicColor = PluginRegistry.shared.catalogPlugin(for: podId)?.dynamicAccentColor(store: store) {
             return dynamicColor
         }
 
-        // 2. Custom user color override
-        if let store, let customHex = store.customPodColors[podId] {
-            return Color(hex: customHex)
-        }
-
-        // 3. Plugin manifest default color hex
-        if let manifest = PluginRegistry.shared.catalogPlugin(for: podId)?.manifest {
-            return Color(hex: manifest.defaultColorHex)
-        }
-
-        // 4. SlotPod default color hex
-        if let pod = store?.pods.first(where: { $0.id == podId }) {
-            return Color(hex: pod.defaultColorHex)
-        }
-
-        // 5. Fallback primary accent
-        return primaryAccent
+        // 2. ThemePack pod policy and per-pod palette, then custom/default hex.
+        return Color(hex: themeManager.resolvedPodHex(for: podId, store: store, isDark: isDark))
     }
 
     /// Returns a contrast-safe foreground/icon accent for the given appearance.
@@ -57,32 +73,141 @@ public struct ThemePalette: Sendable {
     public func podInkColor(for podId: String, store: PurahWorkspaceStore? = nil, colorScheme: ColorScheme) -> Color {
         podColor(for: podId, store: store).adaptiveInk(for: colorScheme)
     }
-
     /// Semantic surface, border, and elevation tokens tuned per color scheme.
+    @MainActor
     public static func surfaceTokens(for colorScheme: ColorScheme) -> PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
-    public static func palette(for style: AppThemeStyle = .native) -> ThemePalette {
-        ThemePalette(
+    @MainActor
+    public static func palette(
+        for style: AppThemeStyle = .native,
+        themePack: PurahThemePack? = nil
+    ) -> ThemePalette {
+        let pack = themePack ?? BuiltInThemePacks.liquidNative
+        let light = pack.resolvedVariant(forDark: false)
+        let dark = pack.resolvedVariant(forDark: true)
+
+        func dynamicColor(
+            lightHex: String,
+            lightOpacity: Double = 1,
+            darkHex: String,
+            darkOpacity: Double = 1
+        ) -> Color {
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let hex = isDark ? darkHex : lightHex
+                let opacity = isDark ? darkOpacity : lightOpacity
+                let components = HexColor.parse(hex)
+                    ?? HexColor.Components(red: 0, green: 0, blue: 0, alpha: 1)
+                return NSColor(
+                    srgbRed: components.red,
+                    green: components.green,
+                    blue: components.blue,
+                    alpha: components.alpha * opacity
+                )
+            })
+        }
+
+        if pack.id == ThemePackStore.liquidNativeId {
+            return ThemePalette(
+                style: .native,
+                primaryAccent: Color.accentColor,
+                secondaryAccent: Color.secondary,
+                background: Color(nsColor: .windowBackgroundColor),
+                surfaceBackground: Color(nsColor: .controlBackgroundColor),
+                glassBackground: Color(nsColor: .windowBackgroundColor).opacity(0.85),
+                solidDrawerBackground: Color(nsColor: .windowBackgroundColor).opacity(0.75),
+                railBackground: Color(nsColor: .windowBackgroundColor),
+                borderColor: Color(nsColor: .separatorColor).opacity(0.6),
+                highlightBorderColor: Color.accentColor.opacity(0.8),
+                warningAccent: dynamicColor(
+                    lightHex: light.warningAccentHex,
+                    darkHex: dark.warningAccentHex
+                ),
+                dangerAccent: dynamicColor(
+                    lightHex: light.dangerAccentHex,
+                    darkHex: dark.dangerAccentHex
+                ),
+                successAccent: dynamicColor(
+                    lightHex: light.successAccentHex,
+                    darkHex: dark.successAccentHex
+                ),
+                useGlow: light.glowEnabled || dark.glowEnabled,
+                useRuneCorners: pack.borderStyle == .runeAccent,
+                cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
+                fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                    .displayFont(size: 15, weight: .semibold),
+                fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                    .monoFont(size: 11, weight: .regular)
+            )
+        }
+
+        return ThemePalette(
             style: .native,
-            primaryAccent: Color.accentColor,
-            secondaryAccent: Color.secondary,
-            background: Color(nsColor: .windowBackgroundColor),
-            surfaceBackground: Color(nsColor: .controlBackgroundColor),
-            glassBackground: Color(nsColor: .windowBackgroundColor).opacity(0.85),
-            solidDrawerBackground: Color(nsColor: .windowBackgroundColor).opacity(0.75),
-            railBackground: Color(nsColor: .windowBackgroundColor),
-            borderColor: Color(nsColor: .separatorColor).opacity(0.6),
-            highlightBorderColor: Color.accentColor.opacity(0.8),
-            warningAccent: Color.orange,
-            dangerAccent: Color.red,
-            successAccent: Color.green,
-            useGlow: false,
-            useRuneCorners: false,
-            cornerRadius: 12.0,
-            fontTitle: Font.system(.headline, design: .rounded).weight(.semibold),
-            fontMono: Font.system(.caption, design: .monospaced)
+            primaryAccent: dynamicColor(
+                lightHex: light.primaryAccentHex,
+                darkHex: dark.primaryAccentHex
+            ),
+            secondaryAccent: dynamicColor(
+                lightHex: light.secondaryInkHex,
+                darkHex: dark.secondaryInkHex
+            ),
+            background: dynamicColor(
+                lightHex: light.surface0Hex,
+                darkHex: dark.surface0Hex
+            ),
+            surfaceBackground: dynamicColor(
+                lightHex: light.surface1Hex,
+                darkHex: dark.surface1Hex
+            ),
+            glassBackground: dynamicColor(
+                lightHex: light.drawerFillHex,
+                lightOpacity: light.drawerFillOpacity,
+                darkHex: dark.drawerFillHex,
+                darkOpacity: dark.drawerFillOpacity
+            ),
+            solidDrawerBackground: dynamicColor(
+                lightHex: light.drawerFillHex,
+                lightOpacity: light.drawerFillOpacity,
+                darkHex: dark.drawerFillHex,
+                darkOpacity: dark.drawerFillOpacity
+            ),
+            railBackground: dynamicColor(
+                lightHex: light.surface0Hex,
+                darkHex: dark.surface0Hex
+            ),
+            borderColor: dynamicColor(
+                lightHex: light.hairlineBorderHex,
+                lightOpacity: light.hairlineBorderOpacity,
+                darkHex: dark.hairlineBorderHex,
+                darkOpacity: dark.hairlineBorderOpacity
+            ),
+            highlightBorderColor: dynamicColor(
+                lightHex: light.specularBorderHex,
+                lightOpacity: light.specularBorderOpacity,
+                darkHex: dark.specularBorderHex,
+                darkOpacity: dark.specularBorderOpacity
+            ),
+            warningAccent: dynamicColor(
+                lightHex: light.warningAccentHex,
+                darkHex: dark.warningAccentHex
+            ),
+            dangerAccent: dynamicColor(
+                lightHex: light.dangerAccentHex,
+                darkHex: dark.dangerAccentHex
+            ),
+            successAccent: dynamicColor(
+                lightHex: light.successAccentHex,
+                darkHex: dark.successAccentHex
+            ),
+            useGlow: light.glowEnabled || dark.glowEnabled,
+            useRuneCorners: pack.borderStyle == .runeAccent,
+            cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
+            fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                .displayFont(size: 15, weight: .semibold),
+            fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                .monoFont(size: 11, weight: .regular)
         )
     }
 }
@@ -97,9 +222,6 @@ public extension Color {
         return Color(hex: TagTintContrast.adjustedHex(hex: hex, background: TagTintContrast.lightGlassReference))
     }
 
-    /// Adapts a vibrant accent color so it remains crisp and legible as foreground
-    /// text, icons, or badges on Light-mode frosted glass while leaving Dark mode
-    /// completely unchanged.
     func adaptiveInk(for colorScheme: ColorScheme) -> Color {
         guard colorScheme == .light else { return self }
         return LightInkContrastCache.shared.adapted(self)
@@ -120,15 +242,10 @@ public extension Color {
     func toHex() -> String? {
         let nsColor = NSColor(self)
         guard let rgbColor = nsColor.usingColorSpace(.sRGB) else { return nil }
-        // Clamped: an extended-range colour can push a component past 1.0, and
-        // the table has no entry there.
-        let r = Self.byte(rgbColor.redComponent)
-        let g = Self.byte(rgbColor.greenComponent)
-        let b = Self.byte(rgbColor.blueComponent)
-        // A lookup beats `String(format:)` here: this runs once per rail chip
-        // per render, and the format path builds an NSString through the CF
-        // format parser each time.
-        return "#" + Self.hexBytes[r] + Self.hexBytes[g] + Self.hexBytes[b]
+        let red = Self.byte(rgbColor.redComponent)
+        let green = Self.byte(rgbColor.greenComponent)
+        let blue = Self.byte(rgbColor.blueComponent)
+        return "#" + Self.hexBytes[red] + Self.hexBytes[green] + Self.hexBytes[blue]
     }
 
     private static let hexBytes: [String] = (0...255).map { String(format: "%02X", $0) }
@@ -137,29 +254,27 @@ public extension Color {
         min(255, max(0, Int((component * 255).rounded())))
     }
 
-    /// Returns deep slate-black (#0F111A) for medium/bright accent fills, or crisp white for very dark fills.
     var highContrastInk: Color {
         if let srgb = NSColor(self).usingColorSpace(.sRGB) {
-            let luminance = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
-            if luminance < 0.28 {
+            let components = HexColor.Components(
+                red: Double(srgb.redComponent),
+                green: Double(srgb.greenComponent),
+                blue: Double(srgb.blueComponent),
+                alpha: Double(srgb.alphaComponent)
+            )
+            let relativeLuminance = TagTintContrast.relativeLuminance(components)
+            if relativeLuminance < 0.18 {
                 return .white
             }
         }
         return Self.slateInk
     }
 
-    /// The slate-black used on light and mid-tone fills (#0F111A).
-    ///
-    /// `highContrastInk` needs a colour to evaluate; badges drawn on a fixed
-    /// fill (orange, green, yellow) always want this value, so it is exposed on
-    /// its own rather than spelled out as a literal at every call site.
     static let slateInk = Color(red: 0.059, green: 0.067, blue: 0.102)
 }
 
-/// Keeps a tag's identity but gives its text enough contrast on light surfaces.
 public enum TagTintContrast {
     public static let minimumRatio = 4.6
-    /// Reference luminance of a Light-mode frosted porcelain drawer surface (#F4F5F8).
     public static let lightGlassReference = HexColor.Components(
         red: 0.956,
         green: 0.961,
@@ -228,8 +343,6 @@ public enum TagTintContrast {
     }
 }
 
-/// Fast thread-safe cache for adapting arbitrary SwiftUI colors into crisp
-/// Light-mode foreground inks (WCAG >= 4.6 against frosted light glass).
 private final class LightInkContrastCache: @unchecked Sendable {
     static let shared = LightInkContrastCache()
     private let lock = NSLock()
@@ -254,78 +367,124 @@ private final class LightInkContrastCache: @unchecked Sendable {
     }
 }
 
-/// Unified Dark/Light semantic surface, border, and elevation tokens so drawers,
-/// HUD strips, cards, and settings share one cohesive macOS visual language.
 public struct PurahSurfaceTokens: Sendable {
     public let colorScheme: ColorScheme
+    public let themePack: PurahThemePack
+    public let variant: PurahThemeVariant
+
     public var isDark: Bool { colorScheme == .dark }
 
+    @MainActor
     public init(colorScheme: ColorScheme) {
+        self.init(
+            themePack: ThemeManager.shared.activeThemePack,
+            colorScheme: colorScheme
+        )
+    }
+
+    public init(themePack: PurahThemePack, colorScheme: ColorScheme) {
+        self.themePack = themePack
         self.colorScheme = colorScheme
+        self.variant = themePack.resolvedVariant(forDark: colorScheme == .dark)
     }
 
-    /// Elevated floating overlay panel (Sculptor rail HUD, hover preview, dock).
-    public var hudFill: Color {
-        isDark ? Color.black.opacity(0.46) : Color.white.opacity(0.76)
-    }
-
-    /// Stronger floating badge/banner fill (dock pills, drop overlays, tooltips).
-    public var hudStrongFill: Color {
-        isDark ? Color.black.opacity(0.64) : Color.white.opacity(0.88)
-    }
-
-    /// Subtle raised card surface inside drawers and settings panels.
-    public var cardFill: Color {
-        isDark ? Color.primary.opacity(0.035) : Color.white.opacity(0.66)
-    }
-
-    /// Secondary neutral chip / pill / control plate fill.
-    public var controlFill: Color {
-        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055)
-    }
-
-    /// Elevated control pill fill (e.g. header action group or hovered pill).
+    public var surface0: Color { Color(hex: variant.surface0Hex) }
+    public var surface1: Color { Color(hex: variant.surface1Hex) }
+    public var surface2: Color { Color(hex: variant.surface2Hex) }
+    public var surface3: Color { Color(hex: variant.surface3Hex) }
+    public var surface4: Color { Color(hex: variant.surface4Hex) }
+    public var drawerFill: Color { Color(hex: variant.drawerFillHex).opacity(variant.drawerFillOpacity) }
+    public var cardFill: Color { Color(hex: variant.cardFillHex).opacity(variant.cardFillOpacity) }
+    public var controlFill: Color { Color(hex: variant.controlFillHex).opacity(variant.controlFillOpacity) }
     public var controlElevatedFill: Color {
-        isDark ? Color.white.opacity(0.15) : Color.black.opacity(0.085)
+        Color(hex: variant.controlElevatedFillHex).opacity(variant.controlElevatedFillOpacity)
     }
-
-    /// Subtle hairline outer border for drawers and HUD surfaces.
     public var hairlineBorder: Color {
-        isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.11)
+        Color(hex: variant.hairlineBorderHex).opacity(variant.hairlineBorderOpacity)
     }
-
-    /// Subtle inner specular highlight along glass edges.
     public var innerSpecularBorder: Color {
-        isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.78)
+        Color(hex: variant.specularBorderHex).opacity(variant.specularBorderOpacity)
     }
-
-    /// Crisp card border inside a drawer or settings panel.
     public var cardBorder: Color {
-        isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.085)
+        Color(hex: variant.hairlineBorderHex).opacity(variant.hairlineBorderOpacity * 0.72)
+    }
+    public var primaryAccent: Color { Color(hex: variant.primaryAccentHex) }
+    public var warningAccent: Color { Color(hex: variant.warningAccentHex) }
+    public var dangerAccent: Color { Color(hex: variant.dangerAccentHex) }
+    public var successAccent: Color { Color(hex: variant.successAccentHex) }
+
+    public var hudFill: Color {
+        materialPreset == .liquidGlass
+            ? (isDark ? Color.black.opacity(0.46) : Color.white.opacity(0.76))
+            : surface2.opacity(0.88)
     }
 
-    /// Primary ink for HUD / overlay controls.
-    public var hudPrimaryInk: Color {
-        isDark ? .white : Color(red: 0.11, green: 0.13, blue: 0.17)
+    public var hudStrongFill: Color {
+        materialPreset == .liquidGlass
+            ? (isDark ? Color.black.opacity(0.64) : Color.white.opacity(0.88))
+            : surface3.opacity(0.95)
     }
 
-    /// Secondary muted ink for HUD / overlay captions.
-    public var hudSecondaryInk: Color {
-        isDark ? Color.white.opacity(0.72) : Color(red: 0.34, green: 0.38, blue: 0.46)
-    }
-
-    /// Ambient drop shadow color.
-    public var ambientShadow: Color {
-        isDark ? Color.black.opacity(0.38) : Color.black.opacity(0.10)
-    }
-
-    /// Crisp contact shadow color for light-mode elevation.
+    public var hudPrimaryInk: Color { Color(hex: variant.primaryInkHex) }
+    public var hudSecondaryInk: Color { Color(hex: variant.secondaryInkHex) }
+    public var ambientShadow: Color { Color.black.opacity(variant.shadowOpacity) }
     public var contactShadow: Color {
-        isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.06)
+        Color.black.opacity(variant.shadowOpacity * (isDark ? 0.62 : 0.55))
+    }
+    public var destructiveInk: Color { dangerAccent }
+    public var geometry: PurahThemeGeometry { themePack.geometry }
+    public var fontDesign: Font.Design { themePack.typographyStyle.fontDesign }
+    public var materialPreset: PurahThemeMaterialPreset { themePack.materialPreset }
+    public var borderStyle: PurahThemeBorderStyle { themePack.borderStyle }
+    public var auroraEnabled: Bool { variant.auroraEnabled }
+    public var auroraStrength: Double { variant.auroraStrength }
+    public var glowEnabled: Bool { variant.glowEnabled }
+    public var glowStrength: Double { variant.glowStrength }
+
+    public var typography: PurahThemeTypography { themePack.typography }
+    public var titleTracking: CGFloat { CGFloat(typography.titleTracking) }
+    public var labelTracking: CGFloat { CGFloat(typography.labelTracking) }
+    public var uppercaseSectionLabels: Bool { typography.uppercaseSectionLabels }
+
+    @MainActor
+    public func displayFont(size: CGFloat, weight: Font.Weight = .bold) -> Font {
+        PurahFontResolver.resolvedFont(
+            preferredFamily: typography.displayFontFamily,
+            cjkFamily: typography.cjkFontFamily,
+            fallbackDesign: themePack.typographyStyle.fontDesign,
+            size: size,
+            weight: weight,
+            isCJKLocale: isCJKLocale
+        )
     }
 
-    /// Semantic destructive red with crisp contrast in both schemes.
-    public var destructiveInk: Color {
-        Color(hex: isDark ? "#F87171" : "#DC2626")
+    @MainActor
+    public func bodyFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        PurahFontResolver.resolvedFont(
+            preferredFamily: typography.bodyFontFamily,
+            cjkFamily: typography.cjkFontFamily,
+            fallbackDesign: themePack.typographyStyle.fontDesign,
+            size: size,
+            weight: weight,
+            isCJKLocale: isCJKLocale
+        )
+    }
+
+    @MainActor
+    public func monoFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        PurahFontResolver.resolvedFont(
+            preferredFamily: typography.monoFontFamily,
+            cjkFamily: nil,
+            fallbackDesign: .monospaced,
+            size: size,
+            weight: weight,
+            isCJKLocale: false
+        )
+    }
+
+    @MainActor
+    private var isCJKLocale: Bool {
+        LocalizationManager.shared.resolvedLanguage == .chinese
+            || LocalizationManager.shared.resolvedLanguage == .traditionalChinese
     }
 }

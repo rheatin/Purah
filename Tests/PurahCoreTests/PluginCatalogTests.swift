@@ -38,6 +38,19 @@ struct PluginCatalogTests {
         )
     }
 
+    private func theme(
+        id: String,
+        name: String = "Theme",
+        downloadUrl: String? = "https://example.com/theme.purahtheme"
+    ) -> PurahThemeCatalogEntry {
+        PurahThemeCatalogEntry(
+            id: id, name: name, author: "Tester", version: "1.0.0", summary: "Test theme",
+            downloadUrl: downloadUrl,
+            previewSwatches: ["#101010", "#202020", "#303030", "#404040", "#505050"],
+            supportedAppearances: ["dark", "light"], podAccentPolicy: .perPod, tags: ["test"]
+        )
+    }
+
     @Test("A catalog decodes from its wire shape")
     func testDecode() throws {
         let json = """
@@ -230,6 +243,99 @@ struct PluginCatalogTests {
                 "Every entry in the shipped catalog must name a download target")
         #expect(Set(catalog.entries.map(\.id)).count == catalog.entries.count,
                 "The shipped catalog must not contain duplicate ids")
+        #expect(!catalog.themes.isEmpty)
+        #expect(catalog.installableThemeEntries.count == catalog.themes.count)
+        #expect(catalog.deduplicatedThemes().count == catalog.themes.count)
+        #expect(catalog.themes.allSatisfy { !BuiltInThemePacks.builtInIDs.contains($0.id) })
+    }
+
+    @Test("Theme catalog entries decode and plugin-only catalogs remain valid")
+    func testThemeCatalogDecode() throws {
+        let catalog = PurahPluginCatalog(
+            entries: [],
+            themes: [theme(id: "com.example.theme")]
+        )
+        let data = try JSONEncoder().encode(catalog)
+        let decoded = try PluginCatalogService.decode(data)
+        #expect(decoded.themes.map(\.id) == ["com.example.theme"])
+
+        let legacy = #"{"schemaVersion":1,"plugins":[]}"#
+        let decodedLegacy = try PluginCatalogService.decode(Data(legacy.utf8))
+        #expect(decodedLegacy.themes.isEmpty)
+    }
+
+    @Test("A malformed theme entry is skipped without failing the catalog")
+    func testLossyThemeEntry() throws {
+        let malformedName = 42
+        let json = """
+        {
+          "schemaVersion": 1,
+          "plugins": [],
+          "themes": [
+            {"id": "bad.theme", "name": \(malformedName), "previewSwatches": [], "supportedAppearances": [], "podAccentPolicy": "perPod", "tags": []},
+            {"id": "good.theme", "name": "Good Theme", "downloadUrl": "https://example.com/good.purahtheme", "previewSwatches": [], "supportedAppearances": [], "podAccentPolicy": "perPod", "tags": []}
+          ]
+        }
+        """
+        let catalog = try PluginCatalogService.decode(Data(json.utf8))
+        #expect(catalog.themes.map(\.id) == ["good.theme"])
+    }
+
+    @Test("A wrong-typed themes container preserves plugin decoding")
+    func testWrongTypedThemesContainerDoesNotFailCatalog() throws {
+        let json = """
+        {
+          "schemaVersion": 1,
+          "plugins": [],
+          "themes": {}
+        }
+        """
+        let catalog = try PluginCatalogService.decode(Data(json.utf8))
+        #expect(catalog.entries.isEmpty)
+        #expect(catalog.themes.isEmpty)
+    }
+
+    @Test("Themes deduplicate and require a download URL")
+    func testThemeInstallabilityAndDeduplication() {
+        let catalog = PurahPluginCatalog(
+            entries: [],
+            themes: [
+                theme(id: "duplicate", name: "First"),
+                theme(id: "duplicate", name: "Second"),
+                theme(id: "missing-download", downloadUrl: nil),
+                theme(id: "blank-download", downloadUrl: "")
+            ]
+        )
+        #expect(catalog.deduplicatedThemes().count == 3)
+        #expect(catalog.installableThemeEntries.map(\.id) == ["duplicate"])
+    }
+
+    @Test("Remote themes cannot shadow built-ins and cache/fail softly")
+    func testRemoteThemeCachingAndFailureSoftness() async throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_catalog_cache"))
+        let payload = PurahPluginCatalog(
+            entries: [manifest(id: "com.example.plugin")],
+            themes: [
+                theme(id: "com.example.remote-theme", name: "Remote"),
+                theme(id: "liquid-native", name: "Shadow")
+            ]
+        )
+        let seeded = PluginCatalogService(provider: StubProvider(data: try JSONEncoder().encode(payload)), userDefaults: defaults)
+        await seeded.refresh()
+
+        #expect(seeded.remoteEntries.map(\.id) == ["com.example.plugin"])
+        #expect(seeded.remoteThemes.map(\.id) == ["com.example.remote-theme"])
+
+        let relaunched = PluginCatalogService(provider: nil, userDefaults: defaults)
+        #expect(relaunched.remoteThemes.map(\.id) == ["com.example.remote-theme"])
+
+        let failing = PluginCatalogService(provider: StubProvider(error: PluginCatalogError.network("offline")), userDefaults: defaults)
+        await failing.refresh(force: true)
+        guard case .failed = failing.state else {
+            Issue.record("Expected failed refresh state")
+            return
+        }
+        #expect(failing.remoteThemes.map(\.id) == ["com.example.remote-theme"])
     }
 }
 

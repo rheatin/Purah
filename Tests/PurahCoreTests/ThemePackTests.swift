@@ -1,0 +1,405 @@
+import Testing
+import Foundation
+@testable import PurahCore
+
+@Suite("Theme Pack Engine")
+@MainActor
+struct ThemePackTests {
+
+    private func makeThemeStore(directoryName: String, defaults: UserDefaults) throws -> ThemePackStore {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("PurahThemeTests", isDirectory: true)
+            .appendingPathComponent(directoryName, isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return ThemePackStore(themesDirectory: directory, defaults: defaults)
+    }
+
+    private func variant(
+        surface: String = "#101010",
+        accent: String = "#2F6FED",
+        terminal: PurahThemeTerminalPalette = BuiltInThemePacks.defaultDarkTerminal,
+        podPalette: [String: String] = [:]
+    ) -> PurahThemeVariant {
+        PurahThemeVariant(
+            surface0Hex: surface, surface1Hex: surface, surface2Hex: surface, surface3Hex: surface, surface4Hex: surface,
+            drawerFillHex: surface, drawerFillOpacity: 0.8, cardFillHex: surface, cardFillOpacity: 0.9,
+            controlFillHex: surface, controlFillOpacity: 0.8, controlElevatedFillHex: surface, controlElevatedFillOpacity: 0.9,
+            hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.1, specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.2,
+            primaryInkHex: "#FFFFFF", secondaryInkHex: "#AAAAAA", primaryAccentHex: accent,
+            warningAccentHex: "#FF9F0A", dangerAccentHex: "#FF3B30", successAccentHex: "#30D158",
+            auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
+            shadowOpacity: 0.2, shadowRadius: 20, podPalette: podPalette, terminal: terminal
+        )
+    }
+
+    @Test("Typography schema round-trips, clamps tracking, and decodes legacy packs")
+    func testThemeTypographySchema() throws {
+        let typography = PurahThemeTypography(
+            displayFontFamily: "Helvetica Neue",
+            bodyFontFamily: nil,
+            monoFontFamily: "SF Mono",
+            cjkFontFamily: "Songti SC",
+            titleTracking: -9,
+            labelTracking: 11,
+            uppercaseSectionLabels: true
+        )
+        let data = try JSONEncoder().encode(typography)
+        let decoded = try JSONDecoder().decode(PurahThemeTypography.self, from: data)
+        #expect(decoded.titleTracking == -1)
+        #expect(decoded.labelTracking == 4)
+        #expect(decoded.uppercaseSectionLabels)
+
+        let legacyJSON = """
+        {"schemaVersion":1,"id":"legacy-pack","name":"Legacy","materialPreset":"liquidGlass","borderStyle":"refractiveDoubleRim","typographyStyle":"rounded","podAccentPolicy":"perPod","dark":{"surface0Hex":"#000000"},"light":null}
+        """
+        let pack = try JSONDecoder().decode(PurahThemePack.self, from: Data(legacyJSON.utf8))
+        #expect(pack.typography == .default)
+        #expect(pack.schemaVersion == 1)
+    }
+
+    @Test("Built-in packs carry complete 10-pod palettes and benchmark typography")
+    func testBuiltInBenchmarkThemes() throws {
+        let podIDs = Set([
+            "ai", "calendar", "clipboard", "shelf", "vitals",
+            "music", "notes", "scripts", "terminal", "todo"
+        ])
+        #expect(BuiltInThemePacks.obsidianMono.geometry.drawerOuterRadius == 6)
+        #expect(BuiltInThemePacks.obsidianMono.typography.uppercaseSectionLabels)
+
+        for pack in BuiltInThemePacks.all {
+            #expect(pack.schemaVersion == 1)
+            if pack.id == "liquid-native" {
+                #expect(pack.typography == .default)
+                #expect(pack.dark?.podPalette.isEmpty == true)
+                #expect(pack.light?.podPalette.isEmpty == true)
+            }
+            if pack.id == "sheikah-slate" || pack.id == "daylight-paper" {
+                for variant in [pack.dark, pack.light].compactMap({ $0 }) {
+                    #expect(Set(variant.podPalette.keys) == podIDs)
+                    #expect(variant.podPalette.values.allSatisfy { HexColor.parse($0) != nil })
+                }
+            }
+            for variant in [pack.dark, pack.light].compactMap({ $0 }) {
+            #expect(variant.terminal.normalizedANSI16(fallback: BuiltInThemePacks.darkTerminalFallback).count == 16)
+            }
+        }
+    }
+
+    private func pack(
+        id: String,
+        name: String = "Test Theme",
+        dark: PurahThemeVariant? = nil,
+        light: PurahThemeVariant? = nil,
+        accentPolicy: PurahPodAccentPolicy = .perPod
+    ) -> PurahThemePack {
+        PurahThemePack(
+            id: id, name: name, materialPreset: .frostedTonal, borderStyle: .razorHairline,
+            typographyStyle: .sans, podAccentPolicy: accentPolicy, dark: dark, light: light
+        )
+    }
+
+    private func terminal(
+        foreground: String = "#FFFFFF",
+        ansi16Hex: [String]
+    ) -> PurahThemeTerminalPalette {
+        PurahThemeTerminalPalette(
+            foregroundHex: foreground,
+            caretHex: "#FFFFFF",
+            selectionHex: "#888888",
+            ansi16Hex: ansi16Hex
+        )
+    }
+
+    @Test("Terminal ANSI normalization never indexes out of bounds")
+    func testNormalizedANSI16Safety() {
+        let fallback = terminal(ansi16Hex: [])
+        let short = terminal(ansi16Hex: ["#FF0000", "zzz", "#00FF00"])
+        let full: [String] = (0..<16).map { String(format: "#%06X", $0) }
+        let long = full + ["bad", "#FFFFFF"]
+
+        #expect(fallback.normalizedANSI16(fallback: fallback).count == 16)
+        #expect(fallback.normalizedANSI16(fallback: fallback).allSatisfy { $0 == "#FFFFFF" })
+        #expect(short.normalizedANSI16(fallback: fallback).prefix(3) == ["#FF0000", "#FFFFFF", "#00FF00"])
+        #expect(short.normalizedANSI16(fallback: fallback).count == 16)
+        #expect(short.normalizedANSI16(fallback: BuiltInThemePacks.defaultDarkTerminal).count == 16)
+        #expect(terminal(ansi16Hex: full).normalizedANSI16(fallback: fallback) == full)
+        #expect(terminal(ansi16Hex: long).normalizedANSI16(fallback: fallback) == full)
+    }
+
+    @Test("Built-in theme packs are distinct and contain valid palettes")
+    func testBuiltInPacks() {
+        let packs = BuiltInThemePacks.all
+        #expect(packs.map(\.id) == ["liquid-native", "obsidian-mono", "sheikah-slate", "daylight-paper"])
+        #expect(Set(packs.map(\.materialPreset)).count == 4)
+        #expect(Set(packs.map(\.borderStyle)).count == 4)
+        #expect(Set(packs.map(\.typographyStyle)).count == 4)
+        #expect(Set(packs.map(\.podAccentPolicy)).count == 2)
+        for pack in packs {
+            #expect(pack.isBuiltIn)
+            #expect(pack.dark != nil)
+            #expect(pack.light != nil)
+            #expect(pack.supportedAppearances == [.dark, .light])
+            for variant in [pack.dark!, pack.light!] {
+                let colors = [
+                    variant.surface0Hex, variant.surface1Hex, variant.surface2Hex, variant.surface3Hex, variant.surface4Hex,
+                    variant.drawerFillHex, variant.cardFillHex, variant.controlFillHex, variant.controlElevatedFillHex,
+                    variant.hairlineBorderHex, variant.specularBorderHex, variant.primaryInkHex, variant.secondaryInkHex,
+                    variant.primaryAccentHex, variant.warningAccentHex, variant.dangerAccentHex, variant.successAccentHex,
+                    variant.terminal.foregroundHex, variant.terminal.caretHex, variant.terminal.selectionHex
+                ] + variant.terminal.ansi16Hex
+                #expect(colors.allSatisfy { HexColor.parse($0) != nil })
+                #expect(variant.terminal.normalizedANSI16(fallback: BuiltInThemePacks.defaultDarkTerminal).count == 16)
+            }
+        }
+        #expect(BuiltInThemePacks.builtIn(id: "obsidian-mono")?.id == "obsidian-mono")
+        #expect(BuiltInThemePacks.builtIn(id: "missing") == nil)
+    }
+
+    @Test("Tolerant decoding falls back safely and ignores unknown keys")
+    func testTolerantDecoding() throws {
+        let json = """
+        {
+          "id": "future-pack",
+          "name": "Future Pack",
+          "unknownRoot": true,
+          "materialPreset": "quantum",
+          "borderStyle": "plasma",
+          "typographyStyle": "klingon",
+          "podAccentPolicy": "chaos",
+          "geometry": {"unknown": 1},
+          "dark": {"unknown": 1, "podPalette": {"ai": "#123456"}}
+        }
+        """
+        let pack = try JSONDecoder().decode(PurahThemePack.self, from: Data(json.utf8))
+        #expect(pack.materialPreset == .liquidGlass)
+        #expect(pack.borderStyle == .refractiveDoubleRim)
+        #expect(pack.typographyStyle == .rounded)
+        #expect(pack.podAccentPolicy == .perPod)
+        #expect(pack.geometry == PurahThemeGeometry())
+        #expect(pack.dark?.podPalette["ai"] == "#123456")
+        #expect(pack.isBuiltIn == false)
+        #expect(pack.supportedAppearances == [.dark])
+    }
+
+    @Test("Single-variant packs degrade without breaking polarity")
+    func testGracefulDegradation() throws {
+        let darkOnly = pack(id: "dark-only", dark: variant(surface: "#101010"))
+        #expect(darkOnly.resolvedVariant(forDark: true).surface0Hex == "#101010")
+        #expect(darkOnly.resolvedVariant(forDark: false).surface0Hex == BuiltInThemePacks.liquidNative.light?.surface0Hex)
+        let json = try JSONEncoder().encode(darkOnly)
+        let decoded = try JSONDecoder().decode(PurahThemePack.self, from: json)
+        #expect(decoded.previewSwatches(forDark: true).count == 5)
+    }
+
+    @Test("Theme pack store CRUD validates and persists safely")
+    func testStoreCRUD() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_store"))
+        let store = try makeThemeStore(directoryName: "crud", defaults: defaults)
+        let valid = pack(id: "com.example.valid", name: "Valid", dark: variant(), light: variant(surface: "#EEEEEE"))
+        let validData = try JSONEncoder().encode(valid)
+        #expect(try store.importThemePack(from: validData).id == "com.example.valid")
+        #expect(store.importedPacks.count == 1)
+
+        #expect(throws: ThemePackStoreError.emptyIdentifier) { try store.importThemePack(from: JSONEncoder().encode(pack(id: ""))) }
+        #expect(throws: ThemePackStoreError.emptyName) { try store.importThemePack(from: JSONEncoder().encode(pack(id: "blank-name", name: ""))) }
+        #expect(throws: ThemePackStoreError.missingVariants) { try store.importThemePack(from: JSONEncoder().encode(pack(id: "no-variant"))) }
+        #expect(throws: ThemePackStoreError.cannotShadowBuiltIn) {
+            try store.importThemePack(from: JSONEncoder().encode(pack(
+                id: "liquid-native",
+                dark: variant(),
+                light: variant()
+            )))
+        }
+        #expect(throws: ThemePackStoreError.invalidJSON) { try store.importThemePack(from: Data("{".utf8)) }
+        #expect(throws: ThemePackStoreError.invalidHexColor) {
+            try store.importThemePack(from: JSONEncoder().encode(pack(
+                id: "bad-palette", dark: variant(surface: "#not-hex"), light: variant()
+            )))
+        }
+        #expect(throws: ThemePackStoreError.invalidHexColor) {
+            try store.importThemePack(from: JSONEncoder().encode(pack(
+                id: "bad-terminal",
+                dark: variant(terminal: terminal(ansi16Hex: ["#FF0000", "zsh"])),
+                light: variant()
+            )))
+        }
+
+        let exported = try store.exportThemePack(id: "com.example.valid")
+        let roundTrip = try JSONDecoder().decode(PurahThemePack.self, from: exported)
+        #expect(roundTrip == valid)
+
+        store.setActiveThemePack(id: "com.example.valid")
+        try store.deleteImportedThemePack(id: "com.example.valid")
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(store.activeThemePack.id == ThemePackStore.liquidNativeId)
+        #expect(throws: ThemePackStoreError.notFound) { try store.deleteImportedThemePack(id: "com.example.valid") }
+    }
+
+    @Test("Reloading skips corrupt files and built-in shadows")
+    func testReload() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_reload"))
+        let store = try makeThemeStore(directoryName: "reload", defaults: defaults)
+        let good = pack(id: "com.example.good", dark: variant(), light: variant())
+        let goodURL = store.themesDirectory.appendingPathComponent("com.example.good.purahtheme")
+        try JSONEncoder().encode(good).write(to: goodURL)
+        try Data("{bad".utf8).write(to: store.themesDirectory.appendingPathComponent("bad.purahtheme"))
+        let shadow = try JSONEncoder().encode(pack(id: "obsidian-mono", dark: variant(), light: variant()))
+        try shadow.write(to: store.themesDirectory.appendingPathComponent("shadow.purahtheme"))
+        store.reloadImportedThemes()
+        #expect(store.importedPacks.map(\.id) == ["com.example.good"])
+    }
+
+    @Test("Import creates its directory and filenames do not collide")
+    func testImportFilesystemSafety() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_files"))
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("PurahThemeTests", isDirectory: true)
+            .appendingPathComponent(TestDefaults.uniqueName("missing-directory"), isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ThemePackStore(themesDirectory: directory, defaults: defaults)
+
+        _ = try store.importThemePack(from: JSONEncoder().encode(pack(id: "a.b", dark: variant(), light: variant())))
+        _ = try store.importThemePack(from: JSONEncoder().encode(pack(id: "a_b", dark: variant(), light: variant())))
+
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        #expect(files.count == 2)
+        store.reloadImportedThemes()
+        #expect(Set(store.importedPacks.map(\.id)) == ["a.b", "a_b"])
+    }
+
+    @Test("Reloading validates every imported pack")
+    func testReloadRejectsInvalidPacks() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_invalid_reload"))
+        let store = try makeThemeStore(directoryName: "invalid-reload", defaults: defaults)
+        let valid = pack(id: "com.example.valid", dark: variant(), light: variant())
+        try JSONEncoder().encode(valid).write(to: store.themesDirectory.appendingPathComponent("valid.purahtheme"))
+        try JSONEncoder().encode(pack(id: "  ", dark: variant())).write(to: store.themesDirectory.appendingPathComponent("empty-id.purahtheme"))
+        try JSONEncoder().encode(pack(
+            id: "bad-hex",
+            dark: variant(terminal: terminal(ansi16Hex: Array(repeating: "invalid", count: 3)))
+        )).write(to: store.themesDirectory.appendingPathComponent("bad-hex.purahtheme"))
+
+        store.reloadImportedThemes()
+        #expect(store.importedPacks.map(\.id) == ["com.example.valid"])
+    }
+
+    @Test("Monochrome precedence and active-theme deletion remain stable")
+    func testMonochromePrecedenceAndDeletion() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_monochrome"))
+        let store = try makeThemeStore(directoryName: "monochrome-delete", defaults: defaults)
+        let themed = pack(
+            id: "com.example.monochrome",
+            dark: variant(accent: "#ABCDEF"),
+            light: variant(accent: "#ABCDEF"),
+            accentPolicy: .monochrome
+        )
+        _ = try store.importThemePack(from: JSONEncoder().encode(themed))
+        store.setActiveThemePack(id: "com.example.monochrome")
+
+        #expect(store.resolvedPodHex(for: "ai", isDark: true, userCustomHex: "#123456", manifestDefaultHex: "#000000") == "#123456")
+        store.setForceMonochromePods(true)
+        #expect(store.resolvedPodHex(for: "ai", isDark: true, userCustomHex: "#123456", manifestDefaultHex: "#000000") == "#ABCDEF")
+
+        store.setForceMonochromePods(false)
+        try store.deleteImportedThemePack(id: "com.example.monochrome")
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        store.reloadImportedThemes()
+        #expect(store.importedPacks.isEmpty)
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(store.activeThemePack.id == ThemePackStore.liquidNativeId)
+    }
+
+    @Test("Pod accent priority follows user, force, theme, then manifest")
+    func testPodAccentPriority() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_pod"))
+        let store = try makeThemeStore(directoryName: "pods", defaults: defaults)
+        let themed = pack(
+            id: "com.example.pod", dark: variant(accent: "#ABCDEF", podPalette: ["ai": "#123456"]),
+            light: variant(accent: "#ABCDEF", podPalette: ["ai": "#123456"])
+        )
+        _ = try store.importThemePack(from: JSONEncoder().encode(themed))
+        store.setActiveThemePack(id: "com.example.pod")
+
+        #expect(store.effectivePodAccentPolicy == .perPod)
+        #expect(store.resolvedPodHex(for: "ai", isDark: true, userCustomHex: "#654321", manifestDefaultHex: "#000000") == "#654321")
+        #expect(store.resolvedPodHex(for: "ai", isDark: true, userCustomHex: nil, manifestDefaultHex: "#000000") == "#123456")
+        #expect(store.resolvedPodHex(for: "notes", isDark: true, userCustomHex: nil, manifestDefaultHex: "#000000") == "#000000")
+
+        store.setForceMonochromePods(true)
+        #expect(store.effectivePodAccentPolicy == .monochrome)
+        #expect(store.resolvedPodHex(for: "ai", isDark: true, userCustomHex: "#654321", manifestDefaultHex: "#000000") == "#ABCDEF")
+    }
+
+    @Test("Backup round-trip imports themes and legacy backups decode without themes")
+    func testBackupThemes() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_backup"))
+        let store = try makeThemeStore(directoryName: "backup", defaults: defaults)
+        let theme = pack(id: "com.example.backup-theme", dark: variant(), light: variant())
+        _ = try store.importThemePack(from: JSONEncoder().encode(theme))
+        let workspace = PurahWorkspaceStore(userDefaults: defaults)
+        let backupData = try PurahConfigBackupManager.exportBackupData(from: workspace, defaults: defaults, themeStore: store)
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(PurahConfigurationBackup.self, from: backupData)
+        #expect(decoded.importedThemes?.map(\.id) == ["com.example.backup-theme"])
+
+        let restoreDefaults = TestDefaults.make(TestDefaults.uniqueName("theme_restore"))
+        let restoreDirectory = store.themesDirectory.appendingPathComponent("restore", isDirectory: true)
+        try FileManager.default.createDirectory(at: restoreDirectory, withIntermediateDirectories: true)
+        let restoreStore = ThemePackStore(themesDirectory: restoreDirectory, defaults: restoreDefaults)
+        let restoreWorkspace = PurahWorkspaceStore(userDefaults: restoreDefaults)
+        try PurahConfigBackupManager.importBackupData(backupData, into: restoreWorkspace, defaults: restoreDefaults, themeStore: restoreStore)
+        #expect(restoreStore.importedPacks.map(\.id) == ["com.example.backup-theme"])
+
+        let legacy = """
+        {"schemaVersion":2,"appVersion":"0.2.0","exportedAt":"2026-01-01T00:00:00Z","settings":{}}
+        """
+        let legacyBackup = try decoder.decode(PurahConfigurationBackup.self, from: Data(legacy.utf8))
+        #expect(legacyBackup.importedThemes == nil)
+    }
+
+    @Test("ThemePackStore persists active pack and force-monochrome preference")
+    func testThemePackPersistenceKeys() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_persistence_keys"))
+        let store = try makeThemeStore(directoryName: "persistence-keys", defaults: defaults)
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(defaults.bool(forKey: ThemePackStore.forceMonochromePodsKey) == false)
+
+        store.setActiveThemePack(id: "obsidian-mono")
+        store.setForceMonochromePods(true)
+        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == "obsidian-mono")
+        #expect(defaults.bool(forKey: ThemePackStore.forceMonochromePodsKey) == true)
+
+        let restored = ThemePackStore(themesDirectory: store.themesDirectory, defaults: defaults)
+        #expect(restored.activeThemePackId == "obsidian-mono")
+        #expect(restored.forceMonochromePods == true)
+    }
+
+    @Test("Stale activeThemePackId normalizes back to liquid-native on init and reload")
+    func testStaleActiveThemePackIdNormalizesToLiquidNative() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_stale_id"))
+        defaults.set("com.missing.deleted-theme", forKey: ThemePackStore.activeThemePackIdKey)
+
+        let store = try makeThemeStore(directoryName: "stale-id", defaults: defaults)
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == ThemePackStore.liquidNativeId)
+
+        defaults.set("com.another.ghost-theme", forKey: ThemePackStore.activeThemePackIdKey)
+        store.reloadPreferencesFromDefaults()
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == ThemePackStore.liquidNativeId)
+    }
+
+    @Test("Reloading skips oversized .purahtheme files above the 2 MB cap")
+    func testReloadSkipsOversizedThemeFile() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_oversized_reload"))
+        let store = try makeThemeStore(directoryName: "oversized-reload", defaults: defaults)
+        let oversizedURL = store.themesDirectory.appendingPathComponent("huge.purahtheme")
+        let payload = Data(repeating: 0x20, count: ThemePackStore.maxThemePackBytes + 1024)
+        try payload.write(to: oversizedURL, options: .atomic)
+
+        store.reloadImportedThemes()
+        #expect(store.importedPacks.isEmpty)
+    }
+}

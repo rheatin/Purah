@@ -128,6 +128,63 @@ struct ExternalPluginABITests {
             #expect(sdk.contains("let \(field):"),
                     "PurahExternalPluginSDK.swift is missing '\(field)'")
         }
+        #expect(sdk.contains("PurahExternalThemeTokens"))
+    }
+
+    @Test("SDK copies remain byte-identical")
+    func testSDKCopiesAreByteIdentical() throws {
+        let hostCopy = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/PurahUI/Resources/PurahExternalPluginSDK.swift")
+        let hostData = try Data(contentsOf: hostCopy)
+        let exampleData = try Data(contentsOf: Self.sdkFile)
+        #expect(hostData == exampleData)
+    }
+
+    @Test("Theme tokens resolve active packs and round-trip through JSON")
+    @MainActor
+    func testThemeTokensResolveAndRoundTrip() throws {
+        let obsidian = PurahABIThemeTokens.resolve(
+            pack: BuiltInThemePacks.obsidianMono,
+            isDark: true
+        )
+        #expect(obsidian.themeId == "obsidian-mono")
+        #expect(obsidian.cardRadius == 5)
+        #expect(obsidian.uppercaseSectionLabels)
+
+        let daylight = PurahABIThemeTokens.resolve(
+            pack: BuiltInThemePacks.daylightPaper,
+            isDark: false
+        )
+        #expect(daylight.cjkFontFamily == "Songti SC")
+        #expect(daylight.borderStyle == "bevelTactile")
+
+        let data = try JSONEncoder().encode(daylight)
+        let decoded = try JSONDecoder().decode(PurahABIThemeTokens.self, from: data)
+        #expect(decoded == daylight)
+    }
+
+    @Test("Legacy context JSON without theme decodes with nil theme")
+    func testLegacyContextJSONDecodesWithoutTheme() throws {
+        let payload = PurahABIContextPayload(
+            pluginId: "com.example.focus",
+            edge: "right",
+            railWidth: 8,
+            slotHeight: 140,
+            drawerWidth: 290,
+            isExpanded: true,
+            isPinned: false,
+            isDark: true,
+            accentColorHex: "#FF6B6B",
+            storageDirectoryPath: "/tmp/purah-focus"
+        )
+        let data = try JSONEncoder().encode(payload)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["theme"] == nil)
+        let decoded = try JSONDecoder().decode(PurahABIContextPayload.self, from: data)
+        #expect(decoded.theme == nil)
     }
 
     @Test("Host action names used by the SDK are all handled by the loader")

@@ -92,8 +92,7 @@ public enum VitalsColorResolver: Sendable {
     public static func color(
         for metric: VitalsMetricType,
         vitals: HardwareVitalsInfo,
-        thresholds: VitalsColorThresholds,
-        palette: ThemePalette = ThemePalette.palette(for: .native)
+        thresholds: VitalsColorThresholds
     ) -> Color {
         switch statusLevel(for: metric, vitals: vitals, thresholds: thresholds) {
         case .danger: return dangerRed
@@ -107,8 +106,7 @@ public enum VitalsColorResolver: Sendable {
     public static func statusColor(
         for metric: VitalsMetricType,
         vitals: HardwareVitalsInfo,
-        thresholds: VitalsColorThresholds,
-        palette: ThemePalette = ThemePalette.palette(for: .native)
+        thresholds: VitalsColorThresholds
     ) -> Color {
         switch statusLevel(for: metric, vitals: vitals, thresholds: thresholds) {
         case .danger: return dangerRed
@@ -119,8 +117,7 @@ public enum VitalsColorResolver: Sendable {
 
     public static func overallVitalsColor(
         vitals: HardwareVitalsInfo,
-        thresholds: VitalsColorThresholds,
-        palette: ThemePalette = ThemePalette.palette(for: .native)
+        thresholds: VitalsColorThresholds
     ) -> Color {
         let green = healthyGreen
         let yellow = warningYellow

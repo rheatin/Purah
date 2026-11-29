@@ -86,6 +86,49 @@ struct TerminalPluginTests {
         #expect(precmd.contains("/v1/start"), "the start ping belongs in preexec")
     }
 
+    @Test("The managed zsh rc composes with add-zle-hook-widget without invoking raw user: widget strings")
+    func testZshRcComposesWithAddZleHookWidget() throws {
+        let rc = ZshSuggestionIntegration.zshrc
+        #expect(rc.contains("add-zle-hook-widget line-pre-redraw __purah_mode_chip"))
+        #expect(rc.contains("${__purah_prior_pre_redraw#user:}"))
+
+        // Execute a real zsh probe where add-zle-hook-widget has already registered
+        // a line-pre-redraw hook (`widgets[zle-line-pre-redraw] == user:azhw:zle-line-pre-redraw`)
+        // and verify our hook composes with zero stderr ("command not found").
+        let script = """
+        zmodload zsh/zle
+        zmodload zsh/zleparameter
+        autoload -Uz add-zle-hook-widget
+        __existing_hook() { :; }
+        __purah_mode_chip() { :; }
+        add-zle-hook-widget line-pre-redraw __existing_hook
+        add-zle-hook-widget line-pre-redraw __purah_mode_chip
+        add-zle-hook-widget -L line-pre-redraw
+        prior="${widgets[zle-line-pre-redraw]:-}"
+        if [[ "$prior" == user:* ]]; then
+          stripped="${prior#user:}"
+          print -r -- "STRIPPED=$stripped"
+        fi
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        proc.arguments = ["-f", "-c", script]
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+
+        let stdout = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stderr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(proc.terminationStatus == 0)
+        #expect(stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Unexpected zsh stderr: \(stderr)")
+        #expect(stdout.contains("__existing_hook"))
+        #expect(stdout.contains("__purah_mode_chip"))
+        #expect(stdout.contains("STRIPPED=azhw:zle-line-pre-redraw"))
+    }
+
     @Test("TerminalPlugin manifest and capability specifications meet ergonomic guidelines")
     func testTerminalPluginManifestAndCapabilities() throws {
         let registry = PluginRegistry.shared

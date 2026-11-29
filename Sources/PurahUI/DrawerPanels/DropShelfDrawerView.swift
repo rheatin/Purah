@@ -161,6 +161,10 @@ public struct DropShelfDrawerView: View {
         marqueeCurrentPoint = nil
         store.triggerControlHaptic(.alignment)
     }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -184,7 +188,7 @@ public struct DropShelfDrawerView: View {
                             icon: "tray.and.arrow.down.fill",
                             titleKey: "dropshelf.dropToMove",
                             hintKey: "dropshelf.dropToMoveHint",
-                            tint: Color.orange,
+                            tint: tokens.warningAccent,
                             isTargeted: isMoveTargeted,
                             isCompact: isCompact,
                             showsHint: showsHint
@@ -265,7 +269,8 @@ public struct DropShelfDrawerView: View {
                             )
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .contentShape(Rectangle())
                 }
@@ -289,10 +294,10 @@ public struct DropShelfDrawerView: View {
                 .overlay(alignment: .topLeading) {
                     ZStack(alignment: .topLeading) {
                         if let rect = currentMarqueeRect {
-                            RoundedRectangle(cornerRadius: 4)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                 .fill(shelfColor.opacity(0.20))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 4)
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                         .stroke(shelfColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 2]))
                                 )
                                 .frame(width: max(2, rect.width), height: max(2, rect.height))
@@ -302,20 +307,21 @@ public struct DropShelfDrawerView: View {
 
                         if isLinkTargeted || isMoveTargeted {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill((isMoveTargeted ? Color.orange : shelfColor).opacity(0.12))
-                                RoundedRectangle(cornerRadius: 8)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
+                                    .fill((isMoveTargeted ? tokens.warningAccent : shelfColor).opacity(0.12))
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                     .stroke(
-                                        isMoveTargeted ? Color.orange : shelfColor,
+                                        isMoveTargeted ? tokens.warningAccent : shelfColor,
                                         style: StrokeStyle(lineWidth: 1.8, dash: [4, 4])
                                     )
                                 HStack(spacing: 6) {
                                     Image(systemName: isMoveTargeted ? "tray.and.arrow.down.fill" : "link")
                                         .font(.system(size: 14))
-                                        .foregroundColor(isMoveTargeted ? Color.orange : shelfColor)
+                                        .foregroundColor(isMoveTargeted ? tokens.warningAccent : shelfColor)
                                     Text((isMoveTargeted ? "dropshelf.dropToMove" : "dropshelf.dropToLink").localized)
-                                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                        .font(tokens.displayFont(size: 11, weight: .bold))
+                                        .tracking(tokens.titleTracking)
+                                        .foregroundColor(tokens.hudPrimaryInk)
                                 }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -345,18 +351,19 @@ public struct DropShelfDrawerView: View {
                             Image(systemName: isAirDropTargeted ? "paperplane.fill" : "paperplane")
                                 .font(.system(size: 9.5, weight: .bold))
                             Text("dropshelf.airDrop".localized)
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .font(tokens.displayFont(size: 9.5, weight: .bold))
+                                .tracking(tokens.titleTracking)
                         }
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 9)
                         .frame(height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(shelfColor.opacity(isAirDropTargeted ? 1.0 : 0.90))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .stroke(
                                     isAirDropTargeted
                                         ? Color.white.opacity(0.55)
@@ -448,7 +455,7 @@ public struct DropShelfDrawerView: View {
                 icon: "tray.and.arrow.down.fill",
                 titleKey: "dropshelf.dropToMove",
                 hintKey: "dropshelf.dropToMoveHint",
-                tint: Color.orange,
+                tint: tokens.warningAccent,
                 isCompact: isCompact,
                 showsHint: showsHint
             )
@@ -464,7 +471,7 @@ public struct DropShelfDrawerView: View {
         }
         .padding(ShelfDropZoneGeometry.padding)
         .background(colorScheme == .dark ? Color.black.opacity(0.60) : Color.white.opacity(0.72))
-        .cornerRadius(10)
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .animation(PurahMotionPolicy.surface, value: activeZone)
     }
 
@@ -487,8 +494,8 @@ public struct DropShelfDrawerView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(tint.opacity(0.9))
                     Text(titleKey.localized)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .font(tokens.monoFont(size: 10, weight: .bold))
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                 }
                 .frame(minHeight: 20)
@@ -498,8 +505,8 @@ public struct DropShelfDrawerView: View {
                         .font(.system(size: 20))
                         .foregroundColor(tint.opacity(0.9))
                     Text(titleKey.localized)
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .font(tokens.monoFont(size: 11, weight: .bold))
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     if showsHint {
@@ -516,9 +523,9 @@ public struct DropShelfDrawerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(isTargeted ? tint.opacity(0.16) : tint.opacity(0.04))
-        .cornerRadius(8)
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(
                     isTargeted ? tint : tint.opacity(0.35),
                     style: StrokeStyle(lineWidth: isTargeted ? 1.8 : 1.2, dash: [4, 4])
@@ -534,7 +541,7 @@ public struct DropShelfDrawerView: View {
                 .font(.system(size: 9.5, weight: .bold))
                 .foregroundColor(shelfColor)
             Text(String(format: "dropshelf.movedBanner".localized, Int64(banner.itemIDs.count)))
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(tokens.monoFont(size: 10, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
             Button("dropshelf.undo".localized) {
@@ -546,17 +553,17 @@ public struct DropShelfDrawerView: View {
                 }
             }
             .buttonStyle(.plain)
-            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+            .font(tokens.bodyFont(size: 9.5, weight: .bold))
             .foregroundColor(shelfColor)
         }
         .padding(.horizontal, 9)
         .frame(height: 26)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .fill(shelfColor.opacity(0.12))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .stroke(shelfColor.opacity(0.32), lineWidth: 0.8)
         )
     }
@@ -604,13 +611,13 @@ public struct DropShelfDrawerView: View {
         let isDark = colorScheme == .dark
         let effectiveTint = tint.adaptiveInk(for: colorScheme)
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(
                     isTargeted
                         ? effectiveTint.opacity(isDark ? 0.28 : 0.14)
                         : (isDark ? Color(hex: "#10131A").opacity(0.92) : Color.white.opacity(0.92))
                 )
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .strokeBorder(style: StrokeStyle(lineWidth: isTargeted ? 2.0 : 1.2, dash: [6, 4]))
                 .foregroundColor(
                     isTargeted
@@ -623,7 +630,7 @@ public struct DropShelfDrawerView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(isTargeted ? effectiveTint : (isDark ? Color.white.opacity(0.85) : Color.primary.opacity(0.82)))
                     Text(titleKey.localized)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(tokens.monoFont(size: 10, weight: .bold))
                         .foregroundColor(isDark ? .white : .primary)
                         .lineLimit(1)
                 }
@@ -635,7 +642,7 @@ public struct DropShelfDrawerView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(isTargeted ? effectiveTint : (isDark ? Color.white.opacity(0.85) : Color.primary.opacity(0.82)))
                     Text(titleKey.localized)
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(tokens.monoFont(size: 11, weight: .bold))
                         .foregroundColor(isDark ? .white : .primary)
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
@@ -1611,6 +1618,11 @@ public struct BatchShelfDragPillView: View {
     private var batchFiles: [ShelfFileItem] {
         state.filesForBatchExport()
     }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         let hasSelection = !state.selectedFileIds.isEmpty
@@ -1627,8 +1639,8 @@ public struct BatchShelfDragPillView: View {
                     ? String(format: "dropshelf.dragSelected".localized, count)
                     : String(format: "dropshelf.dragAll".localized, count)
             )
-            .font(.system(size: 10.5, weight: .bold, design: .rounded))
-            .foregroundColor(palette.style == .native ? .primary : .white)
+            .font(tokens.monoFont(size: 10.5, weight: .bold))
+            .foregroundColor(tokens.hudPrimaryInk)
             .lineLimit(1)
 
             Spacer(minLength: 2)
@@ -1641,9 +1653,9 @@ public struct BatchShelfDragPillView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(isHovered || hasSelection ? shelfColor.opacity(0.22) : shelfColor.opacity(0.12))
-        .cornerRadius(7)
+        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                 .stroke(shelfColor.opacity(isHovered || hasSelection ? 0.85 : 0.45), lineWidth: 1.2)
         )
         .scaleEffect(isDragging ? 0.96 : (isHovered ? 1.01 : 1.0))
@@ -1750,6 +1762,11 @@ public struct ShelfFileRowView: View {
             thumbnailImage = nil
         }
     }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         HStack(spacing: 8) {
@@ -1772,7 +1789,7 @@ public struct ShelfFileRowView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: 26, height: 26)
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius)))
                 } else {
                     Image(systemName: DropShelfDrawerView.iconForExtension(file.fileExtension))
                         .font(.system(size: 14))
@@ -1782,8 +1799,8 @@ public struct ShelfFileRowView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(file.name)
-                        .purahBody(size: 11, weight: .medium, design: .rounded)
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .font(tokens.bodyFont(size: 11, weight: .medium))
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                     Text(file.sizeDescription)
                         .purahCaption(size: 8)
@@ -1913,7 +1930,7 @@ public struct ShelfFileRowView: View {
                 } label: {
                     Image(systemName: file.isFavorite ? "star.fill" : "star")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(file.isFavorite ? Color(hex: "#FF9F0A") : .gray.opacity(isRowHovered ? 1.0 : 0.4))
+                        .foregroundColor(file.isFavorite ? tokens.warningAccent : .gray.opacity(isRowHovered ? 1.0 : 0.4))
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)

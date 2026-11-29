@@ -20,6 +20,10 @@ public struct CalendarSteppedRowAccessory: View {
     }
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     private var calColor: Color {
         event.colorHex.flatMap { Color(hex: $0) } ?? palette.podColor(for: "calendar", store: store)
     }
@@ -83,12 +87,16 @@ public struct CalendarSteppedBodyView: View {
     }
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public var body: some View {
         PurahScrollableBody {
             Text(event.notes ?? "")
-                .font(.system(size: 9))
-                .foregroundColor((palette.style == .native ? Color.primary : Color.white).opacity(0.78))
+                .font(tokens.bodyFont(size: 9))
+                .foregroundColor(tokens.hudPrimaryInk.opacity(0.78))
                 .lineSpacing(1.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

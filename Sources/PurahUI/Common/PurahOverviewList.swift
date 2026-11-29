@@ -35,6 +35,7 @@ public struct PurahOverviewList<Primary: View, Secondary: View>: View {
 
     @Environment(\.colorScheme) private var colorScheme
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(
         showsHeader: Bool = true,
@@ -102,8 +103,9 @@ public struct PurahOverviewList<Primary: View, Secondary: View>: View {
                 .foregroundColor(accent)
 
             Text(title)
-                .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                .font(tokens.displayFont(size: 12.5, weight: .bold))
+                .tracking(tokens.titleTracking)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
 
             Text("\(count)")
@@ -164,7 +166,8 @@ public struct PurahOverviewList<Primary: View, Secondary: View>: View {
                 .fill(boundaryColor.opacity(0.55))
                 .frame(height: 1)
             Text(boundaryTitle ?? "")
-                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                .tracking(tokens.labelTracking)
                 .foregroundColor(boundaryColor)
                 .fixedSize()
         }
@@ -187,16 +190,16 @@ public struct PurahOverviewList<Primary: View, Secondary: View>: View {
                             Image(systemName: actionIcon)
                                 .font(.system(size: 8.5))
                             Text(actionTitle)
-                                .font(.system(size: 9.5, weight: .medium))
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
                         }
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(palette.surfaceBackground)
-                        .cornerRadius(5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5)
-                                .stroke(palette.borderColor.opacity(0.5), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
                         )
                     }
                     .buttonStyle(.tactile)

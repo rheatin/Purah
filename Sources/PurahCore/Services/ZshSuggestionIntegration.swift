@@ -405,10 +405,11 @@ public enum ZshSuggestionIntegration {
       # emits no escape at all, while underline, standout and bold all do. An
       # italic chip was invisible no matter which font the terminal used.
       #
-      # Anything already redrawing the line (a syntax highlighter) is chained
-      # rather than replaced, and only our own entry is removed between frames.
-      typeset -g __purah_prior_pre_redraw="${widgets[zle-line-pre-redraw]:-}"
-
+      # Anything already redrawing the line (e.g. add-zle-hook-widget, syntax
+      # highlighters, autosuggestions) is composed cleanly rather than replaced.
+      # Note: `${widgets[zle-line-pre-redraw]}` returns `"user:<fn>"` (or
+      # `"builtin"`), NEVER a bare function name — invoking it directly fails
+      # with `command not found: user:azhw:zle-line-pre-redraw` on every key.
       __purah_mode_chip() {
         # Drop our own entry from the previous frame by its exact text; the
         # pattern is quoted so `#` in the colour cannot be read as a glob.
@@ -421,13 +422,23 @@ public enum ZshSuggestionIntegration {
         fi
       }
 
-      zle-line-pre-redraw() {
-        if [[ -n "$__purah_prior_pre_redraw" && "$__purah_prior_pre_redraw" != zle-line-pre-redraw ]]; then
-          "$__purah_prior_pre_redraw"
+      if autoload -Uz add-zle-hook-widget 2>/dev/null; then
+        add-zle-hook-widget line-pre-redraw __purah_mode_chip
+      else
+        typeset -g __purah_prior_pre_redraw="${widgets[zle-line-pre-redraw]:-}"
+        if [[ "$__purah_prior_pre_redraw" == user:* ]]; then
+          __purah_prior_pre_redraw="${__purah_prior_pre_redraw#user:}"
+        else
+          __purah_prior_pre_redraw=""
         fi
-        __purah_mode_chip
-      }
-      zle -N zle-line-pre-redraw
+        zle-line-pre-redraw() {
+          if [[ -n "$__purah_prior_pre_redraw" && "$__purah_prior_pre_redraw" != zle-line-pre-redraw ]] && (( $+functions[$__purah_prior_pre_redraw] )); then
+            "$__purah_prior_pre_redraw" "$@"
+          fi
+          __purah_mode_chip
+        }
+        zle -N zle-line-pre-redraw
+      fi
     fi
     """
 }

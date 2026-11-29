@@ -505,6 +505,7 @@ public struct SteppedRailContainerView: View {
         rowH: CGFloat,
         tintColor: Color
     ) -> some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let inkColor = tintColor.adaptiveInk(for: colorScheme)
         let isDark = colorScheme == .dark
         let iconSize = min(26.0 * scale, rowH)
@@ -525,8 +526,9 @@ public struct SteppedRailContainerView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4 * scale) {
                     Text(subItem.title)
-                        .font(.system(size: titleSize, weight: .semibold, design: .rounded))
-                        .foregroundColor(Color.primary)
+                        .font(tokens.displayFont(size: titleSize, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                         .minimumScaleFactor(1.0 / max(scale, 1.0))
                         .truncationMode(.tail)
@@ -537,7 +539,7 @@ public struct SteppedRailContainerView: View {
                             .font(.system(
                                 size: badgeSize,
                                 weight: .heavy,
-                                design: .rounded
+                                design: tokens.fontDesign
                             ))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
@@ -617,7 +619,10 @@ public struct SteppedRailContainerView: View {
             .padding(.vertical, 10)
             .frame(width: drawerW, height: height, alignment: .topLeading)
             .liquidDrawerBackground(
-                shape: PurahDrawerShape.composite(edge: edge),
+                shape: PurahDrawerShape.composite(
+                    edge: edge,
+                    radius: CGFloat(PurahSurfaceTokens(colorScheme: colorScheme).geometry.drawerOuterRadius)
+                ),
                 accentColor: tintColor
             )
         }
@@ -723,6 +728,7 @@ public struct SteppedRailContainerView: View {
         cardH: CGFloat,
         tintColor: Color
     ) -> some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let effectiveW = store.effectiveDrawerWidth(for: subItem.title, baseWidth: 280.0, podId: pod.id)
 
         HStack(spacing: 8) {
@@ -733,13 +739,14 @@ public struct SteppedRailContainerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(subItem.title)
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .font(tokens.displayFont(size: 11, weight: .bold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
 
                     if let badge = subItem.badge {
                         Text(badge)
-                            .font(.system(size: 8, weight: .heavy, design: .rounded))
+                            .font(.system(size: 8, weight: .heavy, design: tokens.fontDesign))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1.5)
                             .background(Capsule().fill(tintColor.opacity(0.2)))
@@ -806,7 +813,11 @@ public struct SteppedRailContainerView: View {
     }
 
     private var drawerShape: UnevenRoundedRectangle {
-        PurahDrawerShape.stepped(edge: edge)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        return PurahDrawerShape.stepped(
+            edge: edge,
+            radius: CGFloat(tokens.geometry.steppedOuterRadius)
+        )
     }
 }
 

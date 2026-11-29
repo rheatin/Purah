@@ -87,17 +87,32 @@ private final class PurahClampedPluginContainerView: NSView {
     }
 }
 
-private struct HostedPluginNSView: NSViewRepresentable {
-    let view: NSView
-    /// The retained pointer the plugin handed back. `nil` for views the host
-    /// created itself, which have nothing to update.
-    let pointer: UnsafeMutableRawPointer?
-    let contextJSON: String
+struct HostedPluginNSView: NSViewRepresentable {
+    let makeView: () -> (view: NSView, pointer: UnsafeMutableRawPointer?)?
+    let payload: PurahABIContextPayload
     let updateFn: (@convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void)?
-    var isIntrinsicSized: Bool = false
-    var isSettingsView: Bool = false
+    let isIntrinsicSized: Bool
+    let isSettingsView: Bool
 
+    @MainActor
+    final class Coordinator {
+        var mountedPointer: UnsafeMutableRawPointer?
+        var lastSentJSON: String?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    @MainActor
     func makeNSView(context: Context) -> NSView {
+        guard let mounted = makeView() else {
+            DiagnosticLogger.shared.warn("PluginABI", "Plugin view factory returned nil for \(payload.pluginId); will retry on next update")
+            return NSView()
+        }
+        context.coordinator.mountedPointer = mounted.pointer
+        context.coordinator.lastSentJSON = payload.encodedSortedJSONString()
+        let view = mounted.view
         if isIntrinsicSized || isSettingsView {
             view.wantsLayer = true
             view.clipsToBounds = true
@@ -107,26 +122,49 @@ private struct HostedPluginNSView: NSViewRepresentable {
         return PurahClampedPluginContainerView(hostedView: view)
     }
 
-    /// Push the new context into the plugin's own view.
+    /// Push the new context into the plugin's own view when the serialized
+    /// payload has actually changed.
     ///
     /// Without this the factory ran exactly once and the plugin never learned
-    /// that the drawer expanded, the pod got pinned, or the width changed —
-    /// every later render produced a fresh NSHostingView that SwiftUI threw
-    /// away. Plugins that export no update symbol keep the old behaviour.
+    /// that the drawer expanded, the pod got pinned, the theme switched, or the
+    /// width changed — every later render produced a fresh NSHostingView that
+    /// SwiftUI threw away. Deduplicating by sorted-key JSON prevents update
+    /// storms on hover/telemetry ticks.
+    @MainActor
     func updateNSView(_ nsView: NSView, context: Context) {
+        if context.coordinator.mountedPointer == nil, nsView.subviews.isEmpty, let mounted = makeView() {
+            context.coordinator.mountedPointer = mounted.pointer
+            context.coordinator.lastSentJSON = payload.encodedSortedJSONString()
+            let child = mounted.view
+            child.frame = nsView.bounds
+            child.autoresizingMask = [.width, .height]
+            nsView.addSubview(child)
+            nsView.needsLayout = true
+            return
+        }
+        guard let json = payload.encodedSortedJSONString(),
+              context.coordinator.lastSentJSON != json else { return }
+        context.coordinator.lastSentJSON = json
         if let container = nsView as? PurahClampedPluginContainerView {
             container.needsLayout = true
         }
-        guard let updateFn, let pointer else { return }
-        contextJSON.withCString { updateFn(pointer, $0) }
+        guard let updateFn, let pointer = context.coordinator.mountedPointer else { return }
+        json.withCString { updateFn(pointer, $0) }
+    }
+
+    @MainActor
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.mountedPointer = nil
+        coordinator.lastSentJSON = nil
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
         if isSettingsView {
             let width = proposal.width ?? 400
-            view.frame.size.width = width
-            view.layoutSubtreeIfNeeded()
-            let fitting = view.fittingSize
+            let hostedView = (nsView as? PurahClampedPluginContainerView)?.hostedView ?? nsView
+            hostedView.frame.size.width = width
+            hostedView.layoutSubtreeIfNeeded()
+            let fitting = hostedView.fittingSize
             return CGSize(width: width, height: max(fitting.height, 1))
         }
         if isIntrinsicSized {
@@ -153,6 +191,73 @@ private struct HostedPluginNSView: NSViewRepresentable {
 }
 
 // MARK: - C-ABI Context Payload
+public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
+    public let themeId: String
+    public let materialPreset: String
+    public let borderStyle: String
+    public let typographyStyle: String
+    public let surface0Hex: String
+    public let cardFillHex: String
+    public let cardFillOpacity: Double
+    public let controlFillHex: String
+    public let controlFillOpacity: Double
+    public let hairlineBorderHex: String
+    public let hairlineBorderOpacity: Double
+    public let primaryInkHex: String
+    public let secondaryInkHex: String
+    public let primaryAccentHex: String
+    public let warningAccentHex: String
+    public let dangerAccentHex: String
+    public let successAccentHex: String
+    public let cardRadius: Double
+    public let controlRadius: Double
+    public let borderWidth: Double
+    public let displayFontFamily: String?
+    public let bodyFontFamily: String?
+    public let monoFontFamily: String?
+    public let cjkFontFamily: String?
+    public let titleTracking: Double
+    public let labelTracking: Double
+    public let uppercaseSectionLabels: Bool
+
+    @MainActor
+    public static func resolve(
+        pack: PurahThemePack = ThemeManager.shared.activeThemePack,
+        isDark: Bool
+    ) -> PurahABIThemeTokens {
+        let variant = pack.resolvedVariant(forDark: isDark)
+        return PurahABIThemeTokens(
+            themeId: pack.id,
+            materialPreset: pack.materialPreset.rawValue,
+            borderStyle: pack.borderStyle.rawValue,
+            typographyStyle: pack.typographyStyle.rawValue,
+            surface0Hex: variant.surface0Hex,
+            cardFillHex: variant.cardFillHex,
+            cardFillOpacity: variant.cardFillOpacity,
+            controlFillHex: variant.controlFillHex,
+            controlFillOpacity: variant.controlFillOpacity,
+            hairlineBorderHex: variant.hairlineBorderHex,
+            hairlineBorderOpacity: variant.hairlineBorderOpacity,
+            primaryInkHex: variant.primaryInkHex,
+            secondaryInkHex: variant.secondaryInkHex,
+            primaryAccentHex: variant.primaryAccentHex,
+            warningAccentHex: variant.warningAccentHex,
+            dangerAccentHex: variant.dangerAccentHex,
+            successAccentHex: variant.successAccentHex,
+            cardRadius: pack.geometry.cardRadius,
+            controlRadius: pack.geometry.controlRadius,
+            borderWidth: pack.geometry.borderWidth,
+            displayFontFamily: pack.typography.displayFontFamily,
+            bodyFontFamily: pack.typography.bodyFontFamily,
+            monoFontFamily: pack.typography.monoFontFamily,
+            cjkFontFamily: pack.typography.cjkFontFamily,
+            titleTracking: pack.typography.titleTracking,
+            labelTracking: pack.typography.labelTracking,
+            uppercaseSectionLabels: pack.typography.uppercaseSectionLabels
+        )
+    }
+}
+
 public struct PurahABIContextPayload: Codable, Sendable {
     public let pluginId: String
     public let edge: String            // "left" or "right"
@@ -181,6 +286,7 @@ public struct PurahABIContextPayload: Codable, Sendable {
     /// A dylib plugin has no other way to learn this: it cannot read TCC, and
     /// the host is the only party that may raise the prompt.
     public let grantedPermissions: [String]
+    public let theme: PurahABIThemeTokens?
 
     public init(
         pluginId: String,
@@ -198,7 +304,8 @@ public struct PurahABIContextPayload: Codable, Sendable {
         paletteStyle: String = "native",
         primaryAccentHex: String = "#00D1FF",
         borderColorHex: String = "#888888",
-        grantedPermissions: [String] = []
+        grantedPermissions: [String] = [],
+        theme: PurahABIThemeTokens? = nil
     ) {
         self.pluginId = pluginId
         self.edge = edge
@@ -216,6 +323,7 @@ public struct PurahABIContextPayload: Codable, Sendable {
         self.primaryAccentHex = primaryAccentHex
         self.borderColorHex = borderColorHex
         self.grantedPermissions = grantedPermissions
+        self.theme = theme
     }
 
     /// Pre-encoded form for `updateNSView`, which has no `withCString` scope.
@@ -225,9 +333,15 @@ public struct PurahABIContextPayload: Codable, Sendable {
         return json
     }
 
+    public func encodedSortedJSONString() -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(self) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     public func withJSONCString<R>(_ body: (UnsafePointer<CChar>) -> R) -> R? {
-        guard let data = try? JSONEncoder().encode(self),
-              let jsonString = String(data: data, encoding: .utf8) else {
+        guard let jsonString = encodedSortedJSONString() else {
             return nil
         }
         return jsonString.withCString(body)
@@ -254,7 +368,8 @@ public struct PurahABIContextPayload: Codable, Sendable {
             paletteStyle: context.palette.style.rawValue,
             primaryAccentHex: context.palette.primaryAccent.toHex() ?? "#00D1FF",
             borderColorHex: context.palette.borderColor.toHex() ?? "#888888",
-            grantedPermissions: Self.resolvedGrantedPermissions(pluginId: context.pod.id)
+            grantedPermissions: Self.resolvedGrantedPermissions(pluginId: context.pod.id),
+            theme: PurahABIThemeTokens.resolve(isDark: isDark)
         )
     }
 
@@ -271,7 +386,7 @@ public struct PurahABIContextPayload: Codable, Sendable {
         let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let pod = store.pods.first(where: { $0.id == pluginId })
         let edgeStr = (pod?.edge ?? .right) == .left ? "left" : "right"
-        let hex = store.podColorHex(for: pluginId)
+        let hex = ThemeManager.shared.resolvedPodHex(for: pluginId, store: store, isDark: isDark)
         let storagePath = PurahPluginFileStorage(pluginId: pluginId).rootDirectory.path
         let palette = ThemeManager.shared.palette
         return PurahABIContextPayload(
@@ -290,7 +405,8 @@ public struct PurahABIContextPayload: Codable, Sendable {
             paletteStyle: palette.style.rawValue,
             primaryAccentHex: palette.primaryAccent.toHex() ?? "#00D1FF",
             borderColorHex: palette.borderColor.toHex() ?? "#888888",
-            grantedPermissions: resolvedGrantedPermissions(pluginId: pluginId)
+            grantedPermissions: resolvedGrantedPermissions(pluginId: pluginId),
+            theme: PurahABIThemeTokens.resolve(isDark: isDark)
         )
     }
 
@@ -310,7 +426,8 @@ public struct PurahABIContextPayload: Codable, Sendable {
             isPinned: false,
             isDark: isDark,
             accentColorHex: "#00D1FF",
-            storageDirectoryPath: PurahPluginFileStorage(pluginId: pluginId).rootDirectory.path
+            storageDirectoryPath: PurahPluginFileStorage(pluginId: pluginId).rootDirectory.path,
+            theme: PurahABIThemeTokens.resolve(isDark: isDark)
         )
     }
 }
@@ -597,17 +714,28 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         hostBridge.registerStore(context.store, for: manifest.id)
         let payload = PurahABIContextPayload.from(context: context)
         if let fnWithContext = makeDrawerViewWithContextFn {
-            if let (nsView, pointer) = payload.withJSONCString({ cStr -> (NSView, UnsafeMutableRawPointer) in
-                let ptr = fnWithContext(cStr)
-                return (Unmanaged<NSView>.fromOpaque(ptr).takeRetainedValue(), ptr)
-            }) {
-                return hosted(nsView, pointer: pointer, payload: payload)
-            }
+            return hosted(
+                payload: payload,
+                makeView: {
+                    guard let pointer = payload.withJSONCString({ fnWithContext($0) }) else { return nil }
+                    return (
+                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
+                        pointer
+                    )
+                }
+            )
         }
         if let fn = makeDrawerViewFn {
-            let ptr = fn()
-            let nsView = Unmanaged<NSView>.fromOpaque(ptr).takeRetainedValue()
-            return hosted(nsView, pointer: ptr, payload: payload)
+            return hosted(
+                payload: payload,
+                makeView: {
+                    let pointer = fn()
+                    return (
+                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
+                        pointer
+                    )
+                }
+            )
         }
         return AnyView(EmptyView())
     }
@@ -618,16 +746,29 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
 
         var customSettingsView: AnyView?
         if let fnWithContext = makeSettingsViewWithContextFn {
-            if let (nsView, pointer) = payload.withJSONCString({ cStr -> (NSView, UnsafeMutableRawPointer) in
-                let ptr = fnWithContext(cStr)
-                return (Unmanaged<NSView>.fromOpaque(ptr).takeRetainedValue(), ptr)
-            }) {
-                customSettingsView = hosted(nsView, pointer: pointer, payload: payload, isSettingsView: true)
-            }
+            customSettingsView = hosted(
+                payload: payload,
+                isSettingsView: true,
+                makeView: {
+                    guard let pointer = payload.withJSONCString({ fnWithContext($0) }) else { return nil }
+                    return (
+                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
+                        pointer
+                    )
+                }
+            )
         } else if let fn = makeSettingsViewFn {
-            let ptr = fn()
-            let nsView = Unmanaged<NSView>.fromOpaque(ptr).takeRetainedValue()
-            customSettingsView = hosted(nsView, pointer: ptr, payload: payload, isSettingsView: true)
+            customSettingsView = hosted(
+                payload: payload,
+                isSettingsView: true,
+                makeView: {
+                    let pointer = fn()
+                    return (
+                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
+                        pointer
+                    )
+                }
+            )
         }
 
         let hasSchema = settingsSchemaJSONFn != nil
@@ -736,16 +877,14 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     }
 
     private func hosted(
-        _ nsView: NSView,
-        pointer: UnsafeMutableRawPointer?,
         payload: PurahABIContextPayload,
         isIntrinsicSized: Bool = false,
-        isSettingsView: Bool = false
+        isSettingsView: Bool = false,
+        makeView: @escaping () -> (view: NSView, pointer: UnsafeMutableRawPointer?)?
     ) -> AnyView {
         AnyView(HostedPluginNSView(
-            view: nsView,
-            pointer: pointer,
-            contextJSON: payload.jsonString,
+            makeView: makeView,
+            payload: payload,
             updateFn: updateViewFn,
             isIntrinsicSized: isIntrinsicSized,
             isSettingsView: isSettingsView
@@ -934,27 +1073,44 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public func makeSteppedRowAccessory(subItemId: String, context: PurahPluginContext) -> AnyView? {
         guard !PurahPluginSubItem.isMoreItemsID(subItemId),
               let fn = makeSteppedRowAccessoryFn else { return nil }
+        guard ownsSubItemId(subItemId, store: context.store) else { return nil }
         let payload = PurahABIContextPayload.from(context: context)
-        let built: (NSView, UnsafeMutableRawPointer)? = payload.withJSONCString({ cStr -> (NSView, UnsafeMutableRawPointer)? in
-            guard let ptr = subItemId.withCString({ idStr in fn(cStr, idStr) }) else { return nil }
-            return (Unmanaged<NSView>.fromOpaque(ptr).takeRetainedValue(), ptr)
-        }) ?? nil
-        guard let (nsView, pointer) = built else { return nil }
-        return hosted(nsView, pointer: pointer, payload: payload, isIntrinsicSized: true)
+        return hosted(
+            payload: payload,
+            isIntrinsicSized: true,
+            makeView: {
+                guard let pointer = payload.withJSONCString({
+                    cStr in
+                    subItemId.withCString { fn(cStr, $0) }
+                }) else { return nil }
+                guard let mountedPointer = pointer else { return nil }
+                return (
+                    Unmanaged<NSView>.fromOpaque(mountedPointer).takeRetainedValue(),
+                    mountedPointer
+                )
+            }
+        )
     }
 
     public func makeSteppedDrawerContent(subItemId: String, context: PurahPluginContext) -> AnyView? {
         guard !PurahPluginSubItem.isMoreItemsID(subItemId) else { return nil }
+        guard ownsSubItemId(subItemId, store: context.store) else { return nil }
         if let fn = makeSteppedDrawerViewFn {
             let payload = PurahABIContextPayload.from(context: context)
-            let built: (NSView, UnsafeMutableRawPointer)? = payload.withJSONCString({ cStr -> (NSView, UnsafeMutableRawPointer)? in
-                guard let ptr = subItemId.withCString({ idStr in fn(cStr, idStr) }) else { return nil }
-                return (Unmanaged<NSView>.fromOpaque(ptr).takeRetainedValue(), ptr)
-            }) ?? nil
-            if let (nsView, pointer) = built {
-                return hosted(nsView, pointer: pointer, payload: payload)
-            }
-            return nil
+            return hosted(
+                payload: payload,
+                makeView: {
+                    guard let pointer = payload.withJSONCString({
+                        cStr in
+                        subItemId.withCString { fn(cStr, $0) }
+                    }) else { return nil }
+                    guard let mountedPointer = pointer else { return nil }
+                    return (
+                        Unmanaged<NSView>.fromOpaque(mountedPointer).takeRetainedValue(),
+                        mountedPointer
+                    )
+                }
+            )
         }
         guard ownsSubItemId(subItemId, store: context.store) else { return nil }
         return AnyView(EmptyView())
@@ -963,12 +1119,17 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public func makeOverviewDrawerContent(context: PurahPluginContext) -> AnyView? {
         guard let fn = makeOverviewDrawerContentFn else { return nil }
         let payload = PurahABIContextPayload.from(context: context)
-        let built: (NSView, UnsafeMutableRawPointer)? = payload.withJSONCString({ cStr -> (NSView, UnsafeMutableRawPointer)? in
-            guard let ptr = fn(cStr) else { return nil }
-            return (Unmanaged<NSView>.fromOpaque(ptr).takeRetainedValue(), ptr)
-        }) ?? nil
-        guard let (nsView, pointer) = built else { return nil }
-        return hosted(nsView, pointer: pointer, payload: payload)
+        return hosted(
+            payload: payload,
+            makeView: {
+                    guard let pointer = payload.withJSONCString({ fn($0) }) else { return nil }
+                    guard let mountedPointer = pointer else { return nil }
+                return (
+                    Unmanaged<NSView>.fromOpaque(mountedPointer).takeRetainedValue(),
+                    mountedPointer
+                )
+            }
+        )
     }
 
     // MARK: - Dynamic telemetry color

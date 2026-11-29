@@ -16,6 +16,9 @@ public struct ScriptItemDrawerView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     private var podColor: Color { palette.podInkColor(for: "scripts", store: store, colorScheme: colorScheme) }
     private var runway: ScriptRunwayService { ScriptRunwayService.shared }
 
@@ -103,11 +106,11 @@ public struct ScriptItemDrawerView: View {
                 HStack(spacing: 8) {
                     // Action Icon Tile (Animates when executing)
                     ZStack {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                             .fill(podColor.opacity(isRunning ? 0.35 : 0.16))
                             .frame(width: 24, height: 24)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .stroke(podColor.opacity(0.35), lineWidth: 1)
                             )
 
@@ -126,8 +129,9 @@ public struct ScriptItemDrawerView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(action.name)
-                                .purahTitle(size: 11.5, weight: .bold, design: .rounded)
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .font(tokens.displayFont(size: 11.5, weight: .bold))
+                                .tracking(tokens.titleTracking)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
 
                             Text(badgeText(for: action.commandType))

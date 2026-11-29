@@ -13,6 +13,11 @@ struct AIChoiceButtonsView: View {
     let choices: [String]
     let accentColor: Color
     let onChoose: (String) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         HStack(spacing: 4) {
@@ -21,7 +26,7 @@ struct AIChoiceButtonsView: View {
                     onChoose(choice)
                 } label: {
                     Text(choice)
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity)

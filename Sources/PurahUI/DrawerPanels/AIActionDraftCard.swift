@@ -28,11 +28,14 @@ struct AIActionDraftCard: View {
     @State private var errorText: String?
 
     private var isDark: Bool { colorScheme == .dark }
-    private var ink: Color { isDark ? .white : .primary }
-
+    private var ink: Color { tokens.hudPrimaryInk }
     private var target: String? {
         chosen ?? draft.container ?? containers.first
     }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -41,7 +44,8 @@ struct AIActionDraftCard: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(accentColor)
                 Text(draft.title)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 10, weight: .bold))
+                    .tracking(tokens.titleTracking)
                     .foregroundColor(ink.opacity(0.92))
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -66,7 +70,7 @@ struct AIActionDraftCard: View {
             if let errorText {
                 Text(errorText)
                     .font(.system(size: 8))
-                    .foregroundColor(Color(hex: isDark ? "#F87171" : "#DC2626"))
+                    .foregroundColor(tokens.dangerAccent)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -75,9 +79,9 @@ struct AIActionDraftCard: View {
         .padding(.vertical, 5)
         .background {
             ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(accentColor.opacity(0.10))
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .stroke(accentColor.opacity(isSaved ? 0.20 : 0.38), lineWidth: 1)
             }
         }
@@ -95,15 +99,16 @@ struct AIActionDraftCard: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 9))
                 Text("ai.draft.saved".localized)
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .font(tokens.displayFont(size: 9, weight: .semibold))
+                    .tracking(tokens.titleTracking)
             }
-            .foregroundColor(Color(hex: isDark ? "#34D399" : "#059669"))
+            .foregroundColor(tokens.successAccent)
         } else {
             Button {
                 errorText = onSave(target)
             } label: {
                 Text("ai.draft.save".localized)
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .font(tokens.bodyFont(size: 9, weight: .bold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background(

@@ -382,10 +382,12 @@ public struct PurahColorPickerField: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        let saturation = Double(value.location.x / width)
+                        let brightness = 1.0 - Double(value.location.y / height)
                         emit(
                             hue: displayed.hue,
-                            saturation: value.location.x / width,
-                            brightness: 1 - value.location.y / height
+                            saturation: saturation,
+                            brightness: brightness
                         )
                     }
             )

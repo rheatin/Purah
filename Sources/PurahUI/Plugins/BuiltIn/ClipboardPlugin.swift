@@ -146,7 +146,7 @@ public struct ClipboardPlugin: PurahPodPlugin {
         guard !state.items.isEmpty else { return nil }
         return AnyView(
             PurahHeaderGroup {
-                ClipboardSearchButton(state: state, accentColor: Color(hex: "#FF9F0A"))
+                ClipboardSearchButton(state: state, accentColor: ThemeManager.shared.palette.warningAccent)
 
                 ClipboardClearHistoryButton(state: state, context: context)
             }
@@ -261,6 +261,11 @@ public struct ClipboardItemDrawerView: View {
         // it keeps the composite radius even though it is a stepped view.
         PurahDrawerShape.composite(edge: edge)
     }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         let isExpanded = (state == .expandedDrawer)
@@ -269,7 +274,7 @@ public struct ClipboardItemDrawerView: View {
             if let item = item, case .color(let hex, _, _, _, _) = item.type {
                 return Color(hex: hex)
             }
-            return Color(hex: "#FF9F0A")
+            return tokens.warningAccent
         }()
         let barW = CGFloat(store.railBarWidth)
         // Same declared width the click-through hit box uses, so the card and
@@ -297,17 +302,17 @@ public struct ClipboardItemDrawerView: View {
             if let item = item {
                 switch item.type {
                 case .color(let hex, _, _, _, _):
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(Color(hex: hex))
                         .frame(width: 32, height: 32)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .stroke(Color.white.opacity(0.25), lineWidth: 1)
                         )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(hex.uppercased())
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundColor(palette.style == .native ? .primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text("clipboard.hint.hex".localized)
                             .font(.system(size: 9))
                             .foregroundColor(.secondary)
@@ -319,19 +324,19 @@ public struct ClipboardItemDrawerView: View {
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: 32, height: 32)
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .clipped()
                     } else {
                         Image(systemName: "photo")
                             .font(.system(size: 14))
                             .frame(width: 32, height: 32)
                             .background(Color.secondary.opacity(0.1))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(format: "clipboard.imageSize".localized, w, h))
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundColor(palette.style == .native ? .primary : .white)
+                            .font(tokens.bodyFont(size: 11, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text("clipboard.hint.file".localized)
                             .font(.system(size: 9))
                             .foregroundColor(.secondary)
@@ -342,7 +347,7 @@ public struct ClipboardItemDrawerView: View {
                         Text(text.prefix(70))
                             .font(.system(size: 11, design: .monospaced))
                             .lineLimit(2)
-                            .foregroundColor(palette.style == .native ? .primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                         if isHovered, !ClipboardTextFormatter.availableActions(for: text).isEmpty {
                             ClipboardFormatPills(
                                 text: text,
@@ -378,7 +383,7 @@ public struct ClipboardItemDrawerView: View {
                 } label: {
                     Image(systemName: isPreviewPinned ? "eye.fill" : "eye")
                         .font(.system(size: 11))
-                        .foregroundColor(isPreviewPinned ? palette.primaryAccent : (palette.style == .native ? .primary : .white))
+                        .foregroundColor(isPreviewPinned ? palette.primaryAccent : (tokens.hudPrimaryInk))
                 }
                 .buttonStyle(.tactile)
                 .help(isPreviewPinned ? "Unpin preview" : "Pin interactive preview")
@@ -529,8 +534,14 @@ public struct ClipboardFullDrawerView: View {
     @State private var draggedItem: ClipboardItem? = nil
     @State private var dropTargetId: String? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var palette: ThemePalette {
         context.palette
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     private var isCompact: Bool {
@@ -546,11 +557,12 @@ public struct ClipboardFullDrawerView: View {
 
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: isCompact ? 24 : 32, weight: .regular))
-                        .foregroundColor(Color(hex: "#FF9F0A"))
+                        .foregroundColor(tokens.warningAccent)
 
                     Text("clipboard.empty.subtitle".localized)
-                        .font(.system(size: isCompact ? 11.5 : 13, weight: .semibold, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .font(tokens.displayFont(size: isCompact ? 11.5 : 13, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     Spacer()
                 }
@@ -568,8 +580,8 @@ public struct ClipboardFullDrawerView: View {
                                 clipboardCard(item: item)
                             }
                         }
-                        .padding(.vertical, 2)
-                        .padding(.trailing, 2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
                     }
                     .onDisappear {
                         ClipboardHoverPreviewController.shared.hide()
@@ -591,7 +603,8 @@ public struct ClipboardFullDrawerView: View {
                 .font(.system(size: isCompact ? 18 : 26))
                 .foregroundColor(.secondary.opacity(0.6))
             Text(String(format: "clipboard.noResults".localized, state.searchText))
-                .font(.system(size: isCompact ? 10.5 : 12, weight: .semibold, design: .rounded))
+                .font(tokens.displayFont(size: isCompact ? 10.5 : 12, weight: .semibold))
+                .tracking(tokens.titleTracking)
                 .foregroundColor(.secondary)
             Button {
                 state.clearFilters()
@@ -616,11 +629,11 @@ public struct ClipboardFullDrawerView: View {
             case .color(let hex, let r, let g, let b, let a):
                 HStack(spacing: isCompact ? 8 : 12) {
                     // Tactile glass swatch
-                    RoundedRectangle(cornerRadius: isCompact ? 5 : 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(Color(hex: hex))
                         .frame(width: isCompact ? 24 : 42, height: isCompact ? 24 : 42)
                         .overlay(
-                            RoundedRectangle(cornerRadius: isCompact ? 5 : 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                 .stroke(Color.white.opacity(0.35), lineWidth: 1)
                         )
                         .shadow(color: Color(hex: hex).opacity(0.35), radius: 2, x: 0, y: 1)
@@ -629,7 +642,7 @@ public struct ClipboardFullDrawerView: View {
                         HStack(spacing: 5) {
                             Text(hex.uppercased())
                                 .font(.system(size: isCompact ? 11 : 13, weight: .bold, design: .monospaced))
-                                .foregroundColor(palette.style == .native ? .primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
 
                             if !isCompact {
                                 Text("COLOR")
@@ -638,7 +651,7 @@ public struct ClipboardFullDrawerView: View {
                                     .padding(.vertical, 1)
                                     .background(Color(hex: hex).opacity(0.2))
                                     .foregroundColor(Color(hex: hex))
-                                    .cornerRadius(3)
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             }
                         }
                         .padding(.trailing, 38)
@@ -711,10 +724,10 @@ public struct ClipboardFullDrawerView: View {
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: isCompact ? 28 : 46, height: isCompact ? 28 : 46)
-                            .cornerRadius(isCompact ? 5 : 8)
+                            .cornerRadius(isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
                             .clipped()
                             .overlay(
-                                RoundedRectangle(cornerRadius: isCompact ? 5 : 8)
+                                RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
                                     .stroke(Color.white.opacity(0.2), lineWidth: 1)
                             )
                     } else {
@@ -722,14 +735,14 @@ public struct ClipboardFullDrawerView: View {
                             .font(.system(size: isCompact ? 14 : 18))
                             .frame(width: isCompact ? 28 : 46, height: isCompact ? 28 : 46)
                             .background(Color.secondary.opacity(0.12))
-                            .cornerRadius(isCompact ? 5 : 8)
+                            .cornerRadius(isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
                     }
 
                     VStack(alignment: .leading, spacing: isCompact ? 1 : 3) {
                         HStack(spacing: 5) {
                             Text("clipboard.imageClip".localized)
-                                .font(.system(size: isCompact ? 10.5 : 11.5, weight: .semibold, design: .rounded))
-                                .foregroundColor(palette.style == .native ? .primary : .white)
+                                .font(tokens.monoFont(size: isCompact ? 10.5 : 11.5, weight: .semibold))
+                                .foregroundColor(tokens.hudPrimaryInk)
 
                             Text("PNG")
                                 .font(.system(size: isCompact ? 7.5 : 8.5, weight: .bold, design: .monospaced))
@@ -737,7 +750,7 @@ public struct ClipboardFullDrawerView: View {
                                 .padding(.vertical, 0.5)
                                 .background(Color.blue.opacity(0.15))
                                 .foregroundColor(.blue)
-                                .cornerRadius(2.5)
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .padding(.trailing, 38)
 
@@ -761,7 +774,7 @@ public struct ClipboardFullDrawerView: View {
                         .font(.system(size: isCompact ? 10.5 : 11, design: .monospaced))
                         .lineLimit(isCompact ? 2 : 3)
                         .lineSpacing(isCompact ? 1 : 2)
-                        .foregroundColor(palette.style == .native ? .primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .padding(.trailing, 38)
 
                     HStack {
@@ -799,8 +812,19 @@ public struct ClipboardFullDrawerView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(isCompact ? 6 : 8)
-        .background(isHovered ? Color.secondary.opacity(0.14) : Color.secondary.opacity(0.08))
-        .cornerRadius(8)
+        .background(
+            ZStack {
+                if tokens.isDark {
+                    Color.primary.opacity(tokens.materialPreset == .liquidGlass ? 0.035 : 0.06)
+                    palette.primaryAccent.opacity(isHovered ? 0.09 : 0)
+                } else if tokens.materialPreset == .liquidGlass {
+                    Color.white.opacity(isHovered ? 0.42 : 0.28)
+                } else {
+                    isHovered ? tokens.controlElevatedFill : tokens.cardFill
+                }
+            }
+        )
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 5) {
                 let isPreviewPinned = ClipboardHoverPreviewController.shared.pinnedItemId == item.id
@@ -828,7 +852,7 @@ public struct ClipboardFullDrawerView: View {
                 } label: {
                     Image(systemName: item.isFavorite ? "star.fill" : "star")
                         .font(.system(size: isCompact ? 9 : 10.5))
-                        .foregroundColor(item.isFavorite ? Color(hex: "#FF9F0A") : (isHovered ? palette.primaryAccent : .clear))
+                        .foregroundColor(item.isFavorite ? tokens.warningAccent : (isHovered ? palette.primaryAccent : .clear))
                         .scaleEffect(item.isFavorite ? 1.05 : 1.0)
                         .animation(PurahMotionPolicy.hover, value: item.isFavorite)
                 }
@@ -839,10 +863,10 @@ public struct ClipboardFullDrawerView: View {
             .padding(isCompact ? 4 : 6)
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(
                     item.isFavorite
-                        ? Color(hex: "#FF9F0A").opacity(0.65)
+                        ? tokens.warningAccent.opacity(0.65)
                         : (isHovered ? palette.primaryAccent.opacity(0.62) : palette.borderColor.opacity(0.25)),
                     lineWidth: item.isFavorite ? 1.5 : 1
                 )
@@ -851,7 +875,7 @@ public struct ClipboardFullDrawerView: View {
         // than a slightly brighter hairline. Same language as the Shelf,
         // Runway and script rows.
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(palette.primaryAccent.opacity(item.isFavorite ? 0.24 : 0.34), lineWidth: 3)
                 .blur(radius: 3)
                 .opacity(isHovered ? 1 : 0)
@@ -859,7 +883,7 @@ public struct ClipboardFullDrawerView: View {
         // Drop target only while a card is actually in flight, so the static
         // list never shows a stray highlight.
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(palette.primaryAccent, lineWidth: 1.6)
                 .opacity(isDropTarget ? 1 : 0)
         )
@@ -964,6 +988,11 @@ public struct ClipboardPluginSettingsView: View {
         self.state = state
         self.store = store
     }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -980,11 +1009,11 @@ public struct ClipboardPluginSettingsView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Text("clipboard.maxInRailItems".localized)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(tokens.monoFont(size: 11, weight: .semibold))
                             Spacer()
                             Text(String(format: "clipboard.chipCount".localized, store.clipboardMaxRailItems))
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(hex: "#FF9F0A"))
+                                .foregroundColor(tokens.warningAccent)
                         }
 
                         Slider(value: Binding(
@@ -1004,9 +1033,9 @@ public struct ClipboardPluginSettingsView: View {
                     }
                     .padding(9)
                     .background(Color.primary.opacity(0.025))
-                    .cornerRadius(7)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
                     )
                 }
@@ -1097,6 +1126,11 @@ struct ClipboardSearchButton: View {
     let accentColor: Color
 
     @State private var isShowingSearch = false
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         PurahHeaderButton(
@@ -1116,8 +1150,13 @@ struct ClipboardSearchButton: View {
 private struct ClipboardSearchPanel: View {
     @Bindable var state: ClipboardPluginState
     let accentColor: Color
+    @Environment(\.colorScheme) private var colorScheme
 
     @FocusState private var isQueryFocused: Bool
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1128,7 +1167,7 @@ private struct ClipboardSearchPanel: View {
 
                 TextField("Search clips, colors, hex...", text: $state.searchText)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, design: .rounded))
+                    .font(tokens.bodyFont(size: 11.5, weight: .regular))
                     .focused($isQueryFocused)
 
                 if !state.searchText.isEmpty {
@@ -1146,7 +1185,7 @@ private struct ClipboardSearchPanel: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(Color.primary.opacity(0.06))
             )
 
@@ -1161,12 +1200,13 @@ private struct ClipboardSearchPanel: View {
                             Image(systemName: filter.iconName)
                                 .font(.system(size: 8.5))
                             Text(filter.rawValue)
-                                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                                .font(tokens.displayFont(size: 9.5, weight: .medium))
+                                .tracking(tokens.titleTracking)
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(state.selectedFilter == filter
                                       ? accentColor.opacity(0.2)
                                       : Color.primary.opacity(0.04))
@@ -1218,6 +1258,11 @@ struct ClipboardFormatPills: View {
     let text: String
     var tint: Color = .secondary
     var onToast: ((String, String?) -> Void)? = nil
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
 
     var body: some View {
         let all = ClipboardTextFormatter.availableActions(for: text)
@@ -1229,7 +1274,8 @@ struct ClipboardFormatPills: View {
                     apply(action)
                 } label: {
                     Text(action.shortTitle)
-                        .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                        .font(tokens.displayFont(size: 7.5, weight: .semibold))
+                        .tracking(tokens.titleTracking)
                         .foregroundColor(tint)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)

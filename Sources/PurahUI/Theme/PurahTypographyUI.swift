@@ -17,8 +17,14 @@ public extension View {
 }
 
 public extension Text {
-    func purahTitle(size: CGFloat = 15, weight: Font.Weight = .bold, design: Font.Design = .rounded) -> Text {
-        self.font(.system(size: size, weight: weight, design: design))
+    @MainActor
+    func purahTitle(size: CGFloat = 15, weight: Font.Weight = .bold, design: Font.Design? = nil) -> Text {
+        let tokens = PurahSurfaceTokens(colorScheme: .light)
+        let font = design == nil
+            ? tokens.displayFont(size: size, weight: weight)
+            : Font.system(size: size, weight: weight, design: design!)
+        return self
+            .font(font)
             .tracking(CGFloat(PurahTypography.opticalTracking(for: Double(size))))
     }
 
