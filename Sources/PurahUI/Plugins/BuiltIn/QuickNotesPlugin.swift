@@ -610,6 +610,12 @@ private struct TypographySettings: View {
         "Iosevka"
     ]
 
+    private static let allSystemFontFamilies: [String] = {
+        NSFontManager.shared.availableFontFamilies
+            .filter { !$0.hasPrefix(".") }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }()
+
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
@@ -626,7 +632,14 @@ private struct TypographySettings: View {
         Self.curatedFontFamilies.filter { PurahFontResolver.isFontInstalled($0) }
     }
 
+    private var selectedFontTitle: String {
+        state.editorFontFamily.isEmpty
+            ? "notes.settings.typography.followTheme".localized
+            : state.editorFontFamily
+    }
+
     var body: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("notes.settings.typography.family".localized)
@@ -635,18 +648,71 @@ private struct TypographySettings: View {
 
                 Spacer()
 
-                PurahThemedMenuPicker(
-                    options: [NotesPluginState.followThemeFontSentinel] + installedFontFamilies,
-                    selection: Binding(
-                        get: { state.editorFontFamily },
-                        set: { state.setEditorFontFamily($0) }
-                    ),
-                    titleForOption: { family in
-                        family.isEmpty
-                            ? "notes.settings.typography.followTheme".localized
-                            : family
+                Menu {
+                    Button {
+                        state.setEditorFontFamily(NotesPluginState.followThemeFontSentinel)
+                    } label: {
+                        HStack {
+                            Text("notes.settings.typography.followTheme".localized)
+                            if state.editorFontFamily.isEmpty {
+                                Image(systemName: "checkmark")
+                            }
+                        }
                     }
-                )
+
+                    Divider()
+
+                    ForEach(installedFontFamilies, id: \.self) { family in
+                        Button {
+                            state.setEditorFontFamily(family)
+                        } label: {
+                            HStack {
+                                Text(family)
+                                if state.editorFontFamily == family {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    Menu("notes.settings.typography.allFonts".localized) {
+                        ForEach(Self.allSystemFontFamilies, id: \.self) { family in
+                            Button {
+                                state.setEditorFontFamily(family)
+                            } label: {
+                                HStack {
+                                    Text(family)
+                                    if state.editorFontFamily == family {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(selectedFontTitle)
+                            .font(tokens.bodyFont(size: 11, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(tokens.controlFill)
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("notes.settings.typography.family".localized)
             }
 
             PurahThemedSliderRow(

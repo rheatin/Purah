@@ -345,6 +345,7 @@ extension LocalizationTables {
         "notes.settings.typography.subtitle": "Follow the active theme, or choose an installed font and size",
         "notes.settings.typography.family": "Font Family",
         "notes.settings.typography.followTheme": "Follow Theme",
+        "notes.settings.typography.allFonts": "All Installed Fonts",
         "notes.settings.typography.size": "Font Size",
         "notes.settings.typography.reset": "Reset",
         "notes.settings.typography.previewHeading": "Preview Heading",

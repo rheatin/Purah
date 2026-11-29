@@ -580,8 +580,8 @@ public struct ClipboardFullDrawerView: View {
                                 clipboardCard(item: item)
                             }
                         }
-                        .padding(.vertical, 2)
-                        .padding(.trailing, 2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
                     }
                     .onDisappear {
                         ClipboardHoverPreviewController.shared.hide()

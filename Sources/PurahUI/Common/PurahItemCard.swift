@@ -34,18 +34,27 @@ public struct PurahItemCardModifier: ViewModifier {
             : cornerRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
+        let glowRadius: CGFloat = tokens.glowEnabled
+            ? max(3.0, 3.0 * CGFloat(tokens.glowStrength / 0.30))
+            : 3.0
+
         content
             .background(
                 Group {
-                    if isDark && tokens.glowEnabled && !reduceTransparency {
+                    if isDark && !reduceTransparency {
                         shape
-                            .stroke(accent.opacity(isActive ? 0.45 : 0.32), lineWidth: 3)
-                            .blur(radius: 3 * CGFloat(tokens.glowStrength / 0.30))
+                            .stroke(accent.opacity(isActive ? 0.45 : 0.34), lineWidth: 3)
+                            .blur(radius: glowRadius)
                             .opacity(isHovered || isActive ? 1 : 0)
                     }
                 }
             )
-            .background(shape.fill(fill(tokens: tokens)))
+            .background(
+                ZStack {
+                    shape.fill(baseFill(tokens: tokens))
+                    shape.fill(stateTintFill(tokens: tokens))
+                }
+            )
             .overlay(
                 shape.strokeBorder(
                     border(tokens: tokens),
@@ -64,17 +73,26 @@ public struct PurahItemCardModifier: ViewModifier {
             .animation(PurahMotionPolicy.hover, value: isActive)
     }
 
-    private func fill(tokens: PurahSurfaceTokens) -> Color {
+    private func baseFill(tokens: PurahSurfaceTokens) -> Color {
         if isDark {
-            if isSelected { return accent.opacity(0.18) }
-            if isActive { return accent.opacity(0.12) }
-            if isHovered { return accent.opacity(0.07) }
-            return tokens.controlFill
+            return tokens.materialPreset == .liquidGlass
+                ? Color.primary.opacity(0.035)
+                : tokens.controlFill
+        } else {
+            return isHovered ? tokens.controlElevatedFill : tokens.cardFill
+        }
+    }
+
+    private func stateTintFill(tokens: PurahSurfaceTokens) -> Color {
+        if isDark {
+            if isSelected { return accent.opacity(0.20) }
+            if isActive { return accent.opacity(0.14) }
+            if isHovered { return accent.opacity(0.09) }
+            return .clear
         } else {
             if isSelected { return effectiveAccent.opacity(0.13) }
             if isActive { return effectiveAccent.opacity(0.09) }
-            if isHovered { return tokens.controlElevatedFill }
-            return tokens.cardFill
+            return .clear
         }
     }
 

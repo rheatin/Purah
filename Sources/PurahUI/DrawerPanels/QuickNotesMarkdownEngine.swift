@@ -55,7 +55,13 @@ public struct NotesEditorTypography: Equatable, Sendable {
         let language = LocalizationManager.shared.resolvedLanguage
         let isCJKLocale = language == .chinese || language == .traditionalChinese
         let trimmedOverride = overrideFontFamily?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmedOverride, !trimmedOverride.isEmpty {
+        // Strict 3-tier priority:
+        // 1. Per-plugin custom font (if non-empty and installed)
+        // 2. Active Theme Pack font (body/display/CJK + typographyStyle)
+        // 3. macOS system font fallback
+        if let trimmedOverride,
+           !trimmedOverride.isEmpty,
+           PurahFontResolver.isFontInstalled(trimmedOverride) {
             return NotesEditorTypography(
                 preferredFamily: trimmedOverride,
                 displayFamily: trimmedOverride,

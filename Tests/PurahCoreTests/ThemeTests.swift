@@ -420,6 +420,35 @@ struct ThemeTests {
         #expect(cjkTypography.bodyFont().familyName == "Songti SC")
         #expect(cjkTypography.headingFont(level: 1).familyName == "Songti SC")
         #expect(cjkTypography.monoFont().familyName == "Menlo")
+
+        // Strict 3-tier priority: Custom Font > Theme Font > System Font
+        let paperTokens = PurahSurfaceTokens(themePack: BuiltInThemePacks.daylightPaper, colorScheme: .light)
+        let customOverridesTheme = NotesEditorTypography.resolve(
+            tokens: paperTokens,
+            overrideFontFamily: "Menlo",
+            bodySize: 13
+        )
+        #expect(customOverridesTheme.bodyFont().familyName == "Menlo")
+        #expect(customOverridesTheme.headingFont(level: 1).familyName == "Menlo")
+
+        // Missing custom font degrades to Theme Pack font (Tier 2), not skipping it
+        let missingCustomFallsBackToTheme = NotesEditorTypography.resolve(
+            tokens: paperTokens,
+            overrideFontFamily: "NonExistentCustomFontXYZ",
+            bodySize: 13
+        )
+        #expect(missingCustomFallsBackToTheme.preferredFamily == BuiltInThemePacks.daylightPaper.typography.displayFontFamily)
+        #expect(missingCustomFallsBackToTheme.cjkFamily == BuiltInThemePacks.daylightPaper.typography.cjkFontFamily)
+
+        // Theme without custom families degrades to macOS System Font (Tier 3)
+        let liquidTokens = PurahSurfaceTokens(themePack: BuiltInThemePacks.liquidNative, colorScheme: .light)
+        let systemFallback = NotesEditorTypography.resolve(
+            tokens: liquidTokens,
+            overrideFontFamily: "",
+            bodySize: 13
+        )
+        #expect(systemFallback.preferredFamily == nil)
+        #expect(systemFallback.bodyFont().pointSize == 13)
     }
 
     @Test("All built-in theme semantic and ink colors meet WCAG AA (>= 4.5:1) against their drawer background")

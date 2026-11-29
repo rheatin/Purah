@@ -345,6 +345,7 @@ extension LocalizationTables {
         "notes.settings.typography.subtitle": "跟随当前主题，或选择已安装的字体和大小",
         "notes.settings.typography.family": "字体系列",
         "notes.settings.typography.followTheme": "跟随主题",
+        "notes.settings.typography.allFonts": "全部已安装字体",
         "notes.settings.typography.size": "字体大小",
         "notes.settings.typography.reset": "Reset",
         "notes.settings.typography.previewHeading": "预览标题",
