@@ -277,6 +277,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     public var typographyStyle: PurahThemeTypographyStyle
     public var podAccentPolicy: PurahPodAccentPolicy
     public var geometry: PurahThemeGeometry
+    public var typography: PurahThemeTypography
     public var dark: PurahThemeVariant?
     public var light: PurahThemeVariant?
     public var isBuiltIn: Bool
@@ -284,6 +285,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, version, summary
         case materialPreset, borderStyle, typographyStyle, podAccentPolicy, geometry
+        case typography
         case dark, light
     }
 
@@ -299,6 +301,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         typographyStyle: PurahThemeTypographyStyle,
         podAccentPolicy: PurahPodAccentPolicy,
         geometry: PurahThemeGeometry = .init(),
+        typography: PurahThemeTypography = .default,
         dark: PurahThemeVariant?,
         light: PurahThemeVariant?,
         isBuiltIn: Bool = false
@@ -314,6 +317,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         self.typographyStyle = typographyStyle
         self.podAccentPolicy = podAccentPolicy
         self.geometry = geometry
+        self.typography = typography
         self.dark = dark
         self.light = light
         self.isBuiltIn = isBuiltIn
@@ -333,6 +337,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
             typographyStyle: try container.decodeIfPresent(PurahThemeTypographyStyle.self, forKey: .typographyStyle) ?? .rounded,
             podAccentPolicy: try container.decodeIfPresent(PurahPodAccentPolicy.self, forKey: .podAccentPolicy) ?? .perPod,
             geometry: try container.decodeIfPresent(PurahThemeGeometry.self, forKey: .geometry) ?? .init(),
+            typography: try container.decodeIfPresent(PurahThemeTypography.self, forKey: .typography) ?? .default,
             dark: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .dark),
             light: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .light),
             isBuiltIn: false
@@ -352,6 +357,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         try container.encode(typographyStyle, forKey: .typographyStyle)
         try container.encode(podAccentPolicy, forKey: .podAccentPolicy)
         try container.encode(geometry, forKey: .geometry)
+        try container.encode(typography, forKey: .typography)
         try container.encodeIfPresent(dark, forKey: .dark)
         try container.encodeIfPresent(light, forKey: .light)
     }

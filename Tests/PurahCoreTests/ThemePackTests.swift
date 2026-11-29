@@ -33,6 +33,59 @@ struct ThemePackTests {
         )
     }
 
+    @Test("Typography schema round-trips, clamps tracking, and decodes legacy packs")
+    func testThemeTypographySchema() throws {
+        let typography = PurahThemeTypography(
+            displayFontFamily: "Helvetica Neue",
+            bodyFontFamily: nil,
+            monoFontFamily: "SF Mono",
+            cjkFontFamily: "Songti SC",
+            titleTracking: -9,
+            labelTracking: 11,
+            uppercaseSectionLabels: true
+        )
+        let data = try JSONEncoder().encode(typography)
+        let decoded = try JSONDecoder().decode(PurahThemeTypography.self, from: data)
+        #expect(decoded.titleTracking == -1)
+        #expect(decoded.labelTracking == 4)
+        #expect(decoded.uppercaseSectionLabels)
+
+        let legacyJSON = """
+        {"schemaVersion":1,"id":"legacy-pack","name":"Legacy","materialPreset":"liquidGlass","borderStyle":"refractiveDoubleRim","typographyStyle":"rounded","podAccentPolicy":"perPod","dark":{"surface0Hex":"#000000"},"light":null}
+        """
+        let pack = try JSONDecoder().decode(PurahThemePack.self, from: Data(legacyJSON.utf8))
+        #expect(pack.typography == .default)
+        #expect(pack.schemaVersion == 1)
+    }
+
+    @Test("Built-in packs carry complete 10-pod palettes and benchmark typography")
+    func testBuiltInBenchmarkThemes() throws {
+        let podIDs = Set([
+            "ai", "calendar", "clipboard", "shelf", "vitals",
+            "music", "notes", "scripts", "terminal", "todo"
+        ])
+        #expect(BuiltInThemePacks.obsidianMono.geometry.drawerOuterRadius == 6)
+        #expect(BuiltInThemePacks.obsidianMono.typography.uppercaseSectionLabels)
+
+        for pack in BuiltInThemePacks.all {
+            #expect(pack.schemaVersion == 1)
+            if pack.id == "liquid-native" {
+                #expect(pack.typography == .default)
+                #expect(pack.dark?.podPalette.isEmpty == true)
+                #expect(pack.light?.podPalette.isEmpty == true)
+            }
+            if pack.id == "sheikah-slate" || pack.id == "daylight-paper" {
+                for variant in [pack.dark, pack.light].compactMap({ $0 }) {
+                    #expect(Set(variant.podPalette.keys) == podIDs)
+                    #expect(variant.podPalette.values.allSatisfy { HexColor.parse($0) != nil })
+                }
+            }
+            for variant in [pack.dark, pack.light].compactMap({ $0 }) {
+            #expect(variant.terminal.normalizedANSI16(fallback: BuiltInThemePacks.darkTerminalFallback).count == 16)
+            }
+        }
+    }
+
     private func pack(
         id: String,
         name: String = "Test Theme",

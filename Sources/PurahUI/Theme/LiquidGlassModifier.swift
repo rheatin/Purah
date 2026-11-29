@@ -133,15 +133,29 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
     @ViewBuilder
     private func rimOverlay(for tokens: PurahSurfaceTokens) -> some View {
         let width = tokens.geometry.borderWidth
-        if reduceTransparency || tokens.borderStyle == .razorHairline {
-            shape.strokeBorder(tokens.hairlineBorder, lineWidth: width)
+        if reduceTransparency {
+            ZStack {
+                shape.strokeBorder(
+                    tokens.borderStyle == .runeAccent
+                        ? tokens.primaryAccent.opacity(0.55)
+                        : tokens.hairlineBorder,
+                    lineWidth: width
+                )
+                if tokens.borderStyle == .runeAccent {
+                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: false)
+                        .clipShape(shape)
+                }
+            }
         } else {
             ZStack {
+                if tokens.borderStyle == .razorHairline {
+                    shape.strokeBorder(tokens.hairlineBorder, lineWidth: width)
+                }
                 if tokens.borderStyle == .bevelTactile {
                     shape
                         .strokeBorder(Color.white.opacity(tokens.isDark ? 0.10 : 0.70), lineWidth: 1)
                         .padding(0.5)
-                } else {
+                } else if tokens.borderStyle == .refractiveDoubleRim {
                     shape
                         .strokeBorder(tokens.innerSpecularBorder, lineWidth: 1)
                         .padding(0.75)
@@ -152,28 +166,84 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                         : tokens.hairlineBorder,
                     lineWidth: width
                 )
+                if tokens.borderStyle == .runeAccent {
+                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: true)
+                        .clipShape(shape)
+                }
             }
         }
     }
 }
 
+private struct RuneCornerOverlay: View {
+    let accentColor: Color
+    let showsGlow: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let length: CGFloat = 9
+            let inset: CGFloat = 3
+            let left = inset
+            let right = size.width - inset
+            let top = inset
+            let bottom = size.height - inset
+
+            var paths: [Path] {
+                var result: [Path] = []
+                var path = Path()
+                path.move(to: CGPoint(x: left, y: top + length))
+                path.addLine(to: CGPoint(x: left, y: top))
+                path.addLine(to: CGPoint(x: left + length, y: top))
+                result.append(path)
+
+                path = Path()
+                path.move(to: CGPoint(x: right - length, y: top))
+                path.addLine(to: CGPoint(x: right, y: top))
+                path.addLine(to: CGPoint(x: right, y: top + length))
+                result.append(path)
+
+                path = Path()
+                path.move(to: CGPoint(x: right, y: bottom - length))
+                path.addLine(to: CGPoint(x: right, y: bottom))
+                path.addLine(to: CGPoint(x: right - length, y: bottom))
+                result.append(path)
+
+                path = Path()
+                path.move(to: CGPoint(x: left + length, y: bottom))
+                path.addLine(to: CGPoint(x: left, y: bottom))
+                path.addLine(to: CGPoint(x: left, y: bottom - length))
+                result.append(path)
+                return result
+            }
+
+            for path in paths {
+                context.stroke(
+                    path,
+                    with: .color(accentColor.opacity(0.82)),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                )
+            }
+        }
+        .allowsHitTesting(false)
+        .shadow(color: showsGlow ? accentColor.opacity(0.30) : .clear, radius: showsGlow ? 2.5 : 0)
+    }
+}
+
 // MARK: - Apple Music Aurora Card Modifier
 public struct LiquidCardBackgroundModifier: ViewModifier {
-    public let cornerRadius: CGFloat
+    public let cornerRadius: CGFloat?
     public let strokeColor: Color?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    public init(cornerRadius: CGFloat = 10, strokeColor: Color? = nil) {
+    public init(cornerRadius: CGFloat? = nil, strokeColor: Color? = nil) {
         self.cornerRadius = cornerRadius
         self.strokeColor = strokeColor
     }
 
     public func body(content: Content) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
-        let radius = cornerRadius == PurahItemRhythm.rowCornerRadius
-            ? CGFloat(tokens.geometry.cardRadius)
-            : cornerRadius
+        let radius = cornerRadius ?? CGFloat(tokens.geometry.cardRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let accent = strokeColor ?? Color.accentColor
 
@@ -183,11 +253,7 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
             )
             .clipShape(shape)
             .overlay(
-                shape
-                    .strokeBorder(
-                        tokens.cardBorder,
-                        lineWidth: tokens.geometry.borderWidth
-                    )
+                cardRimOverlay(for: tokens, shape: shape)
             )
             .shadow(
                 color: tokens.contactShadow,
@@ -222,6 +288,55 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
             }
         }
     }
+
+    @ViewBuilder
+    private func cardRimOverlay(for tokens: PurahSurfaceTokens, shape: RoundedRectangle) -> some View {
+        if reduceTransparency {
+            ZStack {
+                shape.strokeBorder(
+                    tokens.borderStyle == .runeAccent
+                        ? tokens.primaryAccent.opacity(0.45)
+                        : tokens.hairlineBorder,
+                    lineWidth: tokens.geometry.borderWidth
+                )
+                if tokens.borderStyle == .runeAccent {
+                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: false)
+                        .clipShape(shape)
+                }
+            }
+        } else {
+            ZStack {
+                if tokens.borderStyle == .razorHairline {
+                    shape.strokeBorder(tokens.hairlineBorder, lineWidth: 1)
+                } else if tokens.borderStyle == .bevelTactile {
+                    shape
+                        .strokeBorder(
+                            Color.white.opacity(tokens.isDark ? 0.08 : 0.68),
+                            lineWidth: 1
+                        )
+                        .padding(0.5)
+                    shape
+                        .strokeBorder(
+                            Color.black.opacity(tokens.isDark ? 0.14 : 0.06),
+                            lineWidth: 1
+                        )
+                        .padding(-0.5)
+                }
+
+                shape.strokeBorder(
+                    tokens.borderStyle == .runeAccent
+                        ? tokens.primaryAccent.opacity(0.35)
+                        : tokens.cardBorder,
+                    lineWidth: tokens.geometry.borderWidth
+                )
+
+                if tokens.borderStyle == .runeAccent {
+                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: true)
+                        .clipShape(shape)
+                }
+            }
+        }
+    }
 }
 
 public extension View {
@@ -229,7 +344,7 @@ public extension View {
         modifier(LiquidDrawerBackgroundModifier(shape: shape, accentColor: accentColor))
     }
 
-    func liquidCardBackground(cornerRadius: CGFloat = 10, strokeColor: Color? = nil) -> some View {
+    func liquidCardBackground(cornerRadius: CGFloat? = nil, strokeColor: Color? = nil) -> some View {
         modifier(LiquidCardBackgroundModifier(cornerRadius: cornerRadius, strokeColor: strokeColor))
     }
 }

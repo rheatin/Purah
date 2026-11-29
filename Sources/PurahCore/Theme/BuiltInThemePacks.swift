@@ -83,14 +83,15 @@ public enum BuiltInThemePacks {
         borderStyle: .razorHairline,
         typographyStyle: .sans,
         podAccentPolicy: .monochrome,
-        geometry: .init(drawerOuterRadius: 12, steppedOuterRadius: 6, drawerPadding: 12, cardRadius: 6, controlRadius: 5, borderWidth: 1.0),
+        geometry: .init(drawerOuterRadius: 6, steppedOuterRadius: 5, drawerPadding: 10, cardRadius: 5, controlRadius: 4, borderWidth: 1.0),
+        typography: .init(displayFontFamily: "Helvetica Neue", bodyFontFamily: nil, monoFontFamily: "SF Mono", cjkFontFamily: nil, titleTracking: -0.25, labelTracking: 1.0, uppercaseSectionLabels: true),
         dark: PurahThemeVariant(
-            surface0Hex: "#0B0C0F", surface1Hex: "#121317", surface2Hex: "#191B21", surface3Hex: "#1F2229", surface4Hex: "#24272E",
-            drawerFillHex: "#0F1013", drawerFillOpacity: 0.94,
-            cardFillHex: "#121317", cardFillOpacity: 0.96,
-            controlFillHex: "#191B21", controlFillOpacity: 0.92,
+            surface0Hex: "#090A0D", surface1Hex: "#111318", surface2Hex: "#181B22", surface3Hex: "#1F2229", surface4Hex: "#24272E",
+            drawerFillHex: "#111318", drawerFillOpacity: 0.94,
+            cardFillHex: "#181B22", cardFillOpacity: 0.96,
+            controlFillHex: "#181B22", controlFillOpacity: 0.92,
             controlElevatedFillHex: "#1F2229", controlElevatedFillOpacity: 0.96,
-            hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.12,
+            hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.10,
             specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.08,
             primaryInkHex: "#F4F4F4", secondaryInkHex: "#A9ABAE", primaryAccentHex: "#D6D8DB",
             warningAccentHex: "#E0A53D", dangerAccentHex: "#C63A36", successAccentHex: "#4D9A63",
@@ -102,12 +103,12 @@ public enum BuiltInThemePacks {
             )
         ),
         light: PurahThemeVariant(
-            surface0Hex: "#F6F7F9", surface1Hex: "#F0F1F4", surface2Hex: "#E9EBEF", surface3Hex: "#E4E6EA", surface4Hex: "#E2E5EB",
+            surface0Hex: "#F5F6F8", surface1Hex: "#ECEDF0", surface2Hex: "#E5E7EB", surface3Hex: "#DFE2E6", surface4Hex: "#D9DCE1",
             drawerFillHex: "#FFFFFF", drawerFillOpacity: 0.94,
-            cardFillHex: "#F0F1F4", cardFillOpacity: 0.96,
-            controlFillHex: "#E9EBEF", controlFillOpacity: 0.92,
+            cardFillHex: "#ECEDF0", cardFillOpacity: 0.96,
+            controlFillHex: "#E5E7EB", controlFillOpacity: 0.92,
             controlElevatedFillHex: "#FFFFFF", controlElevatedFillOpacity: 0.96,
-            hairlineBorderHex: "#171717", hairlineBorderOpacity: 0.14,
+            hairlineBorderHex: "#171717", hairlineBorderOpacity: 0.12,
             specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.20,
             primaryInkHex: "#171717", secondaryInkHex: "#5D5F62", primaryAccentHex: "#2B2B2B",
             warningAccentHex: "#B45309", dangerAccentHex: "#991B1B", successAccentHex: "#166534",
@@ -131,7 +132,8 @@ public enum BuiltInThemePacks {
         borderStyle: .runeAccent,
         typographyStyle: .monospaced,
         podAccentPolicy: .perPod,
-        geometry: .init(drawerOuterRadius: 14, steppedOuterRadius: 10, drawerPadding: 14, cardRadius: 9, controlRadius: 7, borderWidth: 1.1),
+        geometry: .init(drawerOuterRadius: 12, steppedOuterRadius: 8, drawerPadding: 12, cardRadius: 7, controlRadius: 5, borderWidth: 1.2),
+        typography: .init(displayFontFamily: "Menlo", bodyFontFamily: nil, monoFontFamily: "Menlo", cjkFontFamily: nil, titleTracking: 0.7, labelTracking: 1.3, uppercaseSectionLabels: true),
         dark: PurahThemeVariant(
             surface0Hex: "#0A101B", surface1Hex: "#0D1626", surface2Hex: "#122036", surface3Hex: "#172842", surface4Hex: "#1E3354",
             drawerFillHex: "#0B1220", drawerFillOpacity: 0.82,
@@ -143,7 +145,12 @@ public enum BuiltInThemePacks {
             primaryInkHex: "#EAF6F2", secondaryInkHex: "#7FA3A8", primaryAccentHex: "#00F5D4",
             warningAccentHex: "#FF9F0A", dangerAccentHex: "#E4574B", successAccentHex: "#00C2A8",
             auroraEnabled: true, auroraStrength: 0.24, glowEnabled: true, glowStrength: 0.48,
-            shadowOpacity: 0.52, shadowRadius: 32, podPalette: ["sheikah": "#00F5D4", "guardian": "#FF9F0A"],
+            shadowOpacity: 0.52, shadowRadius: 32,
+            podPalette: [
+                "ai": "#00F5D4", "calendar": "#5EB0F2", "clipboard": "#31D9A4", "shelf": "#00C2A8",
+                "vitals": "#FF9F0A", "music": "#A479E9", "notes": "#7FA3A8", "scripts": "#FFC65C",
+                "terminal": "#51E6DB", "todo": "#5EB0F2"
+            ],
             terminal: PurahThemeTerminalPalette(
                 foregroundHex: "#EAF6F2", caretHex: "#00F5D4", selectionHex: "#00F5D444",
                 ansi16Hex: ["#0A101B","#F96A5B","#31D9A4","#FFC65C","#5EB0F2","#A479E9","#21D9CF","#9DB1B8","#667F8D","#FF8C7D","#58E5B6","#FFD880","#85C5FF","#BB93F2","#51E6DB","#EAF6F2"]
@@ -160,7 +167,12 @@ public enum BuiltInThemePacks {
             primaryInkHex: "#082430", secondaryInkHex: "#476B75", primaryAccentHex: "#007A6E",
             warningAccentHex: "#B45309", dangerAccentHex: "#A02A22", successAccentHex: "#005E52",
             auroraEnabled: true, auroraStrength: 0.14, glowEnabled: true, glowStrength: 0.20,
-            shadowOpacity: 0.20, shadowRadius: 26, podPalette: ["sheikah": "#007A6E", "guardian": "#B45309"],
+            shadowOpacity: 0.20, shadowRadius: 26,
+            podPalette: [
+                "ai": "#007A6E", "calendar": "#245D8F", "clipboard": "#0F5B5C", "shelf": "#267550",
+                "vitals": "#B45309", "music": "#4B2F79", "notes": "#476B75", "scripts": "#7B4B09",
+                "terminal": "#2C7071", "todo": "#1A4D7C"
+            ],
             terminal: PurahThemeTerminalPalette(
                 foregroundHex: "#082430", caretHex: "#007A6E", selectionHex: "#00F5D444",
                 ansi16Hex: ["#082430","#8F2520","#1B5E42","#7B4B09","#1A4D7C","#4B2F79","#0F5B5C","#476B75","#5A737D","#A93129","#267550","#8B5B10","#245D8F","#5D3E90","#2C7071","#082430"]
@@ -179,7 +191,8 @@ public enum BuiltInThemePacks {
         borderStyle: .bevelTactile,
         typographyStyle: .serif,
         podAccentPolicy: .perPod,
-        geometry: .init(drawerOuterRadius: 10, steppedOuterRadius: 8, drawerPadding: 12, cardRadius: 8, controlRadius: 6, borderWidth: 1.0),
+        geometry: .init(drawerOuterRadius: 10, steppedOuterRadius: 7, drawerPadding: 12, cardRadius: 7, controlRadius: 5, borderWidth: 1.0),
+        typography: .init(displayFontFamily: "New York", bodyFontFamily: nil, monoFontFamily: "SF Mono", cjkFontFamily: "Songti SC", titleTracking: 0.15, labelTracking: 0.5, uppercaseSectionLabels: false),
         dark: PurahThemeVariant(
             surface0Hex: "#181614", surface1Hex: "#1F1C18", surface2Hex: "#23201D", surface3Hex: "#2B2723", surface4Hex: "#332E28",
             drawerFillHex: "#1B1916", drawerFillOpacity: 0.96,
@@ -191,7 +204,12 @@ public enum BuiltInThemePacks {
             primaryInkHex: "#F2ECE3", secondaryInkHex: "#B3AA9E", primaryAccentHex: "#C14D21",
             warningAccentHex: "#D8A03D", dangerAccentHex: "#A93428", successAccentHex: "#3F8F6D",
             auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
-            shadowOpacity: 0.42, shadowRadius: 24, podPalette: ["terminal": "#D8A03D", "vitals": "#3F8F6D"],
+            shadowOpacity: 0.42, shadowRadius: 24,
+            podPalette: [
+                "ai": "#A57BC8", "calendar": "#75A0D6", "clipboard": "#62B0A3", "shelf": "#66A878",
+                "vitals": "#3F8F6D", "music": "#C14D21", "notes": "#D3A154", "scripts": "#D8A03D",
+                "terminal": "#D8A03D", "todo": "#A93428"
+            ],
             terminal: PurahThemeTerminalPalette(
                 foregroundHex: "#F2ECE3", caretHex: "#C14D21", selectionHex: "#C14D2144",
                 ansi16Hex: ["#181614","#E06A5B","#66A878","#D3A154","#75A0D6","#A57BC8","#62B0A3","#B3AA9E","#6E685F","#F08779","#7FBF90","#DDB268","#88B1E5","#BC8FDC","#76C4B8","#F2ECE3"]
@@ -208,7 +226,12 @@ public enum BuiltInThemePacks {
             primaryInkHex: "#221D18", secondaryInkHex: "#635A4F", primaryAccentHex: "#A23B14",
             warningAccentHex: "#8A5B0A", dangerAccentHex: "#8C261C", successAccentHex: "#1F6B4E",
             auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
-            shadowOpacity: 0.10, shadowRadius: 14, podPalette: ["terminal": "#8A5B0A", "vitals": "#1F6B4E"],
+            shadowOpacity: 0.10, shadowRadius: 14,
+            podPalette: [
+                "ai": "#543D7B", "calendar": "#385C85", "clipboard": "#33605C", "shelf": "#3C6B45",
+                "vitals": "#1F6B4E", "music": "#A23B14", "notes": "#6B4A0B", "scripts": "#8A5B0A",
+                "terminal": "#8A5B0A", "todo": "#7C2C22"
+            ],
             terminal: PurahThemeTerminalPalette(
                 foregroundHex: "#221D18", caretHex: "#A23B14", selectionHex: "#A23B1424",
                 ansi16Hex: ["#221D18","#7C2C22","#3C6B45","#6B4A0B","#385C85","#543D7B","#33605C","#635A4F","#756B60","#99382C","#4B7F52","#7E5A12","#41688D","#624C8D","#437770","#221D18"]

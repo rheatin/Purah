@@ -250,4 +250,62 @@ struct ThemeTests {
         #expect(manager.availableThemePacks.contains { $0.id == imported.id })
         #expect(packStore.effectivePodAccentPolicy == .monochrome)
     }
+
+    @Test("Font resolver honors installed fonts, system aliases, and safe fallbacks")
+    func testPurahFontResolverFallbacks() {
+        #expect(PurahFontResolver.isFontInstalled("Menlo"))
+        #expect(PurahFontResolver.isFontInstalled("New York"))
+        #expect(PurahFontResolver.isFontInstalled("SF Mono"))
+        #expect(PurahFontResolver.isFontInstalled("Helvetica Neue"))
+        #expect(PurahFontResolver.isFontInstalled("Songti SC"))
+        #expect(!PurahFontResolver.isFontInstalled("NonExistentPurahFontXYZ"))
+
+        #expect(PurahFontResolver.systemDesignAlias(for: "New York") == .serif)
+        #expect(PurahFontResolver.systemDesignAlias(for: "SF Mono") == .monospaced)
+        #expect(PurahFontResolver.systemDesignAlias(for: "SF Pro") == .default)
+        #expect(PurahFontResolver.systemDesignAlias(for: "Menlo") == nil)
+
+        #expect(
+            PurahFontResolver.resolvedFontFamilyName(
+                preferredFamily: "New York",
+                cjkFamily: "Songti SC",
+                isCJKLocale: false
+            ) == "New York"
+        )
+        #expect(
+            PurahFontResolver.resolvedFontFamilyName(
+                preferredFamily: "New York",
+                cjkFamily: "Songti SC",
+                isCJKLocale: true
+            ) == "Songti SC"
+        )
+        #expect(
+            PurahFontResolver.resolvedFontFamilyName(
+                preferredFamily: "NonExistentPurahFontXYZ",
+                cjkFamily: "NonExistentPurahFontCJK",
+                isCJKLocale: true
+            ) == nil
+        )
+    }
+
+    @Test("Surface typography helpers route through theme packs")
+    func testSurfaceTypographyHelpers() {
+        let tokens = PurahSurfaceTokens(themePack: BuiltInThemePacks.daylightPaper, colorScheme: .light)
+        #expect(tokens.titleTracking == 0.15)
+        #expect(tokens.labelTracking == 0.5)
+        #expect(!tokens.uppercaseSectionLabels)
+
+        let fallbackFont = PurahFontResolver.resolvedFont(
+            preferredFamily: "NonExistentPurahFontXYZ",
+            cjkFamily: nil,
+            fallbackDesign: .serif,
+            size: 12,
+            weight: .regular,
+            isCJKLocale: false
+        )
+        _ = fallbackFont
+        _ = tokens.displayFont(size: 13)
+        _ = tokens.bodyFont(size: 11)
+        _ = tokens.monoFont(size: 10)
+    }
 }

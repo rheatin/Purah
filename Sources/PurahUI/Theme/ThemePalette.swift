@@ -125,8 +125,10 @@ public struct ThemePalette: Sendable {
                 useGlow: light.glowEnabled || dark.glowEnabled,
                 useRuneCorners: pack.borderStyle == .runeAccent,
                 cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
-                fontTitle: Font.system(.headline, design: pack.typographyStyle.fontDesign).weight(.semibold),
-                fontMono: Font.system(.caption, design: .monospaced)
+                fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                    .displayFont(size: 15, weight: .semibold),
+                fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                    .monoFont(size: 11, weight: .regular)
             )
         }
 
@@ -191,8 +193,10 @@ public struct ThemePalette: Sendable {
             useGlow: light.glowEnabled || dark.glowEnabled,
             useRuneCorners: pack.borderStyle == .runeAccent,
             cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
-            fontTitle: Font.system(.headline, design: pack.typographyStyle.fontDesign).weight(.semibold),
-            fontMono: Font.system(.caption, design: .monospaced)
+            fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                .displayFont(size: 15, weight: .semibold),
+            fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                .monoFont(size: 11, weight: .regular)
         )
     }
 }
@@ -419,4 +423,51 @@ public struct PurahSurfaceTokens: Sendable {
     public var auroraStrength: Double { variant.auroraStrength }
     public var glowEnabled: Bool { variant.glowEnabled }
     public var glowStrength: Double { variant.glowStrength }
+
+    public var typography: PurahThemeTypography { themePack.typography }
+    public var titleTracking: CGFloat { CGFloat(typography.titleTracking) }
+    public var labelTracking: CGFloat { CGFloat(typography.labelTracking) }
+    public var uppercaseSectionLabels: Bool { typography.uppercaseSectionLabels }
+
+    @MainActor
+    public func displayFont(size: CGFloat, weight: Font.Weight = .bold) -> Font {
+        PurahFontResolver.resolvedFont(
+            preferredFamily: typography.displayFontFamily,
+            cjkFamily: typography.cjkFontFamily,
+            fallbackDesign: themePack.typographyStyle.fontDesign,
+            size: size,
+            weight: weight,
+            isCJKLocale: isCJKLocale
+        )
+    }
+
+    @MainActor
+    public func bodyFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        PurahFontResolver.resolvedFont(
+            preferredFamily: typography.bodyFontFamily,
+            cjkFamily: typography.cjkFontFamily,
+            fallbackDesign: themePack.typographyStyle.fontDesign,
+            size: size,
+            weight: weight,
+            isCJKLocale: isCJKLocale
+        )
+    }
+
+    @MainActor
+    public func monoFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        PurahFontResolver.resolvedFont(
+            preferredFamily: typography.monoFontFamily,
+            cjkFamily: nil,
+            fallbackDesign: .monospaced,
+            size: size,
+            weight: weight,
+            isCJKLocale: false
+        )
+    }
+
+    @MainActor
+    private var isCJKLocale: Bool {
+        LocalizationManager.shared.resolvedLanguage == .chinese
+            || LocalizationManager.shared.resolvedLanguage == .traditionalChinese
+    }
 }
