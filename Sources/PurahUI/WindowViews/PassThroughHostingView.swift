@@ -29,12 +29,14 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         self.edge = edge
         self.store = store
         super.init(rootView: rootView)
+        self.sizingOptions = []
     }
 
     public required init(rootView: Content) {
         self.edge = .right
         self.store = PurahWorkspaceStore()
         super.init(rootView: rootView)
+        self.sizingOptions = []
     }
 
     @MainActor public required dynamic init?(coder: NSCoder) {

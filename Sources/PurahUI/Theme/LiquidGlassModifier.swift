@@ -73,15 +73,15 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
             content
                 .background {
                     ZStack {
-                        // Separate appearance-keyed glass host resets NSGlassEffectView's
-                        // backdrop cleanly when switching Dark <-> Light without disturbing
-                        // TextEditor/Terminal state inside `content`.
+                        // Keep the glass host stable across Dark <-> Light flips (no `.id`
+                        // teardown) and disable materialize transition so off-screen slide-in
+                        // drawers bind their behind-window backdrop on frame #1.
                         Color.clear
                             .glassEffect(
                                 .clear.tint(isDark ? Color.black.opacity(0.18) : Color.white.opacity(0.20)),
                                 in: shape
                             )
-                            .id(colorScheme)
+                            .glassEffectTransition(.identity)
 
                         // Pure-color clarity scrim + harmonic aurora clipped independently
                         // so no parent mask layer interferes with `.glassEffect`'s native rim.

@@ -60,11 +60,6 @@ public final class AmbientRailWindow: NSPanel {
             .ignoresSafeArea()
         let hostingView = PassThroughHostingView(rootView: rootView, edge: edge, store: store)
         hostingView.wantsLayer = true
-        // Symmetrically anchor layer contents to the physical screen border:
-        // Left rail anchors to .topLeft, Right rail anchors to .topRight.
-        // Even when canvas resizes between 28pt and 580pt, physical content never shifts.
-        hostingView.layerContentsPlacement = (edge == .right) ? .topRight : .topLeft
-        hostingView.layer?.contentsGravity = (edge == .right) ? .topRight : .topLeft
         self.contentView = hostingView
         armAlertCanvasObservation()
     }
@@ -84,16 +79,11 @@ public final class AmbientRailWindow: NSPanel {
         let x = (edge == .left) ? visibleRect.minX : (visibleRect.maxX - targetWidth)
         let newFrame = NSRect(x: x, y: visibleRect.minY, width: targetWidth, height: visibleRect.height)
         if self.frame != newFrame {
-            let isGrowing = newFrame.width > self.frame.width
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self.setFrame(newFrame, display: display)
             self.contentView?.needsLayout = true
             self.contentView?.layoutSubtreeIfNeeded()
-            if isGrowing {
-                self.contentView?.needsDisplay = true
-                self.displayIfNeeded()
-            }
             CATransaction.commit()
         }
     }
