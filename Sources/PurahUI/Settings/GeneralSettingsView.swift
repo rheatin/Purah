@@ -13,6 +13,9 @@ public struct GeneralSettingsView: View {
     @State private var statusMessage: String?
     @State private var isErrorMessage = false
     @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     /// Bound straight to the updater's key so the toggle and the launch check
     /// can never disagree about whether auto-checking is on.
     @AppStorage(AppUpdaterManager.autoCheckDefaultsKey) private var autoCheckUpdates = true
@@ -43,7 +46,7 @@ public struct GeneralSettingsView: View {
                                 .font(.title2)
                             Text("general.title".localized)
                                 .font(.title3.weight(.bold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
                         }
                         Text("general.subtitle".localized)
@@ -60,8 +63,8 @@ public struct GeneralSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("interaction.language.title".localized)
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text("interaction.language.subtitle".localized)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -83,8 +86,8 @@ public struct GeneralSettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("general.appearance.title".localized)
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                .foregroundColor(Color.primary)
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text("general.appearance.subtitle".localized)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -107,8 +110,8 @@ public struct GeneralSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("general.display.title".localized)
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text("general.display.subtitle".localized)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -135,8 +138,8 @@ public struct GeneralSettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("general.startup.launchAtLogin.title".localized)
-                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.launchAtLogin.subtitle".localized)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -157,8 +160,8 @@ public struct GeneralSettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("general.startup.onboarding.title".localized)
-                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.onboarding.subtitle".localized)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -186,8 +189,8 @@ public struct GeneralSettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("general.startup.autoUpdate.title".localized)
-                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.autoUpdate.subtitle".localized)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -232,11 +235,11 @@ public struct GeneralSettingsView: View {
                                     Image(systemName: "square.and.arrow.up")
                                     Text("general.config.export".localized)
                                 }
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(palette.surfaceBackground.opacity(0.8))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .cornerRadius(8)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
@@ -252,11 +255,11 @@ public struct GeneralSettingsView: View {
                                     Image(systemName: "square.and.arrow.down")
                                     Text("general.config.import".localized)
                                 }
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(palette.surfaceBackground.opacity(0.8))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .cornerRadius(8)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
@@ -274,15 +277,15 @@ public struct GeneralSettingsView: View {
                                     Image(systemName: "arrow.counterclockwise")
                                     Text("general.config.reset".localized)
                                 }
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(Color.red.opacity(0.12))
-                                .foregroundColor(.red)
+                                .background(tokens.dangerAccent.opacity(0.12))
+                                .foregroundColor(tokens.dangerAccent)
                                 .cornerRadius(8)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
-                                        .stroke(Color.red.opacity(0.4), lineWidth: 1)
+                                        .stroke(tokens.dangerAccent.opacity(0.4), lineWidth: 1)
                                 )
                             }
                             .buttonStyle(.tactile)
@@ -291,7 +294,7 @@ public struct GeneralSettingsView: View {
                         if let statusMessage {
                             Text(statusMessage)
                                 .font(.caption2)
-                                .foregroundColor(isErrorMessage ? .red : palette.primaryAccent)
+                                .foregroundColor(isErrorMessage ? tokens.dangerAccent : palette.primaryAccent)
                                 .transition(.opacity)
                         }
                     }
@@ -398,14 +401,13 @@ public struct GeneralSettingsView: View {
 
     @ViewBuilder
     private var themeSummaryRow: some View {
-        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let pack = ThemeManager.shared.activeThemePack
 
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pack.name)
                     .font(.system(size: 11.5, weight: .semibold, design: tokens.fontDesign))
-                    .foregroundColor(Color.primary)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 if !pack.summary.isEmpty {
                     Text(pack.summary)
                         .font(.caption2)
@@ -439,7 +441,7 @@ public struct GeneralSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("general.theme.monochrome".localized)
                     .font(.system(size: 11.5, weight: .medium, design: tokens.fontDesign))
-                    .foregroundColor(Color.primary)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Text("general.theme.monochrome.subtitle".localized)
                     .font(.caption2)
                     .foregroundColor(.secondary)

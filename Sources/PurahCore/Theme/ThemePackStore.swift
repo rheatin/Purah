@@ -41,12 +41,15 @@ public final class ThemePackStore: Sendable {
     public static let liquidNativeId = "liquid-native"
     private static let fileExtension = "purahtheme"
 
-    public private(set) var importedPacks: [PurahThemePack] = []
+    public private(set) var importedPacks: [PurahThemePack] = [] {
+        didSet { cachedSortedPacks = nil }
+    }
     public var activeThemePackId: String
     public var forceMonochromePods: Bool
 
     @ObservationIgnored public let themesDirectory: URL
     @ObservationIgnored private let userDefaults: UserDefaults
+    @ObservationIgnored private var cachedSortedPacks: [PurahThemePack]?
 
     public init(
         themesDirectory: URL,
@@ -65,11 +68,24 @@ public final class ThemePackStore: Sendable {
     }
 
     public var allPacks: [PurahThemePack] {
-        (BuiltInThemePacks.all + importedPacks).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        // Touch importedPacks so @Observable tracks mutations even on cache hits.
+        let imported = importedPacks
+        if let cached = cachedSortedPacks {
+            return cached
+        }
+        let sorted = (BuiltInThemePacks.all + imported).sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+        cachedSortedPacks = sorted
+        return sorted
     }
 
     public var activeThemePack: PurahThemePack {
-        allPacks.first { $0.id == activeThemePackId } ?? BuiltInThemePacks.liquidNative
+        let id = activeThemePackId
+        if let builtIn = BuiltInThemePacks.builtIn(id: id) {
+            return builtIn
+        }
+        return importedPacks.first { $0.id == id } ?? BuiltInThemePacks.liquidNative
     }
 
     public var effectivePodAccentPolicy: PurahPodAccentPolicy {

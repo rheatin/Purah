@@ -227,6 +227,8 @@ public struct PreferencesView: View {
                 .id(LocalizationManager.shared.currentLanguage)
         }
         .background(tokens.surface0.ignoresSafeArea(.all, edges: .top))
+        .fontDesign(tokens.fontDesign)
+        .tint(tokens.primaryAccent)
         .onDisappear {
             focusClearTask?.cancel()
             focusClearTask = nil
@@ -281,8 +283,9 @@ public struct PreferencesView: View {
     }
 
     private func railSectionTitle(_ key: String) -> some View {
-        Text(key.localized.uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+        Text(tokens.uppercaseSectionLabels ? key.localized.uppercased() : key.localized)
+            .font(tokens.monoFont(size: 9, weight: .semibold))
+            .tracking(tokens.labelTracking)
             .foregroundColor(.secondary)
             .padding(.horizontal, 9)
             .padding(.top, 4)
@@ -308,17 +311,11 @@ public struct PreferencesView: View {
                     .frame(width: 14)
 
                 Text(entry.displayName)
-                    .font(
-                        .system(
-                            size: 11.5,
-                            weight: isSelected ? .bold : .medium,
-                            design: tokens.fontDesign
-                        )
-                    )
+                    .font(tokens.bodyFont(size: 11.5, weight: isSelected ? .bold : .medium))
                     .foregroundColor(
                         isSelected
-                            ? (palette.style == .native ? Color.primary : .white)
-                            : .secondary
+                            ? tokens.hudPrimaryInk
+                            : tokens.hudSecondaryInk
                     )
                     .lineLimit(1)
 
@@ -355,17 +352,11 @@ public struct PreferencesView: View {
                     .frame(width: 14)
 
                 Text(item.localizedTitle ?? "")
-                    .font(
-                        .system(
-                            size: 11.5,
-                            weight: isSelected ? .bold : .medium,
-                            design: .rounded
-                        )
-                    )
+                    .font(tokens.bodyFont(size: 11.5, weight: isSelected ? .bold : .medium))
                     .foregroundColor(
                         isSelected
-                            ? (palette.style == .native ? Color.primary : .white)
-                            : .secondary
+                            ? tokens.hudPrimaryInk
+                            : tokens.hudSecondaryInk
                     )
                     .lineLimit(1)
 

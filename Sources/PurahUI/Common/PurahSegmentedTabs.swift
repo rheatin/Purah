@@ -24,6 +24,7 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
     private let height: CGFloat
     private let minSegmentWidth: CGFloat
     private let onSelect: (Value) -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     /// `height` defaults to the header's 20pt hit box; a tab row that lives in
     /// the drawer body (Vitals) passes its own row height so it lines up with
@@ -45,6 +46,7 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
     }
 
     public var body: some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         HStack(spacing: 2) {
             ForEach(segments) { segment in
                 let isOn = segment.id == selection
@@ -52,20 +54,16 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
                     withAnimation(PurahMotionPolicy.surfaceSoft) { onSelect(segment.id) }
                 } label: {
                     Text(segment.title)
-                        .font(.system(
-                            size: PurahHeaderMetrics.pillFontSize + 0.5,
-                            weight: isOn ? .bold : .medium,
-                            design: .rounded
-                        ))
+                        .font(tokens.bodyFont(size: PurahHeaderMetrics.pillFontSize + 0.5, weight: isOn ? .bold : .medium))
                         .lineLimit(1)
                         // The whole segment is the button, not the glyphs:
                         // clicking the empty half of the pill used to do
                         // nothing because only the text carried the hit area.
                         .frame(minWidth: minSegmentWidth, maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
-                        .foregroundColor(isOn ? tint : Color.primary.opacity(0.55))
+                        .foregroundColor(isOn ? tint : tokens.hudSecondaryInk)
                         .background(
-                            RoundedRectangle(cornerRadius: PurahHeaderMetrics.pillCorner, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(isOn ? tint.opacity(PurahHeaderMetrics.selectedFill) : .clear)
                         )
                 }
@@ -76,8 +74,12 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
         .padding(2)
         .frame(height: height)
         .background(
-            RoundedRectangle(cornerRadius: PurahHeaderMetrics.buttonCorner + 2, style: .continuous)
-                .fill(Color.primary.opacity(PurahHeaderMetrics.menuFill))
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous)
+                .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
     }
 }
