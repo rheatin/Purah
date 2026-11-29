@@ -815,10 +815,10 @@ public struct ClipboardFullDrawerView: View {
         .background(
             ZStack {
                 if tokens.isDark {
-                    tokens.materialPreset == .liquidGlass
-                        ? Color.primary.opacity(0.035)
-                        : tokens.controlFill
+                    Color.primary.opacity(tokens.materialPreset == .liquidGlass ? 0.035 : 0.06)
                     palette.primaryAccent.opacity(isHovered ? 0.09 : 0)
+                } else if tokens.materialPreset == .liquidGlass {
+                    Color.white.opacity(isHovered ? 0.42 : 0.28)
                 } else {
                     isHovered ? tokens.controlElevatedFill : tokens.cardFill
                 }

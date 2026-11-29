@@ -70,10 +70,6 @@ private struct PurahActiveBlurBackdropView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: PassThroughVisualEffectView, context: Context) {
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.material = .hudWindow
-        view.isEmphasized = false
         if abs(view.alphaValue - alpha) > 0.001 {
             view.alphaValue = alpha
         }
