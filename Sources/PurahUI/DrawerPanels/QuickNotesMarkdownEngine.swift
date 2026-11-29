@@ -86,12 +86,12 @@ public struct NotesEditorTypography: Equatable, Sendable {
         )
     }
 
-    public func bodyFont(weight: NSFont.Weight = .regular, italic: Bool = false) -> NSFont {
+    public func bodyFont(sizeDelta: CGFloat = 0, weight: NSFont.Weight = .regular, italic: Bool = false) -> NSFont {
         PurahFontResolver.resolvedNSFont(
             preferredFamily: preferredFamily,
             cjkFamily: cjkFamily,
             fallbackDesign: fallbackDesign,
-            size: bodySize,
+            size: max(8.0, bodySize + sizeDelta),
             weight: weight,
             italic: italic,
             isCJKLocale: isCJKLocale
@@ -130,7 +130,9 @@ public struct NotesEditorTypography: Equatable, Sendable {
     }
 
     public func tableCellFont(isHeader: Bool, bold: Bool = false, italic: Bool = false) -> NSFont {
-        bodyFont(weight: bold || isHeader ? .bold : .regular, italic: italic)
+        // Tables sit 0.5pt tighter than prose (11pt at default 11.5pt body) so cells align
+        // visually with code spans and keep dense columns readable.
+        bodyFont(sizeDelta: -0.5, weight: bold || isHeader ? .bold : .regular, italic: italic)
     }
 }
 
@@ -303,7 +305,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         let hasItalic = existingFont.fontDescriptor.symbolicTraits.contains(.italic)
                         let traits: NSFontDescriptor.SymbolicTraits = hasItalic ? [.bold, .italic] : [.bold]
                         let desc = existingFont.fontDescriptor.withSymbolicTraits(traits)
-                        let newFont = NSFont(descriptor: desc, size: typography.bodySize) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .boldFontMask)
+                        let newFont = NSFont(descriptor: desc, size: existingFont.pointSize) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .boldFontMask)
                         attrString.addAttribute(.font, value: newFont, range: subRange)
                     }
                 }
@@ -335,7 +337,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         let hasBold = existingFont.fontDescriptor.symbolicTraits.contains(.bold) || isHeader
                         let traits: NSFontDescriptor.SymbolicTraits = hasBold ? [.bold, .italic] : [.italic]
                         let desc = existingFont.fontDescriptor.withSymbolicTraits(traits)
-                        let newFont = NSFont(descriptor: desc, size: typography.bodySize) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .italicFontMask)
+                        let newFont = NSFont(descriptor: desc, size: existingFont.pointSize) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .italicFontMask)
                         attrString.addAttribute(.font, value: newFont, range: subRange)
                     }
                 }

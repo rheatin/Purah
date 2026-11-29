@@ -26,19 +26,23 @@ public enum ThemePackStoreError: LocalizedError, Equatable, Sendable {
 @MainActor
 @Observable
 public final class ThemePackStore: Sendable {
+    public static let defaultThemesDirectory: URL = URL(
+        fileURLWithPath: NSSearchPathForDirectoriesInDomains(
+            .applicationSupportDirectory,
+            .userDomainMask,
+            true
+        ).first ?? NSHomeDirectory()
+    ).appendingPathComponent("Purah/Themes", isDirectory: true)
+
     public static let shared = ThemePackStore(
-        themesDirectory: URL(
-            fileURLWithPath: NSSearchPathForDirectoriesInDomains(
-                .applicationSupportDirectory,
-                .userDomainMask,
-                true
-            ).first ?? NSHomeDirectory()
-        ).appendingPathComponent("Purah/Themes", isDirectory: true), defaults: .standard
+        themesDirectory: defaultThemesDirectory,
+        defaults: .standard
     )
 
     public static let activeThemePackIdKey = "purah.activeThemePackId"
     public static let forceMonochromePodsKey = "purah.forceMonochromePods"
     public static let liquidNativeId = "liquid-native"
+    public static let maxThemePackBytes = 2_000_000
     private static let fileExtension = "purahtheme"
 
     public private(set) var importedPacks: [PurahThemePack] = [] {
@@ -93,6 +97,9 @@ public final class ThemePackStore: Sendable {
     }
 
     public func importThemePack(from data: Data) throws -> PurahThemePack {
+        guard data.count <= Self.maxThemePackBytes else {
+            throw ThemePackStoreError.invalidJSON
+        }
         let pack: PurahThemePack
         do {
             pack = try JSONDecoder().decode(PurahThemePack.self, from: data)
@@ -143,7 +150,7 @@ public final class ThemePackStore: Sendable {
         do {
             files = try FileManager.default.contentsOfDirectory(
                 at: themesDirectory,
-                includingPropertiesForKeys: nil
+                includingPropertiesForKeys: [.fileSizeKey]
             )
         } catch CocoaError.fileReadNoSuchFile {
             importedPacks = []
@@ -156,7 +163,13 @@ public final class ThemePackStore: Sendable {
         importedPacks = files
             .filter { $0.pathExtension.lowercased() == Self.fileExtension }
             .compactMap { fileURL -> PurahThemePack? in
+                if let fileSize = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                   fileSize > Self.maxThemePackBytes {
+                    DiagnosticLogger.shared.warn("Theme", "Skipping oversized theme file (>2 MB): \(fileURL.lastPathComponent)")
+                    return nil
+                }
                 guard let data = try? Data(contentsOf: fileURL),
+                      data.count <= Self.maxThemePackBytes,
                       let pack = try? JSONDecoder().decode(PurahThemePack.self, from: data) else {
                     return nil
                 }
@@ -251,15 +264,15 @@ public final class ThemePackStore: Sendable {
             let scalar = character.unicodeScalars.first!
             return allowed.contains(scalar) ? String(character) : "_"
         }.joined()
-        return themesDirectory.appendingPathComponent("\(sanitized)-\(Self.fnv1aHash8(for: id)).\(Self.fileExtension)")
+        return themesDirectory.appendingPathComponent("\(sanitized)-\(Self.fnv1aHash64(for: id)).\(Self.fileExtension)")
     }
 
-    private static func fnv1aHash8(for value: String) -> String {
+    private static func fnv1aHash64(for value: String) -> String {
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in value.utf8 {
             hash ^= UInt64(byte)
             hash = hash &* 0x100000001b3
         }
-        return String(format: "%08llx", hash & 0xffff_ffff)
+        return String(format: "%016llx", hash)
     }
 }

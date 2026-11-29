@@ -106,7 +106,10 @@ struct HostedPluginNSView: NSViewRepresentable {
 
     @MainActor
     func makeNSView(context: Context) -> NSView {
-        guard let mounted = makeView() else { return NSView() }
+        guard let mounted = makeView() else {
+            DiagnosticLogger.shared.warn("PluginABI", "Plugin view factory returned nil for \(payload.pluginId); will retry on next update")
+            return NSView()
+        }
         context.coordinator.mountedPointer = mounted.pointer
         context.coordinator.lastSentJSON = payload.encodedSortedJSONString()
         let view = mounted.view
@@ -129,13 +132,23 @@ struct HostedPluginNSView: NSViewRepresentable {
     /// storms on hover/telemetry ticks.
     @MainActor
     func updateNSView(_ nsView: NSView, context: Context) {
+        if context.coordinator.mountedPointer == nil, nsView.subviews.isEmpty, let mounted = makeView() {
+            context.coordinator.mountedPointer = mounted.pointer
+            context.coordinator.lastSentJSON = payload.encodedSortedJSONString()
+            let child = mounted.view
+            child.frame = nsView.bounds
+            child.autoresizingMask = [.width, .height]
+            nsView.addSubview(child)
+            nsView.needsLayout = true
+            return
+        }
+        guard let json = payload.encodedSortedJSONString(),
+              context.coordinator.lastSentJSON != json else { return }
+        context.coordinator.lastSentJSON = json
         if let container = nsView as? PurahClampedPluginContainerView {
             container.needsLayout = true
         }
         guard let updateFn, let pointer = context.coordinator.mountedPointer else { return }
-        guard let json = payload.encodedSortedJSONString(),
-              context.coordinator.lastSentJSON != json else { return }
-        context.coordinator.lastSentJSON = json
         json.withCString { updateFn(pointer, $0) }
     }
 

@@ -416,11 +416,11 @@ public struct GeneralSettingsView: View {
                 }
             }
             Spacer(minLength: 8)
+            let swatches = [tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent]
             HStack(spacing: 5) {
-                ForEach([tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent].indices, id: \.self) { index in
-                    let color = [tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent][index]
+                ForEach(swatches.indices, id: \.self) { index in
                     Circle()
-                        .fill(color)
+                        .fill(swatches[index])
                         .frame(width: 10, height: 10)
                         .overlay(Circle().stroke(Color.primary.opacity(0.24), lineWidth: 1))
                 }

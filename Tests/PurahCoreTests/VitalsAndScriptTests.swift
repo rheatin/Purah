@@ -711,8 +711,7 @@ struct VitalsAndScriptTests {
         #expect(resolved != Color(hex: "#FF0000"))
         let expected = VitalsColorResolver.overallVitalsColor(
             vitals: HardwareVitalsService.shared.metrics,
-            thresholds: store._vitalsThresholds,
-            palette: palette
+            thresholds: store._vitalsThresholds
         )
         #expect(resolved == expected)
 

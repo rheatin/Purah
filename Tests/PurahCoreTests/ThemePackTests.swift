@@ -256,6 +256,8 @@ struct ThemePackTests {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PurahThemeTests", isDirectory: true)
             .appendingPathComponent(TestDefaults.uniqueName("missing-directory"), isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let store = ThemePackStore(themesDirectory: directory, defaults: defaults)
 
         _ = try store.importThemePack(from: JSONEncoder().encode(pack(id: "a.b", dark: variant(), light: variant())))
@@ -387,5 +389,17 @@ struct ThemePackTests {
         store.reloadPreferencesFromDefaults()
         #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
         #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == ThemePackStore.liquidNativeId)
+    }
+
+    @Test("Reloading skips oversized .purahtheme files above the 2 MB cap")
+    func testReloadSkipsOversizedThemeFile() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_oversized_reload"))
+        let store = try makeThemeStore(directoryName: "oversized-reload", defaults: defaults)
+        let oversizedURL = store.themesDirectory.appendingPathComponent("huge.purahtheme")
+        let payload = Data(repeating: 0x20, count: ThemePackStore.maxThemePackBytes + 1024)
+        try payload.write(to: oversizedURL, options: .atomic)
+
+        store.reloadImportedThemes()
+        #expect(store.importedPacks.isEmpty)
     }
 }

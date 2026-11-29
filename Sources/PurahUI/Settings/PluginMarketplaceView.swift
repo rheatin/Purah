@@ -30,19 +30,13 @@ public struct PluginMarketplaceView: View {
     public let marketManager: PluginMarketManager
     private let externalSegment: Binding<PurahMarketSegment>?
 
-    enum ThemeImportModal: String, Identifiable, Sendable {
-        case file
-        case paste
-
-        nonisolated var id: String { rawValue }
-    }
-
     private enum MarketActiveModal: Identifiable {
         case securityReview(PurahPluginManifest)
         case stagedReview(StagedPluginReview)
         case gitInstall
         case scaffold
         case configure(String)
+        case pasteThemeJSON
 
         var id: String {
             switch self {
@@ -51,6 +45,7 @@ public struct PluginMarketplaceView: View {
             case .gitInstall: return "git-install"
             case .scaffold: return "scaffold"
             case .configure(let id): return "configure-\(id)"
+            case .pasteThemeJSON: return "paste-theme-json"
             }
         }
     }
@@ -64,8 +59,6 @@ public struct PluginMarketplaceView: View {
     @State private var isCompiling: Bool = false
     @State private var activeDevPackageURL: URL? = nil
     @State private var fallbackSegment: PurahMarketSegment = .pods
-    @State private var themeImportModal: ThemeImportModal? = nil
-    @State private var pastedThemeJSON: String = ""
     @State private var confirmingDeleteThemeId: String? = nil
     @State private var remoteThemeInstallTask: Task<Void, Never>? = nil
 
@@ -154,19 +147,6 @@ public struct PluginMarketplaceView: View {
             remoteThemeInstallTask?.cancel()
             remoteThemeInstallTask = nil
         }
-        .sheet(item: Binding(
-            get: { themeImportModal.map { ThemeImportSheetID(kind: $0) } },
-            set: { themeImportModal = $0?.kind }
-        )) { sheet in
-            if sheet.kind == .paste {
-                ThemePasteImportSheet(palette: palette) { json in
-                    importPastedThemeJSON(json)
-                    themeImportModal = nil
-                } onCancel: {
-                    themeImportModal = nil
-                }
-            }
-        }
         .sheet(item: $activeModal) { modal in
             switch modal {
             case .securityReview(let manifest):
@@ -220,6 +200,14 @@ public struct PluginMarketplaceView: View {
 
             case .configure(let pluginId):
                 PluginConfigureModalView(pluginId: pluginId, store: store, palette: palette) {
+                    activeModal = nil
+                }
+
+            case .pasteThemeJSON:
+                ThemePasteImportSheet(palette: palette) { json in
+                    importPastedThemeJSON(json)
+                    activeModal = nil
+                } onCancel: {
                     activeModal = nil
                 }
             }
@@ -307,7 +295,7 @@ public struct PluginMarketplaceView: View {
                         }
 
                         Button {
-                            themeImportModal = .paste
+                            activeModal = .pasteThemeJSON
                         } label: {
                             Label("market.theme.pasteJSON".localized, systemImage: "doc.on.clipboard")
                         }
@@ -742,7 +730,7 @@ public struct PluginMarketplaceView: View {
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let maxBytes = 2_000_000
+            let maxBytes = ThemePackStore.maxThemePackBytes
             if let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                fileSize > maxBytes {
                 throw URLError(.dataLengthExceedsMaximum)
@@ -794,7 +782,7 @@ public struct PluginMarketplaceView: View {
             showSideloadAlert = true
             return
         }
-        let maxBytes = 2_000_000
+        let maxBytes = ThemePackStore.maxThemePackBytes
         do {
             let (bytes, response) = try await URLSession.shared.bytes(from: url)
             guard let httpResponse = response as? HTTPURLResponse,
@@ -2160,12 +2148,6 @@ struct PluginScaffoldGeneratorSheet: View {
             }
         }
     }
-}
-
-@MainActor
-fileprivate struct ThemeImportSheetID: Identifiable {
-    let kind: PluginMarketplaceView.ThemeImportModal
-    nonisolated var id: String { kind.rawValue }
 }
 
 @MainActor

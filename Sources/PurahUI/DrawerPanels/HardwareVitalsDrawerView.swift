@@ -462,12 +462,12 @@ public struct HardwareVitalsDrawerView: View {
 
     public var body: some View {
         let metrics = vitals.metrics
-        let cpuColor = VitalsColorResolver.color(for: .cpu, vitals: metrics, thresholds: effectiveThresholds, palette: palette).adaptiveInk(for: colorScheme)
-        let gpuColor = VitalsColorResolver.color(for: .gpu, vitals: metrics, thresholds: effectiveThresholds, palette: palette).adaptiveInk(for: colorScheme)
-        let ramColor = VitalsColorResolver.color(for: .ram, vitals: metrics, thresholds: effectiveThresholds, palette: palette).adaptiveInk(for: colorScheme)
-        let diskColor = VitalsColorResolver.color(for: .disk, vitals: metrics, thresholds: effectiveThresholds, palette: palette).adaptiveInk(for: colorScheme)
-        let powerColor = VitalsColorResolver.color(for: .power, vitals: metrics, thresholds: effectiveThresholds, palette: palette).adaptiveInk(for: colorScheme)
-        let netColor = VitalsColorResolver.color(for: .network, vitals: metrics, thresholds: effectiveThresholds, palette: palette).adaptiveInk(for: colorScheme)
+        let cpuColor = VitalsColorResolver.color(for: .cpu, vitals: metrics, thresholds: effectiveThresholds).adaptiveInk(for: colorScheme)
+        let gpuColor = VitalsColorResolver.color(for: .gpu, vitals: metrics, thresholds: effectiveThresholds).adaptiveInk(for: colorScheme)
+        let ramColor = VitalsColorResolver.color(for: .ram, vitals: metrics, thresholds: effectiveThresholds).adaptiveInk(for: colorScheme)
+        let diskColor = VitalsColorResolver.color(for: .disk, vitals: metrics, thresholds: effectiveThresholds).adaptiveInk(for: colorScheme)
+        let powerColor = VitalsColorResolver.color(for: .power, vitals: metrics, thresholds: effectiveThresholds).adaptiveInk(for: colorScheme)
+        let netColor = VitalsColorResolver.color(for: .network, vitals: metrics, thresholds: effectiveThresholds).adaptiveInk(for: colorScheme)
 
         PurahAdaptiveTierDrawer(
             tiers: [

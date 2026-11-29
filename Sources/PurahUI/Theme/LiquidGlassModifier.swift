@@ -71,30 +71,36 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
         if isLiquidGlass && !reduceTransparency, #available(macOS 26.0, *) {
             let secondary = accentColor.harmonicSecondary()
             content
-                .background(
+                .background {
                     ZStack {
-                        // Gentle diffusion backing softens dense code/text underneath
-                        // (including on the very first cold-start expansion frame) while
-                        // letting Apple's native `Glass.clear` optical refraction dominate.
-                        Rectangle()
-                            .fill(.ultraThinMaterial)
-                            .opacity(isDark ? 0.42 : 0.48)
-                        LinearGradient(
-                            stops: [
-                                .init(color: accentColor.opacity(isDark ? 0.11 : 0.05), location: 0.0),
-                                .init(color: secondary.opacity(isDark ? 0.06 : 0.025), location: 0.65),
-                                .init(color: Color.clear, location: 1.0)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                        // Separate appearance-keyed glass host resets NSGlassEffectView's
+                        // backdrop cleanly when switching Dark <-> Light without disturbing
+                        // TextEditor/Terminal state inside `content`.
+                        Color.clear
+                            .glassEffect(
+                                .clear.tint(isDark ? Color.black.opacity(0.18) : Color.white.opacity(0.20)),
+                                in: shape
+                            )
+                            .id(colorScheme)
+
+                        // Pure-color clarity scrim + harmonic aurora clipped independently
+                        // so no parent mask layer interferes with `.glassEffect`'s native rim.
+                        ZStack {
+                            Rectangle()
+                                .fill(isDark ? Color.black.opacity(0.24) : Color.white.opacity(0.32))
+                            LinearGradient(
+                                stops: [
+                                    .init(color: accentColor.opacity(isDark ? 0.11 : 0.05), location: 0.0),
+                                    .init(color: secondary.opacity(isDark ? 0.06 : 0.025), location: 0.65),
+                                    .init(color: Color.clear, location: 1.0)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        }
+                        .clipShape(shape)
                     }
-                    .clipShape(shape)
-                )
-                .glassEffect(
-                    .clear.tint(isDark ? Color.black.opacity(0.22) : Color.white.opacity(0.24)),
-                    in: shape
-                )
+                }
                 .contentShape(shape)
                 .shadow(
                     color: Color.black.opacity(isDark ? 0.28 : 0.08),

@@ -95,11 +95,13 @@ struct ThemeTests {
         theme.forceMonochromePods = false
     }
 
-    @Test("ThemeManager.shared cold access uses the stable shared pack store")
+    @Test("Default themes directory targets Purah/Themes and isolated ThemeManager cold-boots cleanly")
     func testSharedThemeManagerColdAccess() {
-        let theme = ThemeManager.shared
-        #expect(theme.packStore === ThemePackStore.shared)
-        #expect(theme.packStore.themesDirectory.path.hasSuffix("Purah/Themes"))
+        #expect(ThemePackStore.defaultThemesDirectory.path.hasSuffix("Purah/Themes"))
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_cold_boot"))
+        let theme = ThemeManager(defaults: defaults)
+        #expect(theme.activeThemePack.id == ThemePackStore.liquidNativeId)
+        #expect(!theme.packStore.themesDirectory.path.contains("Application Support"))
     }
 
     @Test("A fresh pack store automatically reloads persisted themes on init")

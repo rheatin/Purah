@@ -234,10 +234,20 @@ public enum PurahConfigBackupManager {
         }
 
         if let themeStore, let importedThemes = backup.importedThemes, !importedThemes.isEmpty {
+            var skippedThemeIDs: [String] = []
             for pack in importedThemes where !BuiltInThemePacks.builtInIDs.contains(pack.id) {
-                if let data = try? JSONEncoder().encode(pack) {
-                    _ = try? themeStore.importThemePack(from: data)
+                do {
+                    let data = try JSONEncoder().encode(pack)
+                    _ = try themeStore.importThemePack(from: data)
+                } catch {
+                    skippedThemeIDs.append(pack.id)
                 }
+            }
+            if !skippedThemeIDs.isEmpty {
+                DiagnosticLogger.shared.warn(
+                    "Backup",
+                    "Skipped invalid theme packs during restore: \(skippedThemeIDs.joined(separator: ", "))"
+                )
             }
             themeStore.reloadImportedThemes()
         }
