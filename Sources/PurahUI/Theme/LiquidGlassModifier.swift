@@ -64,6 +64,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let isDark = tokens.isDark
+        let isLiquidGlass = tokens.materialPreset == .liquidGlass
         content
             .background(
                 auroraBackground(tokens: tokens)
@@ -74,13 +75,13 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                 rimOverlay(for: tokens)
             )
             .shadow(
-                color: tokens.ambientShadow,
-                radius: tokens.variant.shadowRadius,
+                color: isLiquidGlass ? Color.black.opacity(isDark ? 0.35 : 0.09) : tokens.ambientShadow,
+                radius: isLiquidGlass ? (isDark ? 16 : 18) : tokens.variant.shadowRadius,
                 x: 0,
                 y: isDark ? 5 : 6
             )
             .shadow(
-                color: tokens.contactShadow,
+                color: isLiquidGlass ? (isDark ? .clear : Color.black.opacity(0.05)) : tokens.contactShadow,
                 radius: 3,
                 x: 0,
                 y: 1
@@ -114,7 +115,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                     Rectangle().fill(.ultraThinMaterial)
                     Rectangle().fill(Color(hex: variant.drawerFillHex).opacity(variant.drawerFillOpacity))
                 }
-                if variant.auroraEnabled {
+                if tokens.materialPreset == .liquidGlass || variant.auroraEnabled {
                     LinearGradient(
                         stops: [
                             .init(color: accentColor.opacity(isDark ? 0.14 : 0.065), location: 0.0),
@@ -124,7 +125,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
-                    .opacity(variant.auroraStrength / 0.42)
+                    .opacity(tokens.materialPreset == .liquidGlass ? 1.0 : (variant.auroraStrength / 0.42))
                 }
             }
         }
@@ -133,6 +134,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
     @ViewBuilder
     private func rimOverlay(for tokens: PurahSurfaceTokens) -> some View {
         let width = tokens.geometry.borderWidth
+        let isDark = tokens.isDark
         if reduceTransparency {
             ZStack {
                 shape.strokeBorder(
@@ -146,6 +148,20 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                         .clipShape(shape)
                 }
             }
+        } else if tokens.borderStyle == .refractiveDoubleRim {
+            // Exact Liquid Native parity: delicate single white hairline in Dark mode;
+            // crisp inner specular rim + graphite hairline in Light mode.
+            ZStack {
+                if !isDark {
+                    shape
+                        .strokeBorder(Color.white.opacity(0.78), lineWidth: 1.0)
+                        .padding(0.75)
+                }
+                shape.strokeBorder(
+                    isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.11),
+                    lineWidth: 0.8
+                )
+            }
         } else {
             ZStack {
                 if tokens.borderStyle == .razorHairline {
@@ -153,12 +169,8 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                 }
                 if tokens.borderStyle == .bevelTactile {
                     shape
-                        .strokeBorder(Color.white.opacity(tokens.isDark ? 0.10 : 0.70), lineWidth: 1)
+                        .strokeBorder(Color.white.opacity(isDark ? 0.10 : 0.70), lineWidth: 1)
                         .padding(0.5)
-                } else if tokens.borderStyle == .refractiveDoubleRim {
-                    shape
-                        .strokeBorder(tokens.innerSpecularBorder, lineWidth: 1)
-                        .padding(0.75)
                 }
                 shape.strokeBorder(
                     tokens.borderStyle == .runeAccent
@@ -243,6 +255,8 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let isDark = tokens.isDark
+        let isLiquidGlass = tokens.materialPreset == .liquidGlass
         let radius = cornerRadius ?? CGFloat(tokens.geometry.cardRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let accent = strokeColor ?? Color.accentColor
@@ -256,7 +270,7 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
                 cardRimOverlay(for: tokens, shape: shape)
             )
             .shadow(
-                color: tokens.contactShadow,
+                color: isLiquidGlass ? (isDark ? .clear : Color.black.opacity(0.035)) : tokens.contactShadow,
                 radius: 2,
                 x: 0,
                 y: 1
@@ -267,10 +281,27 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
     private func auroraCardBackground(accent: Color, tokens: PurahSurfaceTokens) -> some View {
         let isDark = tokens.isDark
         let secondary = accent.harmonicSecondary()
+        let isLiquidGlass = tokens.materialPreset == .liquidGlass
 
         ZStack {
             if reduceTransparency {
                 Rectangle().fill(tokens.surface1)
+            } else if isLiquidGlass {
+                // Exact Liquid Native parity: translucent tinted card over drawer blur
+                if isDark {
+                    Color(NSColor.controlBackgroundColor).opacity(0.45)
+                } else {
+                    Color.white.opacity(0.76)
+                }
+                LinearGradient(
+                    stops: [
+                        .init(color: accent.opacity(isDark ? 0.12 : 0.045), location: 0.0),
+                        .init(color: secondary.opacity(isDark ? 0.08 : 0.025), location: 0.70),
+                        .init(color: Color.clear, location: 1.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             } else {
                 Rectangle().fill(tokens.cardFill)
                 if tokens.auroraEnabled {
@@ -297,6 +328,11 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
                     ? tokens.primaryAccent.opacity(0.45)
                     : tokens.hairlineBorder,
                 lineWidth: tokens.geometry.borderWidth
+            )
+        } else if tokens.materialPreset == .liquidGlass {
+            shape.strokeBorder(
+                tokens.isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.085),
+                lineWidth: 0.8
             )
         } else {
             ZStack {

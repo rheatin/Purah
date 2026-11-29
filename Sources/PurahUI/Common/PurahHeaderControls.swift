@@ -396,19 +396,37 @@ public struct PurahHeaderGroup<Content: View>: View {
     }
 
     public var body: some View {
+        let isDark = colorScheme == .dark
+        let tokens = self.tokens
+        let isLiquidNative = tokens.materialPreset == .liquidGlass
+        let cornerRadius: CGFloat = isLiquidNative ? 7 : CGFloat(tokens.geometry.controlRadius)
+
         HStack(spacing: PurahHeaderMetrics.groupSpacing) {
             content
         }
         .padding(showsSurface ? 2 : 0)
         .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                .fill(showsSurface ? tokens.controlFill : Color.clear)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(
+                    showsSurface
+                        ? (isLiquidNative
+                            ? (isDark ? Color.primary.opacity(0.05) : Color.black.opacity(0.045))
+                            : tokens.controlFill.opacity(0.65))
+                        : Color.clear
+                )
         )
         .overlay(
             Group {
                 if showsSurface {
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                    if isLiquidNative {
+                        if !isDark {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color.black.opacity(0.06), lineWidth: 0.6)
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(tokens.cardBorder, lineWidth: min(0.8, tokens.geometry.borderWidth))
+                    }
                 }
             }
         )
