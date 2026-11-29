@@ -49,30 +49,40 @@ public extension Color {
     }
 }
 
-// MARK: - Guaranteed Active Behind-Window Blur Backdrop (macOS 26+ Glass Companion)
-private final class PassThroughVisualEffectView: NSVisualEffectView {
+// MARK: - Guaranteed Active Behind-Window Blur Backdrop
+/// Click-through `NSVisualEffectView` configured for `.behindWindow` + `.active`
+/// at full `alphaValue = 1.0`.
+///
+/// Why not SwiftUI `.glassEffect(.clear)` on borderless `.nonactivatingPanel` drawers:
+/// - macOS 26/27's WindowServer `glassBackground` pass intermittently drops interior
+///   blur on a drawer's first mount (rendering curved edge lensing over unblurred text).
+/// - Stacking `.glassEffect` above an `NSVisualEffectView` creates two `windowServerAware`
+///   `CABackdropLayer`s where the upper glass layer re-samples raw unblurred pixels and
+///   overwrites the lower blur.
+/// - Lowering `NSVisualEffectView.alphaValue < 1.0` leaks raw unblurred background text.
+internal final class PassThroughVisualEffectView: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-private struct PurahActiveBlurBackdropView: NSViewRepresentable {
+internal struct PurahActiveBlurBackdropView: NSViewRepresentable {
     let colorScheme: ColorScheme
-    let alpha: CGFloat
 
-    func makeNSView(context: Context) -> PassThroughVisualEffectView {
+    static func makeConfiguredView(colorScheme: ColorScheme) -> PassThroughVisualEffectView {
         let view = PassThroughVisualEffectView()
         view.blendingMode = .behindWindow
         view.state = .active
         view.material = .hudWindow
         view.isEmphasized = false
-        view.alphaValue = alpha
+        view.alphaValue = 1.0
         view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         return view
     }
 
+    func makeNSView(context: Context) -> PassThroughVisualEffectView {
+        Self.makeConfiguredView(colorScheme: colorScheme)
+    }
+
     func updateNSView(_ view: PassThroughVisualEffectView, context: Context) {
-        if abs(view.alphaValue - alpha) > 0.001 {
-            view.alphaValue = alpha
-        }
         let targetAppearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         if view.appearance?.name != targetAppearance?.name {
             view.appearance = targetAppearance
@@ -98,65 +108,6 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
         let isDark = tokens.isDark
         let isLiquidGlass = tokens.materialPreset == .liquidGlass
 
-        #if compiler(>=6.2)
-        if isLiquidGlass && !reduceTransparency, #available(macOS 26.0, *) {
-            let secondary = accentColor.harmonicSecondary()
-            content
-                .background {
-                    ZStack {
-                        // Layer 1: Guaranteed frame-#1 behind-window blur at airy alpha
-                        // so wallpaper bokeh and ambient light shine cleanly through `.clear`.
-                        PurahActiveBlurBackdropView(
-                            colorScheme: colorScheme,
-                            alpha: isDark ? 0.48 : 0.55
-                        )
-                            .clipShape(shape)
-                            .allowsHitTesting(false)
-
-                        // Layer 2: Native macOS 26+ Apple Liquid Glass sheen & rim as an
-                        // independent sibling (never nesting material inside `.glassEffect`).
-                        // Pure `.clear` (no extra opaque wash) maximizes luminous translucency
-                        // while Layer 1 guarantees smooth behind-window blur on frame #1.
-                        Color.clear
-                            .glassEffect(.clear, in: shape)
-                            .glassEffectTransition(.identity)
-
-                        // Layer 3: Subtle harmonic aurora clipped independently
-                        // so no parent mask layer interferes with `.glassEffect`'s native rim.
-                        LinearGradient(
-                            stops: [
-                                .init(color: accentColor.opacity(isDark ? 0.09 : 0.04), location: 0.0),
-                                .init(color: secondary.opacity(isDark ? 0.05 : 0.02), location: 0.65),
-                                .init(color: Color.clear, location: 1.0)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .clipShape(shape)
-                    }
-                }
-                .contentShape(shape)
-                .shadow(
-                    color: Color.black.opacity(isDark ? 0.28 : 0.08),
-                    radius: isDark ? 16 : 18,
-                    x: 0,
-                    y: isDark ? 5 : 6
-                )
-        } else {
-            fallbackDrawerBody(content: content, tokens: tokens, isDark: isDark, isLiquidGlass: isLiquidGlass)
-        }
-        #else
-        fallbackDrawerBody(content: content, tokens: tokens, isDark: isDark, isLiquidGlass: isLiquidGlass)
-        #endif
-    }
-
-    @ViewBuilder
-    private func fallbackDrawerBody(
-        content: Content,
-        tokens: PurahSurfaceTokens,
-        isDark: Bool,
-        isLiquidGlass: Bool
-    ) -> some View {
         content
             .background(
                 auroraBackground(tokens: tokens)
@@ -167,13 +118,13 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                 rimOverlay(for: tokens)
             )
             .shadow(
-                color: isLiquidGlass ? Color.black.opacity(isDark ? 0.35 : 0.09) : tokens.ambientShadow,
+                color: isLiquidGlass ? Color.black.opacity(isDark ? 0.32 : 0.08) : tokens.ambientShadow,
                 radius: isLiquidGlass ? (isDark ? 16 : 18) : tokens.variant.shadowRadius,
                 x: 0,
                 y: isDark ? 5 : 6
             )
             .shadow(
-                color: isLiquidGlass ? (isDark ? .clear : Color.black.opacity(0.05)) : tokens.contactShadow,
+                color: isLiquidGlass ? (isDark ? .clear : Color.black.opacity(0.04)) : tokens.contactShadow,
                 radius: 3,
                 x: 0,
                 y: 1
@@ -192,11 +143,10 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
             } else {
                 switch tokens.materialPreset {
                 case .liquidGlass:
-                    if isDark {
-                        Rectangle().fill(.ultraThinMaterial)
-                    } else {
-                        Rectangle().fill(.ultraThinMaterial)
-                        Rectangle().fill(Color.white.opacity(0.32))
+                    PurahActiveBlurBackdropView(colorScheme: colorScheme)
+                        .allowsHitTesting(false)
+                    if !isDark {
+                        Rectangle().fill(Color.white.opacity(0.14))
                     }
                 case .frostedTonal:
                     Rectangle().fill(.regularMaterial)
@@ -210,8 +160,8 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                 if tokens.materialPreset == .liquidGlass || variant.auroraEnabled {
                     LinearGradient(
                         stops: [
-                            .init(color: accentColor.opacity(isDark ? 0.14 : 0.065), location: 0.0),
-                            .init(color: secondary.opacity(isDark ? 0.09 : 0.032), location: 0.65),
+                            .init(color: accentColor.opacity(isDark ? 0.11 : 0.045), location: 0.0),
+                            .init(color: secondary.opacity(isDark ? 0.06 : 0.025), location: 0.65),
                             .init(color: Color.clear, location: 1.0)
                         ],
                         startPoint: .topLeading,
