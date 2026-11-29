@@ -9,7 +9,7 @@ public enum BuiltInThemePacks {
     ]
     public static let builtInIDs: Set<String> = Set(all.map(\.id))
 
-    static let defaultDarkTerminal = PurahThemeTerminalPalette(
+    public static let defaultDarkTerminal = PurahThemeTerminalPalette(
         foregroundHex: "#EEF3F7",
         caretHex: "#2F6FED",
         selectionHex: "#2F6FED55",
@@ -19,7 +19,7 @@ public enum BuiltInThemePacks {
         ]
     )
 
-    static let defaultLightTerminal = PurahThemeTerminalPalette(
+    public static let defaultLightTerminal = PurahThemeTerminalPalette(
         foregroundHex: "#17212B",
         caretHex: "#17419C",
         selectionHex: "#2F6FED33",
@@ -29,8 +29,8 @@ public enum BuiltInThemePacks {
         ]
     )
 
-    static let darkTerminalFallback = defaultDarkTerminal
-    static let lightTerminalFallback = defaultLightTerminal
+    public static let darkTerminalFallback = defaultDarkTerminal
+    public static let lightTerminalFallback = defaultLightTerminal
 
     public static let liquidNative = PurahThemePack(
         id: "liquid-native",
@@ -40,7 +40,7 @@ public enum BuiltInThemePacks {
         summary: "Purah's polished frosted-glass foundation.",
         materialPreset: .liquidGlass,
         borderStyle: .refractiveDoubleRim,
-        typographyStyle: .serif,
+        typographyStyle: .rounded,
         podAccentPolicy: .perPod,
         dark: PurahThemeVariant(
             surface0Hex: "#131920", surface1Hex: "#1A222B", surface2Hex: "#222C36", surface3Hex: "#2A3541", surface4Hex: "#323E4C",
@@ -52,7 +52,7 @@ public enum BuiltInThemePacks {
             specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.28,
             primaryInkHex: "#EEF3F7", secondaryInkHex: "#A7B2BC", primaryAccentHex: "#2F6FED",
             warningAccentHex: "#FF9F0A", dangerAccentHex: "#FF453A", successAccentHex: "#30D158",
-            auroraEnabled: true, auroraStrength: 0.42, glowEnabled: true, glowStrength: 0.30,
+            auroraEnabled: true, auroraStrength: 0.42, glowEnabled: false, glowStrength: 0.30,
             shadowOpacity: 0.48, shadowRadius: 30, podPalette: [:],
             terminal: defaultDarkTerminal
         ),
@@ -177,7 +177,7 @@ public enum BuiltInThemePacks {
         summary: "Warm tactile studio surfaces with beveled controls.",
         materialPreset: .mattePaper,
         borderStyle: .bevelTactile,
-        typographyStyle: .rounded,
+        typographyStyle: .serif,
         podAccentPolicy: .perPod,
         geometry: .init(drawerOuterRadius: 10, steppedOuterRadius: 8, drawerPadding: 12, cardRadius: 8, controlRadius: 6, borderWidth: 1.0),
         dark: PurahThemeVariant(

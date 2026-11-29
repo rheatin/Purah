@@ -271,7 +271,7 @@ public struct PurahABIContextPayload: Codable, Sendable {
         let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let pod = store.pods.first(where: { $0.id == pluginId })
         let edgeStr = (pod?.edge ?? .right) == .left ? "left" : "right"
-        let hex = store.podColorHex(for: pluginId)
+        let hex = ThemeManager.shared.resolvedPodHex(for: pluginId, store: store, isDark: isDark)
         let storagePath = PurahPluginFileStorage(pluginId: pluginId).rootDirectory.path
         let palette = ThemeManager.shared.palette
         return PurahABIContextPayload(

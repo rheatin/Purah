@@ -15,6 +15,12 @@ public struct PurahPluginSettingsCard<Trailing: View, Content: View>: View {
         ThemeManager.shared.palette
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     public init(
         title: String,
         subtitle: String? = nil,
@@ -46,7 +52,7 @@ public struct PurahPluginSettingsCard<Trailing: View, Content: View>: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 12, weight: .bold, design: tokens.fontDesign))
                         .foregroundColor(.primary)
 
                     if let subtitle = subtitle, !subtitle.isEmpty {
@@ -65,13 +71,14 @@ public struct PurahPluginSettingsCard<Trailing: View, Content: View>: View {
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.surfaceBackground)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(tokens.cardFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(palette.borderColor.opacity(0.35), lineWidth: 1.0)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
+        .shadow(color: tokens.contactShadow, radius: 3, x: 0, y: 1)
     }
 }
 

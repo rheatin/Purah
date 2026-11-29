@@ -22,28 +22,35 @@ public struct PurahItemCardModifier: ViewModifier {
     public var cornerRadius: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var isDark: Bool { colorScheme == .dark }
     private var effectiveAccent: Color { accent.adaptiveInk(for: colorScheme) }
 
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
 
         content
-            // Dark mode keeps the luminous blurred ring behind hovered/active rows;
-            // Light mode trades neon bleed for a clean tactile white tile elevation.
             .background(
                 Group {
-                    if isDark {
+                    if isDark && tokens.glowEnabled && !reduceTransparency {
                         shape
                             .stroke(accent.opacity(isActive ? 0.45 : 0.32), lineWidth: 3)
-                            .blur(radius: 3)
+                            .blur(radius: 3 * CGFloat(tokens.glowStrength / 0.30))
                             .opacity(isHovered || isActive ? 1 : 0)
                     }
                 }
             )
             .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(border, lineWidth: isSelected ? 1.4 : 0.85))
+            .overlay(
+                shape.strokeBorder(
+                    border,
+                    lineWidth: isSelected
+                        ? tokens.geometry.borderWidth + 0.6
+                        : tokens.geometry.borderWidth
+                )
+            )
             .shadow(
                 color: isDark ? .clear : Color.black.opacity(isHovered || isActive ? 0.07 : 0.025),
                 radius: isHovered || isActive ? 4 : 1.5,

@@ -8,15 +8,28 @@ import AppKit
 @Suite("Theme System Tests")
 @MainActor
 struct ThemeTests {
+    private func makeTempDirectory(named name: String) -> URL {
+        URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("PurahThemeUITests", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
+    }
+
+    private func makePackStore(defaults: UserDefaults, name: String) -> ThemePackStore {
+        let directory = makeTempDirectory(named: name)
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return ThemePackStore(themesDirectory: directory, defaults: defaults)
+    }
+
     @Test("Defaults to macOS Liquid Native theme with continuous curvature")
     @MainActor
     func testLiquidNativeTheme() {
-        let suite = UserDefaults(suiteName: "test.theme.native.\(UUID().uuidString)")!
+        let suite = TestDefaults.make(TestDefaults.uniqueName("theme_manager_native"))
         let theme = ThemeManager(defaults: suite)
         #expect(theme.currentStyle == .native)
         #expect(!theme.palette.useGlow)
         #expect(!theme.palette.useRuneCorners)
-        #expect(theme.palette.cornerRadius == 12.0)
+        #expect(theme.palette.cornerRadius == CGFloat(BuiltInThemePacks.liquidNative.geometry.drawerOuterRadius))
     }
 
     @Test("AppThemeStyle has single unified Liquid Native style")
@@ -49,11 +62,123 @@ struct ThemeTests {
         #expect(light.isDark == false)
     }
 
+    @Test("Theme pack switching updates active pack, tokens, monochrome state, and terminal palette")
+    func testBuiltInThemePackSwitching() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_manager_switch"))
+        let packStore = makePackStore(defaults: defaults, name: "switch")
+        let theme = ThemeManager(defaults: defaults, packStore: packStore)
+
+        #expect(theme.activeThemePack.id == "liquid-native")
+        #expect(theme.resolvedVariant(for: .light).glowEnabled == false)
+        #expect(
+            TerminalColorSchemePalette.spec(
+                for: BuiltInThemePacks.liquidNative,
+                isDark: true
+            ).ansi16.count == 16
+        )
+
+        for pack in BuiltInThemePacks.all {
+            theme.selectThemePack(id: pack.id)
+            #expect(theme.activeThemePack.id == pack.id)
+            #expect(PurahSurfaceTokens(themePack: pack, colorScheme: .dark).surface0 == Color(hex: pack.resolvedVariant(forDark: true).surface0Hex))
+
+            let darkSpec = TerminalColorSchemePalette.spec(for: pack, isDark: true)
+            let lightSpec = TerminalColorSchemePalette.spec(for: pack, isDark: false)
+            #expect(darkSpec.ansi16.count == 16)
+            #expect(lightSpec.ansi16.count == 16)
+            #expect(darkSpec.ansi16 != lightSpec.ansi16)
+        }
+
+        theme.forceMonochromePods = true
+        #expect(packStore.forceMonochromePods == true)
+        #expect(packStore.effectivePodAccentPolicy == PurahPodAccentPolicy.monochrome)
+        theme.forceMonochromePods = false
+    }
+
+    @Test("ThemeManager.shared cold access uses the stable shared pack store")
+    func testSharedThemeManagerColdAccess() {
+        let theme = ThemeManager.shared
+        #expect(theme.packStore === ThemePackStore.shared)
+        #expect(theme.packStore.themesDirectory.path.hasSuffix("Purah/Themes"))
+    }
+
+    @Test("A fresh pack store automatically reloads persisted themes on init")
+    func testFreshPackStoreAutoReload() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_manager_auto_reload"))
+        let firstStore = makePackStore(defaults: defaults, name: "auto-reload")
+        let imported = PurahThemePack(
+            id: "com.example.auto-reload",
+            name: "Auto Reload",
+            materialPreset: .frostedTonal,
+            borderStyle: .razorHairline,
+            typographyStyle: .sans,
+            podAccentPolicy: .perPod,
+            dark: PurahThemeVariant(
+                surface0Hex: "#101010", surface1Hex: "#101010", surface2Hex: "#101010",
+                surface3Hex: "#101010", surface4Hex: "#101010",
+                drawerFillHex: "#101010", drawerFillOpacity: 0.8,
+                cardFillHex: "#101010", cardFillOpacity: 0.9,
+                controlFillHex: "#101010", controlFillOpacity: 0.8,
+                controlElevatedFillHex: "#101010", controlElevatedFillOpacity: 0.9,
+                hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.1,
+                specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.2,
+                primaryInkHex: "#FFFFFF", secondaryInkHex: "#AAAAAA", primaryAccentHex: "#2F6FED",
+                warningAccentHex: "#FF9F0A", dangerAccentHex: "#FF3B30", successAccentHex: "#30D158",
+                auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
+                shadowOpacity: 0.2, shadowRadius: 20,
+                podPalette: [:],
+                terminal: BuiltInThemePacks.defaultDarkTerminal
+            ),
+            light: nil
+        )
+        _ = try firstStore.importThemePack(from: JSONEncoder().encode(imported))
+
+        let restoredStore = ThemePackStore(themesDirectory: firstStore.themesDirectory, defaults: defaults)
+        #expect(restoredStore.importedPacks.map(\.id) == ["com.example.auto-reload"])
+    }
+
+    @Test("Obsidian Mono palette resolves distinct Dark and Light background colors")
+    func testDynamicPaletteAppearanceResolution() throws {
+        let palette = ThemePalette.palette(
+            for: .native,
+            themePack: BuiltInThemePacks.obsidianMono
+        )
+        let darkAppearance = try #require(NSAppearance(named: .darkAqua))
+        let lightAppearance = try #require(NSAppearance(named: .aqua))
+
+        var rawDarkHex: String?
+        darkAppearance.performAsCurrentDrawingAppearance {
+            rawDarkHex = palette.background.toHex()
+        }
+        var rawLightHex: String?
+        lightAppearance.performAsCurrentDrawingAppearance {
+            rawLightHex = palette.background.toHex()
+        }
+
+        let darkHex = try #require(rawDarkHex)
+        let lightHex = try #require(rawLightHex)
+
+        #expect(darkHex == BuiltInThemePacks.obsidianMono.dark?.surface0Hex)
+        #expect(lightHex == BuiltInThemePacks.obsidianMono.light?.surface0Hex)
+        #expect(darkHex != lightHex)
+    }
+
+    @Test("Theme pack selection persists across an isolated store reinitialization")
+    func testThemePackPersistenceAcrossReinitialization() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_manager_persist"))
+        let packStore = makePackStore(defaults: defaults, name: "persist")
+        let first = ThemeManager(defaults: defaults, packStore: packStore)
+        first.selectThemePack(id: "obsidian-mono")
+
+        let restoredStore = ThemePackStore(themesDirectory: packStore.themesDirectory, defaults: defaults)
+        let second = ThemeManager(defaults: defaults, packStore: restoredStore)
+        #expect(second.activeThemePack.id == "obsidian-mono")
+        #expect(PurahSurfaceTokens(themePack: second.activeThemePack, colorScheme: .light).materialPreset == .frostedTonal)
+    }
+
     @Test("AppAppearanceMode persists across ThemeManager instances and resolves NSAppearance")
     func testAppearanceModePersistenceAndResolution() {
-        let suiteName = "test.theme.appearance.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_manager_appearance"))
 
         let first = ThemeManager(defaults: defaults)
         #expect(first.appearanceMode == .system)

@@ -268,70 +268,31 @@ public enum TerminalColorSchemePalette {
         public let ansi16: [SwiftTerm.Color]
     }
 
-    private static func termColor(_ hex: UInt32) -> SwiftTerm.Color {
-        let r = UInt16(((hex >> 16) & 0xFF) * 257)
-        let g = UInt16(((hex >> 8) & 0xFF) * 257)
-        let b = UInt16((hex & 0xFF) * 257)
-        return SwiftTerm.Color(red: r, green: g, blue: b)
-    }
-
-    /// Vibrant, crisp dark-glass palette (Tokyo Night / macOS inspired).
-    public static var dark: Spec {
-        Spec(
-            foreground: NSColor(srgbRed: 0.92, green: 0.94, blue: 0.98, alpha: 1.0),
-            caret: NSColor(srgbRed: 0.00, green: 0.92, blue: 0.80, alpha: 1.0),
-            selectionBackground: NSColor(srgbRed: 0.24, green: 0.42, blue: 0.72, alpha: 0.55),
-            ansi16: [
-                termColor(0x1E222A), // 0 Black
-                termColor(0xF7768E), // 1 Red
-                termColor(0x73DACA), // 2 Green
-                termColor(0xE0AF68), // 3 Yellow
-                termColor(0x7AA2F7), // 4 Blue
-                termColor(0xBB9AF7), // 5 Magenta
-                termColor(0x7DCFFF), // 6 Cyan
-                termColor(0xC0CAF5), // 7 White
-                termColor(0x6B7280), // 8 Bright Black (subtle comments / autosuggestions)
-                termColor(0xFF899D), // 9 Bright Red
-                termColor(0x9ECE6A), // 10 Bright Green
-                termColor(0xF6C177), // 11 Bright Yellow
-                termColor(0x89B4FA), // 12 Bright Blue
-                termColor(0xD2A8FF), // 13 Bright Magenta
-                termColor(0x89DDFF), // 14 Bright Cyan
-                termColor(0xF8FAFC)  // 15 Bright White
-            ]
+    public static func spec(for pack: PurahThemePack, isDark: Bool) -> Spec {
+        let terminal = pack.resolvedVariant(forDark: isDark).terminal
+        let normalized = terminal.normalizedANSI16(fallback: isDark ? BuiltInThemePacks.defaultDarkTerminal : BuiltInThemePacks.defaultLightTerminal)
+        func nsColor(_ hex: String) -> NSColor {
+            let components = HexColor.parse(hex) ?? HexColor.Components(red: 0, green: 0, blue: 0, alpha: 1)
+            return NSColor(srgbRed: components.red, green: components.green, blue: components.blue, alpha: components.alpha)
+        }
+        return Spec(
+            foreground: nsColor(terminal.foregroundHex),
+            caret: nsColor(terminal.caretHex),
+            selectionBackground: nsColor(terminal.selectionHex),
+            ansi16: normalized.map { hex in
+                let components = HexColor.parse(hex) ?? HexColor.Components(red: 0, green: 0, blue: 0, alpha: 1)
+                return SwiftTerm.Color(
+                    red: UInt16((components.red * 255.0).rounded()) * 257,
+                    green: UInt16((components.green * 255.0).rounded()) * 257,
+                    blue: UInt16((components.blue * 255.0).rounded()) * 257
+                )
+            }
         )
     }
 
-    /// High-contrast Apple-crafted Light-glass palette: deep ink & darkened chroma
-    /// so yellow/cyan/green/autosuggestions stay crisp on frosted light surfaces.
-    public static var light: Spec {
-        Spec(
-            foreground: NSColor(srgbRed: 0.11, green: 0.13, blue: 0.18, alpha: 1.0),
-            caret: NSColor(srgbRed: 0.00, green: 0.48, blue: 0.52, alpha: 1.0),
-            selectionBackground: NSColor(srgbRed: 0.22, green: 0.52, blue: 0.96, alpha: 0.28),
-            ansi16: [
-                termColor(0x1E293B), // 0 Black
-                termColor(0xC81E3B), // 1 Red
-                termColor(0x047857), // 2 Green
-                termColor(0xA16207), // 3 Yellow (deep amber-ochre, readable on light glass)
-                termColor(0x1D4ED8), // 4 Blue
-                termColor(0x7C3AED), // 5 Magenta
-                termColor(0x0E7490), // 6 Cyan (deep teal)
-                termColor(0x475569), // 7 White (slate ink for light surfaces)
-                termColor(0x64748B), // 8 Bright Black (comments / autosuggestions)
-                termColor(0xDC2626), // 9 Bright Red
-                termColor(0x059669), // 10 Bright Green
-                termColor(0xB45309), // 11 Bright Yellow
-                termColor(0x2563EB), // 12 Bright Blue
-                termColor(0x9333EA), // 13 Bright Magenta
-                termColor(0x0284C7), // 14 Bright Cyan
-                termColor(0x0F172A)  // 15 Bright White (high-contrast emphasis ink)
-            ]
-        )
-    }
-
+    @MainActor
     public static func spec(isDark: Bool) -> Spec {
-        isDark ? dark : light
+        spec(for: ThemeManager.shared.activeThemePack, isDark: isDark)
     }
 }
 
@@ -383,7 +344,7 @@ public final class TerminalManager: ObservableObject {
     private var lastAppliedFontSize: CGFloat = 0
     private var cachedResolvedFont: NSFont?
     private var lastAppliedPalette: ThemePalette = ThemePalette.palette(for: .native)
-    private var lastAppliedIsDarkByView: [ObjectIdentifier: Bool] = [:]
+    private var lastAppliedThemeKeyByView: [ObjectIdentifier: String] = [:]
     private var recycledViews: [PurahTerminalView] = []
 
     private init() {
@@ -706,9 +667,10 @@ public final class TerminalManager: ObservableObject {
         view.layer?.backgroundColor = NSColor.clear.cgColor
         view.layer?.isOpaque = false
 
+        let themeKey = "\(ThemeManager.shared.activeThemePack.id)-\(resolvedIsDark)"
         let viewKey = ObjectIdentifier(view)
-        if lastAppliedIsDarkByView[viewKey] != resolvedIsDark {
-            lastAppliedIsDarkByView[viewKey] = resolvedIsDark
+        if lastAppliedThemeKeyByView[viewKey] != themeKey {
+            lastAppliedThemeKeyByView[viewKey] = themeKey
             view.installColors(colorSpec.ansi16)
         }
 

@@ -169,6 +169,7 @@ public struct PreferencesView: View {
     @State private var focus = SettingsFocusHandoff()
     @State private var focusClearTask: Task<Void, Never>?
     @State private var isRepoBadgeHovered = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let repositoryURL = URL(string: "https://github.com/rheatin/Purah")!
@@ -176,6 +177,10 @@ public struct PreferencesView: View {
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(
@@ -220,7 +225,7 @@ public struct PreferencesView: View {
                 .clipped()
                 .id(LocalizationManager.shared.currentLanguage)
         }
-        .background(palette.background)
+        .background(tokens.surface0)
         .onDisappear {
             focusClearTask?.cancel()
             focusClearTask = nil
@@ -265,7 +270,7 @@ public struct PreferencesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
         }
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.55))
+        .background(tokens.surface1)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(palette.borderColor)
@@ -305,7 +310,7 @@ public struct PreferencesView: View {
                         .system(
                             size: 11.5,
                             weight: isSelected ? .bold : .medium,
-                            design: .rounded
+                            design: tokens.fontDesign
                         )
                     )
                     .foregroundColor(
@@ -323,11 +328,11 @@ public struct PreferencesView: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? palette.surfaceBackground : Color.clear)
+                    .fill(isSelected ? tokens.cardFill : Color.clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(isSelected ? palette.borderColor : Color.clear, lineWidth: 1)
+                    .stroke(isSelected ? tokens.cardBorder : Color.clear, lineWidth: 1)
             )
             .opacity(entry.isEnabled ? 1 : 0.45)
         }

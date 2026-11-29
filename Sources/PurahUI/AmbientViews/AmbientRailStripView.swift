@@ -280,7 +280,11 @@ public struct AmbientRailStripView: View {
     }
 
     private var drawerShape: UnevenRoundedRectangle {
-        PurahDrawerShape.composite(edge: edge)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        return PurahDrawerShape.composite(
+            edge: edge,
+            radius: CGFloat(tokens.geometry.drawerOuterRadius)
+        )
     }
 
     private var drawerTransition: AnyTransition {

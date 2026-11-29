@@ -63,4 +63,12 @@ public enum PurahDrawerShape {
     public static func stepped(edge: MountEdge) -> UnevenRoundedRectangle {
         edgeFlush(edge: edge, radius: steppedRadius)
     }
+
+    public static func composite(edge: MountEdge, radius: CGFloat) -> UnevenRoundedRectangle {
+        edgeFlush(edge: edge, radius: radius)
+    }
+
+    public static func stepped(edge: MountEdge, radius: CGFloat) -> UnevenRoundedRectangle {
+        edgeFlush(edge: edge, radius: radius)
+    }
 }

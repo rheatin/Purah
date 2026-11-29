@@ -14,8 +14,8 @@ public struct PurahSettingsCard<Content: View>: View {
     @ViewBuilder public let content: () -> Content
     @Environment(\.colorScheme) private var colorScheme
 
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(
@@ -35,10 +35,10 @@ public struct PurahSettingsCard<Content: View>: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(usesNeutralIcon ? Color.secondary : palette.primaryAccent)
+                    .foregroundStyle(usesNeutralIcon ? Color.secondary : tokens.primaryAccent)
                 Text(title)
                     .font(.headline)
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
             }
 
@@ -48,13 +48,13 @@ public struct PurahSettingsCard<Content: View>: View {
         // Fill the column rather than sizing to content: a card that hugs its
         // widest row makes the cards beside it different widths.
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colorScheme == .dark ? palette.surfaceBackground : Color(nsColor: .controlBackgroundColor))
-        .cornerRadius(12)
+        .background(tokens.cardFill)
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(colorScheme == .dark ? palette.borderColor.opacity(0.35) : Color.black.opacity(0.085), lineWidth: 1)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
-        .shadow(color: colorScheme == .dark ? .clear : Color.black.opacity(0.03), radius: 3, x: 0, y: 1)
+        .shadow(color: tokens.contactShadow, radius: 3, x: 0, y: 1)
     }
 }
 
@@ -68,6 +68,10 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(
@@ -97,10 +101,10 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
                                 .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
                         }
                         Text(titleForOption(option))
-                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium, design: .rounded))
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium, design: tokens.fontDesign))
                             .lineLimit(1)
                     }
-                    .foregroundColor(isSelected ? palette.primaryAccent.adaptiveInk(for: colorScheme) : .secondary)
+                    .foregroundColor(isSelected ? tokens.primaryAccent.adaptiveInk(for: colorScheme) : .secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity)
@@ -109,13 +113,13 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
                         ZStack {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(colorScheme == .dark ? palette.surfaceBackground : Color.white)
+                                    .fill(tokens.controlElevatedFill)
                                     .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.15 : 0.10), radius: 2, x: 0, y: 1)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .stroke(
                                                 colorScheme == .dark
-                                                    ? palette.primaryAccent.opacity(0.35)
+                                                    ? tokens.primaryAccent.opacity(0.35)
                                                     : Color.black.opacity(0.06),
                                                 lineWidth: 0.8
                                             )

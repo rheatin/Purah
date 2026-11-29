@@ -806,7 +806,11 @@ public struct SteppedRailContainerView: View {
     }
 
     private var drawerShape: UnevenRoundedRectangle {
-        PurahDrawerShape.stepped(edge: edge)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        return PurahDrawerShape.stepped(
+            edge: edge,
+            radius: CGFloat(tokens.geometry.steppedOuterRadius)
+        )
     }
 }
 

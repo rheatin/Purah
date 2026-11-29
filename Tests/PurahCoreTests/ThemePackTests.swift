@@ -10,6 +10,7 @@ struct ThemePackTests {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PurahThemeTests", isDirectory: true)
             .appendingPathComponent(directoryName, isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return ThemePackStore(themesDirectory: directory, defaults: defaults)
     }
@@ -301,5 +302,22 @@ struct ThemePackTests {
         """
         let legacyBackup = try decoder.decode(PurahConfigurationBackup.self, from: Data(legacy.utf8))
         #expect(legacyBackup.importedThemes == nil)
+    }
+
+    @Test("ThemePackStore persists active pack and force-monochrome preference")
+    func testThemePackPersistenceKeys() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_persistence_keys"))
+        let store = try makeThemeStore(directoryName: "persistence-keys", defaults: defaults)
+        #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
+        #expect(defaults.bool(forKey: ThemePackStore.forceMonochromePodsKey) == false)
+
+        store.setActiveThemePack(id: "obsidian-mono")
+        store.setForceMonochromePods(true)
+        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == "obsidian-mono")
+        #expect(defaults.bool(forKey: ThemePackStore.forceMonochromePodsKey) == true)
+
+        let restored = ThemePackStore(themesDirectory: store.themesDirectory, defaults: defaults)
+        #expect(restored.activeThemePackId == "obsidian-mono")
+        #expect(restored.forceMonochromePods == true)
     }
 }

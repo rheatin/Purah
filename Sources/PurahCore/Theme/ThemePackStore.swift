@@ -26,6 +26,16 @@ public enum ThemePackStoreError: LocalizedError, Equatable, Sendable {
 @MainActor
 @Observable
 public final class ThemePackStore: Sendable {
+    public static let shared = ThemePackStore(
+        themesDirectory: URL(
+            fileURLWithPath: NSSearchPathForDirectoriesInDomains(
+                .applicationSupportDirectory,
+                .userDomainMask,
+                true
+            ).first ?? NSHomeDirectory()
+        ).appendingPathComponent("Purah/Themes", isDirectory: true), defaults: .standard
+    )
+
     public static let activeThemePackIdKey = "purah.activeThemePackId"
     public static let forceMonochromePodsKey = "purah.forceMonochromePods"
     public static let liquidNativeId = "liquid-native"
@@ -48,6 +58,9 @@ public final class ThemePackStore: Sendable {
         self.importedPacks = initialImportedPacks
         self.activeThemePackId = defaults.string(forKey: Self.activeThemePackIdKey) ?? Self.liquidNativeId
         self.forceMonochromePods = defaults.bool(forKey: Self.forceMonochromePodsKey)
+        if initialImportedPacks.isEmpty {
+            reloadImportedThemes()
+        }
     }
 
     public var allPacks: [PurahThemePack] {
