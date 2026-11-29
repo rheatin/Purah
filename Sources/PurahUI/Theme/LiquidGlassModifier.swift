@@ -56,6 +56,7 @@ private final class PassThroughVisualEffectView: NSVisualEffectView {
 
 private struct PurahActiveBlurBackdropView: NSViewRepresentable {
     let colorScheme: ColorScheme
+    let alpha: CGFloat
 
     func makeNSView(context: Context) -> PassThroughVisualEffectView {
         let view = PassThroughVisualEffectView()
@@ -63,6 +64,7 @@ private struct PurahActiveBlurBackdropView: NSViewRepresentable {
         view.state = .active
         view.material = .hudWindow
         view.isEmphasized = false
+        view.alphaValue = alpha
         view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         return view
     }
@@ -72,6 +74,9 @@ private struct PurahActiveBlurBackdropView: NSViewRepresentable {
         view.state = .active
         view.material = .hudWindow
         view.isEmphasized = false
+        if abs(view.alphaValue - alpha) > 0.001 {
+            view.alphaValue = alpha
+        }
         let targetAppearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         if view.appearance?.name != targetAppearance?.name {
             view.appearance = targetAppearance
@@ -103,10 +108,12 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
             content
                 .background {
                     ZStack {
-                        // Layer 1: Guaranteed frame-#1 behind-window blur. AppKit `.active`
-                        // never drops its blur pass on non-activating panels, cold-start
-                        // mounts, rail relocations, or Dark <-> Light appearance flips.
-                        PurahActiveBlurBackdropView(colorScheme: colorScheme)
+                        // Layer 1: Guaranteed frame-#1 behind-window blur at airy alpha
+                        // so wallpaper bokeh and ambient light shine cleanly through `.clear`.
+                        PurahActiveBlurBackdropView(
+                            colorScheme: colorScheme,
+                            alpha: isDark ? 0.48 : 0.55
+                        )
                             .clipShape(shape)
                             .allowsHitTesting(false)
 
