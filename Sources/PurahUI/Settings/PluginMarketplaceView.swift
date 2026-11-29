@@ -73,8 +73,14 @@ public struct PluginMarketplaceView: View {
     /// provider (or none) without touching the network.
     private let catalogService: PluginCatalogService
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var palette: ThemePalette {
         ThemeManager.shared.palette
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     private var segmentBinding: Binding<PurahMarketSegment> {
@@ -129,7 +135,7 @@ public struct PluginMarketplaceView: View {
             catalogView
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.background)
+        .background(tokens.surface0)
         .task {
             // Adopt whatever the cache already holds, then refresh once. The
             // grid is never empty while the request is in flight.
@@ -239,7 +245,7 @@ public struct PluginMarketplaceView: View {
                         .font(.title3.weight(.bold))
                         .foregroundColor(palette.style == .native ? Color.primary : .white)
                         .lineLimit(1)
-                    Text("market.subtitle".localized)
+                    Text(selectedSegment == .themes ? "market.theme.subtitle".localized : "market.subtitle".localized)
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -260,7 +266,12 @@ public struct PluginMarketplaceView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    TextField("marketplace.searchPlaceholder".localized, text: $searchFilter)
+                    TextField(
+                        selectedSegment == .themes
+                            ? "market.theme.searchPlaceholder".localized
+                            : "marketplace.searchPlaceholder".localized,
+                        text: $searchFilter
+                    )
                         .textFieldStyle(.plain)
                         .font(.system(size: 11))
                     if !searchFilter.isEmpty {
@@ -277,11 +288,11 @@ public struct PluginMarketplaceView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
-                .cornerRadius(6)
+                .background(tokens.controlFill)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(palette.borderColor.opacity(0.35), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                        .stroke(tokens.cardBorder, lineWidth: 1)
                 )
                 .frame(minWidth: 200, maxWidth: 300)
 
@@ -304,18 +315,19 @@ public struct PluginMarketplaceView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "plus.circle.fill")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(palette.primaryAccent)
+                                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                             Text("market.theme.import".localized)
                                 .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(palette.surfaceBackground)
-                        .cornerRadius(6)
+                        .background(tokens.controlFill)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(palette.borderColor.opacity(0.45), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: 1)
                         )
                     }
                     .menuStyle(.button)
@@ -419,13 +431,14 @@ public struct PluginMarketplaceView: View {
                             .lineLimit(1)
                     }
                     .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(palette.surfaceBackground)
-                    .cornerRadius(6)
+                    .background(tokens.controlFill)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(palette.borderColor.opacity(0.6), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.tactile)
@@ -507,61 +520,63 @@ public struct PluginMarketplaceView: View {
             ScrollView(.vertical, showsIndicators: true) {
                 if selectedSegment == .themes {
                     themeMarketContent
-                } else if catalogService.catalogURL == nil {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "info.circle.fill")
-                            .foregroundColor(.secondary)
-                            .font(.system(size: 13))
-                            .padding(.top, 1)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Built-in Core Modules & Open Ecosystem")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
-                            Text("Purah includes 10 built-in core modules below. You can also build, sideload, or install custom external plugins from a local Swift Package, .dylib, or Git repository URL using the actions above. All external plugins require explicit permission review before activation.")
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.surfaceBackground.opacity(0.6))
-                    .cornerRadius(8)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(palette.borderColor.opacity(0.3), lineWidth: 1)
-                    )
-                    .padding(.horizontal, 18)
-                    .padding(.top, 10)
-                }
-
-                if filteredManifests.isEmpty {
-                    VStack(spacing: 10) {
-                        Spacer(minLength: 40)
-                        Image(systemName: "puzzlepiece.extension")
-                            .font(.system(size: 32))
-                            .foregroundColor(.secondary)
-                        Text("marketplace.noMatches".localized)
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                        Spacer(minLength: 40)
-                    }
-                    .frame(maxWidth: .infinity)
                 } else {
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.adaptive(minimum: 310, maximum: 380), spacing: 12)
-                        ],
-                        spacing: 12
-                    ) {
-                        ForEach(filteredManifests) { manifest in
-                            pluginCard(for: manifest)
+                    if catalogService.catalogURL == nil {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundColor(.secondary)
+                                .font(.system(size: 13))
+                                .padding(.top, 1)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Built-in Core Modules & Open Ecosystem")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                Text("Purah includes 10 built-in core modules below. You can also build, sideload, or install custom external plugins from a local Swift Package, .dylib, or Git repository URL using the actions above. All external plugins require explicit permission review before activation.")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(palette.surfaceBackground.opacity(0.6))
+                        .cornerRadius(8)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(palette.borderColor.opacity(0.3), lineWidth: 1)
+                        )
+                        .padding(.horizontal, 18)
+                        .padding(.top, 10)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.top, feedbackBanner == nil ? 14 : 6)
-                    .padding(.bottom, 18)
+
+                    if filteredManifests.isEmpty {
+                        VStack(spacing: 10) {
+                            Spacer(minLength: 40)
+                            Image(systemName: "puzzlepiece.extension")
+                                .font(.system(size: 32))
+                                .foregroundColor(.secondary)
+                            Text("marketplace.noMatches".localized)
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            Spacer(minLength: 40)
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.adaptive(minimum: 310, maximum: 380), spacing: 12)
+                            ],
+                            spacing: 12
+                        ) {
+                            ForEach(filteredManifests) { manifest in
+                                pluginCard(for: manifest)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, feedbackBanner == nil ? 14 : 6)
+                        .padding(.bottom, 18)
+                    }
                 }
             }
         }
@@ -2159,31 +2174,82 @@ fileprivate struct ThemePasteImportSheet: View {
     let onImport: (String) -> Void
     let onCancel: () -> Void
     @State private var json: String = ""
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let isImportDisabled = json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack(alignment: .leading, spacing: 14) {
             Text("market.theme.pasteJSON".localized)
                 .font(.headline)
+                .foregroundColor(tokens.hudPrimaryInk)
             TextEditor(text: $json)
                 .font(.system(.footnote, design: .monospaced))
                 .frame(minHeight: 240)
                 .padding(8)
-                .background(palette.surfaceBackground.opacity(0.8))
+                .background(tokens.controlFill)
                 .cornerRadius(8)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderColor.opacity(0.4), lineWidth: 1))
-            HStack {
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(tokens.cardBorder, lineWidth: 1))
+            HStack(spacing: 8) {
                 Spacer()
-                Button("common.cancel".localized, action: onCancel)
-                Button("market.theme.import".localized) {
-                    onImport(json)
+                Button(action: onCancel) {
+                    Text("common.cancel".localized)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(tokens.controlFill)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: 1)
+                        )
                 }
-                .disabled(json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.tactile)
+
+                Button {
+                    onImport(json)
+                } label: {
+                    Text("market.theme.import".localized)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(tokens.primaryAccent.opacity(colorScheme == .dark ? 0.20 : 0.14))
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.primaryAccent.opacity(0.45), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.tactile)
+                .opacity(isImportDisabled ? 0.45 : 1.0)
+                .disabled(isImportDisabled)
             }
         }
         .padding(20)
         .frame(width: 520)
-        .background(palette.background)
+        .background(tokens.surface0)
+    }
+}
+
+private extension PurahThemeMaterialPreset {
+    var displayLabel: String {
+        switch self {
+        case .liquidGlass: return "Liquid Glass"
+        case .frostedTonal: return "Frosted Tonal"
+        case .mattePaper: return "Matte Paper"
+        case .slateNeon: return "Slate Neon"
+        }
+    }
+}
+
+private extension PurahPodAccentPolicy {
+    var displayLabel: String {
+        switch self {
+        case .perPod: return "Per-Pod"
+        case .monochrome: return "Monochrome"
+        }
     }
 }
 
@@ -2203,6 +2269,10 @@ fileprivate struct ThemePackMarketCard: View {
     }
 
     var body: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 themeSwatch(tokens.surface0)
@@ -2212,76 +2282,146 @@ fileprivate struct ThemePackMarketCard: View {
                 themeSwatch(tokens.dangerAccent)
                 Spacer()
                 if isActive {
-                    themeTag("market.theme.active".localized, color: .green)
+                    themeTag("market.theme.active".localized, color: tokens.successAccent)
                 } else if isImported {
-                    themeTag("market.theme.importedBadge".localized, color: .blue)
+                    themeTag("market.theme.importedBadge".localized, color: accentInk)
                 } else {
-                    themeTag("market.theme.builtIn".localized, color: .secondary)
+                    themeTag("market.theme.builtIn".localized, color: tokens.hudSecondaryInk)
                 }
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(pack.name)
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 13, weight: .bold, design: tokens.fontDesign))
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                     Text("v\(pack.version)")
                         .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 Text(pack.author)
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 if !pack.summary.isEmpty {
                     Text(pack.summary)
                         .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             HStack(spacing: 6) {
-                themeTag(pack.materialPreset.rawValue, color: .secondary)
-                themeTag(pack.podAccentPolicy.rawValue, color: .secondary)
+                themeTag(pack.materialPreset.displayLabel, color: tokens.hudSecondaryInk)
+                themeTag(pack.podAccentPolicy.displayLabel, color: tokens.hudSecondaryInk)
                 Spacer()
             }
 
+            Divider()
+                .background(tokens.hairlineBorder.opacity(0.45))
+
             HStack(spacing: 8) {
-                Button(isActive ? "market.theme.active".localized : "market.theme.apply".localized, action: onApply)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isActive)
-                Button("market.theme.export".localized, action: onExport)
-                    .buttonStyle(.bordered)
-                if isImported {
-                    if confirmingDelete {
-                        Button("market.theme.confirmDelete".localized, role: .destructive, action: onDelete)
-                    } else {
-                        Button("market.theme.delete".localized, role: .destructive, action: onDelete)
+                if isActive {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(tokens.successAccent)
+                        Text("market.theme.active".localized)
+                            .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
+                } else {
+                    Button(action: onApply) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text("market.theme.apply".localized)
+                        }
+                        .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
+                        .foregroundColor(accentInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(tokens.primaryAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.primaryAccent.opacity(0.42), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.tactile)
+                }
+
+                Spacer()
+
+                Button(action: onExport) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 9.5, weight: .medium))
+                        Text("market.theme.export".localized)
+                    }
+                    .font(.system(size: 10.5, weight: .medium, design: tokens.fontDesign))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(tokens.controlFill)
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.tactile)
+
+                if isImported {
+                    Button(action: onDelete) {
+                        HStack(spacing: 4) {
+                            Image(systemName: confirmingDelete ? "exclamationmark.triangle.fill" : "trash")
+                                .font(.system(size: 9.5, weight: .medium))
+                            Text(confirmingDelete ? "market.theme.confirmDelete".localized : "market.theme.delete".localized)
+                        }
+                        .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
+                        .foregroundColor(tokens.dangerAccent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(tokens.dangerAccent.opacity(confirmingDelete ? 0.22 : 0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.dangerAccent.opacity(0.38), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.tactile)
                 }
             }
         }
         .padding(12)
         .background(tokens.cardFill)
-        .cornerRadius(10)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(tokens.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(
+                    isActive ? tokens.primaryAccent.opacity(0.65) : tokens.cardBorder,
+                    lineWidth: isActive ? 1.5 : 1
+                )
+        )
     }
 
     private func themeSwatch(_ color: Color) -> some View {
-        RoundedRectangle(cornerRadius: 3)
+        RoundedRectangle(cornerRadius: 3, style: .continuous)
             .fill(color)
             .frame(width: 20, height: 12)
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Color.primary.opacity(0.16), lineWidth: 1))
     }
 
     private func themeTag(_ text: String, color: Color) -> some View {
         Text(text)
             .font(.system(size: 8.5, weight: .semibold))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
             .background(color.opacity(0.14))
-            .foregroundColor(color == .secondary ? .secondary : color)
-            .cornerRadius(3)
+            .foregroundColor(color)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
@@ -2292,41 +2432,72 @@ fileprivate struct RemoteThemeMarketCard: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 ForEach(entry.previewSwatches.prefix(5), id: \.self) { hex in
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(Color(hex: hex))
                         .frame(width: 20, height: 12)
+                        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Color.primary.opacity(0.16), lineWidth: 1))
                 }
                 Spacer()
-                Text(entry.podAccentPolicy.rawValue)
+                Text(entry.podAccentPolicy.displayLabel)
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(tokens.hudSecondaryInk.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 13, weight: .bold, design: tokens.fontDesign))
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                 Text("\(entry.author) · v\(entry.version)")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Text(entry.summary)
                     .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Divider()
+                .background(tokens.hairlineBorder.opacity(0.45))
             HStack {
-                Button("market.theme.install".localized, action: onInstall)
-                    .buttonStyle(.borderedProminent)
+                Spacer()
+                Button(action: onInstall) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("market.theme.install".localized)
+                    }
+                    .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
+                    .foregroundColor(accentInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(tokens.primaryAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.primaryAccent.opacity(0.42), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.tactile)
             }
         }
         .padding(12)
-        .background(PurahSurfaceTokens(colorScheme: colorScheme).cardFill)
-        .cornerRadius(10)
+        .background(tokens.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(PurahSurfaceTokens(colorScheme: colorScheme).cardBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: 1)
         )
     }
 }

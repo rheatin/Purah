@@ -1148,6 +1148,8 @@ extension LocalizationTables {
         "market.theme.deleted": "主题“%@”已删除",
         "market.theme.deleteFailed": "主题删除失败",
         "market.theme.install": "安装",
+        "market.theme.subtitle": "浏览、切换、导入或导出声明式 .purahtheme 主题包。",
+        "market.theme.searchPlaceholder": "搜索主题、作者...",
         "general.theme.browseMarket": "在市场浏览主题",
         "general.theme.monochrome": "全局单色 Pod",
         "general.theme.monochrome.subtitle": "所有 Pod 使用同一主题强调色，并覆盖单独颜色。",

@@ -226,7 +226,7 @@ public struct PreferencesView: View {
                 .clipped()
                 .id(LocalizationManager.shared.currentLanguage)
         }
-        .background(tokens.surface0)
+        .background(tokens.surface0.ignoresSafeArea(.all, edges: .top))
         .onDisappear {
             focusClearTask?.cancel()
             focusClearTask = nil
@@ -271,11 +271,12 @@ public struct PreferencesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
         }
-        .background(tokens.surface1)
+        .background(tokens.surface1.ignoresSafeArea(.all, edges: .top))
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(palette.borderColor)
+                .fill(tokens.hairlineBorder)
                 .frame(width: 1)
+                .ignoresSafeArea(.all, edges: .top)
         }
     }
 

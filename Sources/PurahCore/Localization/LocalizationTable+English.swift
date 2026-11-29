@@ -1148,6 +1148,8 @@ extension LocalizationTables {
         "market.theme.deleted": "Theme “%@” deleted",
         "market.theme.deleteFailed": "Theme deletion failed",
         "market.theme.install": "Install",
+        "market.theme.subtitle": "Browse, apply, import, or export declarative .purahtheme packs.",
+        "market.theme.searchPlaceholder": "Search themes, authors...",
         "general.theme.browseMarket": "Browse Themes in Market",
         "general.theme.monochrome": "Global Monochrome Pods",
         "general.theme.monochrome.subtitle": "Use one theme accent for every pod, overriding individual colors.",

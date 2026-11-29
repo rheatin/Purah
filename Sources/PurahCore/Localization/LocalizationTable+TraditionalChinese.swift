@@ -1106,6 +1106,8 @@ extension LocalizationTables {
         "market.theme.deleted": "主題「%@」已刪除",
         "market.theme.deleteFailed": "主題刪除失敗",
         "market.theme.install": "安裝",
+        "market.theme.subtitle": "瀏覽、套用、匯入或匯出宣告式 .purahtheme 主題包。",
+        "market.theme.searchPlaceholder": "搜尋主題、作者...",
         "general.theme.browseMarket": "在市場瀏覽主題",
         "general.theme.monochrome": "全域單色 Pod",
         "general.theme.monochrome.subtitle": "所有 Pod 使用同一主題強調色，並覆蓋個別顏色。",
