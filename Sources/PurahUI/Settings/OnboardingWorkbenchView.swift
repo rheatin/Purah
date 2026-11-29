@@ -667,97 +667,9 @@ public struct OnboardingWorkbenchView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                HStack(spacing: 4) {
-                    Image(systemName: "shield.lefthalf.filled")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(.orange)
-                    Text("防误触阻力墙 Meter")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                }
-                Spacer()
-                HStack(spacing: 3) {
-                    Image(systemName: store.customPushResistanceBarrier <= 22 ? "wind" : (store.customPushResistanceBarrier <= 40 ? "scalemass.fill" : "shield.fill"))
-                        .font(.system(size: 7.5))
-                    Text("\(Int(store.customPushResistanceBarrier)) px · \(armorLabel)")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                }
-                .foregroundColor(.orange)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1.5)
-                .background(Color.orange.opacity(0.16))
-                .cornerRadius(4)
-            }
-
-            VStack(spacing: 2) {
-                GeometryReader { geo in
-                    let w = geo.size.width
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.white.opacity(0.08))
-                            .frame(height: 7)
-
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(
-                                LinearGradient(
-                                    colors: [.yellow, .orange, .red],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: max(6, w * norm), height: 7)
-
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 10, height: 10)
-                            .shadow(color: .orange, radius: 2)
-                            .offset(x: min(max(0, w * norm - 5), w - 10))
-                    }
-                }
-                .frame(height: 10)
-
-                Slider(value: Binding(
-                    get: { store.customPushResistanceBarrier },
-                    set: { val in
-                        isMistouchBlockedAlert = false
-                        store.customPushResistanceBarrier = val
-                        store.edgeTriggerSensitivity = .custom
-                        store.edgeTriggerMode = .pushForce
-                        store.onboardingGateTargetValue = Int(val)
-                        store.savePersistentState()
-                    }
-                ), in: 16...72, step: 4)
-                .controlSize(.mini)
-                .tint(.orange)
-                .accessibilityLabel("防误触阻力墙")
-            }
-
-            HStack(spacing: 3) {
-                ForEach([(20.0, "20px 轻柔"), (24.0, "24px 默认"), (36.0, "36px 推荐"), (52.0, "52px 强阻")], id: \.0) { val, label in
-                    let isCurrent = abs(store.customPushResistanceBarrier - val) < 3
-                    Button {
-                        withAnimation(PurahMotionPolicy.surface) {
-                            isMistouchBlockedAlert = false
-                            store.customPushResistanceBarrier = val
-                            store.edgeTriggerSensitivity = .custom
-                            store.edgeTriggerMode = .pushForce
-                            store.onboardingGateTargetValue = Int(val)
-                            store.savePersistentState()
-                            store.triggerControlHaptic(.alignment)
-                        }
-                    } label: {
-                        Text(label)
-                            .font(.system(size: 8, weight: isCurrent ? .bold : .medium, design: .monospaced))
-                            .foregroundColor(isCurrent ? .black : .white.opacity(0.75))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 2.5)
-                            .background(isCurrent ? Color.orange : Color.white.opacity(0.07))
-                            .cornerRadius(4)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            antiMistouchMeterHeader(armorLabel: armorLabel)
+            antiMistouchMeterSlider(norm: norm)
+            antiMistouchPresetRow
         }
         .padding(8)
         .frame(maxWidth: .infinity)
@@ -769,6 +681,115 @@ public struct OnboardingWorkbenchView: View {
                         .stroke(store.edgeTriggerMode == .pushForce ? Color.orange.opacity(0.65) : Color.white.opacity(0.08), lineWidth: 1)
                 )
         )
+    }
+
+    private func antiMistouchMeterHeader(armorLabel: String) -> some View {
+        let iconName = store.customPushResistanceBarrier <= 22
+            ? "wind"
+            : (store.customPushResistanceBarrier <= 40 ? "scalemass.fill" : "shield.fill")
+        return HStack {
+            HStack(spacing: 4) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundColor(.orange)
+                Text("防误触阻力墙 Meter")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            Spacer()
+            HStack(spacing: 3) {
+                Image(systemName: iconName)
+                    .font(.system(size: 7.5))
+                Text("\(Int(store.customPushResistanceBarrier)) px · \(armorLabel)")
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+            }
+            .foregroundColor(.orange)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Color.orange.opacity(0.16))
+            .cornerRadius(4)
+        }
+    }
+
+    private func antiMistouchMeterSlider(norm: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            GeometryReader { geo in
+                let w = geo.size.width
+                let clampedFill = max(CGFloat(6), w * norm)
+                let knobOffset = min(max(CGFloat(0), w * norm - 5), w - 10)
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(height: 7)
+
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(
+                            LinearGradient(
+                                colors: [.yellow, .orange, .red],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: clampedFill, height: 7)
+
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 10, height: 10)
+                        .shadow(color: .orange, radius: 2)
+                        .offset(x: knobOffset)
+                }
+            }
+            .frame(height: 10)
+
+            Slider(value: Binding(
+                get: { store.customPushResistanceBarrier },
+                set: { val in
+                    isMistouchBlockedAlert = false
+                    store.customPushResistanceBarrier = val
+                    store.edgeTriggerSensitivity = .custom
+                    store.edgeTriggerMode = .pushForce
+                    store.onboardingGateTargetValue = Int(val)
+                    store.savePersistentState()
+                }
+            ), in: 16...72, step: 4)
+            .controlSize(.mini)
+            .tint(.orange)
+            .accessibilityLabel("防误触阻力墙")
+        }
+    }
+
+    private var antiMistouchPresetRow: some View {
+        let presets: [(Double, String)] = [
+            (20.0, "20px 轻柔"),
+            (24.0, "24px 默认"),
+            (36.0, "36px 推荐"),
+            (52.0, "52px 强阻")
+        ]
+        return HStack(spacing: 3) {
+            ForEach(presets, id: \.0) { val, label in
+                let isCurrent = abs(store.customPushResistanceBarrier - val) < 3
+                Button {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        isMistouchBlockedAlert = false
+                        store.customPushResistanceBarrier = val
+                        store.edgeTriggerSensitivity = .custom
+                        store.edgeTriggerMode = .pushForce
+                        store.onboardingGateTargetValue = Int(val)
+                        store.savePersistentState()
+                        store.triggerControlHaptic(.alignment)
+                    }
+                } label: {
+                    Text(label)
+                        .font(.system(size: 8, weight: isCurrent ? .bold : .medium, design: .monospaced))
+                        .foregroundColor(isCurrent ? .black : .white.opacity(0.75))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 2.5)
+                        .background(isCurrent ? Color.orange : Color.white.opacity(0.07))
+                        .cornerRadius(4)
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private func startLiveDemonstrationCharge() {
