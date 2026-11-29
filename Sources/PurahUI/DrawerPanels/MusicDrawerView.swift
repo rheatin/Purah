@@ -15,6 +15,10 @@ public struct MusicDrawerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
@@ -59,7 +63,7 @@ public struct MusicDrawerView: View {
                 .foregroundColor(musicColor.opacity(0.85))
 
             Text("music.notPlaying".localized)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(tokens.bodyFont(size: 11, weight: .semibold))
                 .foregroundColor(.secondary)
 
             Button {
@@ -71,13 +75,13 @@ public struct MusicDrawerView: View {
                     Image(systemName: "arrow.up.forward.app")
                         .font(.system(size: 10, weight: .bold))
                     Text("music.openPlayer".localized)
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                .font(tokens.bodyFont(size: 10.5, weight: .bold))
                 }
                 .foregroundColor(.black)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)
                 .background(musicColor)
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
             .buttonStyle(.tactile)
         }
@@ -145,17 +149,18 @@ public struct MusicDrawerView: View {
                         activateMusicPlayerApp()
                     } label: {
                         HStack(spacing: 6) {
-                            artworkThumbnail(size: 22, cornerRadius: 5)
+                            artworkThumbnail(size: 22, cornerRadius: CGFloat(tokens.geometry.controlRadius))
 
                             VStack(alignment: .leading, spacing: 0) {
                                 Text(state.track.title)
-                                    .purahTitle(size: 10.5, weight: .bold, design: .rounded)
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.displayFont(size: 10.5, weight: .bold))
+                                    .tracking(tokens.titleTracking)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                     .lineLimit(1)
 
                                 if availableHeight >= 34.0 {
                                     Text(state.track.artist)
-                                        .purahBody(size: 8.5, weight: .medium, design: .rounded)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .medium))
                                         .foregroundColor(.secondary)
                                         .lineLimit(1)
                                 }
@@ -175,7 +180,7 @@ public struct MusicDrawerView: View {
                         } label: {
                             Image(systemName: "backward.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
@@ -204,7 +209,7 @@ public struct MusicDrawerView: View {
                         } label: {
                             Image(systemName: "forward.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
@@ -241,16 +246,17 @@ public struct MusicDrawerView: View {
                         activateMusicPlayerApp()
                     } label: {
                         HStack(spacing: 6) {
-                            artworkThumbnail(size: 28, cornerRadius: 6)
+                            artworkThumbnail(size: 28, cornerRadius: CGFloat(tokens.geometry.controlRadius))
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(state.track.title)
-                                    .purahTitle(size: 11, weight: .bold, design: .rounded)
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.displayFont(size: 11, weight: .bold))
+                                    .tracking(tokens.titleTracking)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                     .lineLimit(1)
 
                                 Text(state.track.artist)
-                                    .purahBody(size: 9.0, weight: .medium, design: .rounded)
+                                    .font(tokens.bodyFont(size: 9.0, weight: .medium))
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
                             }
@@ -269,7 +275,7 @@ public struct MusicDrawerView: View {
                         } label: {
                             Image(systemName: "backward.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
@@ -298,7 +304,7 @@ public struct MusicDrawerView: View {
                         } label: {
                             Image(systemName: "forward.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
@@ -319,7 +325,7 @@ public struct MusicDrawerView: View {
                             .font(.system(size: 7.0, weight: .bold))
                             .foregroundColor(musicColor.opacity(0.85))
                         Text(activeLine)
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .font(tokens.bodyFont(size: 9.5, weight: .bold))
                             .foregroundColor(musicColor)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -328,7 +334,7 @@ public struct MusicDrawerView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(musicColor.opacity(0.10))
-                    .cornerRadius(4)
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
 
                 // Row 2: Scrubber + Time
@@ -368,16 +374,17 @@ public struct MusicDrawerView: View {
                     activateMusicPlayerApp()
                 } label: {
                     HStack(spacing: 10) {
-                        artworkThumbnail(size: 38, cornerRadius: 8)
+                        artworkThumbnail(size: 38, cornerRadius: CGFloat(tokens.geometry.cardRadius))
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(state.track.title)
-                                .purahTitle(size: 12, weight: .bold, design: .rounded)
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .font(tokens.displayFont(size: 12, weight: .bold))
+                                .tracking(tokens.titleTracking)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
 
                             Text(state.track.artist)
-                                .purahBody(size: 9.5, weight: .medium, design: .rounded)
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                         }
@@ -401,7 +408,7 @@ public struct MusicDrawerView: View {
                         .font(.system(size: 7.5, weight: .bold))
                         .foregroundColor(musicColor.opacity(0.85))
                     Text(activeLine)
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            .font(tokens.bodyFont(size: 10.5, weight: .bold))
                         .foregroundColor(musicColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -410,7 +417,7 @@ public struct MusicDrawerView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(musicColor.opacity(0.10))
-                .cornerRadius(5)
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .transition(.opacity)
             }
 
@@ -449,10 +456,10 @@ public struct MusicDrawerView: View {
                 } label: {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 30, height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(isBackwardHovered ? Color.primary.opacity(0.10) : Color.clear)
                         )
                 }
@@ -485,10 +492,10 @@ public struct MusicDrawerView: View {
                 } label: {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 30, height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(isForwardHovered ? Color.primary.opacity(0.10) : Color.clear)
                         )
                 }
@@ -521,16 +528,17 @@ public struct MusicDrawerView: View {
                             activateMusicPlayerApp()
                         } label: {
                             HStack(spacing: 8) {
-                                artworkThumbnail(size: 32, cornerRadius: 6)
+                                artworkThumbnail(size: 32, cornerRadius: CGFloat(tokens.geometry.controlRadius))
 
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(state.track.title)
-                                        .purahTitle(size: 11.5, weight: .bold, design: .rounded)
-                                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                        .font(tokens.displayFont(size: 11.5, weight: .bold))
+                                        .tracking(tokens.titleTracking)
+                                        .foregroundColor(tokens.hudPrimaryInk)
                                         .lineLimit(1)
 
                                     Text(state.track.artist)
-                                        .purahBody(size: 9.5, weight: .medium, design: .rounded)
+                                        .font(tokens.bodyFont(size: 9.5, weight: .medium))
                                         .foregroundColor(.secondary)
                                         .lineLimit(1)
                                 }
@@ -581,17 +589,18 @@ public struct MusicDrawerView: View {
                                     .frame(width: dynamicArtSize + 8, height: dynamicArtSize + 8)
                                     .blur(radius: 12)
 
-                                artworkThumbnail(size: dynamicArtSize, cornerRadius: 10)
+                                artworkThumbnail(size: dynamicArtSize, cornerRadius: CGFloat(tokens.geometry.cardRadius))
                             }
 
                             VStack(spacing: 2) {
                                 Text(state.track.title)
-                                    .purahTitle(size: 13, weight: .bold, design: .rounded)
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.displayFont(size: 13, weight: .bold))
+                                    .tracking(tokens.titleTracking)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                     .lineLimit(1)
 
                                 Text(state.track.artist)
-                                    .purahBody(size: 10.5, weight: .medium, design: .rounded)
+                                    .font(tokens.bodyFont(size: 10.5, weight: .medium))
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
                             }
@@ -641,7 +650,7 @@ public struct MusicDrawerView: View {
                 } label: {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 32, height: 28)
                 }
                 .buttonStyle(MediaNudgeButtonStyle(nudgeOffset: -5))
@@ -672,7 +681,7 @@ public struct MusicDrawerView: View {
                 } label: {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 32, height: 28)
                 }
                 .buttonStyle(MediaNudgeButtonStyle(nudgeOffset: 5))
@@ -749,7 +758,7 @@ public struct MusicDrawerView: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 2.5)
             .background((hasLyrics && !state.track.isLyricsHidden ? musicColor : Color.primary).opacity(0.10))
-            .cornerRadius(4)
+            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -1098,6 +1107,11 @@ public struct LyricsDisplayView: View {
     public let maxHeight: CGFloat
     public let onSeek: (Double) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var parsedLines: [ParsedLyricLine] {
         Self.parseLyrics(rawLyrics)
     }
@@ -1153,8 +1167,9 @@ public struct LyricsDisplayView: View {
                             }
                         } label: {
                             Text(line.text)
-                                .font(.system(size: isCurrent ? 13.5 : 11.5, weight: isCurrent ? .bold : .medium, design: .rounded))
-                                .foregroundColor(isCurrent ? .white : .white.opacity(0.35))
+                                .font(tokens.displayFont(size: isCurrent ? 13.5 : 11.5, weight: isCurrent ? .bold : .medium))
+                                .tracking(tokens.titleTracking)
+                                .foregroundColor(isCurrent ? tokens.hudPrimaryInk : tokens.hudPrimaryInk.opacity(0.35))
                                 .lineSpacing(2)
                                 .scaleEffect(isCurrent ? 1.03 : 1.0, anchor: .leading)
                                 .shadow(color: isCurrent ? accentColor.opacity(0.55) : .clear, radius: 6)

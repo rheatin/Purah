@@ -408,6 +408,10 @@ struct VitalsMetricColumnBand: View {
     let plotMinHeight: CGFloat
     let plotMaxHeight: CGFloat?
     let extra: AnyView?
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     let onCycle: () -> Void
     var collapsesWhenEmpty = false
     var showsFooter = true
@@ -461,7 +465,7 @@ struct VitalsMetricColumnBand: View {
         ) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                     .foregroundColor(Color.primary.opacity(0.85))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -787,6 +791,10 @@ struct VitalsThroughputBand: View {
     /// Render/test seam: opens the readout on one row's bucket without a mouse.
     var previewHoveredRow: Int? = nil
     var previewHoveredIndex: Int? = nil
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     private struct Hover: Equatable {
         let row: Int
@@ -839,7 +847,7 @@ struct VitalsThroughputBand: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                     .foregroundColor(Color.primary.opacity(0.85))
                     .lineLimit(1)
                 if !detail.isEmpty {

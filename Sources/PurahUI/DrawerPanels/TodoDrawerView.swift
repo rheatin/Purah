@@ -12,6 +12,9 @@ struct TodoOverviewRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     private var podColor: Color { palette.podInkColor(for: "todo", colorScheme: colorScheme) }
     private var isDone: Bool { todo.isCompleted }
     private var urgency: (tintColorHex: String?, badge: String?) {
@@ -52,8 +55,8 @@ struct TodoOverviewRow: View {
                 .textFieldStyle(.plain)
                 .strikethrough(isDone)
                 // Completed state maintains low-contrast harmonic hue rather than dull gray
-                .foregroundColor((palette.style == .native ? Color.primary : Color.white).opacity(isDone ? 0.45 : 1.0))
-                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
+                .font(tokens.bodyFont(size: 11, weight: .medium))
                 .lineLimit(2)
 
                 if let due = todo.dueDate {
@@ -121,10 +124,7 @@ struct TodoOverviewRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .liquidCardBackground(
-            cornerRadius: 8,
-            strokeColor: effectiveColor.opacity(isDone ? 0.35 : 0.9)
-        )
+        .liquidCardBackground(strokeColor: effectiveColor.opacity(isDone ? 0.35 : 0.9))
         .onHover { hovering in
             withAnimation(PurahMotionPolicy.hover) { isHovered = hovering }
         }
@@ -180,6 +180,10 @@ public struct TodoDrawerView: View {
         ThemeManager.shared.palette
     }
 
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var podColor: Color {
         palette.podInkColor(for: "todo", colorScheme: colorScheme) // Amber gold for reminders
     }
@@ -217,8 +221,8 @@ public struct TodoDrawerView: View {
 
                     if remindersConnected {
                         Text("todo.empty.title".localized)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .font(tokens.bodyFont(size: 12, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
 
                         Text("todo.empty.subtitle".localized)
                             .font(.system(size: 10))
@@ -228,8 +232,8 @@ public struct TodoDrawerView: View {
                         // looked identical here. The second is something the
                         // person can fix in one click, so it gets its own face.
                         Text("todo.permission.title".localized)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .font(tokens.bodyFont(size: 12, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
 
                         Text("todo.permission.subtitle".localized)
                             .font(.system(size: 10))
@@ -248,7 +252,7 @@ public struct TodoDrawerView: View {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .font(.system(size: 8, weight: .semibold))
                                 Text("todo.permission.connect".localized)
-                                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    .font(tokens.bodyFont(size: 9, weight: .bold))
                             }
                             .foregroundColor(.orange)
                             .padding(.horizontal, 8)
@@ -274,7 +278,7 @@ public struct TodoDrawerView: View {
                 PurahScrollableBody {
                     if visibleTodos.isEmpty {
                         Text(state.showsCompleted ? "todo.empty.completed".localized : "todo.empty.title".localized)
-                            .font(.system(size: 9.5, design: .rounded))
+                            .font(tokens.bodyFont(size: 9.5))
                             .foregroundColor(.secondary.opacity(0.7))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)

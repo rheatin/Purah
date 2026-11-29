@@ -20,6 +20,10 @@ public struct ScriptRunwayDrawerView: View {
         ThemeManager.shared.palette
     }
 
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     public init(state: ScriptsPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
         self.store = store
@@ -42,7 +46,7 @@ public struct ScriptRunwayDrawerView: View {
 
                         HStack(spacing: 8) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                     .fill(scriptColor.opacity(0.12))
                                     .frame(width: 26, height: 26)
                                 Image(systemName: action.systemIcon)
@@ -52,8 +56,8 @@ public struct ScriptRunwayDrawerView: View {
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(action.name)
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .font(tokens.bodyFont(size: 11, weight: .semibold))
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
 
@@ -73,8 +77,8 @@ public struct ScriptRunwayDrawerView: View {
                             // by. Destructive commands take a second click.
                             if armedActionId == action.id {
                                 Text("runway.confirmRun".localized)
-                                    .font(.system(size: 8, weight: .bold, design: .rounded))
-                                    .foregroundColor(Color(hex: "#F87171"))
+                                    .font(tokens.bodyFont(size: 8, weight: .bold))
+                                    .foregroundColor(tokens.dangerAccent)
                                     .lineLimit(1)
                                     .fixedSize()
                             }
@@ -224,9 +228,9 @@ public struct ScriptRunwayDrawerView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(Color.primary.opacity(0.04))
-                .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 4)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                         .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.6)
                 )
             }

@@ -308,4 +308,42 @@ struct ThemeTests {
         _ = tokens.bodyFont(size: 11)
         _ = tokens.monoFont(size: 10)
     }
+
+    @Test("All built-in theme semantic and ink colors meet WCAG AA (>= 4.5:1) against their drawer background")
+    func testBuiltInThemeSemanticContrastAA() throws {
+        func composite(fg: HexColor.Components, alpha: Double, over bg: HexColor.Components) -> HexColor.Components {
+            let clamped = min(max(alpha, 0), 1)
+            return HexColor.Components(
+                red: fg.red * clamped + bg.red * (1 - clamped),
+                green: fg.green * clamped + bg.green * (1 - clamped),
+                blue: fg.blue * clamped + bg.blue * (1 - clamped),
+                alpha: 1.0
+            )
+        }
+
+        for pack in BuiltInThemePacks.all {
+            for isDark in [true, false] {
+                let variant = pack.resolvedVariant(forDark: isDark)
+                let surface0 = try #require(HexColor.parse(variant.surface0Hex))
+                let drawerFill = try #require(HexColor.parse(variant.drawerFillHex))
+                let bg = composite(fg: drawerFill, alpha: variant.drawerFillOpacity, over: surface0)
+
+                let pairs: [(String, String)] = [
+                    ("primaryInk", variant.primaryInkHex),
+                    ("secondaryInk", variant.secondaryInkHex),
+                    ("warningAccent", variant.warningAccentHex),
+                    ("dangerAccent", variant.dangerAccentHex),
+                    ("successAccent", variant.successAccentHex)
+                ]
+                for (name, hex) in pairs {
+                    let fg = try #require(HexColor.parse(hex))
+                    let ratio = TagTintContrast.contrastRatio(foreground: fg, background: bg)
+                    #expect(
+                        ratio >= 4.5,
+                        "\(pack.id) (\(isDark ? "dark" : "light")) \(name) \(hex) contrast \(ratio) must be >= 4.5"
+                    )
+                }
+            }
+        }
+    }
 }

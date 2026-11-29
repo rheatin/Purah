@@ -94,7 +94,7 @@ public enum BuiltInThemePacks {
             hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.10,
             specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.08,
             primaryInkHex: "#F4F4F4", secondaryInkHex: "#A9ABAE", primaryAccentHex: "#D6D8DB",
-            warningAccentHex: "#E0A53D", dangerAccentHex: "#C63A36", successAccentHex: "#4D9A63",
+            warningAccentHex: "#E0A53D", dangerAccentHex: "#F26460", successAccentHex: "#55B36E",
             auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
             shadowOpacity: 0.38, shadowRadius: 14, podPalette: [:],
             terminal: PurahThemeTerminalPalette(
@@ -143,7 +143,7 @@ public enum BuiltInThemePacks {
             hairlineBorderHex: "#00F5D4", hairlineBorderOpacity: 0.24,
             specularBorderHex: "#00F5D4", specularBorderOpacity: 0.55,
             primaryInkHex: "#EAF6F2", secondaryInkHex: "#7FA3A8", primaryAccentHex: "#00F5D4",
-            warningAccentHex: "#FF9F0A", dangerAccentHex: "#E4574B", successAccentHex: "#00C2A8",
+            warningAccentHex: "#FF9F0A", dangerAccentHex: "#F06458", successAccentHex: "#00C2A8",
             auroraEnabled: true, auroraStrength: 0.24, glowEnabled: true, glowStrength: 0.48,
             shadowOpacity: 0.52, shadowRadius: 32,
             podPalette: [
@@ -202,7 +202,7 @@ public enum BuiltInThemePacks {
             hairlineBorderHex: "#E8DCCE", hairlineBorderOpacity: 0.14,
             specularBorderHex: "#E8DCCE", specularBorderOpacity: 0.10,
             primaryInkHex: "#F2ECE3", secondaryInkHex: "#B3AA9E", primaryAccentHex: "#C14D21",
-            warningAccentHex: "#D8A03D", dangerAccentHex: "#A93428", successAccentHex: "#3F8F6D",
+            warningAccentHex: "#D8A03D", dangerAccentHex: "#EE6B5D", successAccentHex: "#55B88A",
             auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
             shadowOpacity: 0.42, shadowRadius: 24,
             podPalette: [

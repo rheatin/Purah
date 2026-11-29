@@ -15,6 +15,10 @@ public struct CalendarDrawerView: View {
         ThemeManager.shared.palette
     }
 
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var podColor: Color {
         palette.podInkColor(for: "calendar", colorScheme: colorScheme) // Coral red-orange for calendar
     }
@@ -107,9 +111,9 @@ public struct CalendarDrawerView: View {
                         openInSystemCalendar(event: event)
                     } label: {
                         Text(event.title)
-                            .font(.system(size: 12, weight: isOngoing ? .bold : .semibold, design: .rounded))
+                            .font(tokens.bodyFont(size: 12, weight: isOngoing ? .bold : .semibold))
                             .strikethrough(isPast, color: .secondary.opacity(0.65))
-                            .foregroundColor(isPast ? .secondary.opacity(0.55) : (palette.style == .native ? Color.primary : Color.white))
+                            .foregroundColor(isPast ? .secondary.opacity(0.55) : tokens.hudPrimaryInk)
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
@@ -122,7 +126,7 @@ public struct CalendarDrawerView: View {
                                 .fill(calColor.highContrastInk)
                                 .frame(width: 3.5, height: 3.5)
                             Text("calendar.status.now".localized)
-                                .font(.system(size: 8, weight: .heavy, design: .rounded))
+                                .font(tokens.bodyFont(size: 8, weight: .heavy))
                         }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
@@ -134,7 +138,7 @@ public struct CalendarDrawerView: View {
                             Image(systemName: "clock.fill")
                                 .font(.system(size: 7, weight: .bold))
                             Text(String(format: "calendar.status.inMinutes".localized, minsUntilStart))
-                                .font(.system(size: 8, weight: .heavy, design: .rounded))
+                                .font(tokens.bodyFont(size: 8, weight: .heavy))
                         }
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 2)
@@ -146,7 +150,7 @@ public struct CalendarDrawerView: View {
                             Image(systemName: "checkmark")
                             Text("calendar.status.ended".localized)
                         }
-                        .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 7.5, weight: .semibold))
                         .foregroundColor(.secondary.opacity(0.6))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -164,7 +168,7 @@ public struct CalendarDrawerView: View {
                                 Image(systemName: "video.fill")
                                     .font(.system(size: 10, weight: .bold))
                                 Text("calendar.action.join".localized)
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .font(tokens.bodyFont(size: 10, weight: .bold))
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -221,18 +225,15 @@ public struct CalendarDrawerView: View {
         .background(
             Group {
                 if isOngoing {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(calColor.opacity(0.11))
                 } else if isImminent {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(Color.orange.opacity(0.09))
                 }
             }
         )
-        .liquidCardBackground(
-            cornerRadius: 8,
-            strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? Color.orange.opacity(0.85) : (isPast ? palette.borderColor.opacity(0.15) : podColor.opacity(isAlerting ? 1.0 : 0.8)))
-        )
+        .liquidCardBackground(strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? tokens.warningAccent.opacity(0.85) : (isPast ? palette.borderColor.opacity(0.15) : podColor.opacity(isAlerting ? 1.0 : 0.8))))
         .opacity(isPast ? 0.55 : 1.0)
         .onAppear {
             if event.isOngoing || event.isImminent {
@@ -304,8 +305,8 @@ public struct CalendarDrawerView: View {
 
             VStack(spacing: 3) {
                 Text("calendar.empty.title".localized)
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .font(tokens.bodyFont(size: 12, weight: .medium))
+                    .foregroundColor(tokens.hudPrimaryInk)
 
                 Text(String(format: "calendar.scopeValue".localized, state.scope.title))
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -325,8 +326,8 @@ public struct CalendarDrawerView: View {
                         }
                     } label: {
                         Text(scopeCase.title)
-                            .font(.system(size: 9, weight: isSelected ? .bold : .medium, design: .rounded))
-                            .foregroundColor(isSelected ? (palette.style == .native ? Color.primary : Color.white) : Color.gray)
+                            .font(tokens.bodyFont(size: 9, weight: isSelected ? .bold : .medium))
+                            .foregroundColor(isSelected ? tokens.hudPrimaryInk : Color.gray)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(
@@ -351,9 +352,9 @@ public struct CalendarDrawerView: View {
                         Image(systemName: "calendar")
                             .font(.system(size: 9))
                         Text("calendar.openCalendar".localized)
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                     }
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4.5)
                     .background(Capsule().fill(palette.surfaceBackground))
@@ -371,7 +372,7 @@ public struct CalendarDrawerView: View {
                         Image(systemName: "calendar.badge.plus")
                             .font(.system(size: 9))
                         Text("calendar.loadSampleEvents".localized)
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                     }
                     .foregroundColor(podColor)
                     .padding(.horizontal, 9)
@@ -448,13 +449,14 @@ public struct CalendarDrawerView: View {
         HStack(spacing: 9) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("calendar.upNext.title".localized)
-                    .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                    .font(tokens.bodyFont(size: 8.5, weight: .heavy))
                     .foregroundColor(urgencyColor)
                     .textCase(.uppercase)
 
                 Text(event.title)
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .font(tokens.displayFont(size: 12.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
@@ -465,7 +467,7 @@ public struct CalendarDrawerView: View {
                         .lineLimit(1)
 
                     Text(countdown)
-                        .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                        .font(tokens.bodyFont(size: 8.5, weight: .heavy))
                         .foregroundColor(urgencyColor)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -488,7 +490,7 @@ public struct CalendarDrawerView: View {
                     Image(systemName: actionIcon)
                         .font(.system(size: 9, weight: .bold))
                     Text(actionTitle)
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .font(tokens.bodyFont(size: 9.5, weight: .bold))
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
@@ -503,13 +505,10 @@ public struct CalendarDrawerView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(urgencyColor.opacity(0.09))
         )
-        .liquidCardBackground(
-            cornerRadius: 8,
-            strokeColor: urgencyColor.opacity(0.55)
-        )
+        .liquidCardBackground(strokeColor: urgencyColor.opacity(0.55))
     }
 
     /// First event that has not ended — the "now" boundary in this list.
@@ -546,7 +545,7 @@ public struct CalendarDrawerView: View {
 
         HStack(spacing: 6) {
             Text(label)
-                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                .font(tokens.bodyFont(size: 8.5, weight: .bold))
                 .foregroundColor(podColor.opacity(0.9))
                 .fixedSize()
             Rectangle()
@@ -563,7 +562,7 @@ public struct CalendarDrawerView: View {
                 .fill(Color.orange.opacity(0.55))
                 .frame(height: 1)
             Text("calendar.status.now".localized)
-                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                .font(tokens.bodyFont(size: 8.5, weight: .bold))
                 .foregroundColor(.orange)
                 .fixedSize()
         }
@@ -584,11 +583,11 @@ public struct CalendarDrawerView: View {
                 if event.isAllDay {
                     Text("calendar.allDay".localized)
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundColor(isPast ? .secondary.opacity(0.45) : (palette.style == .native ? Color.primary : .white))
+                        .foregroundColor(isPast ? .secondary.opacity(0.45) : tokens.hudPrimaryInk)
                 } else {
                     Text(event.startTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(isPast ? .secondary.opacity(0.45) : (palette.style == .native ? Color.primary : .white))
+                        .foregroundColor(isPast ? .secondary.opacity(0.45) : tokens.hudPrimaryInk)
                     Text(event.endTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()))
                         .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                         .foregroundColor(isPast ? .secondary.opacity(0.35) : .secondary)
@@ -620,14 +619,14 @@ public struct CalendarDrawerView: View {
             // Middle Info Column
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(event.title)
-                    .font(.system(size: 11.5, weight: isOngoing ? .bold : .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 11.5, weight: isOngoing ? .bold : .semibold))
                     .strikethrough(isPast, color: .secondary.opacity(0.65))
-                    .foregroundColor(isPast ? .secondary.opacity(0.55) : (palette.style == .native ? Color.primary : .white))
+                    .foregroundColor(isPast ? .secondary.opacity(0.55) : tokens.hudPrimaryInk)
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
                     Text(event.calendarTitle)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .font(tokens.bodyFont(size: 8, weight: .bold))
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
                         .background(calColor.opacity(isPast ? 0.10 : 0.16))
@@ -658,7 +657,7 @@ public struct CalendarDrawerView: View {
                             .fill(calColor.highContrastInk)
                             .frame(width: 3.5, height: 3.5)
                         Text("calendar.status.now".localized)
-                            .font(.system(size: 8, weight: .heavy, design: .rounded))
+                        .font(tokens.bodyFont(size: 8, weight: .heavy))
                     }
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 2)
@@ -671,7 +670,7 @@ public struct CalendarDrawerView: View {
                         Image(systemName: "clock.fill")
                             .font(.system(size: 7, weight: .bold))
                         Text(String(format: "calendar.status.inMinutes".localized, minsUntilStart))
-                            .font(.system(size: 8, weight: .heavy, design: .rounded))
+                            .font(tokens.bodyFont(size: 8, weight: .heavy))
                     }
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 2)
@@ -684,7 +683,7 @@ public struct CalendarDrawerView: View {
                         Image(systemName: "checkmark")
                         Text("calendar.status.ended".localized)
                     }
-                    .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 7.5, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.6))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
@@ -700,13 +699,13 @@ public struct CalendarDrawerView: View {
                             Image(systemName: "video.fill")
                                 .font(.system(size: 7.5, weight: .bold))
                             Text("calendar.action.join".localized)
-                                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                .font(tokens.bodyFont(size: 8.5, weight: .bold))
                         }
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 3)
                         .background(podColor.opacity(0.20))
                         .foregroundColor(podColor)
-                        .cornerRadius(5)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.tactile)
                     .fixedSize()
@@ -718,18 +717,15 @@ public struct CalendarDrawerView: View {
         .background(
             Group {
                 if isOngoing {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(calColor.opacity(0.11))
                 } else if isImminent {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(Color.orange.opacity(0.09))
                 }
             }
         )
-        .liquidCardBackground(
-            cornerRadius: 7,
-            strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? Color.orange.opacity(0.85) : (isPast ? palette.borderColor.opacity(0.15) : palette.borderColor.opacity(0.32)))
-        )
+        .liquidCardBackground(strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? tokens.warningAccent.opacity(0.85) : (isPast ? palette.borderColor.opacity(0.15) : palette.borderColor.opacity(0.32))))
         .opacity(isPast ? 0.55 : 1.0)
     }
 
@@ -791,6 +787,10 @@ public struct CalendarAgendaOverviewDrawerView: View {
     }
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(
         events: [CalendarEventItem],
@@ -825,17 +825,17 @@ public struct CalendarAgendaOverviewDrawerView: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 8, weight: .semibold))
                             Text("calendar.sampleConnect".localized)
-                                .font(.system(size: 8, weight: .semibold, design: .rounded))
+                                .font(tokens.bodyFont(size: 8, weight: .semibold))
                         }
                         .foregroundColor(.orange)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(Color.orange.opacity(0.14))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                 .stroke(Color.orange.opacity(0.35), lineWidth: 0.8)
                         )
-                        .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.tactile)
                     .help("help.sampleCalendar".localized)
@@ -922,9 +922,9 @@ public struct CalendarAgendaOverviewDrawerView: View {
             VStack(alignment: .leading, spacing: 2.5) {
                 HStack(spacing: 6) {
                     Text(event.title)
-                        .font(.system(size: 11, weight: isOngoing ? .bold : .medium, design: .rounded))
+                        .font(tokens.bodyFont(size: 11, weight: isOngoing ? .bold : .medium))
                         .strikethrough(isPast, color: .secondary.opacity(0.65))
-                        .foregroundColor(isPast ? .secondary.opacity(0.55) : (palette.style == .native ? Color.primary : .white))
+                        .foregroundColor(isPast ? .secondary.opacity(0.55) : tokens.hudPrimaryInk)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
@@ -935,7 +935,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
                                 .fill(calColor.highContrastInk)
                                 .frame(width: 3.5, height: 3.5)
                             Text("calendar.status.now".localized)
-                                .font(.system(size: 8, weight: .heavy, design: .rounded))
+                                .font(tokens.bodyFont(size: 8, weight: .heavy))
                         }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -948,7 +948,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
                             Image(systemName: "clock.fill")
                                 .font(.system(size: 7, weight: .bold))
                             Text(String(format: "calendar.status.inMinutes".localized, minsUntilStart))
-                                .font(.system(size: 8, weight: .heavy, design: .rounded))
+                                .font(tokens.bodyFont(size: 8, weight: .heavy))
                         }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -961,7 +961,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
                             Image(systemName: "checkmark")
                             Text("calendar.status.ended".localized)
                         }
-                        .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 7.5, weight: .semibold))
                         .foregroundColor(.secondary.opacity(0.6))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -983,7 +983,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
                             .padding(.vertical, 2)
                             .background(podColor.opacity(0.18))
                             .foregroundColor(podColor)
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.tactile)
                         .fixedSize()
@@ -1012,16 +1012,16 @@ public struct CalendarAgendaOverviewDrawerView: View {
         .background(
             Group {
                 if isOngoing {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(calColor.opacity(0.11))
                 } else if isImminent {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                         .fill(Color.orange.opacity(0.09))
                 }
             }
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .stroke(
                     isOngoing ? calColor.opacity(0.90) : (isImminent ? Color.orange.opacity(0.85) : (isPast ? palette.borderColor.opacity(0.15) : palette.borderColor.opacity(0.32))),
                     lineWidth: 0.8

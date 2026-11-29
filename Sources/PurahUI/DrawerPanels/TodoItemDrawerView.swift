@@ -17,6 +17,10 @@ public struct TodoItemDrawerView: View {
         ThemeManager.shared.palette
     }
 
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var podColor: Color {
         palette.podInkColor(for: "todo", colorScheme: colorScheme) // Vibrant amber gold for reminders
     }
@@ -102,14 +106,14 @@ public struct TodoItemDrawerView: View {
                     ))
                     .textFieldStyle(.plain)
                     .strikethrough(isDone)
-                    .foregroundColor((palette.style == .native ? Color.primary : Color.white).opacity(isDone ? 0.45 : 1.0))
-                    .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
+                    .font(tokens.bodyFont(size: 11 * scale, weight: .semibold))
                     .opticalTracking(size: 11 * scale)
                     .lineLimit(1)
 
                     if !isDone, let status = statusPresentation() {
                         Text(status.text)
-                            .purahBadge(size: 7.5 * scale, weight: .heavy, design: .rounded)
+                            .font(tokens.bodyFont(size: 7.5 * scale, weight: .heavy))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
                             .background(Capsule(style: .continuous).fill(status.color))
@@ -235,9 +239,9 @@ public struct TodoItemDrawerView: View {
     private func statusPresentation() -> (text: String, color: Color)? {
         switch TodoPlugin.urgencyPresentation(for: todo).badge {
         case "OVERDUE":
-            return ("todo.status.overdue".localized, Color(hex: "#FF453A"))
+            return ("todo.status.overdue".localized, tokens.dangerAccent)
         case "TODAY":
-            return ("todo.status.today".localized, Color(hex: "#FF9F0A"))
+            return ("todo.status.today".localized, tokens.warningAccent)
         default:
             return nil
         }

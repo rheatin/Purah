@@ -234,6 +234,9 @@ public struct HardwareVitalsDrawerView: View {
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
     private var effectiveThresholds: VitalsColorThresholds {
         state.thresholds
     }
@@ -449,7 +452,7 @@ public struct HardwareVitalsDrawerView: View {
             switch label.lowercased() {
             case "nominal": return palette.primaryAccent
             case "fair": return VitalsColorResolver.warningYellow
-            case "serious": return Color(hex: "#FF9F0A")
+            case "serious": return tokens.warningAccent
             case "critical": return palette.dangerAccent
             default: return palette.primaryAccent
             }
@@ -699,7 +702,7 @@ public struct HardwareVitalsDrawerView: View {
                     .font(.system(size: 7.5))
                     .foregroundColor(.secondary)
                 Text(title)
-                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
                     .foregroundColor(.secondary)
                 Spacer()
                 Text(value)
@@ -725,8 +728,8 @@ public struct HardwareVitalsDrawerView: View {
         .padding(.horizontal, 5)
         .padding(.vertical, 3.5)
         .background(Color.primary.opacity(0.035))
-        .cornerRadius(6)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.borderColor.opacity(0.16), lineWidth: 0.6))
+        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+        .overlay(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius)).stroke(palette.borderColor.opacity(0.16), lineWidth: 0.6))
     }
 
     // MARK: - Tab: Overview
@@ -947,7 +950,7 @@ public struct HardwareVitalsDrawerView: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 2)
@@ -1088,7 +1091,7 @@ public struct HardwareVitalsDrawerView: View {
         let upBuckets = columnBuckets(.networkUp, scope: .realTime30s)
         let domain = throughputDomain([downBuckets, upBuckets])
         let downTint = VitalsColorResolver.identityColor(for: .network)
-        let upTint = Color(hex: "#0A84FF")
+        let upTint = tokens.primaryAccent
 
         return VStack(spacing: 5) {
             overviewNetworkRow(
@@ -1132,7 +1135,7 @@ public struct HardwareVitalsDrawerView: View {
     ) -> some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                .font(tokens.bodyFont(size: 8.5, weight: .semibold))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             Text(formatSpeed(speed))
@@ -1274,7 +1277,7 @@ public struct HardwareVitalsDrawerView: View {
         tint: Color?,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
         let wash = colorScheme == .dark ? 0.14 : 0.08
         let stroke = colorScheme == .dark ? 0.16 : 0.12
         let neutralFill = colorScheme == .dark ? 0.035 : 0.03
@@ -1318,7 +1321,7 @@ public struct HardwareVitalsDrawerView: View {
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title)
-                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                 .foregroundColor(Color.primary.opacity(0.85))
                 .lineLimit(1)
             if !detail.isEmpty {
@@ -1826,7 +1829,7 @@ public struct HardwareVitalsDrawerView: View {
         powerColor: Color,
         netColor: Color
     ) -> some View {
-        let upColor = Color(hex: "#0A84FF")
+        let upColor = tokens.primaryAccent
         let writeColor = Color.primary.opacity(0.5)
         let usedGB = max(metrics.diskTotalGB - metrics.diskFreeGB, 0)
         let usedRatio = metrics.diskTotalGB > 0 ? usedGB / metrics.diskTotalGB : 0
@@ -2027,7 +2030,7 @@ public struct HardwareVitalsDrawerView: View {
                     .font(.system(size: 10))
                     .foregroundColor(associated ? netColor : .secondary)
                 Text(networkName)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(tokens.bodyFont(size: 11, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 Text(rssiText)
@@ -2101,7 +2104,7 @@ public struct HardwareVitalsDrawerView: View {
 
     private func wifiTint(_ rssi: Int, associated: Bool) -> Color {
         guard associated, rssi < 0 else { return .secondary }
-        if rssi >= -50 { return Color(hex: "#30D158") }
+        if rssi >= -50 { return tokens.successAccent }
         if rssi >= -70 { return VitalsColorResolver.warningYellow }
         return palette.dangerAccent
     }
@@ -2588,7 +2591,7 @@ public struct HardwareVitalsDrawerView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(String(format: "vitals.processInspector".localized, metrics.topProcesses.count))
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .font(tokens.bodyFont(size: 10.5, weight: .bold))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer()
@@ -2607,7 +2610,7 @@ public struct HardwareVitalsDrawerView: View {
                                 .padding(.vertical, 1.5)
                                 .background(metric == candidate ? palette.primaryAccent.opacity(0.18) : Color.clear)
                                 .foregroundColor(metric == candidate ? palette.primaryAccent : .secondary)
-                                .cornerRadius(4)
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.plain)
                     }
@@ -2678,7 +2681,7 @@ public struct HardwareVitalsDrawerView: View {
                     format: "vitals.processInspector".localized,
                     metrics.topProcesses.count
                 ))
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .font(tokens.bodyFont(size: 9.5, weight: .bold))
                 .lineLimit(1)
                 .truncationMode(.tail)
 
@@ -2688,7 +2691,7 @@ public struct HardwareVitalsDrawerView: View {
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(palette.primaryAccent.opacity(0.14))
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .fixedSize()
 
                 Spacer(minLength: 4)
@@ -2764,7 +2767,7 @@ public struct HardwareVitalsDrawerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(proc.name)
-                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                        .font(tokens.bodyFont(size: 9.5, weight: .medium))
                         .lineLimit(1)
                     Text("pid \(proc.id)")
                         .font(.system(size: 7.5, design: .monospaced))
@@ -2838,7 +2841,7 @@ public struct HardwareVitalsDrawerView: View {
                         .padding(.vertical, 1.5)
                         .background(palette.dangerAccent.opacity(0.12))
                         .foregroundColor(palette.dangerAccent)
-                        .cornerRadius(4)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.tactile)
             }
@@ -2846,7 +2849,7 @@ public struct HardwareVitalsDrawerView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3.5)
         .background(Color.primary.opacity(0.025))
-        .cornerRadius(6)
+        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
     }
 
     private func processAlarmColor(
@@ -2944,9 +2947,9 @@ public struct HardwareVitalsDrawerView: View {
     ) -> (Color, Color)? {
         switch metric {
         case .network:
-            return (netColor, Color(hex: "#0A84FF"))
+            return (netColor, tokens.primaryAccent)
         case .disk:
-            return (diskColor, Color(hex: "#FF9F0A"))
+            return (diskColor, tokens.warningAccent)
         case .cpu, .memory, .power:
             return nil
         }
@@ -3028,7 +3031,7 @@ public struct HardwareVitalsDrawerView: View {
         .padding(.horizontal, 4)
         .padding(.vertical, 2.5)
         .background(Color.primary.opacity(0.03))
-        .cornerRadius(4)
+        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
     }
 
     @ViewBuilder
