@@ -9,6 +9,8 @@ struct TodoOverviewRow: View {
     let state: TodoPluginState
     let store: PurahWorkspaceStore
     @State private var isHovered = false
+    @State private var isEditingTitle = false
+    @FocusState private var isTitleFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
@@ -43,21 +45,43 @@ struct TodoOverviewRow: View {
             .help("todo.toggleDone".localized)
 
             VStack(alignment: .leading, spacing: 2) {
-                TextField("", text: Binding(
-                    get: { todo.title },
-                    set: { newTitle in
-                        state.updateTitle(id: todo.id, title: newTitle)
-                        if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
-                            store._todos[idx].title = newTitle
+                if isEditingTitle {
+                    TextField("", text: Binding(
+                        get: { todo.title },
+                        set: { newTitle in
+                            state.updateTitle(id: todo.id, title: newTitle)
+                            if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
+                                store._todos[idx].title = newTitle
+                            }
+                        }
+                    ))
+                    .textFieldStyle(.plain)
+                    .focused($isTitleFocused)
+                    .strikethrough(isDone)
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
+                    .font(tokens.bodyFont(size: 11, weight: .medium))
+                    .onSubmit {
+                        isEditingTitle = false
+                    }
+                    .onChange(of: isTitleFocused) { _, focused in
+                        if !focused {
+                            isEditingTitle = false
                         }
                     }
-                ))
-                .textFieldStyle(.plain)
-                .strikethrough(isDone)
-                // Completed state maintains low-contrast harmonic hue rather than dull gray
-                .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
-                .font(tokens.bodyFont(size: 11, weight: .medium))
-                .lineLimit(2)
+                } else {
+                    Text(todo.title)
+                        .strikethrough(isDone)
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
+                        .font(tokens.bodyFont(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            isEditingTitle = true
+                            isTitleFocused = true
+                        }
+                }
 
                 if let due = todo.dueDate {
                     HStack(spacing: 4) {

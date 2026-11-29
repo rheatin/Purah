@@ -50,7 +50,7 @@ public enum BuiltInThemePacks {
             controlElevatedFillHex: "#283241", controlElevatedFillOpacity: 0.88,
             hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.16,
             specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.28,
-            primaryInkHex: "#EEF3F7", secondaryInkHex: "#A7B2BC", primaryAccentHex: "#2F6FED",
+            primaryInkHex: "#EEF3F7", secondaryInkHex: "#A7B2BC", primaryAccentHex: "#5894FF",
             warningAccentHex: "#FF9F0A", dangerAccentHex: "#FF453A", successAccentHex: "#30D158",
             auroraEnabled: true, auroraStrength: 0.42, glowEnabled: false, glowStrength: 0.30,
             shadowOpacity: 0.48, shadowRadius: 30, podPalette: [:],
@@ -201,17 +201,17 @@ public enum BuiltInThemePacks {
             controlElevatedFillHex: "#332E28", controlElevatedFillOpacity: 0.95,
             hairlineBorderHex: "#E8DCCE", hairlineBorderOpacity: 0.14,
             specularBorderHex: "#E8DCCE", specularBorderOpacity: 0.10,
-            primaryInkHex: "#F2ECE3", secondaryInkHex: "#B3AA9E", primaryAccentHex: "#C14D21",
+            primaryInkHex: "#F2ECE3", secondaryInkHex: "#B3AA9E", primaryAccentHex: "#E87D52",
             warningAccentHex: "#D8A03D", dangerAccentHex: "#EE6B5D", successAccentHex: "#55B88A",
             auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
             shadowOpacity: 0.42, shadowRadius: 24,
             podPalette: [
                 "ai": "#A57BC8", "calendar": "#75A0D6", "clipboard": "#62B0A3", "shelf": "#66A878",
-                "vitals": "#3F8F6D", "music": "#C14D21", "notes": "#D3A154", "scripts": "#D8A03D",
-                "terminal": "#D8A03D", "todo": "#A93428"
+                "vitals": "#55B88A", "music": "#E87D52", "notes": "#D3A154", "scripts": "#D8A03D",
+                "terminal": "#D8A03D", "todo": "#EE6B5D"
             ],
             terminal: PurahThemeTerminalPalette(
-                foregroundHex: "#F2ECE3", caretHex: "#C14D21", selectionHex: "#C14D2144",
+                foregroundHex: "#F2ECE3", caretHex: "#E87D52", selectionHex: "#E87D5244",
                 ansi16Hex: ["#181614","#E06A5B","#66A878","#D3A154","#75A0D6","#A57BC8","#62B0A3","#B3AA9E","#6E685F","#F08779","#7FBF90","#DDB268","#88B1E5","#BC8FDC","#76C4B8","#F2ECE3"]
             )
         ),

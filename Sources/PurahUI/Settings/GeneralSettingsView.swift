@@ -421,34 +421,55 @@ public struct GeneralSettingsView: View {
                     let color = [tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent][index]
                     Circle()
                         .fill(color)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(tokens.hairlineBorder, lineWidth: 0.5))
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(Color.primary.opacity(0.24), lineWidth: 1))
                 }
             }
             if onBrowseThemesInMarket != nil {
-                Button("general.theme.browseMarket".localized) {
+                Button {
                     onBrowseThemesInMarket?()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("general.theme.browseMarket".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(tokens.controlFill)
+                    .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
+                    )
                 }
                 .buttonStyle(.tactile)
             }
         }
         .padding(.top, 2)
 
-        Toggle(isOn: Binding(
-            get: { ThemeManager.shared.forceMonochromePods },
-            set: { ThemeManager.shared.forceMonochromePods = $0 }
-        )) {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("general.theme.monochrome".localized)
-                    .font(.system(size: 11.5, weight: .medium, design: tokens.fontDesign))
+                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
                     .foregroundColor(tokens.hudPrimaryInk)
                 Text("general.theme.monochrome.subtitle".localized)
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .lineLimit(2)
             }
+            Spacer(minLength: 16)
+            Toggle("", isOn: Binding(
+                get: { ThemeManager.shared.forceMonochromePods },
+                set: { ThemeManager.shared.forceMonochromePods = $0 }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(tokens.primaryAccent)
+            .accessibilityLabel("general.theme.monochrome".localized)
         }
-        .toggleStyle(.switch)
     }
 
 }

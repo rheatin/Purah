@@ -39,9 +39,9 @@ public struct ThemePalette: Sendable {
         let themeManager = ThemeManager.shared
         let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
-        // Force-monochrome is an explicit global appearance choice, so it wins
-        // over telemetry and per-pod custom colors.
-        if themeManager.forceMonochromePods {
+        // Force-monochrome or a monochrome theme pack (e.g. Obsidian Mono)
+        // overrides per-pod dynamic telemetry colors for a unified aesthetic.
+        if themeManager.packStore.effectivePodAccentPolicy == .monochrome {
             return Color(hex: themeManager.resolvedPodHex(for: podId, store: store, isDark: isDark))
         }
 
@@ -245,8 +245,14 @@ public extension Color {
 
     var highContrastInk: Color {
         if let srgb = NSColor(self).usingColorSpace(.sRGB) {
-            let luminance = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
-            if luminance < 0.28 {
+            let components = HexColor.Components(
+                red: Double(srgb.redComponent),
+                green: Double(srgb.greenComponent),
+                blue: Double(srgb.blueComponent),
+                alpha: Double(srgb.alphaComponent)
+            )
+            let relativeLuminance = TagTintContrast.relativeLuminance(components)
+            if relativeLuminance < 0.18 {
                 return .white
             }
         }

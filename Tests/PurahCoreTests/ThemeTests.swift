@@ -331,6 +331,7 @@ struct ThemeTests {
                 let pairs: [(String, String)] = [
                     ("primaryInk", variant.primaryInkHex),
                     ("secondaryInk", variant.secondaryInkHex),
+                    ("primaryAccent", variant.primaryAccentHex),
                     ("warningAccent", variant.warningAccentHex),
                     ("dangerAccent", variant.dangerAccentHex),
                     ("successAccent", variant.successAccentHex)

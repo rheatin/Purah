@@ -1299,6 +1299,8 @@ public struct QuickNoteDrawerView: View {
             Text("\(NoteText.wordCount(in: currentText))w · \(currentText.count)c")
                 .font(.system(size: 8, weight: .medium, design: .monospaced))
                 .foregroundColor(noteColor.opacity(0.9))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
 
             HStack(spacing: 4) {
                 if let noteAIHint = state.noteAIHint {
@@ -1306,6 +1308,7 @@ public struct QuickNoteDrawerView: View {
                         .font(tokens.bodyFont(size: 8, weight: .regular))
                         .foregroundColor(.orange.opacity(0.9))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 } else {
                     Circle()
                         .fill(noteColor.opacity(0.85))
@@ -1313,8 +1316,11 @@ public struct QuickNoteDrawerView: View {
                     Text(String(format: "notes.savedTime".localized, state.noteContent.lastModified.formatted(date: .omitted, time: .shortened)))
                         .font(tokens.monoFont(size: 8, weight: .regular))
                         .foregroundColor(.secondary.opacity(0.7))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
             }
+            .layoutPriority(0)
 
             Spacer()
 

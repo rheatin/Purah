@@ -181,8 +181,8 @@ private struct RuneCornerOverlay: View {
 
     var body: some View {
         Canvas { context, size in
-            let length: CGFloat = 9
-            let inset: CGFloat = 3
+            let length: CGFloat = 8
+            let inset: CGFloat = 6
             let left = inset
             let right = size.width - inset
             let top = inset
@@ -292,18 +292,12 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
     @ViewBuilder
     private func cardRimOverlay(for tokens: PurahSurfaceTokens, shape: RoundedRectangle) -> some View {
         if reduceTransparency {
-            ZStack {
-                shape.strokeBorder(
-                    tokens.borderStyle == .runeAccent
-                        ? tokens.primaryAccent.opacity(0.45)
-                        : tokens.hairlineBorder,
-                    lineWidth: tokens.geometry.borderWidth
-                )
-                if tokens.borderStyle == .runeAccent {
-                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: false)
-                        .clipShape(shape)
-                }
-            }
+            shape.strokeBorder(
+                tokens.borderStyle == .runeAccent
+                    ? tokens.primaryAccent.opacity(0.45)
+                    : tokens.hairlineBorder,
+                lineWidth: tokens.geometry.borderWidth
+            )
         } else {
             ZStack {
                 if tokens.borderStyle == .razorHairline {
@@ -329,11 +323,6 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
                         : tokens.cardBorder,
                     lineWidth: tokens.geometry.borderWidth
                 )
-
-                if tokens.borderStyle == .runeAccent {
-                    RuneCornerOverlay(accentColor: tokens.primaryAccent, showsGlow: true)
-                        .clipShape(shape)
-                }
             }
         }
     }
