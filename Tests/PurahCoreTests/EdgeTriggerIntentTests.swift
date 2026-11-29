@@ -171,7 +171,7 @@ struct EdgeTriggerIntentTests {
         let layoutItems = store.resolvedPhysicalLayout(for: .left, totalHeight: 900.0)
         guard let firstItem = layoutItems.first else { return }
         let targetY = visibleRect.maxY - CGFloat(firstItem.startY + firstItem.spanH / 2.0)
-        let edgePoint = NSPoint(x: 6.0, y: targetY)
+        let edgePoint = NSPoint(x: 2.0, y: targetY)
         monitor.customCurrentMouseLocation = edgePoint
 
         // Move to edge and rest still (zero velocity)
@@ -248,14 +248,14 @@ struct EdgeTriggerIntentTests {
         let y2 = visibleRect.maxY - CGFloat(pod2.startY + pod2.spanH / 2.0)
 
         // 1. Enter Pod 1
-        monitor.customCurrentMouseLocation = NSPoint(x: 6.0, y: y1)
-        monitor.processMouse(point: NSPoint(x: 6.0, y: y1), now: Date(), customVelocity: .zero)
+        monitor.customCurrentMouseLocation = NSPoint(x: 2.0, y: y1)
+        monitor.processMouse(point: NSPoint(x: 2.0, y: y1), now: Date(), customVelocity: .zero)
         #expect(store.activeDrawerPodId == nil)
 
         // 2. Before Pod 1 dwell fires (after 40ms), slide to Pod 2
         try? await Task.sleep(nanoseconds: 40_000_000)
-        monitor.customCurrentMouseLocation = NSPoint(x: 6.0, y: y2)
-        monitor.processMouse(point: NSPoint(x: 6.0, y: y2), now: Date(), customVelocity: .zero)
+        monitor.customCurrentMouseLocation = NSPoint(x: 2.0, y: y2)
+        monitor.processMouse(point: NSPoint(x: 2.0, y: y2), now: Date(), customVelocity: .zero)
 
         // 3. Condition-based wait for Pod 2 dwell to complete
         for _ in 1...15 {
@@ -361,7 +361,7 @@ struct EdgeTriggerIntentTests {
         let layoutItems = store.resolvedPhysicalLayout(for: .left, totalHeight: 900.0)
         guard let firstItem = layoutItems.first else { return }
         let targetY = visibleRect.maxY - CGFloat(firstItem.startY + firstItem.spanH / 2.0)
-        let edgePoint = NSPoint(x: 6.0, y: targetY)
+        let edgePoint = NSPoint(x: 2.0, y: targetY)
         monitor.customCurrentMouseLocation = edgePoint
 
         // On first hover event in agile mode, it must trigger immediately!
@@ -492,6 +492,7 @@ struct EdgeTriggerIntentTests {
         let store = PurahWorkspaceStore()
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
+        store.railBarWidth = 8.0
         store.edgeTriggerMode = .hoverDwell
         store.edgeTriggerSensitivity = .agile
 
@@ -661,7 +662,7 @@ struct EdgeTriggerIntentTests {
         let layoutItems = store.resolvedPhysicalLayout(for: .left, totalHeight: 900.0)
         guard let firstItem = layoutItems.first else { return }
         let targetY = visibleRect.maxY - CGFloat(firstItem.startY + firstItem.spanH / 2.0)
-        let edgePoint = NSPoint(x: 8.0, y: targetY)
+        let edgePoint = NSPoint(x: 2.0, y: targetY)
         let desktopPoint = NSPoint(x: 400.0, y: targetY)
 
         // CYCLE 1: First Entry
@@ -749,7 +750,7 @@ struct EdgeTriggerIntentTests {
         let layoutItems = store.resolvedPhysicalLayout(for: .left, totalHeight: 900.0)
         guard let firstItem = layoutItems.first else { return }
         let targetY = visibleRect.maxY - CGFloat(firstItem.startY + firstItem.spanH / 2.0)
-        let edgePoint = NSPoint(x: 8.0, y: targetY)
+        let edgePoint = NSPoint(x: 2.0, y: targetY)
 
         let startTime = Date()
         monitor.customCurrentMouseLocation = edgePoint

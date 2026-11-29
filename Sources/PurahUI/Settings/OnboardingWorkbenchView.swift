@@ -668,7 +668,7 @@ public struct OnboardingWorkbenchView: View {
 
         return VStack(alignment: .leading, spacing: 5) {
             antiMistouchMeterHeader(armorLabel: armorLabel)
-            antiMistouchMeterSlider(norm: norm)
+            antiMistouchMeterTrack(norm: norm)
             antiMistouchPresetRow
         }
         .padding(8)
@@ -711,7 +711,7 @@ public struct OnboardingWorkbenchView: View {
         }
     }
 
-    private func antiMistouchMeterSlider(norm: CGFloat) -> some View {
+    private func antiMistouchMeterTrack(norm: CGFloat) -> some View {
         VStack(spacing: 2) {
             GeometryReader { geo in
                 let w = geo.size.width
