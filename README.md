@@ -75,9 +75,9 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="assets/demos/04-clipboard.gif" width="400" alt="Smart Clipboard history with formats and search" />
+      <img src="assets/demos/04-clipboard.gif" width="400" alt="Clipboard history with formats and search" />
       <br />
-      <sub><b>Smart Clipboard</b><br />Color formats, pretty-printed JSON, instant fuzzy search.</sub>
+      <sub><b>Clipboard</b><br />Color formats, pretty-printed JSON, instant fuzzy search.</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/05-notes.gif" width="400" alt="Quick Notes live Markdown editor" />
@@ -141,12 +141,12 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
 | **AI Assistant** | `sparkles` | Multi-provider AI workbench supporting On-Device Apple Intelligence (`FoundationModels`), Local CLI Agents (`claude`, `pi`, `codex`, custom), and OpenAI / Anthropic / Ollama HTTP APIs. Features frontmost selection capture, 50/50 split drop zones (New Session vs. Follow-up), inline diff polishing, custom role prompts, built-in local file skills, and MCP server integration. A decomposed role chip answers inline; when the answer is longer than the chip, hover it to read the full text in a floating preview instead of losing it to the ellipsis. |
 | **Hardware Vitals** | `waveform.path.ecg` | Deep Darwin/IOKit telemetry across a unified 2x2 overview grid (CPU User/Sys/LoadAvg/Load, GPU, RAM App/Wired/Compressed/Swap, Battery Health/Cycles), a machine-facts row (chip, cores, OS, RAM, SSD, uptime, load, fan), CPU/GPU temperature history, full-width Network I/O plus a Wi-Fi band (SSID, RSSI history, speed, channel, latency, loss), Disk R/W throughput, and a ranked process list under every tab. The header pill chooses which metric the rail gauge draws, and that choice is remembered across launches. |
 | **Drop Shelf** | `tray.fill` | Desktop staging shelf with 3-zone drag-and-drop (`Link` / `Move` with 1-click Undo / `AirDrop`), marquee rubber-band multi-selection, batch drag-out, 1-click ZIP, and pinned interactive floating sidecar preview (`👁`). |
-| **Smart Clipboard** | `doc.on.clipboard.fill` | Instant history manager with marquee rubber-band multi-selection, batch drag-out, 1-click ZIP & AirDrop, pinned interactive floating sidecar preview (`👁`), color preview, image caching, and fuzzy search. |
+| **Clipboard** | `doc.on.clipboard.fill` | Instant history manager with marquee rubber-band multi-selection, batch drag-out, 1-click ZIP & AirDrop, pinned interactive floating sidecar preview (`👁`), color preview, image caching, and fuzzy search. |
 | **Quick Notes** | `note.text` | Typora-style live Markdown & resizable tables, one-tag filing and instant search, image paste, and 1-click `.md` export. |
 | **Terminal** | `apple.terminal.fill` | Multi-tab persistent shell powered by [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) with 1-click `cd` to active Finder folder, Starship & Nerd Font glyph support, and natural-language commands (`??`) that write the shell command for you. |
-| **Music Waveform** | `waveform` | Universal playback controller (Apple Music, Spotify, and system Now Playing) with dynamic 60/120 FPS visualizer, fluid scrub bar, and live synced lyrics (LRCLIB + NetEase) with multi-candidate scoring and an in-drawer correction menu (version switcher, `±0.5s` timing offset, re-fetch, hide). |
+| **Dynamic Audio** | `waveform` | Universal playback controller (Apple Music, Spotify, and system Now Playing) with dynamic 60/120 FPS visualizer, fluid scrub bar, and live synced lyrics (LRCLIB + NetEase) with multi-candidate scoring and an in-drawer correction menu (version switcher, `±0.5s` timing offset, re-fetch, hide). |
 | **Calendar Timeline** | `calendar` | Day agenda timeline with meeting link detection (`Zoom`, `Meet`, `Teams`). |
-| **Todo Checklist** | `checklist` | System Reminders integration with one-tap completion. |
+| **Reminders & Todos** | `checklist` | System Reminders integration with one-tap completion. |
 | **Script Runway** | `terminal.fill` | Quick-fire developer automation runway for everyday maintenance tasks, with one-sentence script drafting: describe the job and review the zsh it writes. |
 
 > 🔌 **Build Your Own Plugins**: Purah ships a zero-dependency C-ABI External Plugin SDK (`Examples/PurahExamplePlugin`) and instant SPM JIT loading (`Dev: Load Package...`) with host-owned rail bars, stepped cards, declarative headers, and declarative settings. See the [Plugin Development Guide (English)](docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md) or [插件开发指南 (中文)](docs/PLUGIN_DEVELOPMENT_GUIDE.md).
