@@ -10,7 +10,7 @@
 
 [![Swift 6.0](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://apple.com/macos)
-[![Platform Metal GPU](https://img.shields.io/badge/Metal-60%20%2F%20120%20FPS-147EFB?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/metal/)
+[![60 / 120 FPS Waveform](https://img.shields.io/badge/Waveform-60%20%2F%20120%20FPS-147EFB?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/documentation/swiftui/canvas)
 [![Zero Block Click-Through](https://img.shields.io/badge/Windowing-Zero--Block%20Click--Through-success?style=flat-square)](https://github.com)
 [![License MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
@@ -65,7 +65,7 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/01-music.gif" width="400" alt="Music waveform visualizer on the screen edge" />
       <br />
-      <sub><b>Music</b><br />A 60 / 120 FPS Metal visualizer driven live by Apple Music.</sub>
+      <sub><b>Music</b><br />A 60 / 120 FPS visualizer driven live by Apple Music.</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/11-vitals.gif" width="400" alt="Hardware Vitals process inspector" />
@@ -128,7 +128,7 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
 - **📐 1:1 Live Desktop Rail Sculptor (`⌃⌥E`)**: Sculpt, resize, stack/unstack, and move modules across edges and pages directly on your live desktop bezel.
 - **💾 Configuration Backup & Restore**: Export, import, and factory-reset your entire workspace layout, shortcuts, and plugin preferences as portable JSON files.
 - **💻 Edge Interactive Terminal**: Multi-tab persistent shell powered by [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) with full VT100/Xterm emulation, 1-click `cd` to active Finder folder, live font scaling, and Starship / Nerd Font glyphs.
-- **🌊 60 / 120 FPS Fluid Waveform**: Metal GPU-driven audio visualizer that pulses naturally along the screen edge.
+- **🌊 60 / 120 FPS Fluid Waveform**: Real-time audio visualizer that pulses naturally along the screen edge.
 - **🔔 Three Alert Styles**: `Beacon Bar` (a tinted pill flashing beside the pod), `Sonar Wave` (three staggered ripples), and `Subtle Glow` (a slow ambient bloom). Every style is Core Animation on the render server, so an alerting rail costs ~0.01% CPU instead of redrawing a SwiftUI view every frame — and the rail canvas widens while a pod is alerting, so the glow fades out naturally instead of ending on a hard window edge.
 - **🖥 Multi-Display Adaptive**: Follows your cursor across displays while suppressing accidental triggers when crossing screen borders.
 
@@ -138,7 +138,7 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
 
 | Plugin | Icon | Description |
 | :--- | :---: | :--- |
-| **AI Assistant** | `sparkles` | Multi-provider AI workbench supporting On-Device Apple Intelligence (`FoundationModels`), Local CLI Agents (`claude`, `codex`, `ollama`, custom), and OpenAI / Anthropic / Ollama HTTP APIs. Features frontmost selection capture, 50/50 split drop zones (New Session vs. Follow-up), inline diff polishing, custom role prompts, built-in local file skills, and MCP server integration. A decomposed role chip answers inline; when the answer is longer than the chip, hover it to read the full text in a floating preview instead of losing it to the ellipsis. |
+| **AI Assistant** | `sparkles` | Multi-provider AI workbench supporting On-Device Apple Intelligence (`FoundationModels`), Local CLI Agents (`claude`, `pi`, `codex`, custom), and OpenAI / Anthropic / Ollama HTTP APIs. Features frontmost selection capture, 50/50 split drop zones (New Session vs. Follow-up), inline diff polishing, custom role prompts, built-in local file skills, and MCP server integration. A decomposed role chip answers inline; when the answer is longer than the chip, hover it to read the full text in a floating preview instead of losing it to the ellipsis. |
 | **Hardware Vitals** | `waveform.path.ecg` | Deep Darwin/IOKit telemetry across a unified 2x2 overview grid (CPU User/Sys/LoadAvg/Load, GPU, RAM App/Wired/Compressed/Swap, Battery Health/Cycles), a machine-facts row (chip, cores, OS, RAM, SSD, uptime, load, fan), CPU/GPU temperature history, full-width Network I/O plus a Wi-Fi band (SSID, RSSI history, speed, channel, latency, loss), Disk R/W throughput, and a ranked process list under every tab. The header pill chooses which metric the rail gauge draws, and that choice is remembered across launches. |
 | **Drop Shelf** | `tray.fill` | Desktop staging shelf with 3-zone drag-and-drop (`Link` / `Move` with 1-click Undo / `AirDrop`), marquee rubber-band multi-selection, batch drag-out, 1-click ZIP, and pinned interactive floating sidecar preview (`👁`). |
 | **Smart Clipboard** | `doc.on.clipboard.fill` | Instant history manager with marquee rubber-band multi-selection, batch drag-out, 1-click ZIP & AirDrop, pinned interactive floating sidecar preview (`👁`), color preview, image caching, and fuzzy search. |

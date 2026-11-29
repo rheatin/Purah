@@ -10,7 +10,7 @@
 
 [![Swift 6.0](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://apple.com/macos)
-[![Platform Metal GPU](https://img.shields.io/badge/Metal-60%20%2F%20120%20FPS-147EFB?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/metal/)
+[![60 / 120 FPS Waveform](https://img.shields.io/badge/Waveform-60%20%2F%20120%20FPS-147EFB?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/documentation/swiftui/canvas)
 [![Zero Block Click-Through](https://img.shields.io/badge/Windowing-Zero--Block%20Click--Through-success?style=flat-square)](https://github.com)
 [![License MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
@@ -65,7 +65,7 @@ Purah 纯粹驻留后台运行，不占据 Dock 栏，不抢夺输入焦点，�
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/01-music.gif" width="400" alt="屏幕边缘的音乐波形" />
       <br />
-      <sub><b>音乐律动</b><br />Metal 驱动的 60 / 120 FPS 波形，跟随 Apple Music 实时起伏。</sub>
+      <sub><b>音乐律动</b><br />60 / 120 FPS 流畅波形，跟随 Apple Music 实时起伏。</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/11-vitals.gif" width="400" alt="硬件体征进程洞察" />
@@ -128,7 +128,7 @@ Purah 纯粹驻留后台运行，不占据 Dock 栏，不抢夺输入焦点，�
 - **📐 1:1 桌面实时导轨塑形器 (`⌃⌥E`)**：直接在桌面真实边框上实时塑形、自由拉伸、堆叠/解包、跨屏幕边缘和跨分页拖拽重排所有模块。
 - **💾 完整配置备份与还原**：支持将完整工作区布局、全局快捷键与各插件偏好设置一键导出/导入为便携 JSON 文件，并支持一键恢复出厂设置。
 - **💻 边缘交互终端**：基于 [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 打造的多标签页常驻后台终端，具备完整 VT100/Xterm 仿真、一键 `cd` 追踪访达最前端目录、实时字体缩放与 Starship / Nerd Font 支持。
-- **🌊 60 / 120 FPS 流体频谱**：基于 Metal GPU 渲染的实时音乐波形动效，在屏幕边缘自然流淌。
+- **🌊 60 / 120 FPS 流体频谱**：基于 SwiftUI Canvas 的实时音乐波形动效，在屏幕边缘自然流淌。
 - **🔔 三种提醒动效**：`信标条`（贴在 pod 旁边、带色调的短药丸条持续双闪）、`声呐涟漪`（三道错峰扩散的胶囊波纹）、`微光光晕`（缓慢柔和的环境光晕）。全部是渲染服务端的 Core Animation，提醒中的导轨只占约 0.01% CPU，而不是每帧重绘 SwiftUI；提醒时导轨画布会略微加宽，让光晕自然衰减，而不是被窗口边缘切出一条硬边。
 - **🖥 多显示器动态跟随**：自动跟随鼠标所在显示器，并在屏幕物理拼接缝隙处自动防误触。
 
@@ -138,7 +138,7 @@ Purah 纯粹驻留后台运行，不占据 Dock 栏，不抢夺输入焦点，�
 
 | 插件模块 | 图标 | 功能简介 |
 | :--- | :---: | :--- |
-| **AI 助理** | `sparkles` | 多模型 AI 工作台，原生支持端侧 Apple Intelligence (`FoundationModels`)、本地 CLI Agent (`claude`、`codex`、`ollama` 及自定义工具) 与 OpenAI / Anthropic / Ollama HTTP API。支持最前端文本/选区即时捕获、50/50 分割拖拽区（新会话 vs 追加上下文）、内联 Diff 润色、自定义角色提示词、内置本地文件 Skill 及 MCP 服务器联动。拆解后的角色 chip 可直接在行内作答；回答超出 chip 高度时，悬停即可在悬浮面板里读完全文，不会只剩一个省略号。 |
+| **AI 助理** | `sparkles` | 多模型 AI 工作台，原生支持端侧 Apple Intelligence (`FoundationModels`)、本地 CLI Agent (`claude`、`pi`、`codex` 及自定义工具) 与 OpenAI / Anthropic / Ollama HTTP API。支持最前端文本/选区即时捕获、50/50 分割拖拽区（新会话 vs 追加上下文）、内联 Diff 润色、自定义角色提示词、内置本地文件 Skill 及 MCP 服务器联动。拆解后的角色 chip 可直接在行内作答；回答超出 chip 高度时，悬停即可在悬浮面板里读完全文，不会只剩一个省略号。 |
 | **硬件脉搏** | `waveform.path.ecg` | 深度 Darwin / IOKit 硬件遥测，提供统一 2x2 概览网格（CPU 用户态/系统态/负载、显卡、内存应用/联动/压缩/交换、电池健康度与循环）、机器信息行（芯片、核心数、系统、内存、固态盘、运行时长、负载、风扇）、CPU / GPU 温度时间图、全宽网络 I/O 与 Wi-Fi 区域（SSID、RSSI 时间图、速率、信道、延迟、丢包）、磁盘读写吞吐，以及每个标签页下方的进程排行。头部药丸可选择导轨仪表显示哪一项指标，选择会跨启动保留。 |
 | **临时收纳架** | `tray.fill` | 访达文件随手拖拽暂存，支持三区拖拽分流（`引用 Link` / `移动 Move` 含一键撤销 / `隔空投送 AirDrop`）、框选多选 (Rubber-band)、批量拖拽出轨、一键 ZIP 打包，以及固定交互式悬浮边车预览 (`👁`)。 |
 | **智能剪贴板** | `doc.on.clipboard.fill` | 零内存常驻历史管理器，支持框选多选、批量拖拽、一键 ZIP 打包与 AirDrop、固定交互式悬浮边车预览 (`👁`)、颜色预览、图片快照与模糊快筛。 |
