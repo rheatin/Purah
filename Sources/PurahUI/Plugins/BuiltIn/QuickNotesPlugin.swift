@@ -645,8 +645,7 @@ private struct TypographySettings: View {
                         family.isEmpty
                             ? "notes.settings.typography.followTheme".localized
                             : family
-                    },
-                    fillsAvailableWidth: true
+                    }
                 )
             }
 

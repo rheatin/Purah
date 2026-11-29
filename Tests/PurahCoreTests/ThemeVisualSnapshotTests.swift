@@ -257,5 +257,22 @@ struct ThemeVisualSnapshotTests {
                 to: dir.appendingPathComponent("07_drawers_light_\(pack.id).png")
             )
         }
+
+        // 8-9. Quick Notes Settings (Editor Typography card) in Daylight Paper Light & Sheikah Slate Dark
+        theme.selectThemePack(id: "daylight-paper")
+        try renderPNG(
+            PreferencesView(store: store, initialTab: .general, initialPluginId: "notes"),
+            size: CGSize(width: 1000, height: 740),
+            isDark: false,
+            to: dir.appendingPathComponent("08_notes_settings_light_paper.png")
+        )
+
+        theme.selectThemePack(id: "sheikah-slate")
+        try renderPNG(
+            PreferencesView(store: store, initialTab: .general, initialPluginId: "notes"),
+            size: CGSize(width: 1000, height: 740),
+            isDark: true,
+            to: dir.appendingPathComponent("09_notes_settings_dark_sheikah.png")
+        )
     }
 }
