@@ -4,6 +4,55 @@ import AppKit
 import Foundation
 
 // MARK: - Context Payload
+public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
+    public let themeId: String
+    public let materialPreset: String
+    public let borderStyle: String
+    public let typographyStyle: String
+    public let surface0Hex: String
+    public let cardFillHex: String
+    public let cardFillOpacity: Double
+    public let controlFillHex: String
+    public let controlFillOpacity: Double
+    public let hairlineBorderHex: String
+    public let hairlineBorderOpacity: Double
+    public let primaryInkHex: String
+    public let secondaryInkHex: String
+    public let primaryAccentHex: String
+    public let warningAccentHex: String
+    public let dangerAccentHex: String
+    public let successAccentHex: String
+    public let cardRadius: Double
+    public let controlRadius: Double
+    public let borderWidth: Double
+    public let displayFontFamily: String?
+    public let bodyFontFamily: String?
+    public let monoFontFamily: String?
+    public let cjkFontFamily: String?
+    public let titleTracking: Double
+    public let labelTracking: Double
+    public let uppercaseSectionLabels: Bool
+
+    public var cardFill: Color { Color(hex: cardFillHex).opacity(cardFillOpacity) }
+    public var controlFill: Color { Color(hex: controlFillHex).opacity(controlFillOpacity) }
+    public var hairlineBorder: Color { Color(hex: hairlineBorderHex).opacity(hairlineBorderOpacity) }
+    public var primaryInk: Color { Color(hex: primaryInkHex) }
+    public var secondaryInk: Color { Color(hex: secondaryInkHex) }
+    public var primaryAccent: Color { Color(hex: primaryAccentHex) }
+    public var warningAccent: Color { Color(hex: warningAccentHex) }
+    public var dangerAccent: Color { Color(hex: dangerAccentHex) }
+    public var successAccent: Color { Color(hex: successAccentHex) }
+
+    public var fontDesign: Font.Design {
+        switch typographyStyle {
+        case "rounded": return .rounded
+        case "monospaced": return .monospaced
+        case "serif": return .serif
+        default: return .default
+        }
+    }
+}
+
 public struct PurahExternalContext: Codable, Sendable {
     public let pluginId: String
     public let edge: String            // "left" or "right"
@@ -26,6 +75,7 @@ public struct PurahExternalContext: Codable, Sendable {
     public let borderColorHex: String
     /// Permissions declared in the manifest that the user has currently granted.
     public let grantedPermissions: [String]
+    public let theme: PurahExternalThemeTokens?
 
     public init(
         pluginId: String,
@@ -43,7 +93,8 @@ public struct PurahExternalContext: Codable, Sendable {
         paletteStyle: String = "native",
         primaryAccentHex: String = "#00D1FF",
         borderColorHex: String = "#888888",
-        grantedPermissions: [String] = []
+        grantedPermissions: [String] = [],
+        theme: PurahExternalThemeTokens? = nil
     ) {
         self.pluginId = pluginId
         self.edge = edge
@@ -61,13 +112,14 @@ public struct PurahExternalContext: Codable, Sendable {
         self.primaryAccentHex = primaryAccentHex
         self.borderColorHex = borderColorHex
         self.grantedPermissions = grantedPermissions
+        self.theme = theme
     }
 
     enum CodingKeys: String, CodingKey {
         case pluginId, edge, railWidth, slotHeight, drawerWidth
         case isExpanded, isPinned, isDark, accentColorHex, storageDirectoryPath
         case visibleSubItemIds, isDecomposed, paletteStyle, primaryAccentHex, borderColorHex
-        case grantedPermissions
+        case grantedPermissions, theme
     }
 
     public init(from decoder: Decoder) throws {
@@ -88,6 +140,7 @@ public struct PurahExternalContext: Codable, Sendable {
         self.primaryAccentHex = try c.decodeIfPresent(String.self, forKey: .primaryAccentHex) ?? "#00D1FF"
         self.borderColorHex = try c.decodeIfPresent(String.self, forKey: .borderColorHex) ?? "#888888"
         self.grantedPermissions = try c.decodeIfPresent([String].self, forKey: .grantedPermissions) ?? []
+        self.theme = try? c.decodeIfPresent(PurahExternalThemeTokens.self, forKey: .theme)
     }
 
     public static func decode(from cString: UnsafePointer<CChar>) -> PurahExternalContext? {
