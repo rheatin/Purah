@@ -812,7 +812,18 @@ public struct ClipboardFullDrawerView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(isCompact ? 6 : 8)
-        .background(isHovered ? Color.secondary.opacity(0.14) : Color.secondary.opacity(0.08))
+        .background(
+            ZStack {
+                if tokens.isDark {
+                    tokens.materialPreset == .liquidGlass
+                        ? Color.primary.opacity(0.035)
+                        : tokens.controlFill
+                    palette.primaryAccent.opacity(isHovered ? 0.09 : 0)
+                } else {
+                    isHovered ? tokens.controlElevatedFill : tokens.cardFill
+                }
+            }
+        )
         .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 5) {

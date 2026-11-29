@@ -49,6 +49,36 @@ public extension Color {
     }
 }
 
+// MARK: - Guaranteed Active Behind-Window Blur Backdrop (macOS 26+ Glass Companion)
+private final class PassThroughVisualEffectView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct PurahActiveBlurBackdropView: NSViewRepresentable {
+    let colorScheme: ColorScheme
+
+    func makeNSView(context: Context) -> PassThroughVisualEffectView {
+        let view = PassThroughVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.material = .hudWindow
+        view.isEmphasized = false
+        view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        return view
+    }
+
+    func updateNSView(_ view: PassThroughVisualEffectView, context: Context) {
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.material = .hudWindow
+        view.isEmphasized = false
+        let targetAppearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        if view.appearance?.name != targetAppearance?.name {
+            view.appearance = targetAppearance
+        }
+    }
+}
+
 // MARK: - Apple Music Live Lyrics Aurora Background Modifier for Drawers
 public struct LiquidDrawerBackgroundModifier: ViewModifier {
     public let shape: UnevenRoundedRectangle
@@ -73,21 +103,27 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
             content
                 .background {
                     ZStack {
-                        // Keep the glass host stable across Dark <-> Light flips (no `.id`
-                        // teardown) and disable materialize transition so off-screen slide-in
-                        // drawers bind their behind-window backdrop on frame #1.
+                        // Layer 1: Guaranteed frame-#1 behind-window blur. AppKit `.active`
+                        // never drops its blur pass on non-activating panels, cold-start
+                        // mounts, rail relocations, or Dark <-> Light appearance flips.
+                        PurahActiveBlurBackdropView(colorScheme: colorScheme)
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+
+                        // Layer 2: Native macOS 26+ Apple Liquid Glass sheen & rim as an
+                        // independent sibling (never nesting material inside `.glassEffect`).
                         Color.clear
                             .glassEffect(
-                                .clear.tint(isDark ? Color.black.opacity(0.18) : Color.white.opacity(0.20)),
+                                .clear.tint(isDark ? Color.black.opacity(0.08) : Color.white.opacity(0.12)),
                                 in: shape
                             )
                             .glassEffectTransition(.identity)
 
-                        // Pure-color clarity scrim + harmonic aurora clipped independently
+                        // Layer 3: Subtle clarity scrim + harmonic aurora clipped independently
                         // so no parent mask layer interferes with `.glassEffect`'s native rim.
                         ZStack {
                             Rectangle()
-                                .fill(isDark ? Color.black.opacity(0.24) : Color.white.opacity(0.32))
+                                .fill(isDark ? Color.black.opacity(0.06) : Color.white.opacity(0.14))
                             LinearGradient(
                                 stops: [
                                     .init(color: accentColor.opacity(isDark ? 0.11 : 0.05), location: 0.0),
