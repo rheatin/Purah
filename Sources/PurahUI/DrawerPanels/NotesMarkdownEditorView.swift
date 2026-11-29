@@ -44,7 +44,7 @@ public final class PurahNotesNSTextView: NSTextView {
         isVerticallyResizable = true
         isHorizontallyResizable = false
         autoresizingMask = [.width]
-        font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        font = editorTypography.bodyFont()
         textColor = NSColor.labelColor
     }
 
@@ -206,7 +206,7 @@ public final class PurahNotesNSTextView: NSTextView {
                     setSelectedRange(NSRange(location: newTotal, length: 0))
                     self.window?.makeFirstResponder(self)
                     if let textStorage = self.textStorage {
-                        QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange())
+                        QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange(), typography: editorTypography)
                     }
                     needsDisplay = true
                     return
@@ -322,7 +322,7 @@ public final class PurahNotesNSTextView: NSTextView {
                 if newlineLen > 0 {
                     setSelectedRange(NSRange(location: lineRange.location + lineRange.length, length: 0))
                     if let textStorage = self.textStorage {
-                        QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange())
+                        QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange(), typography: editorTypography)
                     }
                     needsDisplay = true
                     return
@@ -656,11 +656,12 @@ public final class PurahNotesNSTextView: NSTextView {
     }
 
     public var accentColor: NSColor = .controlAccentColor
+    public var editorTypography: NotesEditorTypography = .default
 
     public override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
         if result, let textStorage = self.textStorage {
-            QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: nil)
+            QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: nil, typography: editorTypography)
             needsDisplay = true
         }
         return result
@@ -669,7 +670,7 @@ public final class PurahNotesNSTextView: NSTextView {
     public override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
         if result, let textStorage = self.textStorage {
-            QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange())
+            QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange(), typography: editorTypography)
             needsDisplay = true
         }
         return result
@@ -683,6 +684,7 @@ public final class PurahNotesNSTextView: NSTextView {
 public struct NotesMarkdownEditorView: NSViewRepresentable {
     public let text: String
     public let accentColor: Color
+    public let editorTypography: NotesEditorTypography
     public let onTextChange: (String) -> Void
     public var onTextViewCreated: ((PurahNotesNSTextView) -> Void)? = nil
 
@@ -690,10 +692,12 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
         text: String,
         accentColor: Color,
         onTextChange: @escaping (String) -> Void,
+        typography: NotesEditorTypography = .default,
         onTextViewCreated: ((PurahNotesNSTextView) -> Void)? = nil
     ) {
         self.text = text
         self.accentColor = accentColor
+        self.editorTypography = typography
         self.onTextChange = onTextChange
         self.onTextViewCreated = onTextViewCreated
     }
@@ -729,10 +733,16 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
         textView.string = text
         let nsAccentColor = NSColor(accentColor)
         textView.accentColor = nsAccentColor
+        textView.editorTypography = editorTypography
         textView.insertionPointColor = nsAccentColor
-        QuickNotesMarkdownHelper.styleAttributedString(textView.textStorage ?? textStorage, accentColor: nsAccentColor, selectedRange: nil)
+        QuickNotesMarkdownHelper.styleAttributedString(
+            textView.textStorage ?? textStorage,
+            accentColor: nsAccentColor,
+            selectedRange: nil,
+            typography: editorTypography
+        )
         textView.typingAttributes = [
-            .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+            .font: editorTypography.bodyFont(),
             .foregroundColor: NSColor.labelColor
         ]
 
@@ -748,9 +758,30 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
         guard let textView = nsView.documentView as? PurahNotesNSTextView else { return }
 
         let nsAccentColor = NSColor(accentColor)
-        if textView.accentColor != nsAccentColor {
+        if textView.accentColor != nsAccentColor || textView.editorTypography != editorTypography {
             textView.accentColor = nsAccentColor
             textView.insertionPointColor = nsAccentColor
+            textView.editorTypography = editorTypography
+            textView.font = editorTypography.bodyFont()
+            textView.typingAttributes = [
+                .font: editorTypography.bodyFont(),
+                .foregroundColor: NSColor.labelColor
+            ]
+
+            if !textView.hasMarkedText(), let textStorage = textView.textStorage {
+                let savedRanges = textView.selectedRanges
+                context.coordinator.setIsStyling(true)
+                let isFocused = (textView.window != nil) ? (textView.window?.firstResponder === textView) : true
+                QuickNotesMarkdownHelper.styleAttributedString(
+                    textStorage,
+                    accentColor: nsAccentColor,
+                    selectedRange: isFocused ? textView.selectedRange() : nil,
+                    typography: editorTypography
+                )
+                textView.selectedRanges = savedRanges
+                context.coordinator.setIsStyling(false)
+            }
+            textView.needsDisplay = true
         }
 
         if textView.string != text && !textView.hasMarkedText() {
@@ -759,7 +790,12 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             if let textStorage = textView.textStorage {
                 let isFocused = (textView.window != nil) ? (textView.window?.firstResponder === textView) : true
                 let activeRange: NSRange? = isFocused ? textView.selectedRange() : nil
-                QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: nsAccentColor, selectedRange: activeRange)
+                QuickNotesMarkdownHelper.styleAttributedString(
+                    textStorage,
+                    accentColor: nsAccentColor,
+                    selectedRange: activeRange,
+                    typography: editorTypography
+                )
             }
             let maxLen = (text as NSString).length
             let clampedRanges = savedRanges.compactMap { val -> NSValue? in
@@ -773,7 +809,7 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                 textView.selectedRanges = clampedRanges
             }
             textView.typingAttributes = [
-                .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+                .font: editorTypography.bodyFont(),
                 .foregroundColor: NSColor.labelColor
             ]
             textView.needsDisplay = true
@@ -789,6 +825,10 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             self.parent = parent
         }
 
+        func setIsStyling(_ styling: Bool) {
+            isStyling = styling
+        }
+
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? PurahNotesNSTextView ?? notification.object as? NSTextView,
                   !textView.hasMarkedText(),
@@ -802,10 +842,15 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             let isFocused = (textView.window != nil) ? (textView.window?.firstResponder === textView) : true
             let activeRange: NSRange? = isFocused ? textView.selectedRange() : nil
             let nsAccentColor = NSColor(parent.accentColor)
-            QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: nsAccentColor, selectedRange: activeRange)
+            QuickNotesMarkdownHelper.styleAttributedString(
+                textStorage,
+                accentColor: nsAccentColor,
+                selectedRange: activeRange,
+                typography: parent.editorTypography
+            )
             textView.selectedRanges = savedRanges
             textView.typingAttributes = [
-                .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+                .font: parent.editorTypography.bodyFont(),
                 .foregroundColor: NSColor.labelColor
             ]
             textView.needsDisplay = true
@@ -827,10 +872,15 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                 let nsAccentColor = NSColor(parent.accentColor)
                 let isFocused = (textView.window != nil) ? (textView.window?.firstResponder === textView) : true
                 let activeRange: NSRange? = isFocused ? textView.selectedRange() : nil
-                QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: nsAccentColor, selectedRange: activeRange)
+                QuickNotesMarkdownHelper.styleAttributedString(
+                    textStorage,
+                    accentColor: nsAccentColor,
+                    selectedRange: activeRange,
+                    typography: parent.editorTypography
+                )
                 textView.selectedRanges = savedRanges
                 textView.typingAttributes = [
-                    .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+                    .font: parent.editorTypography.bodyFont(),
                     .foregroundColor: NSColor.labelColor
                 ]
                 textView.needsDisplay = true

@@ -24,6 +24,21 @@ public final class PurahFontResolver: @unchecked Sendable {
         }
     }
 
+    public static func systemNSFontDesignAlias(for name: String) -> NSFontDescriptor.SystemDesign? {
+        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "new york":
+            return .serif
+        case "sf mono":
+            return .monospaced
+        case "sf pro", "sf pro text", "sf pro display":
+            return .default
+        case "sf pro rounded", "sf rounded":
+            return .rounded
+        default:
+            return nil
+        }
+    }
+
     public static func isFontInstalled(_ name: String) -> Bool {
         shared.isInstalled(name)
     }
@@ -65,6 +80,52 @@ public final class PurahFontResolver: @unchecked Sendable {
             return .system(size: size, weight: weight, design: aliasDesign)
         }
         return .custom(family, size: size).weight(weight)
+    }
+
+    public static func resolvedNSFont(
+        preferredFamily: String?,
+        cjkFamily: String?,
+        fallbackDesign: NSFontDescriptor.SystemDesign,
+        size: CGFloat,
+        weight: NSFont.Weight = .regular,
+        italic: Bool = false,
+        isCJKLocale: Bool = false
+    ) -> NSFont {
+        let family = resolvedFontFamilyName(
+            preferredFamily: preferredFamily,
+            cjkFamily: cjkFamily,
+            isCJKLocale: isCJKLocale
+        )
+
+        var font: NSFont?
+        if let alias = family.flatMap({ systemNSFontDesignAlias(for: $0) }) {
+            font = NSFont.systemFont(ofSize: size, weight: weight)
+                .fontDescriptor
+                .withDesign(alias)
+                .map { NSFont(descriptor: $0, size: size) }
+                ?? font
+        } else if let family {
+            font = NSFont(name: family, size: size)
+                ?? NSFont(
+                    descriptor: NSFontDescriptor(fontAttributes: [.family: family]),
+                    size: size
+                )
+
+            if let installedFont = font, weight.rawValue >= NSFont.Weight.semibold.rawValue {
+                font = NSFontManager.shared.convert(installedFont, toHaveTrait: .boldFontMask)
+            }
+        }
+
+        if font == nil {
+            let systemFont = NSFont.systemFont(ofSize: size, weight: weight)
+            font = systemFont.fontDescriptor.withDesign(fallbackDesign)
+                .flatMap { NSFont(descriptor: $0, size: size) } ?? systemFont
+        }
+
+        guard let resolvedFont = font else { return NSFont.systemFont(ofSize: size, weight: weight) }
+        guard italic else { return resolvedFont }
+        let italicFont = NSFontManager.shared.convert(resolvedFont, toHaveTrait: .italicFontMask)
+        return italicFont.pointSize > 0 ? italicFont : resolvedFont
     }
 
     private func isInstalled(_ name: String) -> Bool {

@@ -12,7 +12,6 @@ public struct MarkdownTipsPopoverView: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
@@ -992,6 +991,14 @@ public struct QuickNoteDrawerView: View {
         state.currentDocument?.content ?? state.noteContent.text
     }
 
+    private var editorTypography: NotesEditorTypography {
+        NotesEditorTypography.resolve(
+            tokens: tokens,
+            overrideFontFamily: state.editorFontFamily,
+            bodySize: CGFloat(state.editorFontSize)
+        )
+    }
+
     public init(state: NotesPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
         self.store = store
@@ -1217,6 +1224,7 @@ public struct QuickNoteDrawerView: View {
                 onTextChange: { newText in
                     updateNoteText(newText)
                 },
+                typography: editorTypography,
                 onTextViewCreated: { textView in
                     self.activeTextView = textView
                     // The header's assistant menu has no view hierarchy

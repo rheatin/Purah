@@ -14,6 +14,17 @@ public extension PurahThemeTypographyStyle {
     }
 }
 
+public extension PurahThemeTypographyStyle {
+    var nsFontDesign: NSFontDescriptor.SystemDesign {
+        switch self {
+        case .rounded: return .rounded
+        case .sans: return .default
+        case .monospaced: return .monospaced
+        case .serif: return .serif
+        }
+    }
+}
+
 public struct ThemePalette: Sendable {
     public let style: AppThemeStyle
     public let primaryAccent: Color

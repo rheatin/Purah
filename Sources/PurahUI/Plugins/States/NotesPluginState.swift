@@ -20,6 +20,11 @@ public struct NoteGroup: Identifiable, Equatable, Sendable {
 @Observable
 @MainActor
 public final class NotesPluginState: Sendable {
+    public static let followThemeFontSentinel = ""
+    public static let defaultEditorFontSize: Double = 11.5
+    public static let minEditorFontSize: Double = 10.0
+    public static let maxEditorFontSize: Double = 18.0
+
     public var noteContent: NoteContent
     public var documents: [NoteDocument]
     public var availableTags: [NoteTag]
@@ -43,6 +48,8 @@ public final class NotesPluginState: Sendable {
     public var findIndex: Int = 0
     public var isNoteAITransforming: Bool = false
     public var noteAIHint: String?
+    public var editorFontFamily: String = NotesPluginState.followThemeFontSentinel
+    public var editorFontSize: Double = NotesPluginState.defaultEditorFontSize
 
     /// The editor currently on screen. The AI transform runs from the header
     /// button, whose view has no way to reach the drawer's own view state.
@@ -168,6 +175,9 @@ public final class NotesPluginState: Sendable {
         self.retentionPeriod = storage.codable(forKey: "retentionPeriod", as: PurahRetentionPeriod.self) ?? .forever
         self.diskQuota = storage.codable(forKey: "diskQuota", as: PurahDiskQuota.self) ?? .mb100
         self.autoPrune = storage.string(forKey: "autoPrune") != nil ? storage.bool(forKey: "autoPrune") : true
+        self.editorFontFamily = storage.string(forKey: "editorFontFamily") ?? Self.followThemeFontSentinel
+        let savedFontSize = storage.double(forKey: "editorFontSize")
+        self.editorFontSize = savedFontSize > 0 ? savedFontSize : Self.defaultEditorFontSize
 
         // Load legacy single-note content if present
         let legacyContent: NoteContent = {
@@ -225,6 +235,9 @@ public final class NotesPluginState: Sendable {
         if storage.string(forKey: "autoPrune") != nil {
             self.autoPrune = storage.bool(forKey: "autoPrune")
         }
+        self.editorFontFamily = storage.string(forKey: "editorFontFamily") ?? Self.followThemeFontSentinel
+        let savedFontSize = storage.double(forKey: "editorFontSize")
+        self.editorFontSize = savedFontSize > 0 ? savedFontSize : Self.defaultEditorFontSize
     }
 
     public func save() {
@@ -257,6 +270,8 @@ public final class NotesPluginState: Sendable {
         storage.setCodable(retentionPeriod, forKey: "retentionPeriod")
         storage.setCodable(diskQuota, forKey: "diskQuota")
         storage.set(autoPrune, forKey: "autoPrune")
+        storage.set(editorFontFamily, forKey: "editorFontFamily")
+        storage.set(editorFontSize, forKey: "editorFontSize")
 
         // 1. Atomic index.json
         fileStorage.saveIndex(documents)
@@ -277,6 +292,17 @@ public final class NotesPluginState: Sendable {
             written.insert(url.standardizedFileURL)
         }
         removeStaleMarkdown(keeping: written)
+    }
+
+    public func setEditorFontFamily(_ family: String) {
+        editorFontFamily = family
+        storage.set(family, forKey: "editorFontFamily")
+    }
+
+    public func setEditorFontSize(_ size: Double) {
+        let clampedSize = min(max(size, Self.minEditorFontSize), Self.maxEditorFontSize)
+        editorFontSize = clampedSize
+        storage.set(clampedSize, forKey: "editorFontSize")
     }
 
     /// Each note's file, with colliding titles kept apart.

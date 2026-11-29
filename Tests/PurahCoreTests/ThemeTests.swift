@@ -309,6 +309,119 @@ struct ThemeTests {
         _ = tokens.monoFont(size: 10)
     }
 
+    @Test("NSFont resolver honors system aliases, traits, and fallbacks")
+    func testResolvedNSFont() {
+        let newYork = PurahFontResolver.resolvedNSFont(
+            preferredFamily: "New York",
+            cjkFamily: nil,
+            fallbackDesign: .default,
+            size: 12
+        )
+        #expect(newYork.fontName.lowercased().contains("new"))
+
+        let sfMono = PurahFontResolver.resolvedNSFont(
+            preferredFamily: "SF Mono",
+            cjkFamily: nil,
+            fallbackDesign: .default,
+            size: 12
+        )
+        #expect(sfMono.fontDescriptor.symbolicTraits.contains(.monoSpace))
+
+        let menlo = PurahFontResolver.resolvedNSFont(
+            preferredFamily: "Menlo",
+            cjkFamily: nil,
+            fallbackDesign: .default,
+            size: 12
+        )
+        #expect(menlo.familyName == "Menlo")
+
+        let boldMenlo = PurahFontResolver.resolvedNSFont(
+            preferredFamily: "Menlo",
+            cjkFamily: nil,
+            fallbackDesign: .default,
+            size: 12,
+            weight: .bold
+        )
+        #expect(boldMenlo.fontDescriptor.symbolicTraits.contains(.bold))
+
+        let italicMenlo = PurahFontResolver.resolvedNSFont(
+            preferredFamily: "Menlo",
+            cjkFamily: nil,
+            fallbackDesign: .default,
+            size: 12,
+            italic: true
+        )
+        #expect(italicMenlo.fontDescriptor.symbolicTraits.contains(.italic))
+
+        let fallback = PurahFontResolver.resolvedNSFont(
+            preferredFamily: "NonExistentPurahFontXYZ",
+            cjkFamily: nil,
+            fallbackDesign: .serif,
+            size: 12
+        )
+        #expect(fallback.familyName != "NonExistentPurahFontXYZ")
+    }
+
+    @Test("Notes editor typography persists lightweight per-plugin settings")
+    func testNotesEditorTypographyPersistence() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("notes_editor_typography"))
+        let storage = ScopedPluginStorage(pluginId: "notes_editor_typography", defaults: defaults)
+        let state = NotesPluginState(storage: storage)
+
+        #expect(state.editorFontFamily == NotesPluginState.followThemeFontSentinel)
+        #expect(state.editorFontSize == NotesPluginState.defaultEditorFontSize)
+
+        state.setEditorFontSize(24)
+        #expect(state.editorFontSize == NotesPluginState.maxEditorFontSize)
+        state.setEditorFontSize(4)
+        #expect(state.editorFontSize == NotesPluginState.minEditorFontSize)
+        state.setEditorFontFamily("Menlo")
+        state.setEditorFontSize(15)
+
+        let reloaded = NotesPluginState(storage: storage)
+        #expect(reloaded.editorFontFamily == "Menlo")
+        #expect(reloaded.editorFontSize == 15)
+    }
+
+    @Test("Quick Notes Markdown engine scales and overrides editor typography")
+    func testQuickNotesMarkdownTypography() {
+        let textStorage = NSTextStorage(string: "# Heading\nBody\n```swift\nlet x = 1\n```")
+        let typography = NotesEditorTypography(
+            preferredFamily: "Menlo",
+            cjkFamily: nil,
+            fallbackDesign: .default,
+            bodySize: 15
+        )
+
+        QuickNotesMarkdownHelper.styleAttributedString(
+            textStorage,
+            accentColor: .controlAccentColor,
+            selectedRange: NSRange(location: 0, length: textStorage.length),
+            typography: typography
+        )
+
+        let attributed = textStorage.attributedSubstring(from: NSRange(location: 0, length: textStorage.length))
+        let headingFont = attributed.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        let codeFont = attributed.attribute(.font, at: 28, effectiveRange: nil) as? NSFont
+        #expect(headingFont?.pointSize == 18)
+        #expect(codeFont?.pointSize == 14.5)
+        #expect((attributed.attribute(.font, at: 10, effectiveRange: nil) as? NSFont)?.familyName == "Menlo")
+
+        // CJK Follow Theme honors cjkFamily (Songti SC) and theme monoFamily (Menlo)
+        let cjkTypography = NotesEditorTypography(
+            preferredFamily: "New York",
+            displayFamily: "New York",
+            monoFamily: "Menlo",
+            cjkFamily: "Songti SC",
+            fallbackDesign: .serif,
+            bodySize: 13,
+            isCJKLocale: true
+        )
+        #expect(cjkTypography.bodyFont().familyName == "Songti SC")
+        #expect(cjkTypography.headingFont(level: 1).familyName == "Songti SC")
+        #expect(cjkTypography.monoFont().familyName == "Menlo")
+    }
+
     @Test("All built-in theme semantic and ink colors meet WCAG AA (>= 4.5:1) against their drawer background")
     func testBuiltInThemeSemanticContrastAA() throws {
         func composite(fg: HexColor.Components, alpha: Double, over bg: HexColor.Components) -> HexColor.Components {

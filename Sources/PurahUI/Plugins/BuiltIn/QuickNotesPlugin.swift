@@ -531,6 +531,17 @@ public struct NotesPluginSettingsView: View {
                 }
             }
 
+            // 2. Editor typography: a per-plugin override without turning the
+            // note store's whole-document save path into a slider event sink.
+            PurahPluginSettingsCard(
+                title: "notes.settings.typography.title".localized,
+                subtitle: "notes.settings.typography.subtitle".localized,
+                icon: "textformat",
+                iconColor: palette.primaryAccent
+            ) {
+                TypographySettings(state: state)
+            }
+
             // The retention controls that shared this card never ran, but
             // clearing unstarred notes has no other entry point.
             HStack {
@@ -575,6 +586,108 @@ public struct NotesPluginSettingsView: View {
                 .buttonStyle(.plain)
                 .help(hex)
             }
+        }
+    }
+}
+
+private struct TypographySettings: View {
+    @Bindable var state: NotesPluginState
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let curatedFontFamilies = [
+        "New York",
+        "Songti SC",
+        "PingFang SC",
+        "Helvetica Neue",
+        "Avenir Next",
+        "Georgia",
+        "SF Mono",
+        "Menlo",
+        "LXGW WenKai",
+        "JetBrains Mono",
+        "Fira Code",
+        "IBM Plex Mono",
+        "Iosevka"
+    ]
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var typography: NotesEditorTypography {
+        NotesEditorTypography.resolve(
+            tokens: tokens,
+            overrideFontFamily: state.editorFontFamily,
+            bodySize: state.editorFontSize
+        )
+    }
+
+    private var installedFontFamilies: [String] {
+        Self.curatedFontFamilies.filter { PurahFontResolver.isFontInstalled($0) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("notes.settings.typography.family".localized)
+                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                    .foregroundColor(tokens.hudPrimaryInk)
+
+                Spacer()
+
+                PurahThemedMenuPicker(
+                    options: [NotesPluginState.followThemeFontSentinel] + installedFontFamilies,
+                    selection: Binding(
+                        get: { state.editorFontFamily },
+                        set: { state.setEditorFontFamily($0) }
+                    ),
+                    titleForOption: { family in
+                        family.isEmpty
+                            ? "notes.settings.typography.followTheme".localized
+                            : family
+                    },
+                    fillsAvailableWidth: true
+                )
+            }
+
+            PurahThemedSliderRow(
+                title: "notes.settings.typography.size".localized,
+                value: Binding(
+                    get: { state.editorFontSize },
+                    set: { state.setEditorFontSize($0) }
+                ),
+                range: NotesPluginState.minEditorFontSize...NotesPluginState.maxEditorFontSize,
+                step: 0.5,
+                valueBadgeText: String(format: "%.1f pt", state.editorFontSize)
+            )
+
+            if state.editorFontFamily != NotesPluginState.followThemeFontSentinel
+                || state.editorFontSize != NotesPluginState.defaultEditorFontSize {
+                HStack {
+                    Spacer()
+                    Button("notes.settings.typography.reset".localized) {
+                        state.setEditorFontFamily(NotesPluginState.followThemeFontSentinel)
+                        state.setEditorFontSize(NotesPluginState.defaultEditorFontSize)
+                    }
+                    .buttonStyle(.plain)
+                    .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                    .foregroundColor(tokens.primaryAccent)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("notes.settings.typography.previewHeading".localized)
+                    .font(Font(typography.headingFont(level: 1)))
+                    .foregroundColor(tokens.hudPrimaryInk)
+
+                Text("notes.settings.typography.previewBody".localized)
+                    .font(Font(typography.bodyFont()))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tokens.controlFill)
+            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         }
     }
 }

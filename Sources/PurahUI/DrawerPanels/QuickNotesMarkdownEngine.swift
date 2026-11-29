@@ -7,6 +7,126 @@
 // against attributed strings without a running window.
 import AppKit
 import Foundation
+import PurahCore
+
+public struct NotesEditorTypography: Equatable, Sendable {
+    public let preferredFamily: String?
+    public let displayFamily: String?
+    public let monoFamily: String?
+    public let cjkFamily: String?
+    public let fallbackDesign: NSFontDescriptor.SystemDesign
+    public let bodySize: CGFloat
+    public let isCJKLocale: Bool
+
+    public init(
+        preferredFamily: String?,
+        displayFamily: String? = nil,
+        monoFamily: String? = nil,
+        cjkFamily: String?,
+        fallbackDesign: NSFontDescriptor.SystemDesign,
+        bodySize: CGFloat,
+        isCJKLocale: Bool = false
+    ) {
+        self.preferredFamily = preferredFamily
+        self.displayFamily = displayFamily
+        self.monoFamily = monoFamily
+        self.cjkFamily = cjkFamily
+        self.fallbackDesign = fallbackDesign
+        self.bodySize = bodySize
+        self.isCJKLocale = isCJKLocale
+    }
+
+    public static let `default` = NotesEditorTypography(
+        preferredFamily: nil,
+        displayFamily: nil,
+        monoFamily: nil,
+        cjkFamily: nil,
+        fallbackDesign: .default,
+        bodySize: 11.5,
+        isCJKLocale: false
+    )
+
+    @MainActor
+    public static func resolve(
+        tokens: PurahSurfaceTokens,
+        overrideFontFamily: String?,
+        bodySize: CGFloat
+    ) -> NotesEditorTypography {
+        let language = LocalizationManager.shared.resolvedLanguage
+        let isCJKLocale = language == .chinese || language == .traditionalChinese
+        let trimmedOverride = overrideFontFamily?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedOverride, !trimmedOverride.isEmpty {
+            return NotesEditorTypography(
+                preferredFamily: trimmedOverride,
+                displayFamily: trimmedOverride,
+                monoFamily: tokens.typography.monoFontFamily,
+                cjkFamily: nil,
+                fallbackDesign: tokens.themePack.typographyStyle.nsFontDesign,
+                bodySize: bodySize,
+                isCJKLocale: false
+            )
+        }
+
+        let typography = tokens.typography
+        let preferredFamily = typography.bodyFontFamily ?? typography.displayFontFamily
+        return NotesEditorTypography(
+            preferredFamily: preferredFamily,
+            displayFamily: typography.displayFontFamily ?? preferredFamily,
+            monoFamily: typography.monoFontFamily,
+            cjkFamily: typography.cjkFontFamily,
+            fallbackDesign: tokens.themePack.typographyStyle.nsFontDesign,
+            bodySize: bodySize,
+            isCJKLocale: isCJKLocale
+        )
+    }
+
+    public func bodyFont(weight: NSFont.Weight = .regular, italic: Bool = false) -> NSFont {
+        PurahFontResolver.resolvedNSFont(
+            preferredFamily: preferredFamily,
+            cjkFamily: cjkFamily,
+            fallbackDesign: fallbackDesign,
+            size: bodySize,
+            weight: weight,
+            italic: italic,
+            isCJKLocale: isCJKLocale
+        )
+    }
+
+    public func headingFont(level: Int, weight: NSFont.Weight = .bold, italic: Bool = false) -> NSFont {
+        let sizeDelta: CGFloat
+        switch level {
+        case 1: sizeDelta = 3.0
+        case 2: sizeDelta = 1.5
+        case 3: sizeDelta = 0.5
+        default: sizeDelta = 0
+        }
+        return PurahFontResolver.resolvedNSFont(
+            preferredFamily: displayFamily ?? preferredFamily,
+            cjkFamily: cjkFamily,
+            fallbackDesign: fallbackDesign,
+            size: bodySize + sizeDelta,
+            weight: weight,
+            italic: italic,
+            isCJKLocale: isCJKLocale
+        )
+    }
+
+    public func monoFont(sizeDelta: CGFloat = 0, weight: NSFont.Weight = .regular, italic: Bool = false) -> NSFont {
+        PurahFontResolver.resolvedNSFont(
+            preferredFamily: monoFamily ?? "SF Mono",
+            cjkFamily: nil,
+            fallbackDesign: .monospaced,
+            size: bodySize + sizeDelta,
+            weight: weight,
+            italic: italic,
+            isCJKLocale: false
+        )
+    }
+
+    public func tableCellFont(isHeader: Bool, bold: Bool = false, italic: Bool = false) -> NSFont {
+        bodyFont(weight: bold || isHeader ? .bold : .regular, italic: italic)
+    }
+}
 
 public typealias FencedCodeBlock = QuickNotesMarkdownHelper.FencedCodeBlock
 public typealias TableBlock = QuickNotesMarkdownHelper.TableBlock
@@ -105,7 +225,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         _ rawCell: String,
         isHeader: Bool,
         alignment: TableColumnAlignment,
-        accentColor: NSColor
+        accentColor: NSColor,
+        typography: NotesEditorTypography = .default
     ) -> NSAttributedString {
         guard !rawCell.isEmpty else {
             return NSAttributedString(string: "")
@@ -124,7 +245,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
             pStyle.alignment = .right
         }
 
-        let baseFont = NSFont.systemFont(ofSize: 11, weight: isHeader ? .bold : .regular)
+        let baseFont = typography.tableCellFont(isHeader: isHeader)
         let baseColor = isHeader ? accentColor : NSColor.labelColor
         attrString.setAttributes([
             .font: baseFont,
@@ -143,7 +264,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
                 if contentRange.length > 0 {
                     attrString.addAttributes([
-                        .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium),
+                        .font: typography.monoFont(sizeDelta: -1, weight: .medium),
                         .foregroundColor: accentColor,
                         .backgroundColor: accentColor.withAlphaComponent(0.14)
                     ], range: contentRange)
@@ -176,7 +297,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         let hasItalic = existingFont.fontDescriptor.symbolicTraits.contains(.italic)
                         let traits: NSFontDescriptor.SymbolicTraits = hasItalic ? [.bold, .italic] : [.bold]
                         let desc = existingFont.fontDescriptor.withSymbolicTraits(traits)
-                        let newFont = NSFont(descriptor: desc, size: 11) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .boldFontMask)
+                        let newFont = NSFont(descriptor: desc, size: typography.bodySize) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .boldFontMask)
                         attrString.addAttribute(.font, value: newFont, range: subRange)
                     }
                 }
@@ -208,7 +329,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         let hasBold = existingFont.fontDescriptor.symbolicTraits.contains(.bold) || isHeader
                         let traits: NSFontDescriptor.SymbolicTraits = hasBold ? [.bold, .italic] : [.italic]
                         let desc = existingFont.fontDescriptor.withSymbolicTraits(traits)
-                        let newFont = NSFont(descriptor: desc, size: 11) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .italicFontMask)
+                        let newFont = NSFont(descriptor: desc, size: typography.bodySize) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .italicFontMask)
                         attrString.addAttribute(.font, value: newFont, range: subRange)
                     }
                 }
@@ -231,14 +352,17 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
     /// Highlights code syntax inside fenced code blocks with custom palettes for numbers, functions, keywords, strings, and comments.
     @MainActor
-    public static func highlightCodeSyntax(in textStorage: NSTextStorage, range: NSRange, fullString: NSString) {
+    public static func highlightCodeSyntax(
+        in textStorage: NSTextStorage,
+        range: NSRange,
+        fullString: NSString,
+        typography: NotesEditorTypography = .default
+    ) {
         guard range.length > 0 else { return }
 
-        let baseFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        let keywordFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
-        let italicDescriptor = baseFont.fontDescriptor.withSymbolicTraits([.italic, .monoSpace])
-        let commentFont = NSFont(descriptor: italicDescriptor, size: 11)
-            ?? NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
+        let baseFont = typography.monoFont(sizeDelta: -0.5)
+        let keywordFont = typography.monoFont(sizeDelta: -0.5, weight: .semibold)
+        let commentFont = typography.monoFont(sizeDelta: -0.5, italic: true)
 
         let numberColor = NSColor(red: 0.82, green: 0.60, blue: 0.40, alpha: 1.0)
         let functionColor = NSColor(red: 0.38, green: 0.69, blue: 0.94, alpha: 1.0)
@@ -744,7 +868,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
     public static func styleAttributedString(
         _ textStorage: NSTextStorage,
         accentColor: NSColor,
-        selectedRange: NSRange? = nil
+        selectedRange: NSRange? = nil,
+        typography: NotesEditorTypography = .default
     ) {
         let string = textStorage.string
         let fullRange = NSRange(location: 0, length: (string as NSString).length)
@@ -757,15 +882,14 @@ public struct QuickNotesMarkdownHelper: Sendable {
         paragraphStyle.lineSpacing = 2.5
 
         let baseAttributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+            .font: typography.bodyFont(),
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: paragraphStyle
         ]
         textStorage.setAttributes(baseAttributes, range: fullRange)
 
         let nsString = string as NSString
-        let italicDescriptor = NSFont.systemFont(ofSize: 11.5).fontDescriptor.withSymbolicTraits(.italic)
-        let italicFont = NSFont(descriptor: italicDescriptor, size: 11.5) ?? NSFontManager.shared.convert(NSFont.systemFont(ofSize: 11.5), toHaveTrait: .italicFontMask)
+        let italicFont = typography.bodyFont(italic: true)
 
         let hiddenSyntaxAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 0.01),
@@ -812,7 +936,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
             let isCursorOnOpening = isLineActive(block.openingLineRange)
             if isCursorOnOpening {
                 textStorage.addAttributes([
-                    .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
+                    .font: typography.monoFont(sizeDelta: -1, weight: .semibold),
                     .foregroundColor: NSColor.secondaryLabelColor,
                     .paragraphStyle: codeParagraphStyle
                 ], range: block.openingLineRange)
@@ -829,7 +953,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
                         let langRange = NSRange(location: block.openingLineRange.location + langRangeInLine.location, length: langRangeInLine.length)
                         textStorage.addAttributes([
-                            .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold),
+                            .font: typography.monoFont(sizeDelta: -2, weight: .bold),
                             .foregroundColor: accentColor.withAlphaComponent(0.85),
                             .paragraphStyle: codeParagraphStyle
                         ], range: langRange)
@@ -851,12 +975,17 @@ public struct QuickNotesMarkdownHelper: Sendable {
             if innerEnd > innerStart {
                 let innerRange = NSRange(location: innerStart, length: innerEnd - innerStart)
                 textStorage.addAttributes([
-                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+                    .font: typography.monoFont(sizeDelta: -0.5),
                     .foregroundColor: NSColor.labelColor,
                     .paragraphStyle: codeParagraphStyle
                 ], range: innerRange)
 
-                highlightCodeSyntax(in: textStorage, range: innerRange, fullString: nsString)
+                highlightCodeSyntax(
+                    in: textStorage,
+                    range: innerRange,
+                    fullString: nsString,
+                    typography: typography
+                )
             }
 
             // Closing fence: ALWAYS hide backticks with hiddenSyntaxAttributes unless active multi-character selection intersects it
@@ -864,7 +993,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let hasMultiCharSelection = (selectedRange != nil && selectedRange!.length > 1 && NSIntersectionRange(closingRange, selectedRange!).length > 0)
                 if hasMultiCharSelection {
                     textStorage.addAttributes([
-                        .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
+                        .font: typography.monoFont(sizeDelta: -1, weight: .semibold),
                         .foregroundColor: NSColor.secondaryLabelColor,
                         .paragraphStyle: codeParagraphStyle
                     ], range: closingRange)
@@ -888,13 +1017,13 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
                     if isSep {
                         textStorage.addAttributes([
-                            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular),
+                            .font: typography.monoFont(sizeDelta: -1),
                             .foregroundColor: accentColor.withAlphaComponent(0.55),
                             .backgroundColor: NSColor.clear
                         ], range: rowRange)
                     } else {
                         textStorage.addAttributes([
-                            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: isHeader ? .bold : .regular),
+                            .font: typography.tableCellFont(isHeader: isHeader),
                             .foregroundColor: isHeader ? accentColor : NSColor.labelColor,
                             .backgroundColor: NSColor.clear
                         ], range: rowRange)
@@ -904,7 +1033,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                             let matches = codeRegex.matches(in: string, range: rowRange)
                             for match in matches {
                                 textStorage.addAttributes([
-                                    .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium),
+                                    .font: typography.monoFont(sizeDelta: -1, weight: .medium),
                                     .foregroundColor: accentColor,
                                     .backgroundColor: accentColor.withAlphaComponent(0.14)
                                 ], range: match.range)
@@ -915,7 +1044,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                             let matches = boldRegex.matches(in: string, range: rowRange)
                             for match in matches {
                                 textStorage.addAttributes([
-                                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold),
+                                    .font: typography.tableCellFont(isHeader: isHeader, bold: true),
                                     .foregroundColor: isHeader ? accentColor : NSColor.labelColor
                                 ], range: match.range)
                             }
@@ -924,10 +1053,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         if let italicRegex {
                             let matches = italicRegex.matches(in: string, range: rowRange)
                             for match in matches {
-                                let baseFont = NSFont.monospacedSystemFont(ofSize: 11, weight: isHeader ? .bold : .regular)
-                                let italicDesc = baseFont.fontDescriptor.withSymbolicTraits([.italic, .monoSpace])
-                                let mItalicFont = NSFont(descriptor: italicDesc, size: 11)
-                                    ?? NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
+                                let mItalicFont = typography.tableCellFont(isHeader: isHeader, italic: true)
                                 textStorage.addAttribute(.font, value: mItalicFont, range: match.range)
                             }
                         }
@@ -941,7 +1067,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         if char == 0x7C { // '|'
                             textStorage.addAttributes([
                                 .foregroundColor: accentColor.withAlphaComponent(0.75),
-                                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold)
+                                .font: typography.monoFont(sizeDelta: -0.5, weight: .bold)
                             ], range: charRange)
                         } else if isSep && (char == 0x2D || char == 0x3A) { // '-' or ':'
                             textStorage.addAttribute(.foregroundColor, value: accentColor.withAlphaComponent(0.45), range: charRange)
@@ -966,7 +1092,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     } else {
                         // Inactive data or header row: set foregroundColor: .clear and backgroundColor: .clear on rowRange, keeping font: systemFont(ofSize: 11.5, weight: .regular)
                         textStorage.addAttributes([
-                            .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+                            .font: typography.bodyFont(),
                             .foregroundColor: NSColor.clear,
                             .backgroundColor: NSColor.clear
                         ], range: rowRange)
@@ -979,7 +1105,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
         for hrRange in parsedBlocks.horizontalRules {
             if isLineActive(hrRange) {
                 textStorage.addAttributes([
-                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold),
+                    .font: typography.monoFont(sizeDelta: -0.5, weight: .bold),
                     .foregroundColor: accentColor.withAlphaComponent(0.75),
                     .backgroundColor: NSColor.clear
                 ], range: hrRange)
@@ -1018,7 +1144,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
             let lineActive = isLineActive(substringRange)
 
             if trimmedString.hasPrefix("### ") || (trimmedString.hasPrefix("###") && !trimmedString.hasPrefix("####") && trimmedString.count > 3) {
-                textStorage.addAttribute(.font, value: NSFont.systemFont(ofSize: 12, weight: .bold), range: substringRange)
+                textStorage.addAttribute(.font, value: typography.headingFont(level: 3), range: substringRange)
                 let spacesCount = trimmedString.dropFirst(3).prefix(while: { $0 == " " }).count
                 let delimiterLength = 3 + spacesCount
                 let delimiterRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: delimiterLength)
@@ -1029,7 +1155,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: delimiterRange)
                 }
             } else if trimmedString.hasPrefix("## ") || (trimmedString.hasPrefix("##") && !trimmedString.hasPrefix("###") && trimmedString.count > 2) {
-                textStorage.addAttribute(.font, value: NSFont.systemFont(ofSize: 13, weight: .bold), range: substringRange)
+                textStorage.addAttribute(.font, value: typography.headingFont(level: 2), range: substringRange)
                 let spacesCount = trimmedString.dropFirst(2).prefix(while: { $0 == " " }).count
                 let delimiterLength = 2 + spacesCount
                 let delimiterRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: delimiterLength)
@@ -1040,7 +1166,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: delimiterRange)
                 }
             } else if trimmedString.hasPrefix("# ") || (trimmedString.hasPrefix("#") && !trimmedString.hasPrefix("##") && trimmedString.count > 1) {
-                textStorage.addAttribute(.font, value: NSFont.systemFont(ofSize: 14.5, weight: .bold), range: substringRange)
+                textStorage.addAttribute(.font, value: typography.headingFont(level: 1), range: substringRange)
                 let spacesCount = trimmedString.dropFirst(1).prefix(while: { $0 == " " }).count
                 let delimiterLength = 1 + spacesCount
                 let delimiterRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: delimiterLength)
@@ -1054,13 +1180,13 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let prefixRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 5)
                 textStorage.addAttributes([
                     .foregroundColor: accentColor,
-                    .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .bold)
+                    .font: typography.monoFont(weight: .bold)
                 ], range: prefixRange)
             } else if trimmedString.hasPrefix("- [x] ") || trimmedString.hasPrefix("- [X] ") {
                 let prefixRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 5)
                 textStorage.addAttributes([
                     .foregroundColor: accentColor,
-                    .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .bold)
+                    .font: typography.monoFont(weight: .bold)
                 ], range: prefixRange)
 
                 let textStart = substringRange.location + leadingWhitespaceCount + 6
@@ -1099,7 +1225,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let bulletRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 1)
                 textStorage.addAttributes([
                     .foregroundColor: accentColor,
-                    .font: NSFont.systemFont(ofSize: 11.5, weight: .bold)
+                    .font: typography.bodyFont(weight: .bold)
                 ], range: bulletRange)
             }
         }
@@ -1115,7 +1241,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 }
                 codeBlockRanges.append(match.range)
                 textStorage.addAttributes([
-                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+                    .font: typography.monoFont(sizeDelta: -0.5, weight: .medium),
                     .foregroundColor: accentColor,
                     .backgroundColor: accentColor.withAlphaComponent(0.14)
                 ], range: match.range)
@@ -1145,7 +1271,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 }
                 codeBlockRanges.append(match.range)
                 textStorage.addAttributes([
-                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+                    .font: typography.monoFont(sizeDelta: -0.5, weight: .medium),
                     .foregroundColor: accentColor,
                     .backgroundColor: accentColor.withAlphaComponent(0.12)
                 ], range: match.range)
@@ -1172,7 +1298,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     continue
                 }
                 let lineRange = trimmedLineRange(for: match.range)
-                textStorage.addAttribute(.font, value: NSFont.systemFont(ofSize: 11.5, weight: .bold), range: match.range)
+                textStorage.addAttribute(.font, value: typography.bodyFont(weight: .bold), range: match.range)
                 guard match.range.length >= 4 else { continue }
                 let openRange = NSRange(location: match.range.location, length: 2)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 2, length: 2)
