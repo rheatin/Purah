@@ -72,19 +72,27 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
             let secondary = accentColor.harmonicSecondary()
             content
                 .background(
-                    LinearGradient(
-                        stops: [
-                            .init(color: accentColor.opacity(isDark ? 0.10 : 0.045), location: 0.0),
-                            .init(color: secondary.opacity(isDark ? 0.055 : 0.022), location: 0.65),
-                            .init(color: Color.clear, location: 1.0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+                    ZStack {
+                        // Gentle diffusion backing softens dense code/text underneath
+                        // (including on the very first cold-start expansion frame) while
+                        // letting Apple's native `Glass.clear` optical refraction dominate.
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .opacity(isDark ? 0.42 : 0.48)
+                        LinearGradient(
+                            stops: [
+                                .init(color: accentColor.opacity(isDark ? 0.11 : 0.05), location: 0.0),
+                                .init(color: secondary.opacity(isDark ? 0.06 : 0.025), location: 0.65),
+                                .init(color: Color.clear, location: 1.0)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    }
                     .clipShape(shape)
                 )
                 .glassEffect(
-                    .clear.tint(isDark ? Color.black.opacity(0.16) : Color.white.opacity(0.18)),
+                    .clear.tint(isDark ? Color.black.opacity(0.22) : Color.white.opacity(0.24)),
                     in: shape
                 )
                 .contentShape(shape)
