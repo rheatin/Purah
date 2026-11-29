@@ -112,28 +112,23 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
 
                         // Layer 2: Native macOS 26+ Apple Liquid Glass sheen & rim as an
                         // independent sibling (never nesting material inside `.glassEffect`).
+                        // Pure `.clear` (no extra opaque wash) maximizes luminous translucency
+                        // while Layer 1 guarantees smooth behind-window blur on frame #1.
                         Color.clear
-                            .glassEffect(
-                                .clear.tint(isDark ? Color.black.opacity(0.08) : Color.white.opacity(0.12)),
-                                in: shape
-                            )
+                            .glassEffect(.clear, in: shape)
                             .glassEffectTransition(.identity)
 
-                        // Layer 3: Subtle clarity scrim + harmonic aurora clipped independently
+                        // Layer 3: Subtle harmonic aurora clipped independently
                         // so no parent mask layer interferes with `.glassEffect`'s native rim.
-                        ZStack {
-                            Rectangle()
-                                .fill(isDark ? Color.black.opacity(0.06) : Color.white.opacity(0.14))
-                            LinearGradient(
-                                stops: [
-                                    .init(color: accentColor.opacity(isDark ? 0.11 : 0.05), location: 0.0),
-                                    .init(color: secondary.opacity(isDark ? 0.06 : 0.025), location: 0.65),
-                                    .init(color: Color.clear, location: 1.0)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        }
+                        LinearGradient(
+                            stops: [
+                                .init(color: accentColor.opacity(isDark ? 0.09 : 0.04), location: 0.0),
+                                .init(color: secondary.opacity(isDark ? 0.05 : 0.02), location: 0.65),
+                                .init(color: Color.clear, location: 1.0)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                         .clipShape(shape)
                     }
                 }
