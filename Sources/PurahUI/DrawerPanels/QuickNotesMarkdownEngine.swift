@@ -9,6 +9,28 @@ import AppKit
 import Foundation
 import PurahCore
 
+public extension NSAttributedString.Key {
+    /// Marks any inline Markdown code span (short or long) so emphasis passes skip formatting
+    /// delimiters such as `*` or `_` inside inline code.
+    static let purahInlineCodeSpan = NSAttributedString.Key("purah.inlineCodeSpan")
+    /// Marks short inline Markdown code content eligible for a rounded micro-capsule background.
+    static let purahInlineCodeCapsule = NSAttributedString.Key("purah.inlineCodeCapsule")
+}
+
+/// Classifies inline Markdown code spans into Option C visual treatments:
+/// short tokens/flags/identifiers render as a 4pt neutral rounded micro-capsule, while
+/// longer shell commands and file paths render as clean backgroundless monospaced semantic highlight.
+public enum PurahInlineCodeClassifier: Sendable {
+    /// Short tokens/flags/identifiers (`<= 38` chars, no newlines, at most 2 spaces) render as a 4pt neutral rounded micro-capsule.
+    /// Longer shell commands / file paths (`> 38` chars or 3+ spaces) render as clean backgroundless monospaced semantic highlight.
+    public static func shouldUseCapsule(for rawCode: String) -> Bool {
+        let trimmed = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("\n"), trimmed.count <= 38 else { return false }
+        let spaceCount = trimmed.reduce(into: 0) { count, ch in if ch == " " { count += 1 } }
+        return spaceCount <= 2
+    }
+}
+
 public struct NotesEditorTypography: Equatable, Sendable {
     public let preferredFamily: String?
     public let displayFamily: String?
@@ -271,11 +293,20 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let contentRange = NSRange(location: match.range.location + 1, length: match.range.length - 2)
 
                 if contentRange.length > 0 {
-                    attrString.addAttributes([
+                    let innerCode = (attrString.string as NSString).substring(with: contentRange)
+                    var attrs: [NSAttributedString.Key: Any] = [
                         .font: typography.monoFont(sizeDelta: -1, weight: .medium),
                         .foregroundColor: accentColor,
-                        .backgroundColor: accentColor.withAlphaComponent(0.14)
-                    ], range: contentRange)
+                        .purahInlineCodeSpan: true
+                    ]
+                    if PurahInlineCodeClassifier.shouldUseCapsule(for: innerCode) {
+                        attrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.075)
+                        attrs[.purahInlineCodeCapsule] = true
+                    } else {
+                        attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                        attrs[.underlineColor] = accentColor.withAlphaComponent(0.30)
+                    }
+                    attrString.addAttributes(attrs, range: contentRange)
                 }
 
                 attrString.deleteCharacters(in: closeRange)
@@ -283,12 +314,20 @@ public struct QuickNotesMarkdownHelper: Sendable {
             }
         }
 
+        func isInlineCode(at location: Int) -> Bool {
+            guard location >= 0 && location < attrString.length else { return false }
+            if (attrString.attribute(.purahInlineCodeSpan, at: location, effectiveRange: nil) as? Bool) == true {
+                return true
+            }
+            return attrString.attribute(.backgroundColor, at: location, effectiveRange: nil) != nil
+        }
+
         // 2. Bold (**bold**)
         if let boldRegex {
             let matches = boldRegex.matches(in: attrString.string, range: NSRange(location: 0, length: (attrString.string as NSString).length))
             for match in matches.reversed() {
                 guard match.range.length >= 4 else { continue }
-                if attrString.attribute(.backgroundColor, at: match.range.location, effectiveRange: nil) != nil {
+                if isInlineCode(at: match.range.location) {
                     continue
                 }
 
@@ -298,7 +337,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
                 if contentRange.length > 0 {
                     attrString.enumerateAttribute(.font, in: contentRange, options: []) { value, subRange, _ in
-                        if attrString.attribute(.backgroundColor, at: subRange.location, effectiveRange: nil) != nil {
+                        if isInlineCode(at: subRange.location) {
                             return
                         }
                         let existingFont = value as? NSFont ?? baseFont
@@ -320,7 +359,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
             let matches = italicRegex.matches(in: attrString.string, range: NSRange(location: 0, length: (attrString.string as NSString).length))
             for match in matches.reversed() {
                 guard match.range.length >= 2 else { continue }
-                if attrString.attribute(.backgroundColor, at: match.range.location, effectiveRange: nil) != nil {
+                if isInlineCode(at: match.range.location) {
                     continue
                 }
 
@@ -330,7 +369,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
                 if contentRange.length > 0 {
                     attrString.enumerateAttribute(.font, in: contentRange, options: []) { value, subRange, _ in
-                        if attrString.attribute(.backgroundColor, at: subRange.location, effectiveRange: nil) != nil {
+                        if isInlineCode(at: subRange.location) {
                             return
                         }
                         let existingFont = value as? NSFont ?? baseFont
@@ -1037,20 +1076,46 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         ], range: rowRange)
 
                         // Support inline bold, italic, and code inside active table rows
+                        var activeRowCodeRanges: [NSRange] = []
                         if let codeRegex {
                             let matches = codeRegex.matches(in: string, range: rowRange)
                             for match in matches {
+                                activeRowCodeRanges.append(match.range)
+                                guard match.range.length >= 2 else { continue }
+                                let innerRange = NSRange(location: match.range.location + 1, length: match.range.length - 2)
+                                let innerCode = innerRange.length > 0 ? nsString.substring(with: innerRange) : ""
+                                let useCapsule = PurahInlineCodeClassifier.shouldUseCapsule(for: innerCode)
+
                                 textStorage.addAttributes([
                                     .font: typography.monoFont(sizeDelta: -1, weight: .medium),
                                     .foregroundColor: accentColor,
-                                    .backgroundColor: accentColor.withAlphaComponent(0.14)
+                                    .purahInlineCodeSpan: true
                                 ], range: match.range)
+
+                                if innerRange.length > 0 {
+                                    if useCapsule {
+                                        textStorage.addAttribute(.purahInlineCodeCapsule, value: true, range: innerRange)
+                                    } else {
+                                        textStorage.addAttributes([
+                                            .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                            .underlineColor: accentColor.withAlphaComponent(0.30)
+                                        ], range: innerRange)
+                                    }
+                                }
+
+                                let openRange = NSRange(location: match.range.location, length: 1)
+                                let closeRange = NSRange(location: match.range.location + match.range.length - 1, length: 1)
+                                textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: openRange)
+                                textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: closeRange)
                             }
                         }
 
                         if let boldRegex {
                             let matches = boldRegex.matches(in: string, range: rowRange)
                             for match in matches {
+                                if activeRowCodeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                                    continue
+                                }
                                 textStorage.addAttributes([
                                     .font: typography.tableCellFont(isHeader: isHeader, bold: true),
                                     .foregroundColor: isHeader ? accentColor : NSColor.labelColor
@@ -1061,6 +1126,9 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         if let italicRegex {
                             let matches = italicRegex.matches(in: string, range: rowRange)
                             for match in matches {
+                                if activeRowCodeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                                    continue
+                                }
                                 let mItalicFont = typography.tableCellFont(isHeader: isHeader, italic: true)
                                 textStorage.addAttribute(.font, value: mItalicFont, range: match.range)
                             }
@@ -1241,6 +1309,30 @@ public struct QuickNotesMarkdownHelper: Sendable {
         // 5. Style inline code blocks, inline code, bold, and italics outside structural blocks
         var codeBlockRanges: [NSRange] = []
 
+        func applyBoundaryKerningForCapsule(openRange: NSRange, closeRange: NSRange, lineRange: NSRange) {
+            let lineEnd = lineRange.location + lineRange.length
+            let isPrecededByWhitespace: Bool = {
+                guard openRange.location > lineRange.location else { return false }
+                let ch = nsString.character(at: openRange.location - 1)
+                guard let scalar = UnicodeScalar(ch) else { return false }
+                return CharacterSet.whitespaces.contains(scalar)
+            }()
+            let isFollowedByWhitespace: Bool = {
+                let afterLoc = closeRange.location + closeRange.length
+                guard afterLoc < lineEnd else { return true }
+                let ch = nsString.character(at: afterLoc)
+                guard let scalar = UnicodeScalar(ch) else { return false }
+                return CharacterSet.whitespaces.contains(scalar)
+            }()
+
+            let openTailRange = NSRange(location: openRange.location + openRange.length - 1, length: 1)
+            let closeTailRange = NSRange(location: closeRange.location + closeRange.length - 1, length: 1)
+            textStorage.addAttribute(.kern, value: isPrecededByWhitespace ? 1.5 : 2.5, range: openTailRange)
+            if closeRange.location + closeRange.length < lineEnd {
+                textStorage.addAttribute(.kern, value: isFollowedByWhitespace ? 1.5 : 2.5, range: closeTailRange)
+            }
+        }
+
         if let inlineCodeBlockRegex {
             let matches = inlineCodeBlockRegex.matches(in: string, range: fullRange)
             for match in matches {
@@ -1248,13 +1340,28 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     continue
                 }
                 codeBlockRanges.append(match.range)
+                guard match.range.length >= 6 else { continue }
+                let innerRange = NSRange(location: match.range.location + 3, length: match.range.length - 6)
+                let innerCode = innerRange.length > 0 ? nsString.substring(with: innerRange) : ""
+                let useCapsule = PurahInlineCodeClassifier.shouldUseCapsule(for: innerCode)
+
                 textStorage.addAttributes([
                     .font: typography.monoFont(sizeDelta: -0.5, weight: .medium),
                     .foregroundColor: accentColor,
-                    .backgroundColor: accentColor.withAlphaComponent(0.14)
+                    .purahInlineCodeSpan: true
                 ], range: match.range)
 
-                guard match.range.length >= 6 else { continue }
+                if innerRange.length > 0 {
+                    if useCapsule {
+                        textStorage.addAttribute(.purahInlineCodeCapsule, value: true, range: innerRange)
+                    } else {
+                        textStorage.addAttributes([
+                            .underlineStyle: NSUnderlineStyle.single.rawValue,
+                            .underlineColor: accentColor.withAlphaComponent(0.30)
+                        ], range: innerRange)
+                    }
+                }
+
                 let lineRange = trimmedLineRange(for: match.range)
                 let openRange = NSRange(location: match.range.location, length: 3)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 3, length: 3)
@@ -1264,6 +1371,9 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: openRange)
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: closeRange)
+                    if useCapsule {
+                        applyBoundaryKerningForCapsule(openRange: openRange, closeRange: closeRange, lineRange: lineRange)
+                    }
                 }
             }
         }
@@ -1278,12 +1388,28 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     continue
                 }
                 codeBlockRanges.append(match.range)
+                guard match.range.length >= 2 else { continue }
+                let innerRange = NSRange(location: match.range.location + 1, length: match.range.length - 2)
+                let innerCode = innerRange.length > 0 ? nsString.substring(with: innerRange) : ""
+                let useCapsule = PurahInlineCodeClassifier.shouldUseCapsule(for: innerCode)
+
                 textStorage.addAttributes([
                     .font: typography.monoFont(sizeDelta: -0.5, weight: .medium),
                     .foregroundColor: accentColor,
-                    .backgroundColor: accentColor.withAlphaComponent(0.12)
+                    .purahInlineCodeSpan: true
                 ], range: match.range)
-                guard match.range.length >= 2 else { continue }
+
+                if innerRange.length > 0 {
+                    if useCapsule {
+                        textStorage.addAttribute(.purahInlineCodeCapsule, value: true, range: innerRange)
+                    } else {
+                        textStorage.addAttributes([
+                            .underlineStyle: NSUnderlineStyle.single.rawValue,
+                            .underlineColor: accentColor.withAlphaComponent(0.30)
+                        ], range: innerRange)
+                    }
+                }
+
                 let lineRange = trimmedLineRange(for: match.range)
                 let openRange = NSRange(location: match.range.location, length: 1)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 1, length: 1)
@@ -1293,16 +1419,33 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: openRange)
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: closeRange)
+                    if useCapsule {
+                        applyBoundaryKerningForCapsule(openRange: openRange, closeRange: closeRange, lineRange: lineRange)
+                    }
                 }
             }
         }
 
         let allCodeRanges = structuralRanges + codeBlockRanges
 
+        func intersectsInlineCode(_ range: NSRange) -> Bool {
+            if allCodeRanges.contains(where: { NSIntersectionRange($0, range).length > 0 }) {
+                return true
+            }
+            var found = false
+            textStorage.enumerateAttribute(.purahInlineCodeSpan, in: range, options: []) { value, _, stop in
+                if (value as? Bool) == true {
+                    found = true
+                    stop.pointee = true
+                }
+            }
+            return found
+        }
+
         if let boldRegex {
             let matches = boldRegex.matches(in: string, range: fullRange)
             for match in matches {
-                if allCodeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                if intersectsInlineCode(match.range) {
                     continue
                 }
                 let lineRange = trimmedLineRange(for: match.range)
@@ -1323,7 +1466,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
         if let italicRegex {
             let matches = italicRegex.matches(in: string, range: fullRange)
             for match in matches {
-                if allCodeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                if intersectsInlineCode(match.range) {
                     continue
                 }
                 textStorage.addAttribute(.font, value: italicFont, range: match.range)

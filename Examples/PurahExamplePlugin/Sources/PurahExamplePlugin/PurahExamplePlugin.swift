@@ -1,42 +1,66 @@
 // Examples/PurahExamplePlugin/Sources/PurahExamplePlugin/PurahExamplePlugin.swift
 import SwiftUI
 import AppKit
+import Observation
+
+// MARK: - Live View Session (purahUpdateContext -> @Observable)
+/// Per-view reactive context holder. Attached weakly to each retained `NSHostingView`
+/// so when the user switches themes, adjusts tactility sliders, or resizes the pod,
+/// `purahUpdateContext` updates `session.context` and SwiftUI re-renders on the
+/// exact same frame without reconstructing the view hierarchy.
+@MainActor
+@Observable
+final class ZenViewSession {
+    var context: PurahExternalContext?
+
+    init(context: PurahExternalContext? = nil) {
+        self.context = context
+    }
+
+    private static let sessions = NSMapTable<NSView, ZenViewSession>.weakToStrongObjects()
+
+    static func retain<V: View>(
+        context: PurahExternalContext? = nil,
+        @ViewBuilder makeView: (ZenViewSession) -> V
+    ) -> UnsafeMutableRawPointer {
+        let session = ZenViewSession(context: context)
+        let pointer = PurahViewHost.retain(makeView(session))
+        let view = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
+        sessions.setObject(session, forKey: view)
+        return pointer
+    }
+
+    static func update(viewPtr: UnsafeMutableRawPointer, context: PurahExternalContext) {
+        let view = Unmanaged<NSView>.fromOpaque(viewPtr).takeUnretainedValue()
+        sessions.object(forKey: view)?.context = context
+    }
+}
 
 // MARK: - State Container
 @MainActor
-final class ZenCounterState: ObservableObject {
+@Observable
+final class ZenCounterState {
     static let shared = ZenCounterState()
 
-    @Published var count: Int = 0
-    @Published var targetGoal: Int = 10 {
+    var count: Int = 0
+    var targetGoal: Int = 10 {
         didSet {
             UserDefaults.standard.set(targetGoal, forKey: "purah.plugin.com.example.focus.targetGoal")
         }
     }
-    @Published var stepSize: Int = 1 {
+    var stepSize: Int = 1 {
         didSet {
             UserDefaults.standard.set(stepSize, forKey: "purah.plugin.com.example.focus.stepSize")
         }
     }
+    var focusIntention: String = "" {
+        didSet {
+            UserDefaults.standard.set(focusIntention, forKey: "purah.plugin.com.example.focus.focusIntention")
+        }
+    }
     /// Evidence that the host-driven polling path is alive; shown in settings.
-    @Published var pollTickCount: Int = 0
-    @Published var activeSessionTitle: String?
-
-    func notePollTick() {
-        pollTickCount += 1
-    }
-
-    func noteContext(_ context: PurahExternalContext, for view: NSView) {
-        // A real plugin would re-render from these values. The example only
-        // proves the payload arrives with the fields it expects.
-        _ = context.isExpanded
-        _ = context.visibleSubItemIds
-        _ = view
-    }
-
-    func startSession(_ session: ZenSession) {
-        activeSessionTitle = session.title
-    }
+    var pollTickCount: Int = 0
+    var activeSessionTitle: String?
 
     init() {
         self.count = UserDefaults.standard.integer(forKey: "purah.plugin.com.example.focus.currentCount")
@@ -44,6 +68,7 @@ final class ZenCounterState: ObservableObject {
         self.targetGoal = savedGoal > 0 ? savedGoal : 10
         let savedStep = UserDefaults.standard.integer(forKey: "purah.plugin.com.example.focus.stepSize")
         self.stepSize = savedStep > 0 ? savedStep : 1
+        self.focusIntention = UserDefaults.standard.string(forKey: "purah.plugin.com.example.focus.focusIntention") ?? ""
     }
 
     func increment() {
@@ -60,114 +85,132 @@ final class ZenCounterState: ObservableObject {
         count = 0
         UserDefaults.standard.set(count, forKey: "purah.plugin.com.example.focus.currentCount")
     }
+
+    func notePollTick() {
+        pollTickCount += 1
+    }
+
+    func startSession(_ session: ZenSession) {
+        activeSessionTitle = session.title
+    }
 }
 
-// MARK: - SwiftUI Views
+// MARK: - SwiftUI Views (ABI v2 Tactile Surface Primitives)
 struct ZenDrawerView: View {
-    @ObservedObject private var state = ZenCounterState.shared
-    private let accentColor = Color(red: 1.0, green: 0.42, blue: 0.42)
+    @Bindable private var state = ZenCounterState.shared
+    let session: ZenViewSession
+    @FocusState private var isIntentionFocused: Bool
+
+    private var theme: PurahExternalThemeTokens? { session.context?.theme }
+    private var primaryInk: Color { theme?.primaryInk ?? .primary }
+    private var secondaryInk: Color { theme?.secondaryInk ?? .secondary }
+    private var fontDesign: Font.Design { theme?.fontDesign ?? .rounded }
+    private var accentColor: Color {
+        if let hex = session.context?.accentColorHex {
+            return Color(hex: hex)
+        }
+        return theme?.primaryAccent ?? Color(hex: "#FF6B6B")
+    }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Spacer()
-
-            // Large Hero Counter Display
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(accentColor.opacity(0.15))
-                        .frame(width: 52, height: 52)
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundColor(accentColor)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(state.count)")
-                            .font(.system(size: 34, weight: .heavy, design: .rounded))
-                            .foregroundColor(.primary)
-                        Text("/ \(state.targetGoal)")
-                            .font(.system(size: 14, weight: .bold, design: .monospaced))
-                            .foregroundColor(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            // +Z Elevated Hero Counter Card — automatically adapts across all 5 themes
+            // (Liquid Native, Obsidian Mono, Sheikah Slate, Daylight Paper, Tactile Studio)
+            PurahExternalElevatedCard(context: session.context) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(accentColor.opacity(0.16))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(accentColor)
                     }
-                    Text("Completed Focus Cycles")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-            }
-            .padding(10)
-            .background(Color.primary.opacity(0.035))
-            .cornerRadius(8)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(Color.primary.opacity(0.1), lineWidth: 0.6)
-            )
 
-            // Tactile Action Buttons
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text("\(state.count)")
+                                .font(.system(size: 28, weight: .heavy, design: fontDesign))
+                                .foregroundColor(primaryInk)
+                            Text("/ \(state.targetGoal)")
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundColor(secondaryInk)
+                        }
+                        Text(state.activeSessionTitle.map { "Active: \($0)" } ?? "Completed Focus Cycles")
+                            .font(.system(size: 10, weight: .medium, design: fontDesign))
+                            .foregroundColor(secondaryInk)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+            }
+
+            // -Z Recessed Intention Input Well — sunken crease, focus ring, or neumorphic deboss
+            PurahExternalRecessedField(context: session.context, isFocused: isIntentionFocused) {
+                HStack(spacing: 6) {
+                    Image(systemName: "scope")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(isIntentionFocused ? accentColor : secondaryInk)
+                    TextField("Current focus intention...", text: $state.focusIntention)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, design: fontDesign))
+                        .foregroundColor(primaryInk)
+                        .focused($isIntentionFocused)
+                }
+            }
+
+            // Tactile Keycap Action Row — automatic press depression & reduce-motion support
             HStack(spacing: 8) {
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                PurahExternalTactileButton(context: session.context) {
+                    PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "alignment")
                     state.decrement()
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "minus")
                             .font(.system(size: 9, weight: .bold))
                         Text("Minus")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold, design: fontDesign))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(Color.secondary.opacity(0.12))
-                    .foregroundColor(.secondary)
-                    .cornerRadius(6)
+                    .foregroundColor(secondaryInk)
                 }
-                .buttonStyle(.plain)
 
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                PurahExternalTactileButton(context: session.context) {
+                    PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "alignment")
                     state.increment()
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "plus")
                             .font(.system(size: 9, weight: .bold))
-                        Text("Add")
-                            .font(.system(size: 10, weight: .semibold))
+                        Text("Add +\(state.stepSize)")
+                            .font(.system(size: 10.5, weight: .bold, design: fontDesign))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(accentColor)
-                    .foregroundColor(.white)
-                    .cornerRadius(6)
+                    .foregroundColor(accentColor)
                 }
-                .buttonStyle(.plain)
 
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
+                PurahExternalTactileButton(context: session.context) {
+                    PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "levelChange")
                     state.reset()
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                         .font(.system(size: 10, weight: .bold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.secondary.opacity(0.12))
-                        .foregroundColor(.secondary)
-                        .cornerRadius(6)
+                        .foregroundColor(secondaryInk)
                 }
-                .buttonStyle(.plain)
                 .help("Reset counter to 0")
             }
 
-            Spacer()
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
 struct ZenHeaderAccessoryView: View {
-    @ObservedObject private var state = ZenCounterState.shared
-    private let accentColor = Color(red: 1.0, green: 0.42, blue: 0.42)
+    private var state = ZenCounterState.shared
+    private let accentColor = Color(hex: "#FF6B6B")
 
     var body: some View {
         Text("\(state.count) ZEN")
@@ -181,12 +224,12 @@ struct ZenHeaderAccessoryView: View {
 }
 
 struct ZenHeaderTrailingView: View {
-    @ObservedObject private var state = ZenCounterState.shared
-    private let accentColor = Color(red: 1.0, green: 0.42, blue: 0.42)
+    private var state = ZenCounterState.shared
+    private let accentColor = Color(hex: "#FF6B6B")
 
     var body: some View {
         Button {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+            PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "alignment")
             state.increment()
         } label: {
             HStack(spacing: 2) {
@@ -207,16 +250,17 @@ struct ZenHeaderTrailingView: View {
 }
 
 struct ZenSettingsView: View {
-    @ObservedObject private var state = ZenCounterState.shared
+    @Bindable private var state = ZenCounterState.shared
+    let session: ZenViewSession
     private let pluginId = "com.example.focus"
-    private let accentColor = Color(red: 1.0, green: 0.42, blue: 0.42)
+    private let accentColor = Color(hex: "#FF6B6B")
 
     var body: some View {
         PurahExternalSettingsCard(
             title: "Zen Counter Configuration",
-            subtitle: "Configure target cycles and step increments",
+            subtitle: "Configure target cycles and step increments (poll ticks: \(state.pollTickCount))",
             icon: "flame.fill",
-            iconColor: accentColor
+            iconColor: session.context?.theme?.primaryAccent ?? accentColor
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 PurahExternalSettingStepperRow(
@@ -295,6 +339,11 @@ private let manifestJSON = """
 }
 """
 
+@_cdecl("purahPluginABIVersion")
+public func purahPluginABIVersion() -> UnsafePointer<CChar> {
+    return ("1" as NSString).utf8String!
+}
+
 @_cdecl("purahPluginManifestJSON")
 public func purahPluginManifestJSON() -> UnsafePointer<CChar> {
     return (manifestJSON as NSString).utf8String!
@@ -319,27 +368,35 @@ public func purahRailBarStateJSON(contextJSON: UnsafePointer<CChar>) -> UnsafePo
 @MainActor
 @_cdecl("purahCreateDrawerView")
 public func purahCreateDrawerView() -> UnsafeMutableRawPointer {
-    PurahViewHost.retain(ZenDrawerView())
+    ZenViewSession.retain { session in
+        ZenDrawerView(session: session)
+    }
 }
 
 @MainActor
 @_cdecl("purahCreateDrawerViewWithContext")
 public func purahCreateDrawerViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer {
-    _ = PurahExternalContext.decode(from: contextJSON)
-    return PurahViewHost.retain(ZenDrawerView())
+    let context = PurahExternalContext.decode(from: contextJSON)
+    return ZenViewSession.retain(context: context) { session in
+        ZenDrawerView(session: session)
+    }
 }
 
 @MainActor
 @_cdecl("purahCreateSettingsView")
 public func purahCreateSettingsView() -> UnsafeMutableRawPointer {
-    PurahViewHost.retain(ZenSettingsView())
+    ZenViewSession.retain { session in
+        ZenSettingsView(session: session)
+    }
 }
 
 @MainActor
 @_cdecl("purahCreateSettingsViewWithContext")
 public func purahCreateSettingsViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer {
-    _ = PurahExternalContext.decode(from: contextJSON)
-    return PurahViewHost.retain(ZenSettingsView())
+    let context = PurahExternalContext.decode(from: contextJSON)
+    return ZenViewSession.retain(context: context) { session in
+        ZenSettingsView(session: session)
+    }
 }
 
 @MainActor
@@ -386,7 +443,7 @@ public func purahOnHeaderAction(
 ) {
     let actionId = String(cString: actionIdPtr)
     if actionId == "increment" {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "alignment")
         ZenCounterState.shared.increment()
     }
 }
@@ -425,14 +482,13 @@ public func purahOnPollingTick(contextJSON: UnsafePointer<CChar>) {
 }
 
 /// Push a fresh context into a view the plugin already created. Without this
-/// the factory runs once and the view never learns that the drawer opened or
-/// the pod got pinned.
+/// the factory runs once and the view never learns that the theme changed,
+/// the drawer opened, or the pod got pinned.
 @MainActor
 @_cdecl("purahUpdateContext")
 public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: UnsafePointer<CChar>) {
     guard let context = PurahExternalContext.decode(from: contextJSON) else { return }
-    let view = Unmanaged<NSView>.fromOpaque(viewPtr).takeUnretainedValue()
-    ZenCounterState.shared.noteContext(context, for: view)
+    ZenViewSession.update(viewPtr: viewPtr, context: context)
 }
 
 /// Stepped-mode rail tap with the clicked chip's identity.
@@ -529,10 +585,12 @@ public func purahCreateSteppedRowAccessoryWithContext(
     contextJSON: UnsafePointer<CChar>,
     subItemId: UnsafePointer<CChar>
 ) -> UnsafeMutableRawPointer? {
-    _ = PurahExternalContext.decode(from: contextJSON)
+    let context = PurahExternalContext.decode(from: contextJSON)
     let id = String(cString: subItemId)
     guard let session = ZenSessions.session(for: id) else { return nil }
-    return PurahViewHost.retain(ZenSessionRowAccessoryView(session: session))
+    return ZenViewSession.retain(context: context) { viewSession in
+        ZenSessionRowAccessoryView(viewSession: viewSession, session: session)
+    }
 }
 
 /// Progressive-disclosure body content rendered below the host's stepped row
@@ -544,10 +602,25 @@ public func purahCreateSteppedDrawerContentWithContext(
     contextJSON: UnsafePointer<CChar>,
     subItemId: UnsafePointer<CChar>
 ) -> UnsafeMutableRawPointer? {
-    _ = PurahExternalContext.decode(from: contextJSON)
+    let context = PurahExternalContext.decode(from: contextJSON)
     let id = String(cString: subItemId)
     guard let session = ZenSessions.session(for: id) else { return nil }
-    return PurahViewHost.retain(ZenSessionBodyView(session: session))
+    return ZenViewSession.retain(context: context) { viewSession in
+        ZenSessionBodyView(viewSession: viewSession, session: session)
+    }
+}
+
+/// Content-only list for the `+N more` merged overview drawer.
+/// Never draw a second header here — the host supplies the overview header.
+@MainActor
+@_cdecl("purahCreateOverviewDrawerContentWithContext")
+public func purahCreateOverviewDrawerContentWithContext(
+    contextJSON: UnsafePointer<CChar>
+) -> UnsafeMutableRawPointer? {
+    let context = PurahExternalContext.decode(from: contextJSON)
+    return ZenViewSession.retain(context: context) { viewSession in
+        ZenOverviewListView(viewSession: viewSession)
+    }
 }
 
 /// Dynamic telemetry: the bar turns amber once the session goal is reached.
@@ -570,11 +643,15 @@ public func purahDynamicAccentColorHex(contextJSON: UnsafePointer<CChar>) -> Uns
 }
 
 struct ZenSessionRowAccessoryView: View {
+    let viewSession: ZenViewSession
     let session: ZenSession
-    private let accentColor = Color(red: 1.0, green: 0.42, blue: 0.42)
+
+    private var accentColor: Color {
+        viewSession.context?.theme?.primaryAccent ?? Color(hex: "#FF6B6B")
+    }
 
     var body: some View {
-        Button {
+        PurahExternalTactileButton(context: viewSession.context) {
             ZenCounterState.shared.startSession(session)
             ZenCounterState.shared.increment()
             PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "alignment")
@@ -585,28 +662,62 @@ struct ZenSessionRowAccessoryView: View {
                 Text("Start")
                     .font(.system(size: 9.5, weight: .semibold))
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(accentColor.opacity(0.18)))
             .foregroundColor(accentColor)
         }
-        .buttonStyle(.plain)
     }
 }
 
 struct ZenSessionBodyView: View {
+    let viewSession: ZenViewSession
     let session: ZenSession
 
+    private var secondaryInk: Color {
+        viewSession.context?.theme?.secondaryInk ?? .secondary
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Focus for \(session.minutes) minutes without context switching.")
-                .font(.system(size: 10.5))
-                .foregroundColor(.secondary)
-                .lineLimit(2)
+        VStack(alignment: .leading, spacing: 8) {
+            PurahExternalElevatedCard(context: viewSession.context) {
+                Text("Focus for \(session.minutes) minutes without context switching.")
+                    .font(.system(size: 10.5, design: viewSession.context?.theme?.fontDesign ?? .default))
+                    .foregroundColor(secondaryInk)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             Spacer(minLength: 0)
         }
         .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+struct ZenOverviewListView: View {
+    let viewSession: ZenViewSession
+
+    private var remainingSessions: [ZenSession] {
+        let visible = Set(viewSession.context?.visibleSubItemIds ?? [])
+        return ZenSessions.all.filter { !visible.contains("com.example.focus-\($0.id)") }
+    }
+
+    var body: some View {
+        let items = remainingSessions.isEmpty ? ZenSessions.all : remainingSessions
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(items) { session in
+                    PurahExternalElevatedCard(context: viewSession.context) {
+                        HStack {
+                            Text(session.title)
+                                .font(.system(size: 11, weight: .medium, design: viewSession.context?.theme?.fontDesign ?? .default))
+                                .foregroundColor(viewSession.context?.theme?.primaryInk ?? .primary)
+                            Spacer()
+                            Text("\(session.minutes)m")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(viewSession.context?.theme?.secondaryInk ?? .secondary)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 }

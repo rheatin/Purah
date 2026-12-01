@@ -219,6 +219,101 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
     public let titleTracking: Double
     public let labelTracking: Double
     public let uppercaseSectionLabels: Bool
+    // Additive ABI v2 surface physics & tactile tokens (optional so v1 JSON decodes cleanly)
+    public let backdropMode: String?
+    public let grainKind: String?
+    public let grainIntensity: Double?
+    public let topLightSheenStrength: Double?
+    public let elevatedSpecularStrength: Double?
+    public let elevatedBottomShadowStrength: Double?
+    public let recessedInnerShadowStrength: Double?
+    public let railFinish: String?
+    public let specularBorderHex: String?
+    public let specularBorderOpacity: Double?
+    public let controlElevatedFillHex: String?
+    public let controlElevatedFillOpacity: Double?
+
+    public init(
+        themeId: String,
+        materialPreset: String,
+        borderStyle: String,
+        typographyStyle: String,
+        surface0Hex: String,
+        cardFillHex: String,
+        cardFillOpacity: Double,
+        controlFillHex: String,
+        controlFillOpacity: Double,
+        hairlineBorderHex: String,
+        hairlineBorderOpacity: Double,
+        primaryInkHex: String,
+        secondaryInkHex: String,
+        primaryAccentHex: String,
+        warningAccentHex: String,
+        dangerAccentHex: String,
+        successAccentHex: String,
+        cardRadius: Double,
+        controlRadius: Double,
+        borderWidth: Double,
+        displayFontFamily: String?,
+        bodyFontFamily: String?,
+        monoFontFamily: String?,
+        cjkFontFamily: String?,
+        titleTracking: Double,
+        labelTracking: Double,
+        uppercaseSectionLabels: Bool,
+        backdropMode: String? = nil,
+        grainKind: String? = nil,
+        grainIntensity: Double? = nil,
+        topLightSheenStrength: Double? = nil,
+        elevatedSpecularStrength: Double? = nil,
+        elevatedBottomShadowStrength: Double? = nil,
+        recessedInnerShadowStrength: Double? = nil,
+        railFinish: String? = nil,
+        specularBorderHex: String? = nil,
+        specularBorderOpacity: Double? = nil,
+        controlElevatedFillHex: String? = nil,
+        controlElevatedFillOpacity: Double? = nil
+    ) {
+        self.themeId = themeId
+        self.materialPreset = materialPreset
+        self.borderStyle = borderStyle
+        self.typographyStyle = typographyStyle
+        self.surface0Hex = surface0Hex
+        self.cardFillHex = cardFillHex
+        self.cardFillOpacity = cardFillOpacity
+        self.controlFillHex = controlFillHex
+        self.controlFillOpacity = controlFillOpacity
+        self.hairlineBorderHex = hairlineBorderHex
+        self.hairlineBorderOpacity = hairlineBorderOpacity
+        self.primaryInkHex = primaryInkHex
+        self.secondaryInkHex = secondaryInkHex
+        self.primaryAccentHex = primaryAccentHex
+        self.warningAccentHex = warningAccentHex
+        self.dangerAccentHex = dangerAccentHex
+        self.successAccentHex = successAccentHex
+        self.cardRadius = cardRadius
+        self.controlRadius = controlRadius
+        self.borderWidth = borderWidth
+        self.displayFontFamily = displayFontFamily
+        self.bodyFontFamily = bodyFontFamily
+        self.monoFontFamily = monoFontFamily
+        self.cjkFontFamily = cjkFontFamily
+        self.titleTracking = titleTracking
+        self.labelTracking = labelTracking
+        self.uppercaseSectionLabels = uppercaseSectionLabels
+        self.backdropMode = backdropMode
+        self.grainKind = grainKind
+        self.grainIntensity = grainIntensity
+        self.topLightSheenStrength = topLightSheenStrength
+        self.elevatedSpecularStrength = elevatedSpecularStrength
+        self.elevatedBottomShadowStrength = elevatedBottomShadowStrength
+        self.recessedInnerShadowStrength = recessedInnerShadowStrength
+        self.railFinish = railFinish
+        self.specularBorderHex = specularBorderHex
+        self.specularBorderOpacity = specularBorderOpacity
+        self.controlElevatedFillHex = controlElevatedFillHex
+        self.controlElevatedFillOpacity = controlElevatedFillOpacity
+    }
 
     @MainActor
     public static func resolve(
@@ -226,6 +321,7 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
         isDark: Bool
     ) -> PurahABIThemeTokens {
         let variant = pack.resolvedVariant(forDark: isDark)
+        let physics = pack.physics
         return PurahABIThemeTokens(
             themeId: pack.id,
             materialPreset: pack.materialPreset.rawValue,
@@ -253,7 +349,19 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
             cjkFontFamily: pack.typography.cjkFontFamily,
             titleTracking: pack.typography.titleTracking,
             labelTracking: pack.typography.labelTracking,
-            uppercaseSectionLabels: pack.typography.uppercaseSectionLabels
+            uppercaseSectionLabels: pack.typography.uppercaseSectionLabels,
+            backdropMode: physics.backdropMode.rawValue,
+            grainKind: physics.grainKind.rawValue,
+            grainIntensity: physics.grainIntensity,
+            topLightSheenStrength: physics.topLightSheenStrength,
+            elevatedSpecularStrength: physics.elevatedSpecularStrength,
+            elevatedBottomShadowStrength: physics.elevatedBottomShadowStrength,
+            recessedInnerShadowStrength: physics.recessedInnerShadowStrength,
+            railFinish: physics.railFinish.rawValue,
+            specularBorderHex: variant.specularBorderHex,
+            specularBorderOpacity: variant.specularBorderOpacity,
+            controlElevatedFillHex: variant.controlElevatedFillHex,
+            controlElevatedFillOpacity: variant.controlElevatedFillOpacity
         )
     }
 }

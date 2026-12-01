@@ -77,7 +77,7 @@ public struct MusicDrawerView: View {
                     Text("music.openPlayer".localized)
                 .font(tokens.bodyFont(size: 10.5, weight: .bold))
                 }
-                .foregroundColor(.black)
+                .foregroundColor(musicColor.contrastingSolidInk)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)
                 .background(musicColor)

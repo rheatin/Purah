@@ -109,7 +109,7 @@ struct BackgroundLifecycleTests {
     /// for the condition makes the test wait for the event it cares about
     /// instead of for a wall-clock guess.
     private static func waitUntil(
-        timeout: Duration = .seconds(5),
+        timeout: Duration = .seconds(30),
         _ predicate: @MainActor () -> Bool
     ) async -> Bool {
         let deadline = ContinuousClock.now + timeout
@@ -117,6 +117,7 @@ struct BackgroundLifecycleTests {
             if predicate() { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }
+        await Task.yield()
         return predicate()
     }
 

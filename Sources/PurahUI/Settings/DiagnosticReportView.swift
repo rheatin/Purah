@@ -15,6 +15,8 @@ public struct DiagnosticReportView: View {
 
     private var logger: DiagnosticLogger { DiagnosticLogger.shared }
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
     private let storageRoots: PluginStorageRoots
 
     public init(
@@ -141,7 +143,7 @@ public struct DiagnosticReportView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("tab.system".localized)
                     .font(.headline.weight(.semibold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Text("system.subtitle".localized)
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -261,7 +263,7 @@ public struct DiagnosticReportView: View {
             HStack {
                 Label("Diagnostic Trace Log", systemImage: "terminal.fill")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
 
                 Spacer()
 
@@ -332,7 +334,7 @@ public struct DiagnosticReportView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                .foregroundColor(tokens.hudPrimaryInk)
             content()
         }
         .cardSurface(palette: palette)

@@ -38,9 +38,14 @@ public struct InteractionSettingsView: View {
     @State private var expandedAlertPodId: String?
     @State private var flashingAlertPodId: String?
     @State private var focusTask: Task<Void, Never>?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var theme: ThemeManager {
         ThemeManager.shared
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(
@@ -159,7 +164,7 @@ public struct InteractionSettingsView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Color(nsColor: .controlBackgroundColor))
+                .background(tokens.controlFill)
                 .cornerRadius(6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
@@ -224,7 +229,7 @@ public struct InteractionSettingsView: View {
                                 .font(.title2)
                             Text("motion.title".localized)
                                 .font(.title3.weight(.bold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
                         }
                         Text("motion.subtitle".localized)
@@ -243,7 +248,7 @@ public struct InteractionSettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("interaction.trigger.mode.title".localized)
                                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text(store.edgeTriggerMode.localizedSubtitle)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -271,7 +276,7 @@ public struct InteractionSettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("interaction.trigger.sensitivity.title".localized)
                                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("interaction.trigger.sensitivity.subtitle".localized)
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
@@ -484,7 +489,7 @@ public struct InteractionSettingsView: View {
 
                                             Text(entry.plugin.manifest.displayName)
                                                 .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                                .foregroundColor(tokens.hudPrimaryInk)
                                                 .lineLimit(1)
 
                                             Text(podAlertDetail(entry))
@@ -616,7 +621,7 @@ public struct InteractionSettingsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("sensory.haptics.title".localized)
                                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                        .foregroundColor(tokens.hudPrimaryInk)
                                     Text("sensory.haptics.subtitle".localized)
                                         .font(.caption2)
                                         .foregroundColor(.secondary)
@@ -730,7 +735,7 @@ public struct InteractionSettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("interaction.quiet.toggle".localized)
                             .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text("interaction.quiet.description".localized)
                             .font(.caption2)
                             .foregroundColor(.secondary)

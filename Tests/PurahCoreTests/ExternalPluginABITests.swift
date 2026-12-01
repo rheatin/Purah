@@ -153,6 +153,21 @@ struct ExternalPluginABITests {
         #expect(obsidian.themeId == "obsidian-mono")
         #expect(obsidian.cardRadius == 5)
         #expect(obsidian.uppercaseSectionLabels)
+        #expect(obsidian.backdropMode == "opaqueMatte")
+        #expect(obsidian.grainKind == "anodizedMetal")
+        #expect(obsidian.railFinish == "machinedMetal")
+        #expect(obsidian.elevatedSpecularStrength == BuiltInThemePacks.obsidianMono.physics.elevatedSpecularStrength)
+
+        let tactile = PurahABIThemeTokens.resolve(
+            pack: BuiltInThemePacks.tactileStudio,
+            isDark: false
+        )
+        #expect(tactile.themeId == "tactile-studio")
+        #expect(tactile.materialPreset == "neumorphicSoft")
+        #expect(tactile.borderStyle == "neumorphicExtruded")
+        #expect(tactile.backdropMode == "opaqueMatte")
+        #expect(tactile.grainKind == "ceramicMatte")
+        #expect(tactile.railFinish == "moldedSilicone")
 
         let daylight = PurahABIThemeTokens.resolve(
             pack: BuiltInThemePacks.daylightPaper,
@@ -160,10 +175,23 @@ struct ExternalPluginABITests {
         )
         #expect(daylight.cjkFontFamily == "Songti SC")
         #expect(daylight.borderStyle == "bevelTactile")
+        #expect(daylight.backdropMode == "opaqueMatte")
+        #expect(daylight.grainKind == "cottonPaper")
+        #expect(daylight.railFinish == "paperBookmark")
+        #expect(daylight.specularBorderHex == "#FFFDF8")
 
         let data = try JSONEncoder().encode(daylight)
         let decoded = try JSONDecoder().decode(PurahABIThemeTokens.self, from: data)
         #expect(decoded == daylight)
+
+        // Legacy ABI v1 token payload without v2 physics keys still decodes cleanly
+        let legacyTokensJSON = """
+        {"themeId":"custom","materialPreset":"frostedTonal","borderStyle":"razorHairline","typographyStyle":"sans","surface0Hex":"#101010","cardFillHex":"#181818","cardFillOpacity":0.9,"controlFillHex":"#202020","controlFillOpacity":0.8,"hairlineBorderHex":"#FFFFFF","hairlineBorderOpacity":0.1,"primaryInkHex":"#FFFFFF","secondaryInkHex":"#AAAAAA","primaryAccentHex":"#FFFFFF","warningAccentHex":"#FF9F0A","dangerAccentHex":"#FF3B30","successAccentHex":"#30D158","cardRadius":8,"controlRadius":5,"borderWidth":1,"titleTracking":0,"labelTracking":0,"uppercaseSectionLabels":false}
+        """
+        let legacyDecoded = try JSONDecoder().decode(PurahABIThemeTokens.self, from: Data(legacyTokensJSON.utf8))
+        #expect(legacyDecoded.themeId == "custom")
+        #expect(legacyDecoded.backdropMode == nil)
+        #expect(legacyDecoded.railFinish == nil)
     }
 
     @Test("Legacy context JSON without theme decodes with nil theme")

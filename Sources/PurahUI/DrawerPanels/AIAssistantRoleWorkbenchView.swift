@@ -23,6 +23,9 @@ public struct AIAssistantRoleWorkbenchView: View {
     // incrementing a counter that the composer bridges into `makeFirstResponder`.
     @State private var sourceFocusRequest: Int = 0
     @State private var refineFocusRequest: Int = 0
+    @State private var isSourceFocused: Bool = false
+    @State private var isEditSourceFocused: Bool = false
+    @State private var isRefineFocused: Bool = false
 
     @State private var activeDropZone: AIDropZoneTarget? = nil
     @State private var dropSessionConcluded: Bool = false
@@ -62,7 +65,7 @@ public struct AIAssistantRoleWorkbenchView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var isDark: Bool {
-        colorScheme == .dark
+        tokens.isDark
     }
 
     /// Adaptive primary ink: crisp white on dark surfaces, primary label ink on light surfaces.
@@ -74,7 +77,7 @@ public struct AIAssistantRoleWorkbenchView: View {
 
     /// Recessed inner text well for composers, waiting stage, and reasoning blocks.
     private var composerWellSurface: Color {
-        isDark ? Color.black.opacity(0.32) : Color.primary.opacity(0.045)
+        tokens.recessedWellFill
     }
 
     /// Warm amber-tinted surface for permission banners.
@@ -282,7 +285,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                 } label: {
                     Text("ai.permission.allow".localized)
                         .font(tokens.bodyFont(size: 9, weight: .bold))
-                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(tokens.successAccent)
@@ -377,7 +380,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                 } label: {
                     Text("ai.permission.allow".localized)
                         .font(tokens.bodyFont(size: 9, weight: .bold))
-                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(tokens.successAccent)
@@ -474,7 +477,7 @@ public struct AIAssistantRoleWorkbenchView: View {
             )
         }
         .padding(6)
-        .background(isDark ? Color.black.opacity(0.60) : Color.white.opacity(0.75))
+        .background(tokens.surface1.opacity(tokens.isDark ? 0.72 : 0.82))
         .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .allowsHitTesting(false)
     }
@@ -583,6 +586,9 @@ public struct AIAssistantRoleWorkbenchView: View {
                             onTextAndCursorChange: { newText, cursor in
                                 state.checkSlashTrigger(in: newText, cursorLocation: cursor)
                             },
+                            onFocusChange: { focused in
+                                isSourceFocused = focused
+                            },
                             onPasteAttachments: { state.ingestPasteboardAttachments() },
                             onSubmit: sendSourcePrompt
                         )
@@ -605,9 +611,10 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .fill(composerWellSurface)
+                .purahRecessedWell(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    isFocused: isSourceFocused,
+                    accentColor: roleColor
                 )
 
                 // Bottom status row inside card
@@ -920,14 +927,18 @@ public struct AIAssistantRoleWorkbenchView: View {
                             state.isEditingSource = false
                         }
                     },
+                    onFocusChange: { focused in
+                        isEditSourceFocused = focused
+                    },
                     onPasteAttachments: { state.ingestPasteboardAttachments() },
                     onSubmit: sendSourcePromptFromEditCard
                 )
                 .frame(height: 58)
                 .padding(4)
-                .background(
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .fill(composerWellSurface)
+                .purahRecessedWell(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    isFocused: isEditSourceFocused,
+                    accentColor: roleColor
                 )
                 .overlay(alignment: .topLeading) {
                     // Rewriting the original prompt is where a skill is most
@@ -1688,6 +1699,9 @@ public struct AIAssistantRoleWorkbenchView: View {
                                 state.isRefiningOutput = false
                             }
                         },
+                        onFocusChange: { focused in
+                            isRefineFocused = focused
+                        },
                         onSubmit: submitRefinement
                     )
                     .frame(height: 58)
@@ -1702,9 +1716,10 @@ public struct AIAssistantRoleWorkbenchView: View {
                     }
                 }
                 .padding(4)
-                .background(
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .fill(composerWellSurface)
+                .purahRecessedWell(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    isFocused: isRefineFocused,
+                    accentColor: roleColor
                 )
 
                 // Bottom row (20pt)
@@ -1739,6 +1754,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     Button {
                         submitRefinement()
                     } label: {
+                        let controlRadius = CGFloat(tokens.geometry.controlRadius)
                         HStack(spacing: 3) {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 8.5, weight: .bold))
@@ -1746,11 +1762,24 @@ public struct AIAssistantRoleWorkbenchView: View {
                                 .font(tokens.displayFont(size: 9, weight: .bold))
                                 .tracking(tokens.titleTracking)
                         }
-                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
+                        .foregroundColor(roleColor.contrastingSolidInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(roleColor)
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(roleColor)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.28), Color.clear],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.75
+                                )
+                        )
                     }
                     .buttonStyle(.plain)
                     .disabled(state.refineInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1828,6 +1857,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .accessibilityLabel("help.stopGeneration".localized)
                 } else {
                     // 1. Primary Pill (Replace Selection / Copy Result)
+                    let controlRadius = CGFloat(tokens.geometry.controlRadius)
                     Button {
                         if state.capturedSelection != nil {
                             replaceSelection()
@@ -1847,10 +1877,21 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .padding(.horizontal, 8)
                         .frame(height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                 .fill(roleColor)
                         )
-                        .foregroundColor(tokens.successAccent.adaptiveInk(for: colorScheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.28), Color.clear],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.75
+                                )
+                        )
+                        .foregroundColor(roleColor.contrastingSolidInk)
                     }
                     .buttonStyle(.plain)
                 }
@@ -2001,11 +2042,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
                     .background(
                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .fill(isDark ? Color.black.opacity(0.45) : composerCardSurface)
+                            .fill(tokens.recessedWellFill)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .stroke(ink.opacity(0.14), lineWidth: 0.9)
+                            .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
                     )
                 }
                 .buttonStyle(.plain)

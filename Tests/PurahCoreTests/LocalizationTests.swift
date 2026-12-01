@@ -168,7 +168,10 @@ struct LocalizationTests {
             // +1: the shelf's quota warning when starred files alone exceed it.
             // +35: external plugin marketplace scaffold and git install sheets.
             // +6: appearance mode settings card (System / Dark / Light).
-            .traditionalChinese: 1113
+            // +11: Material & Tactility fine-tune sliders and reset controls.
+            // +3: Theme IA section title, Switch in General link, and Installed badge.
+            // +1: general.appearance.lockedByTheme for single-mode theme lock.
+            .traditionalChinese: 1128
         ]
 
         for (language, expected) in pinnedCoverage {

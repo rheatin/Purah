@@ -2,10 +2,16 @@
 import AppKit
 import SwiftUI
 import PurahCore
+import PurahUI
 
 public struct TransientHUDCapsuleView: View {
     public let text: String
     public let icon: String?
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(text: String, icon: String? = nil) {
         self.text = text
@@ -13,27 +19,27 @@ public struct TransientHUDCapsuleView: View {
     }
 
     public var body: some View {
+        let capsuleShape = UnevenRoundedRectangle(
+            topLeadingRadius: 20,
+            bottomLeadingRadius: 20,
+            bottomTrailingRadius: 20,
+            topTrailingRadius: 20,
+            style: .continuous
+        )
+
         HStack(spacing: 8) {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme))
             }
             Text(text)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .foregroundColor(.white)
+                .font(tokens.displayFont(size: 13.5, weight: .semibold))
+                .foregroundColor(tokens.hudPrimaryInk)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .background(
-            Capsule()
-                .fill(Color.black.opacity(0.85))
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(0.2), lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.35), radius: 10, x: 0, y: 4)
-        )
+        .liquidDrawerBackground(shape: capsuleShape, accentColor: tokens.primaryAccent)
         .padding(8)
         .fixedSize(horizontal: true, vertical: true)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)

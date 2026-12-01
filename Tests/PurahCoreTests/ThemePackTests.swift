@@ -1,8 +1,9 @@
 import Testing
 import Foundation
 @testable import PurahCore
+@testable import PurahUI
 
-@Suite("Theme Pack Engine")
+@Suite("Theme Pack Engine", .serialized)
 @MainActor
 struct ThemePackTests {
 
@@ -68,13 +69,13 @@ struct ThemePackTests {
         #expect(BuiltInThemePacks.obsidianMono.typography.uppercaseSectionLabels)
 
         for pack in BuiltInThemePacks.all {
-            #expect(pack.schemaVersion == 1)
+            #expect(pack.schemaVersion == 2)
             if pack.id == "liquid-native" {
                 #expect(pack.typography == .default)
                 #expect(pack.dark?.podPalette.isEmpty == true)
                 #expect(pack.light?.podPalette.isEmpty == true)
             }
-            if pack.id == "sheikah-slate" || pack.id == "daylight-paper" {
+            if pack.id == "sheikah-slate" || pack.id == "daylight-paper" || pack.id == "tactile-studio" {
                 for variant in [pack.dark, pack.light].compactMap({ $0 }) {
                     #expect(Set(variant.podPalette.keys) == podIDs)
                     #expect(variant.podPalette.values.allSatisfy { HexColor.parse($0) != nil })
@@ -130,9 +131,9 @@ struct ThemePackTests {
     @Test("Built-in theme packs are distinct and contain valid palettes")
     func testBuiltInPacks() {
         let packs = BuiltInThemePacks.all
-        #expect(packs.map(\.id) == ["liquid-native", "obsidian-mono", "sheikah-slate", "daylight-paper"])
-        #expect(Set(packs.map(\.materialPreset)).count == 4)
-        #expect(Set(packs.map(\.borderStyle)).count == 4)
+        #expect(packs.map(\.id) == ["liquid-native", "obsidian-mono", "sheikah-slate", "daylight-paper", "tactile-studio"])
+        #expect(Set(packs.map(\.materialPreset)).count == 5)
+        #expect(Set(packs.map(\.borderStyle)).count == 5)
         #expect(Set(packs.map(\.typographyStyle)).count == 4)
         #expect(Set(packs.map(\.podAccentPolicy)).count == 2)
         for pack in packs {
@@ -182,13 +183,29 @@ struct ThemePackTests {
         #expect(pack.supportedAppearances == [.dark])
     }
 
-    @Test("Single-variant packs degrade without breaking polarity")
+    @Test("Single-variant packs lock to their authored polarity and only fall back when empty")
     func testGracefulDegradation() throws {
-        let darkOnly = pack(id: "dark-only", dark: variant(surface: "#101010"))
+        let darkOnly = pack(id: "dark-only", dark: variant(surface: "#101010"), light: nil)
+        #expect(darkOnly.fixedAppearanceMode == .dark)
         #expect(darkOnly.resolvedVariant(forDark: true).surface0Hex == "#101010")
-        #expect(darkOnly.resolvedVariant(forDark: false).surface0Hex == BuiltInThemePacks.liquidNative.light?.surface0Hex)
+        #expect(darkOnly.resolvedVariant(forDark: false).surface0Hex == "#101010")
+
+        let lightOnly = pack(id: "light-only", dark: nil, light: variant(surface: "#F2F0EB"))
+        #expect(lightOnly.fixedAppearanceMode == .light)
+        #expect(lightOnly.resolvedVariant(forDark: false).surface0Hex == "#F2F0EB")
+        #expect(lightOnly.resolvedVariant(forDark: true).surface0Hex == "#F2F0EB")
+
+        let emptyPack = pack(id: "empty-pack", dark: nil, light: nil)
+        #expect(emptyPack.fixedAppearanceMode == nil)
+        #expect(emptyPack.resolvedVariant(forDark: false).surface0Hex == BuiltInThemePacks.liquidNative.light?.surface0Hex)
+
+        for builtIn in BuiltInThemePacks.all {
+            #expect(builtIn.fixedAppearanceMode == nil)
+        }
+
         let json = try JSONEncoder().encode(darkOnly)
         let decoded = try JSONDecoder().decode(PurahThemePack.self, from: json)
+        #expect(decoded.fixedAppearanceMode == .dark)
         #expect(decoded.previewSwatches(forDark: true).count == 5)
     }
 
@@ -401,5 +418,135 @@ struct ThemePackTests {
 
         store.reloadImportedThemes()
         #expect(store.importedPacks.isEmpty)
+    }
+
+    @Test("Schema v2 surface physics clamp cleanly and decode v1 packs seamlessly")
+    func testSurfacePhysicsSchemaV2AndV1Compat() throws {
+        let clamped = PurahThemeSurfacePhysics(
+            backdropMode: .frostedMaterial,
+            topLightSheenStrength: 2.5,
+            grainKind: .anodizedMetal,
+            grainIntensity: -0.4,
+            grainScale: 9.0,
+            elevatedSpecularStrength: 0.85,
+            elevatedBottomShadowStrength: 1.5,
+            recessedInnerShadowStrength: -0.1,
+            railFinish: .machinedMetal
+        )
+        #expect(clamped.topLightSheenStrength == 1.0)
+        #expect(clamped.grainIntensity == 0.0)
+        #expect(clamped.grainScale == 2.0)
+        #expect(clamped.elevatedSpecularStrength == 0.85)
+        #expect(clamped.elevatedBottomShadowStrength == 1.0)
+        #expect(clamped.recessedInnerShadowStrength == 0.0)
+
+        let roundTrip = try JSONDecoder().decode(
+            PurahThemeSurfacePhysics.self,
+            from: JSONEncoder().encode(clamped)
+        )
+        #expect(roundTrip == clamped)
+
+        // Built-in themes carry distinct rail finishes and surface physics
+        let railFinishes = Set(BuiltInThemePacks.all.map(\.physics.railFinish))
+        #expect(railFinishes.count == 5)
+        #expect(BuiltInThemePacks.liquidNative.physics.backdropMode == .hudGlass)
+        #expect(BuiltInThemePacks.obsidianMono.physics.backdropMode == .opaqueMatte)
+        #expect(BuiltInThemePacks.obsidianMono.physics.grainKind == .anodizedMetal)
+        #expect(BuiltInThemePacks.sheikahSlate.physics.backdropMode == .opaqueMatte)
+        #expect(BuiltInThemePacks.sheikahSlate.physics.grainKind == .etchedSlate)
+        #expect(BuiltInThemePacks.daylightPaper.physics.backdropMode == .opaqueMatte)
+        #expect(BuiltInThemePacks.daylightPaper.physics.grainKind == .cottonPaper)
+        #expect(BuiltInThemePacks.tactileStudio.physics == PurahThemeSurfacePhysics.defaultPhysics(for: .neumorphicSoft))
+        #expect(BuiltInThemePacks.tactileStudio.physics.backdropMode == .opaqueMatte)
+        #expect(BuiltInThemePacks.tactileStudio.physics.grainKind == .ceramicMatte)
+        #expect(BuiltInThemePacks.tactileStudio.physics.railFinish == .moldedSilicone)
+
+        // v1 JSON without `physics` decodes cleanly using materialPreset defaults
+        let v1JSON = """
+        {"schemaVersion":1,"id":"v1-pack","name":"V1 Pack","materialPreset":"mattePaper","borderStyle":"bevelTactile","typographyStyle":"serif","podAccentPolicy":"perPod","dark":null,"light":{"surface0Hex":"#FAF7F0"}}
+        """
+        let decodedV1 = try JSONDecoder().decode(PurahThemePack.self, from: Data(v1JSON.utf8))
+        #expect(decodedV1.schemaVersion == 1)
+        #expect(decodedV1.physics == PurahThemeSurfacePhysics.defaultPhysics(for: .mattePaper))
+    }
+
+    @Test("Non-destructive ThemePackStore user overrides persist, resolve live, and reset cleanly")
+    func testUserTactilityOverrides() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_overrides"))
+        let store = try makeThemeStore(directoryName: "overrides", defaults: defaults)
+        store.setActiveThemePack(id: "obsidian-mono")
+
+        let baseGrain = BuiltInThemePacks.obsidianMono.physics.grainIntensity
+        let baseOpacity = BuiltInThemePacks.obsidianMono.resolvedVariant(forDark: true).drawerFillOpacity
+
+        #expect(!store.hasOverrides(for: "obsidian-mono"))
+        #expect(store.resolvedPack(for: "obsidian-mono").physics.grainIntensity == baseGrain)
+
+        store.setOverride(0.92, for: .grainIntensity, themeId: "obsidian-mono")
+        store.setOverride(0.75, for: .drawerFillOpacity, themeId: "obsidian-mono")
+        store.setOverride(1.4, for: .borderWidth, themeId: "obsidian-mono")
+
+        #expect(store.hasOverrides(for: "obsidian-mono"))
+        let resolved = store.resolvedPack(for: "obsidian-mono")
+        #expect(resolved.physics.grainIntensity == 0.92)
+        // .opaqueMatte enforces a >= 0.82 opacity floor even if a lower value is stored
+        #expect(resolved.resolvedVariant(forDark: true).drawerFillOpacity == 0.82)
+        #expect(resolved.geometry.borderWidth == 1.4)
+
+        store.setOverride(0.89, for: .drawerFillOpacity, themeId: "obsidian-mono")
+        #expect(store.resolvedPack(for: "obsidian-mono").resolvedVariant(forDark: true).drawerFillOpacity == 0.89)
+        // Raw pack stays untouched
+        #expect(store.rawPack(for: "obsidian-mono")?.physics.grainIntensity == baseGrain)
+        #expect(store.rawPack(for: "obsidian-mono")?.resolvedVariant(forDark: true).drawerFillOpacity == baseOpacity)
+
+        // Persists across reload from UserDefaults
+        let reloaded = ThemePackStore(themesDirectory: store.themesDirectory, defaults: defaults)
+        #expect(reloaded.hasOverrides(for: "obsidian-mono"))
+        #expect(reloaded.activeThemePack.physics.grainIntensity == 0.92)
+
+        // Reset restores raw defaults
+        reloaded.resetOverrides(for: "obsidian-mono")
+        #expect(!reloaded.hasOverrides(for: "obsidian-mono"))
+        #expect(reloaded.activeThemePack.physics.grainIntensity == baseGrain)
+        #expect(reloaded.activeThemePack.resolvedVariant(forDark: true).drawerFillOpacity == baseOpacity)
+
+        // Default descriptors expose valid localization keys and .opaqueMatte opacity floor >= 0.82
+        let obsidianDescriptors = PurahThemeSettingDescriptor.defaultDescriptors(for: BuiltInThemePacks.obsidianMono)
+        #expect(obsidianDescriptors.allSatisfy { $0.title.hasPrefix("theme.tactility.") })
+        #expect(obsidianDescriptors.first { $0.key == .drawerFillOpacity }?.minValue == 0.82)
+
+        let liquidDescriptors = PurahThemeSettingDescriptor.defaultDescriptors(for: BuiltInThemePacks.liquidNative)
+        #expect(liquidDescriptors.first { $0.key == .drawerFillOpacity }?.minValue == 0.40)
+
+        let paperDescriptors = PurahThemeSettingDescriptor.defaultDescriptors(for: BuiltInThemePacks.daylightPaper)
+        #expect(paperDescriptors.first { $0.key == .drawerFillOpacity }?.minValue == 0.82)
+    }
+
+    @Test("ThemeManager.shared under test is isolated and never mutates UserDefaults.standard")
+    func testThemeManagerSharedNeverMutatesUserDefaultsStandard() {
+        let standard = UserDefaults.standard
+        let preOverridesData = standard.data(forKey: ThemePackStore.themePackOverridesKey)
+        let preActiveId = standard.string(forKey: ThemePackStore.activeThemePackIdKey)
+
+        let manager = ThemeManager.shared
+        let prevPackId = manager.activeThemePackId
+        let prevOverride = manager.overrideValue(for: .grainIntensity, themeId: "obsidian-mono", isDark: true)
+        let hadOverridesBefore = manager.hasOverrides(for: "obsidian-mono")
+        defer {
+            if !hadOverridesBefore {
+                manager.resetOverrides(for: "obsidian-mono")
+            } else {
+                manager.setOverride(prevOverride, for: .grainIntensity, themeId: "obsidian-mono")
+            }
+            manager.selectThemePack(id: prevPackId)
+        }
+
+        manager.selectThemePack(id: "sheikah-slate")
+        manager.setOverride(0.91, for: .grainIntensity, themeId: "obsidian-mono")
+        #expect(manager.hasOverrides(for: "obsidian-mono"))
+        manager.resetOverrides(for: "obsidian-mono")
+
+        #expect(standard.data(forKey: ThemePackStore.themePackOverridesKey) == preOverridesData)
+        #expect(standard.string(forKey: ThemePackStore.activeThemePackIdKey) == preActiveId)
     }
 }

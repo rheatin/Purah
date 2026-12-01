@@ -11,6 +11,11 @@ public struct SystemAccessSettingsView: View {
         ThemeManager.shared.palette
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     public init(store: PurahWorkspaceStore) {
         self.store = store
     }
@@ -92,7 +97,7 @@ public struct SystemAccessSettingsView: View {
                         .font(.title2)
                     Text("permissions.matrix.title".localized)
                         .font(.title3.weight(.bold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                 }
                 Text("permissions.matrix.subtitle".localized)
@@ -121,7 +126,7 @@ public struct SystemAccessSettingsView: View {
                 Text("permissions.status.title".localized)
                     .font(.caption)
                     .fontWeight(.semibold)
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Text(summaryText)
                     .font(.caption2)
                     .foregroundColor(.secondary)
@@ -145,7 +150,7 @@ public struct SystemAccessSettingsView: View {
                     Text("permissions.grantAll".localized)
                         .fontWeight(.semibold)
                 }
-                .foregroundColor(palette.style == .native ? Color.white : Color.black)
+                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .background(palette.primaryAccent)
@@ -201,7 +206,7 @@ public struct SystemAccessSettingsView: View {
                         Text(permission.rawValue)
                             .font(.subheadline)
                             .fontWeight(.semibold)
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
 
                         Text(status.title)
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -261,7 +266,7 @@ public struct SystemAccessSettingsView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(palette.primaryAccent)
                     .font(.caption)
-                    .foregroundColor(palette.style == .native ? Color.white : Color.black)
+                    .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                 }
             }
 
@@ -282,7 +287,7 @@ public struct SystemAccessSettingsView: View {
                     .padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.12))
                     .cornerRadius(4)
-                    .foregroundColor(palette.style == .native ? .primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 }
             }
 

@@ -342,10 +342,81 @@ struct QuickNotesTests {
         let boldFont = storage.attribute(.font, at: boldLocation, effectiveRange: nil) as? NSFont
         #expect(boldFont?.pointSize == 11.5)
 
-        // 8. Verify inline code has monospaced font and background color
+        // 8. Verify inline code Option C styling: monospaced font, .purahInlineCodeSpan on full span,
+        // .purahInlineCodeCapsule ONLY on inner characters, and NO .backgroundColor smear
         let codeLocation = (sampleMarkdown as NSString).range(of: "`code snippet`").location
-        let codeBgColor = storage.attribute(.backgroundColor, at: codeLocation, effectiveRange: nil) as? NSColor
-        #expect(codeBgColor != nil)
+        let codeInnerLocation = (sampleMarkdown as NSString).range(of: "code snippet").location
+        let codeFont = storage.attribute(.font, at: codeInnerLocation, effectiveRange: nil) as? NSFont
+        #expect(codeFont?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+        #expect(storage.attribute(.backgroundColor, at: codeInnerLocation, effectiveRange: nil) == nil)
+        #expect((storage.attribute(.purahInlineCodeSpan, at: codeLocation, effectiveRange: nil) as? Bool) == true)
+        #expect(storage.attribute(.purahInlineCodeCapsule, at: codeLocation, effectiveRange: nil) == nil)
+        #expect((storage.attribute(.purahInlineCodeCapsule, at: codeInnerLocation, effectiveRange: nil) as? Bool) == true)
+    }
+
+    @Test("Inline code Option C classifies short tokens as rounded capsules and long commands as backgroundless underline highlights")
+    @MainActor
+    func testInlineCodeOptionCSmartSplitAndEmphasisProtection() {
+        // 1. Classifier boundary checks
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: "PurahPodPlugin") == true)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: "swift test") == true)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: "git status -sb") == true)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: "one two three four") == false)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: #"mdfind "kMDItemCFBundleIdentifier == 'com.sheikah.native'""#) == false)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: "line1\nline2") == false)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: "   ") == false)
+
+        let accent = NSColor.systemOrange
+        let md = #"""
+        Short `PurahPodPlugin` token.
+        Long `mdfind "kMDItemCFBundleIdentifier == 'com.sheikah.native'"` cmd.
+        Protected `long_command_with_*asterisks*_and_underscores_over_38` end.
+        """#
+        let nsMd = md as NSString
+        let storage = NSTextStorage(string: md)
+        QuickNotesMarkdownHelper.styleAttributedString(storage, accentColor: accent, selectedRange: nil)
+
+        // Short token: capsule on inner range only, no .backgroundColor
+        let shortFull = nsMd.range(of: "`PurahPodPlugin`")
+        let shortInner = nsMd.range(of: "PurahPodPlugin")
+        #expect((storage.attribute(.purahInlineCodeSpan, at: shortFull.location, effectiveRange: nil) as? Bool) == true)
+        #expect(storage.attribute(.purahInlineCodeCapsule, at: shortFull.location, effectiveRange: nil) == nil)
+        #expect((storage.attribute(.purahInlineCodeCapsule, at: shortInner.location, effectiveRange: nil) as? Bool) == true)
+        #expect(storage.attribute(.backgroundColor, at: shortInner.location, effectiveRange: nil) == nil)
+        let shortFont = storage.attribute(.font, at: shortInner.location, effectiveRange: nil) as? NSFont
+        #expect(shortFont?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+
+        // Long command: no capsule, no .backgroundColor, has .purahInlineCodeSpan + subtle underline
+        let longCodeText = #"mdfind "kMDItemCFBundleIdentifier == 'com.sheikah.native'""#
+        let longInner = nsMd.range(of: longCodeText)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: longCodeText) == false)
+        #expect((storage.attribute(.purahInlineCodeSpan, at: longInner.location, effectiveRange: nil) as? Bool) == true)
+        #expect(storage.attribute(.purahInlineCodeCapsule, at: longInner.location, effectiveRange: nil) == nil)
+        #expect(storage.attribute(.backgroundColor, at: longInner.location, effectiveRange: nil) == nil)
+        let longUnderline = storage.attribute(.underlineStyle, at: longInner.location, effectiveRange: nil) as? Int
+        #expect(longUnderline == NSUnderlineStyle.single.rawValue)
+
+        // Asterisks/underscores inside long code are NOT turned into italics or hidden delimiters
+        let protectedInner = nsMd.range(of: "asterisks")
+        let protectedFont = storage.attribute(.font, at: protectedInner.location, effectiveRange: nil) as? NSFont
+        #expect(protectedFont?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+        #expect(protectedFont?.fontDescriptor.symbolicTraits.contains(.italic) == false)
+        let asteriskLoc = nsMd.range(of: "*asterisks*").location
+        let asteriskFont = storage.attribute(.font, at: asteriskLoc, effectiveRange: nil) as? NSFont
+        #expect(asteriskFont?.pointSize == 11.0)
+
+        // Verify PurahNotesNSTextView.drawBackground executes cleanly with capsule attributes across wrapped lines
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 180, height: 600))
+        layoutManager.addTextContainer(textContainer)
+        let textView = PurahNotesNSTextView(frame: NSRect(x: 0, y: 0, width: 180, height: 240), textContainer: textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+        let rep = textView.bitmapImageRepForCachingDisplay(in: textView.bounds)
+        #expect(rep != nil)
+        if let rep {
+            textView.cacheDisplay(in: textView.bounds, to: rep)
+        }
     }
 
     @Test("QuickNotesMarkdownHelper hides Markdown delimiters on inactive lines and reveals on active line")
@@ -763,9 +834,26 @@ struct QuickNotesTests {
         #expect(codeFont?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
         #expect(codeFont?.pointSize == 10.5)
         let codeBg = attr.attribute(.backgroundColor, at: codeLoc, effectiveRange: nil) as? NSColor
-        #expect(codeBg == accent.withAlphaComponent(0.14))
+        #expect(codeBg == NSColor.labelColor.withAlphaComponent(0.075))
+        #expect((attr.attribute(.purahInlineCodeSpan, at: codeLoc, effectiveRange: nil) as? Bool) == true)
+        #expect((attr.attribute(.purahInlineCodeCapsule, at: codeLoc, effectiveRange: nil) as? Bool) == true)
         let codeFg = attr.attribute(.foregroundColor, at: codeLoc, effectiveRange: nil) as? NSColor
         #expect(codeFg == accent)
+
+        // Long inline code in table cell uses backgroundless monospaced + underline and still protects *italic*
+        let longRaw = #"Run `mdfind "kMDItemCFBundleIdentifier == 'com.sheikah.native'"` and `long_cmd_with_*stars*_exceeding_38_chars`"#
+        let longAttr = QuickNotesMarkdownHelper.attributedTableCell(longRaw, isHeader: false, alignment: .left, accentColor: accent)
+        let longNs = longAttr.string as NSString
+        let mdfindLoc = longNs.range(of: "mdfind").location
+        #expect(longAttr.attribute(.backgroundColor, at: mdfindLoc, effectiveRange: nil) == nil)
+        #expect(longAttr.attribute(.purahInlineCodeCapsule, at: mdfindLoc, effectiveRange: nil) == nil)
+        #expect((longAttr.attribute(.purahInlineCodeSpan, at: mdfindLoc, effectiveRange: nil) as? Bool) == true)
+        #expect((longAttr.attribute(.underlineStyle, at: mdfindLoc, effectiveRange: nil) as? Int) == NSUnderlineStyle.single.rawValue)
+
+        let starsLoc = longNs.range(of: "stars").location
+        let starsFont = longAttr.attribute(.font, at: starsLoc, effectiveRange: nil) as? NSFont
+        #expect(starsFont?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+        #expect(starsFont?.fontDescriptor.symbolicTraits.contains(.italic) == false)
     }
 
     @Test("QuickNotesMarkdownHelper collapses inactive table separator row height to 2.0")

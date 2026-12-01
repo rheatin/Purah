@@ -259,7 +259,7 @@ public struct ClipboardItemDrawerView: View {
     private var drawerShape: UnevenRoundedRectangle {
         // A clipboard sub-item card is drawer-sized rather than chip-sized, so
         // it keeps the composite radius even though it is a stepped view.
-        PurahDrawerShape.composite(edge: edge)
+        PurahDrawerShape.composite(edge: edge, radius: CGFloat(tokens.geometry.drawerOuterRadius))
     }
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
@@ -575,13 +575,13 @@ public struct ClipboardFullDrawerView: View {
                     // A clipping list is long-form by nature — an overlay
                     // scroller is the only cue that more entries exist.
                     PurahScrollableBody(indicators: .automatic) {
-                        LazyVStack(spacing: isCompact ? 4 : 6) {
+                        LazyVStack(spacing: isCompact ? 6 : 8) {
                             ForEach(itemsToDisplay) { item in
                                 clipboardCard(item: item)
                             }
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
                     }
                     .onDisappear {
                         ClipboardHoverPreviewController.shared.hide()
@@ -812,19 +812,23 @@ public struct ClipboardFullDrawerView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(isCompact ? 6 : 8)
-        .background(
-            ZStack {
-                if tokens.isDark {
-                    Color.primary.opacity(tokens.materialPreset == .liquidGlass ? 0.035 : 0.06)
-                    palette.primaryAccent.opacity(isHovered ? 0.09 : 0)
-                } else if tokens.materialPreset == .liquidGlass {
-                    Color.white.opacity(isHovered ? 0.42 : 0.28)
-                } else {
-                    isHovered ? tokens.controlElevatedFill : tokens.cardFill
-                }
+        .overlay(alignment: .topTrailing) {
+            if item.isFavorite {
+                RadialGradient(
+                    colors: [
+                        tokens.warningAccent.opacity(tokens.isDark ? 0.14 : 0.10),
+                        .clear
+                    ],
+                    center: .topTrailing,
+                    startRadius: 2,
+                    endRadius: 34
+                )
+                .frame(width: 48, height: 48)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous))
+                .allowsHitTesting(false)
             }
-        )
-        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
+        }
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 5) {
                 let isPreviewPinned = ClipboardHoverPreviewController.shared.pinnedItemId == item.id
@@ -862,23 +866,12 @@ public struct ClipboardFullDrawerView: View {
             }
             .padding(isCompact ? 4 : 6)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                .stroke(
-                    item.isFavorite
-                        ? tokens.warningAccent.opacity(0.65)
-                        : (isHovered ? palette.primaryAccent.opacity(0.62) : palette.borderColor.opacity(0.25)),
-                    lineWidth: item.isFavorite ? 1.5 : 1
-                )
-        )
-        // A blurred ring behind the row, so the hover reads as a glow rather
-        // than a slightly brighter hairline. Same language as the Shelf,
-        // Runway and script rows.
-        .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                .stroke(palette.primaryAccent.opacity(item.isFavorite ? 0.24 : 0.34), lineWidth: 3)
-                .blur(radius: 3)
-                .opacity(isHovered ? 1 : 0)
+        .purahItemCard(
+            accent: item.isFavorite ? tokens.warningAccent : palette.primaryAccent,
+            isHovered: isHovered,
+            isActive: false,
+            isSelected: false,
+            cornerRadius: CGFloat(tokens.geometry.cardRadius)
         )
         // Drop target only while a card is actually in flight, so the static
         // list never shows a stray highlight.
@@ -886,6 +879,7 @@ public struct ClipboardFullDrawerView: View {
             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(palette.primaryAccent, lineWidth: 1.6)
                 .opacity(isDropTarget ? 1 : 0)
+                .allowsHitTesting(false)
         )
         .scaleEffect(isDropTarget ? 0.985 : 1.0)
         .contentShape(Rectangle())
@@ -1184,9 +1178,10 @@ private struct ClipboardSearchPanel: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
+            .purahRecessedWell(
+                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                isFocused: isQueryFocused,
+                accentColor: accentColor
             )
 
             HStack(spacing: 4) {

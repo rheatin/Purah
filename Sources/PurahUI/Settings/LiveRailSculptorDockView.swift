@@ -24,9 +24,17 @@ public struct LiveRailSculptorDockView: View {
 
     public var body: some View {
         let isOnboarding = store.isOnboardingGuideActive
-        let dockShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let onboardingShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let r = CGFloat(tokens.geometry.drawerOuterRadius)
+        let dockShape = UnevenRoundedRectangle(
+            topLeadingRadius: r,
+            bottomLeadingRadius: r,
+            bottomTrailingRadius: r,
+            topTrailingRadius: r,
+            style: .continuous
+        )
 
-        VStack(alignment: .leading, spacing: 10) {
+        let bodyContent = VStack(alignment: .leading, spacing: 10) {
             if isOnboarding {
                 OnboardingWorkbenchView(store: store)
                     .environment(\.colorScheme, .dark)
@@ -34,7 +42,7 @@ public struct LiveRailSculptorDockView: View {
                 dockHeader
 
                 Divider()
-                    .background(isDark ? Color.white.opacity(0.15) : Color.black.opacity(0.10))
+                    .background(tokens.hairlineBorder.opacity(0.5))
 
                 // Row 2: Plugin Add / Unmounted Dock
                 unmountedDock
@@ -43,47 +51,31 @@ public struct LiveRailSculptorDockView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(width: isOnboarding ? 760 : 720)
-        .background(
-            ZStack {
-                if isOnboarding || isDark {
-                    dockShape
-                        .fill(Color.black.opacity(isOnboarding ? 0.84 : 0.72))
-                        .background(.ultraThinMaterial)
-                        .clipShape(dockShape)
-                } else {
-                    dockShape
-                        .fill(.regularMaterial)
-                    dockShape
-                        .fill(Color.white.opacity(0.72))
-                }
-            }
-        )
-        .overlay(
-            ZStack {
-                if !isOnboarding && !isDark {
-                    dockShape
-                        .strokeBorder(Color.white.opacity(0.80), lineWidth: 1.0)
-                        .padding(0.75)
-                }
-                dockShape
-                    .strokeBorder(
-                        (isOnboarding || isDark) ? palette.primaryAccent.opacity(0.65) : accentInk.opacity(0.35),
-                        lineWidth: 1.2
-                    )
-            }
-        )
-        .shadow(
-            color: Color.black.opacity((isOnboarding || isDark) ? 0.45 : 0.14),
-            radius: 16,
-            x: 0,
-            y: 6
-        )
-        .shadow(
-            color: (isOnboarding || isDark) ? .clear : Color.black.opacity(0.06),
-            radius: 3,
-            x: 0,
-            y: 1
-        )
+
+        if isOnboarding {
+            bodyContent
+                .background(
+                    ZStack {
+                        onboardingShape
+                            .fill(Color.black.opacity(0.84))
+                            .background(.ultraThinMaterial)
+                            .clipShape(onboardingShape)
+                    }
+                )
+                .overlay(
+                    onboardingShape
+                        .strokeBorder(palette.primaryAccent.opacity(0.65), lineWidth: 1.2)
+                )
+                .shadow(
+                    color: Color.black.opacity(0.45),
+                    radius: 16,
+                    x: 0,
+                    y: 6
+                )
+        } else {
+            bodyContent
+                .liquidDrawerBackground(shape: dockShape, accentColor: tokens.primaryAccent)
+        }
     }
 
     // MARK: - Dock Header
@@ -298,7 +290,7 @@ public struct LiveRailSculptorDockView: View {
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isBeingDragged ? podColor.opacity(isDark ? 0.26 : 0.16) : (isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.75)))
+                .fill(isBeingDragged ? podColor.opacity(isDark ? 0.26 : 0.16) : tokens.controlElevatedFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(

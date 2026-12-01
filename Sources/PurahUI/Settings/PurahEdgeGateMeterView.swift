@@ -5,8 +5,14 @@ import PurahCore
 public struct PurahEdgeGateMeterView: View {
     public let store: PurahWorkspaceStore
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var theme: ThemeManager {
         ThemeManager.shared
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(store: PurahWorkspaceStore) {
@@ -68,7 +74,7 @@ public struct PurahEdgeGateMeterView: View {
                     .foregroundColor(palette.primaryAccent)
                 Text("interaction.trigger.liveMeter.title".localized)
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
 
                 Spacer()
 
