@@ -151,4 +151,33 @@ struct CalendarMergedOverviewTests {
         #expect(frame.height - 12.0 < 200.0,
                 "Regular chip frame must stay slot-sized, got \(frame.height - 12.0)")
     }
+
+    @Test("Bottom-clamped +N More overview shifts using full pod spanH rather than single-chip cardH")
+    func testBottomClampedMergedOverviewShiftsBySpanH() throws {
+        let (store, _, _) = makeStore()
+        let totalHeight = 900.0
+
+        // Move calendar pod near the bottom edge so startY + spanH > totalHeight - 12
+        let calIdx = try #require(store.pods.firstIndex(where: { $0.id == "calendar" }))
+        let edge = store.pods[calIdx].edge
+        store.pods[calIdx].range = NormalizedRange(start: 0.78, length: 0.22)
+        store.invalidateLayoutCache()
+
+        store.activateDrawer(podId: "calendar", itemId: "calendar_more_events")
+        let layout = store.resolvedPhysicalLayout(for: edge, totalHeight: totalHeight)
+        let item = try #require(layout.first(where: { $0.pod.id == "calendar" }))
+        let expectedShift = PurahSteppedCardMetrics.verticalShift(
+            itemTop: item.startY,
+            cardHeight: item.spanH,
+            screenHeight: totalHeight
+        )
+        let shiftedTop = item.startY - expectedShift
+        let expectedMinY = max((totalHeight - (item.startY + item.spanH - expectedShift)) - 6.0, 0.0)
+        let expectedMaxY = min((totalHeight - shiftedTop) + 6.0, totalHeight)
+
+        let frames = store.activeDrawerCardFrames(for: edge, totalHeight: totalHeight, windowWidth: 580.0)
+        let frame = try #require(frames.first { $0.width > 100 } ?? frames.first)
+        #expect(abs(frame.minY - expectedMinY) < 1.5, "Bottom-clamped +N More minY must match spanH shift")
+        #expect(abs(frame.maxY - expectedMaxY) < 1.5, "Bottom-clamped +N More maxY must match spanH shift")
+    }
 }
