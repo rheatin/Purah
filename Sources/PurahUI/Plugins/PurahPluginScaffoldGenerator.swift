@@ -125,6 +125,7 @@ public enum PurahPluginScaffoldGenerator {
 
             @Published var count: Int = 0
             @Published var statusMessage: String = "Ready"
+            @Published var latestContext: PurahExternalContext?
 
             init() {}
 
@@ -145,33 +146,32 @@ public enum PurahPluginScaffoldGenerator {
                 VStack(spacing: 12) {
                     Spacer()
 
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(Color(hex: "\(options.defaultColorHex)").opacity(0.18))
-                                .frame(width: 44, height: 44)
-                            Image(systemName: "\(options.systemIcon)")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundColor(Color(hex: "\(options.defaultColorHex)"))
-                        }
+                    PurahExternalElevatedCard(context: state.latestContext) {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color(hex: "\(options.defaultColorHex)").opacity(0.18))
+                                    .frame(width: 44, height: 44)
+                                Image(systemName: "\(options.systemIcon)")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundColor(Color(hex: "\(options.defaultColorHex)"))
+                            }
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(options.displayName)")
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
-                                .foregroundColor(.primary)
-                            Text("Counter: \\(state.count)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.secondary)
-                        }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(options.displayName)")
+                                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                                    .foregroundColor(state.latestContext?.theme?.primaryInk ?? .primary)
+                                Text("Counter: \\(state.count)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(state.latestContext?.theme?.secondaryInk ?? .secondary)
+                            }
 
-                        Spacer()
+                            Spacer()
+                        }
                     }
-                    .padding(10)
-                    .background(Color.primary.opacity(0.04))
-                    .cornerRadius(8)
 
                     HStack(spacing: 8) {
-                        Button {
+                        PurahExternalTactileButton(context: state.latestContext) {
                             state.increment()
                             PurahHostBridge.shared.performHaptic(pluginId: "\(options.pluginId)", type: "alignment")
                         } label: {
@@ -181,25 +181,17 @@ public enum PurahPluginScaffoldGenerator {
                             }
                             .font(.system(size: 11, weight: .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(Color(hex: "\(options.defaultColorHex)"))
-                            .foregroundColor(.white)
-                            .cornerRadius(6)
+                            .foregroundColor(state.latestContext?.theme?.primaryAccent ?? Color(hex: "\(options.defaultColorHex)"))
                         }
-                        .buttonStyle(.plain)
 
-                        Button {
+                        PurahExternalTactileButton(context: state.latestContext) {
                             state.reset()
                         } label: {
                             Text("Reset")
                                 .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Color.primary.opacity(0.06))
-                                .foregroundColor(.secondary)
-                                .cornerRadius(6)
+                                .padding(.horizontal, 6)
+                                .foregroundColor(state.latestContext?.theme?.secondaryInk ?? .secondary)
                         }
-                        .buttonStyle(.plain)
                     }
 
                     Spacer()
@@ -305,14 +297,18 @@ public enum PurahPluginScaffoldGenerator {
         @MainActor
         @_cdecl("purahCreateDrawerViewWithContext")
         public func purahCreateDrawerViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-            _ = PurahExternalContext.decode(from: contextJSON)
+            if let ctx = PurahExternalContext.decode(from: contextJSON) {
+                \(moduleName)State.shared.latestContext = ctx
+            }
             return PurahViewHost.retain(\(moduleName)DrawerView())
         }
 
         @MainActor
         @_cdecl("purahUpdateContext")
         public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: UnsafePointer<CChar>) {
-            _ = PurahExternalContext.decode(from: contextJSON)
+            if let ctx = PurahExternalContext.decode(from: contextJSON) {
+                \(moduleName)State.shared.latestContext = ctx
+            }
         }
         """
     }

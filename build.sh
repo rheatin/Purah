@@ -184,6 +184,18 @@ for bundle in "${RESOURCE_BUNDLES[@]}"; do
 done
 shopt -u nullglob
 
+# Bundle PluginSDK (SDK source + developer guides) for external plugin authors & agents
+PLUGIN_SDK_DEST="${RESOURCES_DIR}/PluginSDK"
+mkdir -p "$PLUGIN_SDK_DEST"
+cp -p "Sources/PurahUI/Resources/PurahExternalPluginSDK.swift" "${PLUGIN_SDK_DEST}/PurahExternalPluginSDK.swift"
+if [ -f "docs/PLUGIN_DEVELOPMENT_GUIDE.md" ]; then
+    cp -p "docs/PLUGIN_DEVELOPMENT_GUIDE.md" "${PLUGIN_SDK_DEST}/PLUGIN_DEVELOPMENT_GUIDE.md"
+fi
+if [ -f "docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md" ]; then
+    cp -p "docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md" "${PLUGIN_SDK_DEST}/PLUGIN_DEVELOPMENT_GUIDE_EN.md"
+fi
+echo -e "   └── Bundled PluginSDK: PurahExternalPluginSDK.swift + docs"
+
 # 4. Code signing
 #
 # Hardened runtime is required for notarization. Ad-hoc (`-`) builds keep it off
