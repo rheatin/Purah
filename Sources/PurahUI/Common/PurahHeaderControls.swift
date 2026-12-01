@@ -411,24 +411,44 @@ public struct PurahHeaderGroup<Content: View>: View {
                     showsSurface
                         ? (isLiquidNative
                             ? (isDark ? Color.primary.opacity(0.05) : Color.black.opacity(0.045))
-                            : tokens.controlFill.opacity(0.65))
+                            : tokens.controlElevatedFill.opacity(0.72))
                         : Color.clear
                 )
         )
         .overlay(
             Group {
                 if showsSurface {
-                    if isLiquidNative {
-                        if !isDark {
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .strokeBorder(Color.black.opacity(0.06), lineWidth: 0.6)
+                    let groupShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    ZStack {
+                        if tokens.elevatedSpecularStrength > 0.05 {
+                            groupShape
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [tokens.elevatedTopCatchlight, Color.clear],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.75
+                                )
+                                .padding(0.35)
                         }
-                    } else {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(tokens.cardBorder, lineWidth: min(0.8, tokens.geometry.borderWidth))
+                        groupShape
+                            .strokeBorder(
+                                isLiquidNative && !isDark
+                                    ? Color.black.opacity(0.06)
+                                    : tokens.cardBorder,
+                                lineWidth: min(0.8, tokens.geometry.borderWidth)
+                            )
                     }
+                    .allowsHitTesting(false)
                 }
             }
+        )
+        .shadow(
+            color: showsSurface ? tokens.elevatedBottomContactShadow.opacity(0.65) : .clear,
+            radius: 1.5,
+            x: 0,
+            y: 0.75
         )
     }
 }

@@ -51,29 +51,106 @@ public struct PurahItemCardModifier: ViewModifier {
             )
             .background(
                 ZStack {
-                    shape.fill(baseFill(tokens: tokens))
+                    if tokens.isNeumorphic {
+                        PurahNeumorphicSeatedShadowBackground(
+                            shape: shape,
+                            baseFill: baseFill(tokens: tokens),
+                            isDark: isDark,
+                            lightColor: tokens.neumorphicLightShadowColor,
+                            darkColor: tokens.neumorphicDarkShadowColor,
+                            isHovered: isHovered || isActive,
+                            isPressed: false
+                        )
+                    } else {
+                        shape.fill(baseFill(tokens: tokens))
+                    }
                     shape.fill(stateTintFill(tokens: tokens))
+                    PurahTopLightSheenOverlay(
+                        strength: tokens.topLightSheenStrength * 0.55,
+                        isDark: isDark,
+                        backdropMode: tokens.backdropMode,
+                        grainKind: tokens.grainKind
+                    )
+                    .clipShape(shape)
                 }
             )
             .overlay(
-                shape.strokeBorder(
-                    border(tokens: tokens),
-                    lineWidth: isSelected
-                        ? tokens.geometry.borderWidth + 0.6
-                        : tokens.geometry.borderWidth
-                )
+                ZStack {
+                    if tokens.isNeumorphic {
+                        PurahNeumorphicInnerPillowOverlay(
+                            shape: shape,
+                            isDark: isDark,
+                            lightColor: tokens.neumorphicLightShadowColor,
+                            darkColor: tokens.neumorphicDarkShadowColor,
+                            isPressed: false
+                        )
+                        if isSelected || isHovered || isActive {
+                            shape.strokeBorder(
+                                border(tokens: tokens),
+                                lineWidth: isSelected ? 1.2 : 0.85
+                            )
+                        }
+                    } else {
+                        if tokens.elevatedSpecularStrength > 0.05 {
+                            shape
+                                .strokeBorder(
+                                    LinearGradient(
+                                        stops: tokens.borderStyle == .razorHairline
+                                            ? [
+                                                .init(color: tokens.elevatedTopCatchlight, location: 0.0),
+                                                .init(color: tokens.elevatedTopCatchlight.opacity(0.20), location: 0.16),
+                                                .init(color: Color.clear, location: 0.34)
+                                            ]
+                                            : [
+                                                .init(color: tokens.elevatedTopCatchlight, location: 0.0),
+                                                .init(color: tokens.elevatedTopCatchlight.opacity(0.15), location: 0.45),
+                                                .init(color: Color.clear, location: 1.0)
+                                            ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: tokens.borderStyle == .razorHairline ? 1.0 : 0.9
+                                )
+                                .padding(0.4)
+                        }
+                        PurahBottomContactBevelOverlay(
+                            shape: shape,
+                            shadowColor: tokens.elevatedBottomContactShadow.opacity(
+                                tokens.borderStyle == .razorHairline
+                                    ? (isDark ? 0.92 : 0.72)
+                                    : (isDark ? 0.80 : 0.60)
+                            ),
+                            lineWidth: 1.0
+                        )
+                        .padding(0.35)
+                        shape.strokeBorder(
+                            border(tokens: tokens),
+                            lineWidth: isSelected
+                                ? tokens.geometry.borderWidth + 0.6
+                                : tokens.geometry.borderWidth
+                        )
+                    }
+                }
+                .allowsHitTesting(false)
             )
             .shadow(
-                color: isDark ? .clear : Color.black.opacity(isHovered || isActive ? 0.07 : 0.025),
-                radius: isHovered || isActive ? 4 : 1.5,
+                color: tokens.isNeumorphic
+                    ? .clear
+                    : (isHovered || isActive
+                        ? tokens.elevatedBottomContactShadow.opacity(isDark ? 1.15 : 1.35)
+                        : tokens.elevatedBottomContactShadow.opacity(isDark ? 0.72 : 0.78)),
+                radius: tokens.isNeumorphic ? 0 : (isHovered || isActive ? 4.2 : 2.0),
                 x: 0,
-                y: isHovered || isActive ? 1.5 : 0.5
+                y: tokens.isNeumorphic ? 0 : (isHovered || isActive ? 1.6 : 0.9)
             )
             .animation(PurahMotionPolicy.hover, value: isHovered)
             .animation(PurahMotionPolicy.hover, value: isActive)
     }
 
     private func baseFill(tokens: PurahSurfaceTokens) -> Color {
+        if tokens.isNeumorphic {
+            return tokens.cardFill
+        }
         if isDark {
             return tokens.materialPreset == .liquidGlass
                 ? Color.primary.opacity(0.035)

@@ -48,7 +48,15 @@ public struct ThemePalette: Sendable {
     @MainActor
     public func podColor(for podId: String, store: PurahWorkspaceStore? = nil) -> Color {
         let themeManager = ThemeManager.shared
-        let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let isDark: Bool
+        switch themeManager.activeThemePack.fixedAppearanceMode {
+        case .dark:
+            isDark = true
+        case .light:
+            isDark = false
+        case .system, nil:
+            isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        }
 
         // Force-monochrome or a monochrome theme pack (e.g. Obsidian Mono)
         // overrides per-pod dynamic telemetry colors for a unified aesthetic.
@@ -87,6 +95,17 @@ public struct ThemePalette: Sendable {
         let pack = themePack ?? BuiltInThemePacks.liquidNative
         let light = pack.resolvedVariant(forDark: false)
         let dark = pack.resolvedVariant(forDark: true)
+        let resolvedAppearance: ColorScheme
+        switch pack.fixedAppearanceMode {
+        case .dark:
+            resolvedAppearance = .dark
+        case .light:
+            resolvedAppearance = .light
+        case .system, nil:
+            resolvedAppearance = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? .dark
+                : .light
+        }
 
         func dynamicColor(
             lightHex: String,
@@ -95,7 +114,15 @@ public struct ThemePalette: Sendable {
             darkOpacity: Double = 1
         ) -> Color {
             Color(nsColor: NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let isDark: Bool
+                switch pack.fixedAppearanceMode {
+                case .dark:
+                    isDark = true
+                case .light:
+                    isDark = false
+                case .system, nil:
+                    isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                }
                 let hex = isDark ? darkHex : lightHex
                 let opacity = isDark ? darkOpacity : lightOpacity
                 let components = HexColor.parse(hex)
@@ -136,9 +163,9 @@ public struct ThemePalette: Sendable {
                 useGlow: light.glowEnabled || dark.glowEnabled,
                 useRuneCorners: pack.borderStyle == .runeAccent,
                 cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
-                fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
                     .displayFont(size: 15, weight: .semibold),
-                fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+                fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
                     .monoFont(size: 11, weight: .regular)
             )
         }
@@ -204,9 +231,9 @@ public struct ThemePalette: Sendable {
             useGlow: light.glowEnabled || dark.glowEnabled,
             useRuneCorners: pack.borderStyle == .runeAccent,
             cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
-            fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+            fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
                 .displayFont(size: 15, weight: .semibold),
-            fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+            fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
                 .monoFont(size: 11, weight: .regular)
         )
     }
@@ -270,7 +297,26 @@ public extension Color {
         return Self.slateInk
     }
 
+    /// Returns `.white` or `#0D1117` based on whichever achieves higher WCAG relative-luminance contrast
+    /// against `self` when used as a solid button or badge fill.
+    var contrastingSolidInk: Color {
+        guard let srgb = NSColor(self).usingColorSpace(.sRGB) else {
+            return .white
+        }
+        let components = HexColor.Components(
+            red: Double(srgb.redComponent),
+            green: Double(srgb.greenComponent),
+            blue: Double(srgb.blueComponent),
+            alpha: Double(srgb.alphaComponent)
+        )
+        let luminance = TagTintContrast.relativeLuminance(components)
+        let whiteContrast = 1.05 / (luminance + 0.05)
+        let darkContrast = (luminance + 0.05) / (0.008 + 0.05)
+        return whiteContrast >= darkContrast ? .white : Self.solidDarkInk
+    }
+
     static let slateInk = Color(red: 0.059, green: 0.067, blue: 0.102)
+    private static let solidDarkInk = Color(hex: "#0D1117")
 }
 
 public enum TagTintContrast {
@@ -384,8 +430,17 @@ public struct PurahSurfaceTokens: Sendable {
 
     public init(themePack: PurahThemePack, colorScheme: ColorScheme) {
         self.themePack = themePack
-        self.colorScheme = colorScheme
-        self.variant = themePack.resolvedVariant(forDark: colorScheme == .dark)
+        let effectiveScheme: ColorScheme
+        switch themePack.fixedAppearanceMode {
+        case .dark:
+            effectiveScheme = .dark
+        case .light:
+            effectiveScheme = .light
+        case .system, nil:
+            effectiveScheme = colorScheme
+        }
+        self.colorScheme = effectiveScheme
+        self.variant = themePack.resolvedVariant(forDark: effectiveScheme == .dark)
     }
 
     public var surface0: Color { Color(hex: variant.surface0Hex) }
@@ -440,6 +495,69 @@ public struct PurahSurfaceTokens: Sendable {
     public var auroraStrength: Double { variant.auroraStrength }
     public var glowEnabled: Bool { variant.glowEnabled }
     public var glowStrength: Double { variant.glowStrength }
+
+    // MARK: - Surface Physics Tokens (Schema v2)
+    public var physics: PurahThemeSurfacePhysics { themePack.physics }
+    public var backdropMode: PurahThemeBackdropMode { physics.backdropMode }
+    public var topLightSheenStrength: Double { physics.topLightSheenStrength }
+    public var grainKind: PurahThemeGrainKind { physics.grainKind }
+    public var grainIntensity: Double { physics.grainIntensity }
+    public var grainScale: Double { physics.grainScale }
+    public var elevatedSpecularStrength: Double { physics.elevatedSpecularStrength }
+    public var elevatedBottomShadowStrength: Double { physics.elevatedBottomShadowStrength }
+    public var recessedInnerShadowStrength: Double { physics.recessedInnerShadowStrength }
+    public var railFinish: PurahThemeRailFinish { physics.railFinish }
+
+    public var elevatedTopCatchlight: Color {
+        Color(hex: variant.specularBorderHex)
+            .opacity(variant.specularBorderOpacity * (0.25 + 0.75 * elevatedSpecularStrength))
+    }
+
+    public var elevatedBottomContactShadow: Color {
+        let warmShadow = backdropMode == .opaqueMatte && !isDark
+            ? Color(hex: "#524634")
+            : Color.black
+        let alpha = variant.shadowOpacity * (isDark ? 0.65 : 0.42) * (0.25 + 0.90 * elevatedBottomShadowStrength)
+        return warmShadow.opacity(min(max(alpha, 0), 0.78))
+    }
+
+    public var recessedWellFill: Color {
+        if materialPreset == .liquidGlass {
+            return isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.085)
+        }
+        if isNeumorphic {
+            return surface3.opacity(0.96)
+        }
+        return isDark ? surface0.opacity(0.92) : surface3.opacity(0.94)
+    }
+
+    public var isNeumorphic: Bool {
+        borderStyle == .neumorphicExtruded || materialPreset == .neumorphicSoft
+    }
+
+    public var neumorphicLightShadowColor: Color {
+        isDark
+            ? Color.white.opacity(0.065 + 0.055 * elevatedSpecularStrength)
+            : Color.white.opacity(0.75 + 0.20 * elevatedSpecularStrength)
+    }
+
+    public var neumorphicDarkShadowColor: Color {
+        isDark
+            ? Color.black.opacity(0.55 + 0.25 * elevatedBottomShadowStrength)
+            : Color(hex: "#B5BDCB").opacity(0.52 + 0.28 * elevatedBottomShadowStrength)
+    }
+
+    public var recessedTopShadowColor: Color {
+        let tint = backdropMode == .opaqueMatte && !isDark
+            ? Color(hex: "#524634")
+            : Color.black
+        return tint.opacity((isDark ? 0.52 : 0.25) * recessedInnerShadowStrength)
+    }
+
+    public var recessedBottomLipColor: Color {
+        Color(hex: variant.specularBorderHex)
+            .opacity((isDark ? 0.18 : 0.85) * max(0.25, recessedInnerShadowStrength))
+    }
 
     public var typography: PurahThemeTypography { themePack.typography }
     public var titleTracking: CGFloat { CGFloat(typography.titleTracking) }

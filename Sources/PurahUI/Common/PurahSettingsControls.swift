@@ -31,6 +31,9 @@ public struct PurahSettingsCard<Content: View>: View {
     }
 
     public var body: some View {
+        let radius = CGFloat(tokens.geometry.cardRadius)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
@@ -50,18 +53,101 @@ public struct PurahSettingsCard<Content: View>: View {
         // Fill the column rather than sizing to content: a card that hugs its
         // widest row makes the cards beside it different widths.
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tokens.cardFill)
-        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                .stroke(tokens.borderStyle == .razorHairline ? tokens.hairlineBorder : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        .background(
+            ZStack {
+                Rectangle().fill(tokens.cardFill)
+                PurahTopLightSheenOverlay(
+                    strength: tokens.topLightSheenStrength * 0.65,
+                    isDark: tokens.isDark,
+                    backdropMode: tokens.backdropMode,
+                    grainKind: tokens.grainKind
+                )
+                PurahMaterialGrainOverlay(
+                    grainKind: tokens.grainKind,
+                    intensity: tokens.grainIntensity * 0.50,
+                    scale: tokens.grainScale,
+                    isDark: tokens.isDark
+                )
+            }
         )
+        .clipShape(shape)
         .overlay(
-            tokens.borderStyle == .bevelTactile
-                ? RoundedBevelHighlight(radius: CGFloat(tokens.geometry.cardRadius))
-                : nil
+            ZStack {
+                if tokens.isNeumorphic {
+                    PurahNeumorphicInnerPillowOverlay(
+                        shape: shape,
+                        isDark: tokens.isDark,
+                        lightColor: tokens.neumorphicLightShadowColor,
+                        darkColor: tokens.neumorphicDarkShadowColor,
+                        isPressed: false
+                    )
+                } else {
+                    if tokens.elevatedSpecularStrength > 0.05 {
+                        shape
+                            .strokeBorder(
+                                LinearGradient(
+                                    stops: tokens.borderStyle == .razorHairline
+                                        ? [
+                                            .init(color: tokens.elevatedTopCatchlight, location: 0.0),
+                                            .init(color: tokens.elevatedTopCatchlight.opacity(0.22), location: 0.16),
+                                            .init(color: Color.clear, location: 0.34)
+                                        ]
+                                        : [
+                                            .init(color: tokens.elevatedTopCatchlight, location: 0.0),
+                                            .init(color: tokens.elevatedTopCatchlight.opacity(0.15), location: 0.45),
+                                            .init(color: Color.clear, location: 1.0)
+                                        ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: tokens.borderStyle == .razorHairline ? 1.0 : 0.95
+                            )
+                            .padding(0.5)
+                    }
+                    PurahBottomContactBevelOverlay(
+                        shape: shape,
+                        shadowColor: tokens.elevatedBottomContactShadow.opacity(
+                            tokens.borderStyle == .razorHairline
+                                ? (tokens.isDark ? 0.92 : 0.72)
+                                : (tokens.isDark ? 0.78 : 0.56)
+                        ),
+                        lineWidth: 1.0
+                    )
+                    .padding(0.4)
+                    shape.strokeBorder(
+                        tokens.borderStyle == .razorHairline ? tokens.hairlineBorder : tokens.cardBorder,
+                        lineWidth: tokens.geometry.borderWidth
+                    )
+                    if tokens.borderStyle == .bevelTactile {
+                        RoundedBevelHighlight(
+                            radius: radius,
+                            highlightColor: Color(hex: tokens.variant.specularBorderHex),
+                            strength: tokens.elevatedSpecularStrength
+                        )
+                    }
+                }
+            }
+            .allowsHitTesting(false)
         )
-        .shadow(color: tokens.contactShadow, radius: 3, x: 0, y: 1)
+        .background {
+            if tokens.isNeumorphic {
+                PurahNeumorphicSeatedShadowBackground(
+                    shape: shape,
+                    baseFill: tokens.cardFill,
+                    isDark: tokens.isDark,
+                    lightColor: tokens.neumorphicLightShadowColor,
+                    darkColor: tokens.neumorphicDarkShadowColor,
+                    isHovered: false,
+                    isPressed: false
+                )
+            }
+        }
+        .shadow(
+            color: tokens.isNeumorphic ? .clear : tokens.elevatedBottomContactShadow,
+            radius: tokens.isNeumorphic ? 0 : (tokens.backdropMode == .opaqueMatte && !tokens.isDark ? 3.5 : 3),
+            x: 0,
+            y: tokens.isNeumorphic ? 0 : 1
+        )
     }
 }
 
@@ -119,17 +205,38 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
                     .background(
                         ZStack {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                let pillShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                pillShape
                                     .fill(tokens.controlElevatedFill)
-                                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.15 : 0.10), radius: 2, x: 0, y: 1)
+                                    .shadow(
+                                        color: tokens.elevatedBottomContactShadow.opacity(0.85),
+                                        radius: 2,
+                                        x: 0,
+                                        y: 1
+                                    )
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                            .stroke(
-                                                colorScheme == .dark
-                                                    ? tokens.primaryAccent.opacity(0.35)
-                                                    : Color.black.opacity(0.06),
-                                                lineWidth: 0.8
-                                            )
+                                        ZStack {
+                                            if tokens.elevatedSpecularStrength > 0.05 {
+                                                pillShape
+                                                    .strokeBorder(
+                                                        LinearGradient(
+                                                            colors: [tokens.elevatedTopCatchlight, Color.clear],
+                                                            startPoint: .top,
+                                                            endPoint: .bottom
+                                                        ),
+                                                        lineWidth: 0.85
+                                                    )
+                                                    .padding(0.35)
+                                            }
+                                            pillShape
+                                                .strokeBorder(
+                                                    colorScheme == .dark
+                                                        ? tokens.primaryAccent.opacity(0.35)
+                                                        : tokens.cardBorder,
+                                                    lineWidth: 0.8
+                                                )
+                                        }
+                                        .allowsHitTesting(false)
                                     )
                             }
                         }
@@ -238,7 +345,7 @@ public struct PurahThemedSliderRow: View {
     public var subtitle: String?
     @Binding public var value: Double
     public let range: ClosedRange<Double>
-    public var step: Double
+    public var step: Double?
     public let valueBadgeText: String
     public var onEditingChanged: ((Double) -> Void)?
 
@@ -256,7 +363,7 @@ public struct PurahThemedSliderRow: View {
         subtitle: String? = nil,
         value: Binding<Double>,
         range: ClosedRange<Double>,
-        step: Double = 1.0,
+        step: Double? = nil,
         valueBadgeText: String,
         onEditingChanged: ((Double) -> Void)? = nil
     ) {
@@ -295,21 +402,25 @@ public struct PurahThemedSliderRow: View {
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
 
-            Slider(
-                value: Binding(
-                    get: { value },
-                    set: {
-                        value = $0
-                        onEditingChanged?($0)
-                    }
-                ),
-                in: range,
-                step: step
+            let sliderBinding = Binding(
+                get: { value },
+                set: {
+                    value = $0
+                    onEditingChanged?($0)
+                }
             )
-            .tint(tokens.primaryAccent)
             // The heading is drawn as a sibling `Text`, so without this the
             // slider announces only its percentage, with no subject or unit.
-            .purahRowAccessibility(title, detail: subtitle)
+            Group {
+                if let step {
+                    Slider(value: sliderBinding, in: range, step: step)
+                        .purahRowAccessibility(title, detail: subtitle)
+                } else {
+                    Slider(value: sliderBinding, in: range)
+                        .purahRowAccessibility(title, detail: subtitle)
+                }
+            }
+            .tint(tokens.primaryAccent)
         }
     }
 }
@@ -582,17 +693,13 @@ public struct PurahSettingActionRow: View {
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .fill(buttonBgColor)
-                )
                 .foregroundColor(buttonFgColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .stroke(buttonBorderColor, lineWidth: 0.8)
-                )
             }
-            .buttonStyle(.tactile)
+            .buttonStyle(TactileKeycapButtonStyle(
+                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                fillColor: buttonBgColor,
+                borderColor: buttonBorderColor
+            ))
         }
     }
 

@@ -33,6 +33,8 @@ public final class ThemeManager {
         didSet {
             guard oldValue != activeThemePackId else { return }
             packStore.setActiveThemePack(id: activeThemePackId)
+            palette = ThemePalette.palette(for: currentStyle, themePack: activeThemePack)
+            applySystemAppearance()
             refreshThemeDependentViews()
         }
     }
@@ -71,11 +73,16 @@ public final class ThemeManager {
         } else {
             self.appearanceMode = .system
         }
+        applySystemAppearance()
         refreshThemeDependentViews()
     }
 
-    /// Resolves the AppKit `NSAppearance` corresponding to `appearanceMode` (`nil` = follow macOS System).
+    /// Resolves the AppKit `NSAppearance` corresponding to `appearanceMode` (`nil` = follow macOS System),
+    /// honoring `activeThemePack.fixedAppearanceMode` for single-mode theme packs.
     public var resolvedNSAppearance: NSAppearance? {
+        if let fixed = activeThemePack.fixedAppearanceMode {
+            return fixed == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
+        }
         switch appearanceMode {
         case .system: return nil
         case .dark: return NSAppearance(named: .darkAqua)
@@ -83,8 +90,62 @@ public final class ThemeManager {
         }
     }
 
+    /// Resolves the effective SwiftUI `ColorScheme`, honoring single-mode theme locks first.
+    public func effectiveColorScheme(fallback systemScheme: ColorScheme) -> ColorScheme {
+        if let fixed = activeThemePack.fixedAppearanceMode {
+            return fixed == .dark ? .dark : .light
+        }
+        switch appearanceMode {
+        case .system: return systemScheme
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
+
     public var activeThemePack: PurahThemePack {
         packStore.activeThemePack
+    }
+
+    public func rawThemePack(for id: String) -> PurahThemePack? {
+        packStore.rawPack(for: id)
+    }
+
+    public func resolvedThemePack(for id: String) -> PurahThemePack {
+        packStore.resolvedPack(for: id)
+    }
+
+    public func overrideValue(
+        for key: PurahThemeSettingKey,
+        themeId: String? = nil,
+        isDark: Bool
+    ) -> Double {
+        let targetId = themeId ?? activeThemePackId
+        return packStore.overrideValue(for: key, themeId: targetId, isDark: isDark)
+    }
+
+    public func hasOverrides(for themeId: String? = nil) -> Bool {
+        let targetId = themeId ?? activeThemePackId
+        return packStore.hasOverrides(for: targetId)
+    }
+
+    public func setOverride(
+        _ value: Double?,
+        for key: PurahThemeSettingKey,
+        themeId: String? = nil
+    ) {
+        let targetId = themeId ?? activeThemePackId
+        packStore.setOverride(value, for: key, themeId: targetId)
+        if targetId == activeThemePackId {
+            refreshThemeDependentViews()
+        }
+    }
+
+    public func resetOverrides(for themeId: String? = nil) {
+        let targetId = themeId ?? activeThemePackId
+        packStore.resetOverrides(for: targetId)
+        if targetId == activeThemePackId {
+            refreshThemeDependentViews()
+        }
     }
 
     public var availableThemePacks: [PurahThemePack] {
