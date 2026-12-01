@@ -236,9 +236,14 @@ public struct PurahDeclarativeSettingsView: View {
     public let onSettingChanged: (String, String) -> Void
 
     @State private var revision: Int = 0
+    @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(
@@ -299,7 +304,7 @@ public struct PurahDeclarativeSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     if let sub = item.subtitle, !sub.isEmpty {
                         Text(sub)

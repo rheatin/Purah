@@ -466,6 +466,10 @@ public struct AmbientRailStripView: View {
         let color = context.accentColor
         let inkColor = color.adaptiveInk(for: colorScheme)
         let isPinned = context.isPinned
+        let padV = min(
+            CGFloat(PurahSurfaceTokens(colorScheme: colorScheme).geometry.drawerPadding),
+            max(6, totalHeight * 0.12)
+        )
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: plugin.manifest.systemIcon)
@@ -518,7 +522,7 @@ public struct AmbientRailStripView: View {
         }
         .padding(.leading, edge == .left ? 12 : 14)
         .padding(.trailing, edge == .left ? 14 : 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, padV)
         .frame(
             width: store.effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id),
             height: totalHeight,
@@ -596,6 +600,10 @@ public struct RailPagePortalView: View {
     public let onTrigger: () -> Void
 
     @State private var isHovered: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(
         edge: MountEdge,
@@ -659,7 +667,7 @@ public struct RailPagePortalView: View {
                 if direction == .previous {
                     Image(systemName: "chevron.compact.up")
                         .font(.system(size: 6.5, weight: .black))
-                        .foregroundColor(isHovered ? .white : effectiveColor)
+                        .foregroundColor(isHovered ? tokens.hudPrimaryInk : effectiveColor)
                 }
 
                 VStack(spacing: 1.5) {
@@ -682,13 +690,13 @@ public struct RailPagePortalView: View {
                 if direction == .next {
                     Image(systemName: "chevron.compact.down")
                         .font(.system(size: 6.5, weight: .black))
-                        .foregroundColor(isHovered ? .white : effectiveColor)
+                        .foregroundColor(isHovered ? tokens.hudPrimaryInk : effectiveColor)
                 }
             }
             .frame(width: portalWidth, height: 20.0)
             .background(
                 portalShape
-                    .fill(.ultraThinMaterial)
+                    .fill(tokens.controlElevatedFill)
                     .overlay(
                         portalShape
                             .fill(effectiveColor.opacity(isHovered ? 0.28 : (isAlerting ? 0.22 : 0.12)))

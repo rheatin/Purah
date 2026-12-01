@@ -518,7 +518,7 @@ public struct NotesPluginSettingsView: View {
                                 Text("notes.settings.addTag".localized)
                                     .font(.system(size: 10, weight: .bold, design: .rounded))
                             }
-                            .foregroundColor(.white)
+                            .foregroundColor(canAddTag ? palette.primaryAccent.contrastingSolidInk : .white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(canAddTag ? palette.primaryAccent : Color.secondary.opacity(0.4))

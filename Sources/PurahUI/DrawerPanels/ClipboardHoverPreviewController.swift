@@ -36,6 +36,15 @@ public struct ClipboardHoverApertureView: View {
     }
 
     public var body: some View {
+        let r = CGFloat(tokens.geometry.drawerOuterRadius)
+        let apertureShape = UnevenRoundedRectangle(
+            topLeadingRadius: r,
+            bottomLeadingRadius: r,
+            bottomTrailingRadius: r,
+            topTrailingRadius: r,
+            style: .continuous
+        )
+
         VStack(alignment: .leading, spacing: 10) {
             if let item {
                 switch item.type {
@@ -51,33 +60,8 @@ public struct ClipboardHoverApertureView: View {
             }
         }
         .padding(14)
-        .background(
-            ZStack {
-                if isDark {
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                        .fill(Color(NSColor.windowBackgroundColor).opacity(0.92))
-                } else {
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                        .fill(.regularMaterial)
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                        .fill(Color.white.opacity(0.68))
-                }
-            }
-            .overlay(
-                ZStack {
-                    if !isDark {
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.0)
-                            .padding(0.75)
-                    }
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                        .strokeBorder(tokens.hairlineBorder, lineWidth: 0.9)
-                }
-            )
-            .shadow(color: tokens.ambientShadow, radius: 18, x: 0, y: 8)
-            .shadow(color: isDark ? .clear : tokens.contactShadow, radius: 3, x: 0, y: 1)
-        )
         .frame(minWidth: 260)
+        .liquidDrawerBackground(shape: apertureShape, accentColor: tokens.primaryAccent)
     }
 
     @ViewBuilder

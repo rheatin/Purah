@@ -29,6 +29,7 @@ public struct PluginMarketplaceView: View {
     public let store: PurahWorkspaceStore
     public let marketManager: PluginMarketManager
     private let externalSegment: Binding<PurahMarketSegment>?
+    private let onOpenGeneralThemes: (() -> Void)?
 
     private enum MarketActiveModal: Identifiable {
         case securityReview(PurahPluginManifest)
@@ -51,6 +52,7 @@ public struct PluginMarketplaceView: View {
     }
 
     @State private var searchFilter: String = ""
+    @FocusState private var isSearchFocused: Bool
     @State private var activeModal: MarketActiveModal? = nil
     @State private var confirmingUninstallId: String? = nil
     @State private var feedbackBanner: String? = nil
@@ -91,12 +93,14 @@ public struct PluginMarketplaceView: View {
         store: PurahWorkspaceStore,
         marketManager: PluginMarketManager? = nil,
         catalogService: PluginCatalogService = .shared,
-        segment: Binding<PurahMarketSegment>? = nil
+        segment: Binding<PurahMarketSegment>? = nil,
+        onOpenGeneralThemes: (() -> Void)? = nil
     ) {
         self.store = store
         self.marketManager = marketManager ?? store.marketManager
         self.catalogService = catalogService
         self.externalSegment = segment
+        self.onOpenGeneralThemes = onOpenGeneralThemes
     }
 
     private var allCatalog: [PurahPluginManifest] {
@@ -231,7 +235,7 @@ public struct PluginMarketplaceView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("tab.market".localized)
                         .font(.title3.weight(.bold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                     Text(selectedSegment == .themes ? "market.theme.subtitle".localized : "market.subtitle".localized)
                         .font(.subheadline)
@@ -261,7 +265,8 @@ public struct PluginMarketplaceView: View {
                         text: $searchFilter
                     )
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11))
+                        .font(tokens.bodyFont(size: 11, weight: .regular))
+                        .focused($isSearchFocused)
                     if !searchFilter.isEmpty {
                         Button {
                             searchFilter = ""
@@ -276,11 +281,9 @@ public struct PluginMarketplaceView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(tokens.controlFill)
-                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .stroke(tokens.cardBorder, lineWidth: 1)
+                .purahRecessedWell(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    isFocused: isSearchFocused
                 )
                 .frame(minWidth: 200, maxWidth: 300)
 
@@ -380,7 +383,7 @@ public struct PluginMarketplaceView: View {
                                 .foregroundColor(palette.primaryAccent)
                             Text("marketplace.addPlugin".localized)
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 8, weight: .bold))
@@ -456,7 +459,7 @@ public struct PluginMarketplaceView: View {
                         .foregroundColor(.orange)
                     Text(message)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(2)
                     Spacer()
                 }
@@ -479,7 +482,7 @@ public struct PluginMarketplaceView: View {
                         .foregroundColor(.green)
                     Text(feedback)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                     Spacer()
                     Button {
                         withAnimation { feedbackBanner = nil }
@@ -519,7 +522,7 @@ public struct PluginMarketplaceView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Built-in Core Modules & Open Ecosystem")
                                     .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("Purah includes 10 built-in core modules below. You can also build, sideload, or install custom external plugins from a local Swift Package, .dylib, or Git repository URL using the actions above. All external plugins require explicit permission review before activation.")
                                     .font(.system(size: 10))
                                     .foregroundColor(.secondary)
@@ -683,19 +686,20 @@ public struct PluginMarketplaceView: View {
             pack: pack,
             isActive: ThemeManager.shared.activeThemePack.id == pack.id,
             isImported: ThemeManager.shared.importedThemePacks.contains { $0.id == pack.id },
-            confirmingDelete: confirmingDeleteThemeId == pack.id
-        ) {
-            ThemeManager.shared.selectThemePack(id: pack.id)
-            feedbackBanner = "market.theme.applied".localized
-        } onExport: {
-            exportThemePack(pack)
-        } onDelete: {
-            if confirmingDeleteThemeId == pack.id {
-                deleteImportedTheme(pack)
-            } else {
-                confirmingDeleteThemeId = pack.id
+            hasOverrides: ThemeManager.shared.hasOverrides(for: pack.id),
+            confirmingDelete: confirmingDeleteThemeId == pack.id,
+            onOpenGeneralThemes: onOpenGeneralThemes,
+            onExport: {
+                exportThemePack(pack)
+            },
+            onDelete: {
+                if confirmingDeleteThemeId == pack.id {
+                    deleteImportedTheme(pack)
+                } else {
+                    confirmingDeleteThemeId = pack.id
+                }
             }
-        }
+        )
     }
 
     private func deleteImportedTheme(_ pack: PurahThemePack) {
@@ -710,7 +714,13 @@ public struct PluginMarketplaceView: View {
     }
 
     private func remoteThemeCard(_ entry: PurahThemeCatalogEntry) -> some View {
-        RemoteThemeMarketCard(entry: entry) {
+        let isInstalled = BuiltInThemePacks.builtIn(id: entry.id) != nil
+            || ThemeManager.shared.importedThemePacks.contains { $0.id == entry.id }
+        return RemoteThemeMarketCard(
+            entry: entry,
+            isInstalled: isInstalled,
+            onOpenGeneralThemes: onOpenGeneralThemes
+        ) {
             remoteThemeInstallTask?.cancel()
             remoteThemeInstallTask = Task {
                 await installRemoteTheme(entry)
@@ -843,7 +853,7 @@ public struct PluginMarketplaceView: View {
                     HStack(spacing: 5) {
                         Text(manifest.displayName)
                             .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                             .lineLimit(1)
 
                         Text("v\(manifest.version)")
@@ -1045,7 +1055,7 @@ public struct PluginMarketplaceView: View {
                             Text("marketplace.install".localized)
                         }
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(palette.style == .native ? .white : .black)
+                        .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(palette.primaryAccent)
@@ -1160,6 +1170,11 @@ public struct SecurityConfirmationSheet: View {
     public let palette: ThemePalette
     public let onConfirm: () -> Void
     public let onCancel: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public var body: some View {
         VStack(spacing: 16) {
@@ -1177,7 +1192,7 @@ public struct SecurityConfirmationSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("marketplace.review.title".localized)
                         .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                     Text("marketplace.review.gate".localized)
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -1208,7 +1223,7 @@ public struct SecurityConfirmationSheet: View {
                     HStack(spacing: 6) {
                         Text(manifest.displayName)
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text("v\(manifest.version)")
                             .font(.system(size: 9, design: .monospaced))
                             .foregroundColor(.secondary)
@@ -1241,7 +1256,7 @@ public struct SecurityConfirmationSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("marketplace.review.capabilities".localized)
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
 
                 if manifest.permissions.isEmpty {
                     HStack(spacing: 6) {
@@ -1267,7 +1282,7 @@ public struct SecurityConfirmationSheet: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(perm.rawValue)
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                        .foregroundColor(tokens.hudPrimaryInk)
                                     Text(perm.securityDescription)
                                         .font(.system(size: 9.5))
                                         .foregroundColor(.secondary)
@@ -1315,7 +1330,7 @@ public struct SecurityConfirmationSheet: View {
                         Text("marketplace.review.trustAndInstall".localized)
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(palette.style == .native ? .white : .black)
+                    .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
                     .background(palette.primaryAccent)
@@ -1338,6 +1353,11 @@ public struct PluginConfigureModalView: View {
     public let store: PurahWorkspaceStore
     public let palette: ThemePalette
     public let onDismiss: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -1345,7 +1365,7 @@ public struct PluginConfigureModalView: View {
             HStack {
                 Label("Plugin Configuration", systemImage: "gearshape.2.fill")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Spacer()
                 Button("Done") {
                     onDismiss()
@@ -1391,6 +1411,11 @@ struct GitPluginInstallSheet: View {
     let onInstall: (URL) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     @State private var urlString: String = ""
     @State private var isCloning: Bool = false
@@ -1478,7 +1503,7 @@ struct GitPluginInstallSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("marketplace.git.title".localized)
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Text("marketplace.git.subtitle".localized)
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -1604,7 +1629,7 @@ struct GitPluginInstallSheet: View {
                 .foregroundColor(palette.primaryAccent)
             Text(title)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                .foregroundColor(tokens.hudPrimaryInk)
         }
     }
 
@@ -1673,6 +1698,11 @@ struct PluginScaffoldGeneratorSheet: View {
     let onCreated: (URL) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     @State private var pluginId: String = "com.example.myplugin"
     @State private var displayName: String = "My Plugin"
@@ -1756,7 +1786,7 @@ struct PluginScaffoldGeneratorSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("marketplace.scaffold.title".localized)
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Text("marketplace.scaffold.subtitle".localized)
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -1784,7 +1814,7 @@ struct PluginScaffoldGeneratorSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "My Plugin" : displayName)
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
@@ -2067,7 +2097,7 @@ struct PluginScaffoldGeneratorSheet: View {
 
             Text("marketplace.scaffold.successTitle".localized)
                 .font(.system(size: 14, weight: .bold))
-                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                .foregroundColor(tokens.hudPrimaryInk)
 
             HStack(spacing: 8) {
                 Image(systemName: "folder.fill")
@@ -2222,6 +2252,7 @@ private extension PurahThemeMaterialPreset {
         case .frostedTonal: return "Frosted Tonal"
         case .mattePaper: return "Matte Paper"
         case .slateNeon: return "Slate Neon"
+        case .neumorphicSoft: return "Neumorphic Soft"
         }
     }
 }
@@ -2240,8 +2271,9 @@ fileprivate struct ThemePackMarketCard: View {
     let pack: PurahThemePack
     let isActive: Bool
     let isImported: Bool
+    let hasOverrides: Bool
     let confirmingDelete: Bool
-    let onApply: () -> Void
+    let onOpenGeneralThemes: (() -> Void)?
     let onExport: () -> Void
     let onDelete: () -> Void
     @Environment(\.colorScheme) private var colorScheme
@@ -2256,21 +2288,7 @@ fileprivate struct ThemePackMarketCard: View {
         let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                themeSwatch(tokens.surface0)
-                themeSwatch(tokens.surface2)
-                themeSwatch(tokens.primaryAccent)
-                themeSwatch(tokens.warningAccent)
-                themeSwatch(tokens.dangerAccent)
-                Spacer()
-                if isActive {
-                    themeTag("market.theme.active".localized, color: tokens.successAccent)
-                } else if isImported {
-                    themeTag("market.theme.importedBadge".localized, color: accentInk)
-                } else {
-                    themeTag("market.theme.builtIn".localized, color: tokens.hudSecondaryInk)
-                }
-            }
+            PurahThemeMiniStageView(pack: pack)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -2281,6 +2299,14 @@ fileprivate struct ThemePackMarketCard: View {
                     Text("v\(pack.version)")
                         .font(.system(size: 8.5, design: .monospaced))
                         .foregroundColor(tokens.hudSecondaryInk)
+                    Spacer(minLength: 4)
+                    if isActive {
+                        themeTag("market.theme.active".localized, color: tokens.successAccent)
+                    } else if isImported {
+                        themeTag("market.theme.importedBadge".localized, color: accentInk)
+                    } else {
+                        themeTag("market.theme.builtIn".localized, color: tokens.hudSecondaryInk)
+                    }
                 }
                 Text(pack.author)
                     .font(.caption2)
@@ -2297,13 +2323,24 @@ fileprivate struct ThemePackMarketCard: View {
             HStack(spacing: 6) {
                 themeTag(pack.materialPreset.displayLabel, color: tokens.hudSecondaryInk)
                 themeTag(pack.podAccentPolicy.displayLabel, color: tokens.hudSecondaryInk)
+                if hasOverrides {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(accentInk)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(accentInk.opacity(0.12))
+                        .clipShape(Capsule())
+                        .help("theme.tactility.title".localized)
+                        .accessibilityLabel("theme.tactility.title".localized)
+                }
                 Spacer()
             }
 
             Divider()
                 .background(tokens.hairlineBorder.opacity(0.45))
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if isActive {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.circle.fill")
@@ -2314,24 +2351,25 @@ fileprivate struct ThemePackMarketCard: View {
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                 } else {
-                    Button(action: onApply) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text("market.theme.apply".localized)
+                    HStack(spacing: 4) {
+                        Text(isImported ? "market.theme.installedBadge".localized : "market.theme.builtIn".localized)
+                            .font(.system(size: 10, weight: .medium, design: tokens.fontDesign))
+                            .foregroundColor(tokens.hudSecondaryInk)
+
+                        if let onOpenGeneralThemes {
+                            Button(action: onOpenGeneralThemes) {
+                                HStack(spacing: 2) {
+                                    Text("market.theme.switchInGeneral".localized)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .font(.system(size: 10, weight: .semibold, design: tokens.fontDesign))
+                                .foregroundColor(accentInk)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
-                        .foregroundColor(accentInk)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(tokens.primaryAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .stroke(tokens.primaryAccent.opacity(0.42), lineWidth: 1)
-                        )
                     }
-                    .buttonStyle(.tactile)
                 }
 
                 Spacer()
@@ -2389,13 +2427,6 @@ fileprivate struct ThemePackMarketCard: View {
         )
     }
 
-    private func themeSwatch(_ color: Color) -> some View {
-        RoundedRectangle(cornerRadius: 3, style: .continuous)
-            .fill(color)
-            .frame(width: 20, height: 12)
-            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Color.primary.opacity(0.16), lineWidth: 1))
-    }
-
     private func themeTag(_ text: String, color: Color) -> some View {
         Text(text)
             .font(.system(size: 8.5, weight: .semibold))
@@ -2410,6 +2441,8 @@ fileprivate struct ThemePackMarketCard: View {
 @MainActor
 fileprivate struct RemoteThemeMarketCard: View {
     let entry: PurahThemeCatalogEntry
+    let isInstalled: Bool
+    let onOpenGeneralThemes: (() -> Void)?
     let onInstall: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
@@ -2452,26 +2485,60 @@ fileprivate struct RemoteThemeMarketCard: View {
             }
             Divider()
                 .background(tokens.hairlineBorder.opacity(0.45))
-            HStack {
-                Spacer()
-                Button(action: onInstall) {
+            HStack(spacing: 8) {
+                if isInstalled {
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("market.theme.install".localized)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(tokens.successAccent)
+                        Text("market.theme.installedBadge".localized)
+                            .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
-                    .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
-                    .foregroundColor(accentInk)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4.5)
-                    .background(tokens.primaryAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .stroke(tokens.primaryAccent.opacity(0.42), lineWidth: 1)
-                    )
+
+                    Spacer()
+
+                    if let onOpenGeneralThemes {
+                        Button(action: onOpenGeneralThemes) {
+                            HStack(spacing: 3) {
+                                Text("market.theme.switchInGeneral".localized)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 8.5, weight: .bold))
+                            }
+                            .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
+                            .foregroundColor(accentInk)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(tokens.controlFill)
+                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(tokens.cardBorder, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.tactile)
+                    }
+                } else {
+                    Spacer()
+                    Button(action: onInstall) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("market.theme.install".localized)
+                        }
+                        .font(.system(size: 10.5, weight: .semibold, design: tokens.fontDesign))
+                        .foregroundColor(accentInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(tokens.primaryAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.primaryAccent.opacity(0.42), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.tactile)
                 }
-                .buttonStyle(.tactile)
             }
         }
         .padding(12)

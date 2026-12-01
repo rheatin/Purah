@@ -522,20 +522,21 @@ struct VitalsMetricColumnBand: View {
                 extra
             }
 
-            if showsFooter {
+            if showsFooter, hasFooterContent {
                 footer
             }
         }
         .onAppear { snapshotHoverIfNeeded() }
     }
 
+    private var hasFooterContent: Bool {
+        let hasLive = liveFooter.map { !$0.isEmpty } ?? false
+        return hasLive || !rangeFooter.isEmpty
+    }
+
     private var footer: some View {
         HStack(spacing: 5) {
-            Text(nowLabel)
-                .foregroundColor(.secondary)
             if let liveFooter, !liveFooter.isEmpty {
-                Text("·")
-                    .foregroundColor(.secondary.opacity(0.5))
                 Text(liveFooter)
                     .foregroundColor(.secondary)
                     .lineLimit(1)

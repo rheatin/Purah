@@ -78,19 +78,23 @@ public struct FloatingScrollToBottomButton: View {
 
 
     public var body: some View {
+        let effectiveAccent = accentColor.adaptiveInk(for: tokens.colorScheme)
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(Color(hex: "#181B24").opacity(0.95))
+                    .fill(tokens.surface2)
                     .frame(width: 26, height: 26)
                 Circle()
-                    .stroke(accentColor.opacity(0.75), lineWidth: 1.2)
+                    .fill(tokens.controlElevatedFill)
+                    .frame(width: 26, height: 26)
+                Circle()
+                    .stroke(effectiveAccent.opacity(0.75), lineWidth: 1.2)
                     .frame(width: 26, height: 26)
                 Image(systemName: "arrow.down")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(accentColor)
+                    .foregroundColor(effectiveAccent)
             }
-            .shadow(color: Color.black.opacity(0.4), radius: 4, x: 0, y: 2)
+            .shadow(color: tokens.contactShadow, radius: 4, x: 0, y: 2)
         }
         .buttonStyle(.plain)
         .padding(10)
@@ -215,6 +219,12 @@ public struct InteractiveMarkdownPreviewView: View {
                                     }
                                 )
                         }
+                        .modifier(
+                            PurahInlineCodeTextRendererModifier(
+                                isDark: colorScheme == .dark,
+                                capsuleRadius: max(2, CGFloat(tokens.geometry.controlRadius) - 2)
+                            )
+                        )
                         .textSelection(.enabled)
                         .padding(6)
                         .frame(maxWidth: .infinity, minHeight: max(80, outerGeo.size.height), alignment: .topLeading)
@@ -428,13 +438,78 @@ public struct InteractiveMarkdownPreviewView: View {
         baseColor: Color? = nil,
         accentColor: Color
     ) -> Text {
-        var composed = AttributedString()
-        for segment in splitInlineSegments(text) {
-            composed += attributedRun(for: segment, fontSize: fontSize,
-                                      isBold: isBold, baseColor: baseColor,
-                                      accentColor: accentColor)
+        let segments = splitInlineSegments(text)
+        guard !segments.isEmpty else { return Text("") }
+
+        if #available(macOS 15.0, *) {
+            var parts: [Text] = []
+            var trailingChar: Character? = nil
+
+            for (idx, segment) in segments.enumerated() {
+                switch segment {
+                case .code(let str) where PurahInlineCodeClassifier.shouldUseCapsule(for: str):
+                    // Insert subtle hair space outside the capsule attribute when adjacent
+                    // characters are non-whitespace so neighboring words/CJK glyphs never
+                    // touch the 4pt rounded capsule border.
+                    if let prev = trailingChar, !prev.isWhitespace {
+                        var pad = AttributedString("\u{200A}")
+                        pad.swiftUI.font = .system(size: fontSize, weight: isBold ? .bold : .regular)
+                        parts.append(Text(pad))
+                    }
+
+                    var run = AttributedString(str)
+                    run.inlinePresentationIntent = .code
+                    run.swiftUI.font = .system(size: fontSize * 0.88, weight: .medium, design: .monospaced)
+                    run.swiftUI.foregroundColor = accentColor
+                    parts.append(
+                        Text(run)
+                            .customAttribute(PurahInlineCodeCapsuleAttribute(tokenIndex: idx))
+                    )
+
+                    if idx + 1 < segments.count,
+                       let nextFirst = segments[idx + 1].rawText.first,
+                       !nextFirst.isWhitespace {
+                        var pad = AttributedString("\u{200A}")
+                        pad.swiftUI.font = .system(size: fontSize, weight: isBold ? .bold : .regular)
+                        parts.append(Text(pad))
+                        trailingChar = "\u{200A}"
+                    } else {
+                        trailingChar = str.last ?? trailingChar
+                    }
+
+                default:
+                    let run = attributedRun(
+                        for: segment,
+                        fontSize: fontSize,
+                        isBold: isBold,
+                        baseColor: baseColor,
+                        accentColor: accentColor
+                    )
+                    parts.append(Text(run))
+                    if let last = segment.rawText.last {
+                        trailingChar = last
+                    }
+                }
+            }
+
+            guard var combined = parts.first else { return Text("") }
+            for part in parts.dropFirst() {
+                combined = Text("\(combined)\(part)")
+            }
+            return combined
+        } else {
+            var composed = AttributedString()
+            for segment in segments {
+                composed += attributedRun(
+                    for: segment,
+                    fontSize: fontSize,
+                    isBold: isBold,
+                    baseColor: baseColor,
+                    accentColor: accentColor
+                )
+            }
+            return Text(composed)
         }
-        return Text(composed)
     }
 
     /// Style mapping for one scanned segment.
@@ -471,9 +546,11 @@ public struct InteractiveMarkdownPreviewView: View {
         case .code(let str):
             run = AttributedString(str)
             run.inlinePresentationIntent = .code
-            run.swiftUI.font = .system(size: max(fontSize - 0.5, 9), weight: .medium, design: .monospaced)
+            run.swiftUI.font = .system(size: fontSize * 0.90, weight: .medium, design: .monospaced)
             run.swiftUI.foregroundColor = accentColor
-            run.swiftUI.backgroundColor = accentColor.opacity(0.15)
+            if !PurahInlineCodeClassifier.shouldUseCapsule(for: str) {
+                run.swiftUI.underlineStyle = Text.LineStyle(pattern: .solid, color: accentColor.opacity(0.32))
+            }
         }
         return run
     }
@@ -483,6 +560,13 @@ public struct InteractiveMarkdownPreviewView: View {
         case bold(String)
         case italic(String)
         case code(String)
+
+        var rawText: String {
+            switch self {
+            case .plain(let str), .bold(let str), .italic(let str), .code(let str):
+                return str
+            }
+        }
     }
 
     /// Scans `**bold**`, `*italic*`, and backtick-code pairs. Unlike Foundation's
@@ -708,6 +792,118 @@ public struct InteractiveMarkdownPreviewView: View {
     }
 }
 
+// MARK: - Inline Code Capsule TextRenderer (Option C)
+
+@available(macOS 15.0, *)
+struct PurahInlineCodeCapsuleAttribute: TextAttribute, Hashable {
+    let tokenIndex: Int
+
+    init(tokenIndex: Int = 0) {
+        self.tokenIndex = tokenIndex
+    }
+}
+
+@available(macOS 15.0, *)
+struct PurahInlineCodeTextRenderer: TextRenderer {
+    let fillColor: Color
+    let borderColor: Color
+    let capsuleRadius: CGFloat
+
+    init(
+        fillColor: Color,
+        borderColor: Color,
+        capsuleRadius: CGFloat = max(2, CGFloat(PurahThemeGeometry().controlRadius - 2))
+    ) {
+        self.fillColor = fillColor
+        self.borderColor = borderColor
+        self.capsuleRadius = capsuleRadius
+    }
+
+    init(
+        isDark: Bool,
+        capsuleRadius: CGFloat = max(2, CGFloat(PurahThemeGeometry().controlRadius - 2))
+    ) {
+        let tokens = PurahSurfaceTokens(
+            themePack: BuiltInThemePacks.liquidNative,
+            colorScheme: isDark ? .dark : .light
+        )
+        self.fillColor = tokens.recessedWellFill
+        self.borderColor = tokens.cardBorder
+        self.capsuleRadius = capsuleRadius
+    }
+
+    var displayPadding: EdgeInsets {
+        EdgeInsets(top: 1, leading: 3, bottom: 1, trailing: 3)
+    }
+
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+
+        // First pass: draw neutral rounded micro-capsules behind short inline code runs.
+        for line in layout {
+            var activeTokenIndex: Int? = nil
+            var activeRect: CGRect? = nil
+
+            func flushCapsule() {
+                guard let rect = activeRect, rect.width >= 1 else {
+                    activeTokenIndex = nil
+                    activeRect = nil
+                    return
+                }
+                let pillRect = rect.insetBy(dx: -2.5, dy: -0.5)
+                let path = Path(roundedRect: pillRect, cornerRadius: capsuleRadius, style: .continuous)
+                ctx.fill(path, with: .color(fillColor))
+                ctx.stroke(path, with: .color(borderColor), lineWidth: 0.75)
+                activeTokenIndex = nil
+                activeRect = nil
+            }
+
+            for run in line {
+                if let attr = run[PurahInlineCodeCapsuleAttribute.self] {
+                    let runRect = run.typographicBounds.rect
+                    if activeTokenIndex == attr.tokenIndex, let existing = activeRect {
+                        activeRect = existing.union(runRect)
+                    } else {
+                        flushCapsule()
+                        activeTokenIndex = attr.tokenIndex
+                        activeRect = runRect
+                    }
+                } else {
+                    flushCapsule()
+                }
+            }
+            flushCapsule()
+        }
+
+        // Second pass: draw text runs on top.
+        for line in layout {
+            for run in line {
+                ctx.draw(run)
+            }
+        }
+    }
+}
+
+private struct PurahInlineCodeTextRendererModifier: ViewModifier {
+    let isDark: Bool
+    let capsuleRadius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+            content.textRenderer(
+                PurahInlineCodeTextRenderer(
+                    fillColor: tokens.recessedWellFill,
+                    borderColor: tokens.cardBorder,
+                    capsuleRadius: capsuleRadius
+                )
+            )
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - Markdown Table & Code Block Views
 
 public struct MarkdownTableView: View {
@@ -850,7 +1046,11 @@ public struct MarkdownTableView: View {
                         }
                     }
                 }
-                .background(Color.white.opacity(rIdx % 2 == 0 ? 0.03 : 0.06))
+                .background(
+                    rIdx % 2 == 0
+                        ? tokens.recessedWellFill.opacity(0.32)
+                        : tokens.recessedWellFill.opacity(0.62)
+                )
 
                 if rIdx < rows.count - 1 {
                     Rectangle()
@@ -899,8 +1099,7 @@ public struct MarkdownCodeBlockView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Top Bar
-            let effectiveAccent = accentColor.adaptiveInk(for: colorScheme)
-            let isDark = colorScheme == .dark
+            let effectiveAccent = accentColor.adaptiveInk(for: tokens.colorScheme)
             HStack {
                 HStack(spacing: 4) {
                     Image(systemName: "curlybraces")
@@ -933,9 +1132,9 @@ public struct MarkdownCodeBlockView: View {
                     }
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
+                    .background(tokens.controlElevatedFill)
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    .foregroundColor(isCopied ? .green : .secondary)
+                    .foregroundColor(isCopied ? tokens.successAccent : .secondary)
                 }
                 .buttonStyle(.plain)
                 .help("notes.copy".localized)
@@ -943,18 +1142,18 @@ public struct MarkdownCodeBlockView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(effectiveAccent.opacity(isDark ? 0.12 : 0.08))
+            .background(effectiveAccent.opacity(tokens.isDark ? 0.12 : 0.08))
 
             // Body
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundColor(.primary.opacity(0.92))
+                    .font(tokens.monoFont(size: 10.5, weight: .regular))
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.92))
                     .textSelection(.enabled)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(isDark ? Color.black.opacity(0.25) : Color.black.opacity(0.04))
+            .background(tokens.recessedWellFill)
         }
         .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
         .overlay(

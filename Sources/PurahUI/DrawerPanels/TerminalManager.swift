@@ -619,12 +619,15 @@ public final class TerminalManager: ObservableObject {
             to: view,
             fontFamily: lastAppliedFontFamily.isEmpty ? "Auto (Nerd Font)" : lastAppliedFontFamily,
             fontSize: lastAppliedFontSize > 0 ? lastAppliedFontSize : 11.5,
-            palette: lastAppliedPalette,
+            palette: ThemeManager.shared.palette,
             isDark: resolvedDark
         )
     }
 
     public static func resolveIsDark(for view: NSView? = nil) -> Bool {
+        if let fixed = ThemeManager.shared.activeThemePack.fixedAppearanceMode {
+            return fixed == .dark
+        }
         let appearance = view?.effectiveAppearance
             ?? NSApp?.effectiveAppearance
             ?? NSAppearance.currentDrawing()

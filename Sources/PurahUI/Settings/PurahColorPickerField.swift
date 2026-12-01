@@ -210,6 +210,8 @@ public struct PurahColorPickerField: View {
     @State private var hueState: Double
     @State private var hexDraft: String
     @FocusState private var isHexFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
 
@@ -475,13 +477,9 @@ public struct PurahColorPickerField: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(palette.surfaceBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(palette.borderColor.opacity(0.7), lineWidth: 0.8)
+        .purahRecessedWell(
+            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+            isFocused: isHexFocused
         )
         .onChange(of: isHexFocused) { _, focused in
             if !focused { commitHexDraft() }

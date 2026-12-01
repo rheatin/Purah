@@ -470,7 +470,7 @@ public struct DropShelfDrawerView: View {
             )
         }
         .padding(ShelfDropZoneGeometry.padding)
-        .background(colorScheme == .dark ? Color.black.opacity(0.60) : Color.white.opacity(0.72))
+        .background(tokens.surface1.opacity(tokens.isDark ? 0.72 : 0.82))
         .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .animation(PurahMotionPolicy.surface, value: activeZone)
     }
@@ -514,7 +514,7 @@ public struct DropShelfDrawerView: View {
                         // `maxHeight: .infinity`, so this never decides its height.
                         Text(hintKey.localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(palette.style == .native ? .secondary : Color.white.opacity(0.6))
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
@@ -608,30 +608,33 @@ public struct DropShelfDrawerView: View {
         isCompact: Bool,
         showsHint: Bool
     ) -> some View {
-        let isDark = colorScheme == .dark
-        let effectiveTint = tint.adaptiveInk(for: colorScheme)
+        let isDark = tokens.isDark
+        let effectiveTint = tint.adaptiveInk(for: tokens.colorScheme)
+        let cardShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
         ZStack {
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+            cardShape
+                .fill(tokens.surface1)
+            cardShape
                 .fill(
                     isTargeted
                         ? effectiveTint.opacity(isDark ? 0.28 : 0.14)
-                        : (isDark ? Color(hex: "#10131A").opacity(0.92) : Color.white.opacity(0.92))
+                        : tokens.cardFill
                 )
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+            cardShape
                 .strokeBorder(style: StrokeStyle(lineWidth: isTargeted ? 2.0 : 1.2, dash: [6, 4]))
                 .foregroundColor(
                     isTargeted
                         ? effectiveTint
-                        : (isDark ? Color.white.opacity(0.35) : Color.black.opacity(0.18))
+                        : tokens.cardBorder
                 )
             if isCompact {
                 HStack(spacing: 6) {
                     Image(systemName: icon)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(isTargeted ? effectiveTint : (isDark ? Color.white.opacity(0.85) : Color.primary.opacity(0.82)))
+                        .foregroundColor(isTargeted ? effectiveTint : tokens.hudPrimaryInk.opacity(0.85))
                     Text(titleKey.localized)
                         .font(tokens.monoFont(size: 10, weight: .bold))
-                        .foregroundColor(isDark ? .white : .primary)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
@@ -640,10 +643,10 @@ public struct DropShelfDrawerView: View {
                 VStack(spacing: showsHint ? 2 : 5) {
                     Image(systemName: icon)
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(isTargeted ? effectiveTint : (isDark ? Color.white.opacity(0.85) : Color.primary.opacity(0.82)))
+                        .foregroundColor(isTargeted ? effectiveTint : tokens.hudPrimaryInk.opacity(0.85))
                     Text(titleKey.localized)
                         .font(tokens.monoFont(size: 11, weight: .bold))
-                        .foregroundColor(isDark ? .white : .primary)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -651,7 +654,7 @@ public struct DropShelfDrawerView: View {
                     if showsHint {
                         Text(hintKey.localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(isDark ? Color.white.opacity(0.6) : Color.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                             .padding(.horizontal, 8)

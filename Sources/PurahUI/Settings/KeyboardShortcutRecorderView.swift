@@ -102,6 +102,7 @@ public struct KeyboardShortcutRecorderView: View {
     public let target: HotKeyTarget
     @State public var state: ShortcutRecorderState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     public var isRecording: Bool {
         state.isRecording
@@ -109,6 +110,10 @@ public struct KeyboardShortcutRecorderView: View {
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     private var currentShortcut: HotKeyShortcut {
@@ -177,7 +182,7 @@ public struct KeyboardShortcutRecorderView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(titleText)
                     .font(.subheadline.weight(.medium))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 Text(subtitleText)
                     .font(.caption2)
                     .foregroundColor(state.isRecording ? palette.primaryAccent : .secondary)
@@ -208,7 +213,7 @@ public struct KeyboardShortcutRecorderView: View {
                             .foregroundColor(palette.primaryAccent)
                         Text(currentShortcut.displayString)
                             .font(.system(.subheadline, design: .monospaced).weight(.bold))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -246,7 +251,7 @@ public struct KeyboardShortcutRecorderView: View {
                     .foregroundColor(.secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+                    .background(tokens.controlFill)
                     .cornerRadius(8)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)

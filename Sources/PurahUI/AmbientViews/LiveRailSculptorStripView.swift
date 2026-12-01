@@ -53,7 +53,7 @@ public struct LiveRailSculptorStripView: View {
         ThemeManager.shared.palette
     }
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { tokens.isDark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(edge: MountEdge, store: PurahWorkspaceStore, totalHeight: CGFloat) {
@@ -261,29 +261,18 @@ public struct LiveRailSculptorStripView: View {
         let isExternalDropEdge = (store.externalDragTargetEdge == edge)
 
         ZStack(alignment: .top) {
-            // Frosted glass sculpting strip background
-            let stripShape = PurahDrawerShape.edgeFlush(edge: edge, radius: 12)
-            ZStack {
-                if isDark {
+            // Theme-unified sculpting strip background
+            let stripShape = PurahDrawerShape.edgeFlush(edge: edge, radius: CGFloat(tokens.geometry.drawerOuterRadius))
+            Color.clear
+                .frame(width: 210, height: totalHeight)
+                .liquidDrawerBackground(shape: stripShape, accentColor: tokens.primaryAccent)
+                .overlay(
                     stripShape
-                        .fill(Color.black.opacity(0.42))
-                        .background(.ultraThinMaterial)
-                        .clipShape(stripShape)
-                } else {
-                    stripShape
-                        .fill(.regularMaterial)
-                    stripShape
-                        .fill(Color.white.opacity(0.62))
-                }
-            }
-            .overlay(
-                stripShape
-                    .strokeBorder(
-                        isExternalDropEdge ? Color.orange : (isDark ? palette.primaryAccent.opacity(0.45) : tokens.hairlineBorder),
-                        lineWidth: isExternalDropEdge ? 2.2 : 1.0
-                    )
-            )
-            .frame(width: 210, height: totalHeight)
+                        .strokeBorder(
+                            isExternalDropEdge ? tokens.warningAccent : .clear,
+                            lineWidth: isExternalDropEdge ? 2.2 : 0
+                        )
+                )
 
             // Section A: Prominent Multi-Page Deck Header
             let deckHeaderH: CGFloat = (store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "pages") ? 78 : 58
@@ -489,7 +478,7 @@ public struct LiveRailSculptorStripView: View {
                 } else if !store.onboardingDidSwitchPage {
                     Text("onboarding.step4.switchPageHint".localized)
                         .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(.black)
+                        .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(palette.primaryAccent))
@@ -579,7 +568,7 @@ public struct LiveSculptMajorClusterBoxView: View {
         ThemeManager.shared.palette
     }
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { tokens.isDark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(
@@ -720,28 +709,29 @@ public struct LiveSculptMajorClusterBoxView: View {
             bottomResizeGrip(m)
         }
         .frame(width: 202, height: m.boxH, alignment: .topLeading)
-        .background(
+        .background {
+            let boxShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
             ZStack {
-                if isDark {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.black.opacity(0.55))
-                        .background(.ultraThinMaterial)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                } else {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.white.opacity(0.84))
-                }
+                boxShape.fill(tokens.surface1)
+                boxShape.fill(tokens.cardFill)
+                PurahMaterialGrainOverlay(
+                    grainKind: tokens.grainKind,
+                    intensity: tokens.grainIntensity * 0.50,
+                    scale: tokens.grainScale,
+                    isDark: tokens.isDark
+                )
+                .clipShape(boxShape)
             }
-        )
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .stroke(
-                    Color.orange.opacity(isStackTargetHighlighted ? (isPulseOn ? 1.0 : 0.65) : 1.0),
+                    tokens.warningAccent.opacity(isStackTargetHighlighted ? (isPulseOn ? 1.0 : 0.65) : 1.0),
                     lineWidth: isStackTargetHighlighted ? (isPulseOn ? 3.2 : 2.4) : 2.0
                 )
         )
         .shadow(
-            color: isStackTargetHighlighted ? Color.orange.opacity(isPulseOn ? 0.85 : 0.45) : Color.orange.opacity(0.25),
+            color: isStackTargetHighlighted ? tokens.warningAccent.opacity(isPulseOn ? 0.85 : 0.45) : tokens.warningAccent.opacity(0.25),
             radius: isStackTargetHighlighted ? 11 : 4
         )
     }
@@ -1254,7 +1244,7 @@ public struct LiveSculptPodCapsuleView: View {
         ThemeManager.shared.palette
     }
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { tokens.isDark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     private var podColor: Color {
@@ -1361,32 +1351,32 @@ public struct LiveSculptPodCapsuleView: View {
             podResizeGrip(safeTotalH: safeTotalH)
         }
         .frame(width: 198, height: spanH, alignment: .topLeading)
-        .background(
+        .background {
+            let cardShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
             ZStack {
-                if isDark {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(podColor.opacity(0.22))
-                        .background(.ultraThinMaterial)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                } else {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.white.opacity(0.86))
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(podColor.opacity(0.10))
-                }
+                cardShape.fill(tokens.surface1)
+                cardShape.fill(tokens.cardFill)
+                cardShape.fill(podColor.opacity(tokens.isDark ? 0.16 : 0.09))
+                PurahMaterialGrainOverlay(
+                    grainKind: tokens.grainKind,
+                    intensity: tokens.grainIntensity * 0.45,
+                    scale: tokens.grainScale,
+                    isDark: tokens.isDark
+                )
+                .clipShape(cardShape)
             }
-        )
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .stroke(
                     isTargetPulsing
-                        ? Color.orange.opacity(isPulseOn ? 1.0 : 0.65)
-                        : (isSharedStacked ? Color.orange.opacity(0.9) : podColor.opacity(0.85)),
+                        ? tokens.warningAccent.opacity(isPulseOn ? 1.0 : 0.65)
+                        : (isSharedStacked ? tokens.warningAccent.opacity(0.9) : podColor.opacity(0.85)),
                     lineWidth: isTargetPulsing ? (isPulseOn ? 3.0 : 2.3) : 1.5
                 )
         )
         .shadow(
-            color: isTargetPulsing ? Color.orange.opacity(isPulseOn ? 0.85 : 0.45) : .clear,
+            color: isTargetPulsing ? tokens.warningAccent.opacity(isPulseOn ? 0.85 : 0.45) : .clear,
             radius: isTargetPulsing ? 10 : 0
         )
         .clipped()
@@ -1911,7 +1901,7 @@ public struct LiveSculptPodCapsuleView: View {
         } else if onboardingStackRole == .source {
             Text("onboarding.step3.sourceBadge".localized)
                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                .foregroundColor(.white)
+                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(palette.primaryAccent))
@@ -1919,7 +1909,7 @@ public struct LiveSculptPodCapsuleView: View {
         } else if store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "decompose" && (pod.id == "vitals" || pod.id == "scripts") {
             Text("onboarding.step2.capsuleCallout".localized)
                 .font(.system(size: 8, weight: .bold, design: .rounded))
-                .foregroundColor(.black)
+                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background(Capsule().fill(palette.primaryAccent))

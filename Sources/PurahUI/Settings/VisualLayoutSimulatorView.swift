@@ -11,8 +11,12 @@ public struct VisualLayoutSimulatorView: View {
     @State private var newProfileName: String = ""
     /// The profile whose name is being edited, if any.
     @State private var renamingProfileId: UUID?
+    @Environment(\.colorScheme) private var colorScheme
     private var theme: ThemeManager {
         ThemeManager.shared
+    }
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
     public init(store: PurahWorkspaceStore) {
@@ -33,7 +37,7 @@ public struct VisualLayoutSimulatorView: View {
                                 .font(.title2)
                             Text("simulator.title".localized)
                                 .font(.title3.weight(.bold))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
                         }
                         Text("simulator.subtitle".localized)
@@ -75,7 +79,7 @@ public struct VisualLayoutSimulatorView: View {
                             Text("simulator.magicButton".localized)
                                 .fontWeight(.semibold)
                         }
-                        .foregroundColor(palette.style == .native ? Color.white : Color.black)
+                        .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(palette.primaryAccent)
@@ -130,7 +134,7 @@ public struct VisualLayoutSimulatorView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("layout.geometry.drawerWidth.title".localized)
                                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                        .foregroundColor(tokens.hudPrimaryInk)
                                     Text("simulator.widthMode".localized)
                                         .font(.caption2)
                                         .foregroundColor(.secondary)
@@ -208,7 +212,7 @@ public struct VisualLayoutSimulatorView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("overflow.breathing.toggleTitle".localized)
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
 
                         Text("overflow.breathing.toggleSubtitle".localized)
                             .font(.caption2)
@@ -321,7 +325,7 @@ public struct VisualLayoutSimulatorView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(Color.primary.opacity(0.08))
-                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .cornerRadius(6)
             }
             .buttonStyle(.tactile)
@@ -458,7 +462,7 @@ public struct VisualLayoutSimulatorView: View {
                 } label: {
                     Text("\(rank + 1)·\(pagePods.count)")
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundColor(isCurrent ? (palette.style == .native ? palette.primaryAccent : .white) : .secondary)
+                        .foregroundColor(isCurrent ? tokens.primaryAccent.adaptiveInk(for: colorScheme) : .secondary)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 2)
                         .background(
@@ -498,7 +502,7 @@ public struct VisualLayoutSimulatorView: View {
                     .foregroundColor(palette.primaryAccent)
                 Text(title)
                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                     .fixedSize()
 
@@ -631,7 +635,7 @@ public struct VisualLayoutSimulatorView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(tokens.cardFill)
         .cornerRadius(8)
         .overlay(
             RoundedRectangle(cornerRadius: 8)
@@ -659,7 +663,7 @@ public struct VisualLayoutSimulatorView: View {
 
             Text(pod.name)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -806,7 +810,7 @@ public struct VisualLayoutSimulatorView: View {
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 20, height: 20)
                         .background(Color.primary.opacity(0.08))
                         .cornerRadius(4)
@@ -824,7 +828,7 @@ public struct VisualLayoutSimulatorView: View {
                 } label: {
                     Image(systemName: "arrow.down")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 20, height: 20)
                         .background(Color.primary.opacity(0.08))
                         .cornerRadius(4)
@@ -930,7 +934,7 @@ public struct VisualLayoutSimulatorView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color(nsColor: .controlBackgroundColor))
+                        .background(tokens.controlFill)
                         .cornerRadius(6)
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
@@ -976,7 +980,7 @@ public struct VisualLayoutSimulatorView: View {
                     HStack(spacing: 5) {
                         Text(profile.name)
                             .font(.system(size: 11.5, weight: matchesLayout ? .semibold : .medium, design: .rounded))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                             .lineLimit(1)
                         if matchesLayout {
                             Text("profile.current".localized)
@@ -1087,7 +1091,7 @@ public struct VisualLayoutSimulatorView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("layout.appProfile.toggle".localized)
                             .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                            .foregroundColor(palette.style == .native ? Color.primary : .white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text("layout.appProfile.description".localized)
                             .font(.caption2)
                             .foregroundColor(.secondary)
@@ -1118,7 +1122,7 @@ public struct VisualLayoutSimulatorView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("layout.appProfile.default".localized)
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                     Text("layout.appProfile.default.subtitle".localized)
                         .font(.caption2)
                         .foregroundColor(.secondary)
@@ -1228,7 +1232,7 @@ public struct VisualLayoutSimulatorView: View {
                 // 9pt monospaced identifier.
                 Text(displayName)
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                 HStack(spacing: 4) {
                     Text(bundleId)
@@ -1314,7 +1318,7 @@ public struct VisualLayoutSimulatorView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Color(nsColor: .controlBackgroundColor))
+                .background(tokens.controlFill)
                 .cornerRadius(6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)

@@ -282,7 +282,7 @@ public struct TodoItemDrawerView: View {
     }
 
     private var drawerShape: UnevenRoundedRectangle {
-        PurahDrawerShape.stepped(edge: edge)
+        PurahDrawerShape.stepped(edge: edge, radius: CGFloat(tokens.geometry.steppedOuterRadius))
     }
 
     private var pinButton: some View {

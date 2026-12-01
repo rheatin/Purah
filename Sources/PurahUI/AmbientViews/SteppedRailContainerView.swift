@@ -554,8 +554,7 @@ public struct SteppedRailContainerView: View {
                 // path. It rides here because the shortest chip has no body.
                 if let subtitle = subItem.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(palette.fontMono)
-                        .font(.system(size: subtitleSize))
+                        .font(tokens.monoFont(size: subtitleSize, weight: .regular))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -584,9 +583,21 @@ public struct SteppedRailContainerView: View {
         // possible, so extra height belongs to the list, never to the header.
         let rowH = PurahSteppedCardMetrics.baseRowHeight
 
+        let barRadius = min(barW / 2, 4)
+        let surfaceTokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let padV = min(CGFloat(surfaceTokens.geometry.drawerPadding), max(6, height * 0.12))
+
         return ZStack(alignment: edge == .right ? .topTrailing : .topLeading) {
-            RoundedRectangle(cornerRadius: min(barW / 2, 4))
+            RoundedRectangle(cornerRadius: barRadius)
                 .fill(tintColor.opacity(0.85))
+                .overlay(
+                    PurahRailFinishOverlay(
+                        finish: surfaceTokens.railFinish,
+                        barWidth: barW,
+                        cornerRadius: barRadius,
+                        tintColor: tintColor
+                    )
+                )
                 .frame(width: barW, height: height)
 
             // The +N card gets the same host row as every chip: icon, title,
@@ -616,12 +627,12 @@ public struct SteppedRailContainerView: View {
             }
             .padding(.leading, edge == .left ? 12.0 : 18.0)
             .padding(.trailing, edge == .left ? 18.0 : 12.0)
-            .padding(.vertical, 10)
+            .padding(.vertical, padV)
             .frame(width: drawerW, height: height, alignment: .topLeading)
             .liquidDrawerBackground(
                 shape: PurahDrawerShape.composite(
                     edge: edge,
-                    radius: CGFloat(PurahSurfaceTokens(colorScheme: colorScheme).geometry.drawerOuterRadius)
+                    radius: CGFloat(surfaceTokens.geometry.drawerOuterRadius)
                 ),
                 accentColor: tintColor
             )

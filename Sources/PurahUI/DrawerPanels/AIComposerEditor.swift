@@ -22,10 +22,33 @@ public final class PurahAIComposerTextView: NSTextView {
     public var onSlashDismiss: (() -> Void)?
     public var onTextAndCursorChange: ((String, Int) -> Void)?
     public var onEscape: (() -> Void)?
+    public var onFocusChange: ((Bool) -> Void)?
     /// Returns true when the pasteboard held an attachment; the paste then never reaches the text.
     public var onPasteAttachments: (() -> Bool)?
 
     private var hasAutoFocused = false
+
+    public override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            let callback = onFocusChange
+            DispatchQueue.main.async {
+                callback?(true)
+            }
+        }
+        return accepted
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            let callback = onFocusChange
+            DispatchQueue.main.async {
+                callback?(false)
+            }
+        }
+        return resigned
+    }
 
     public override func keyDown(with event: NSEvent) {
         guard !hasMarkedText() else {
@@ -146,6 +169,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
     private let onSlashDismiss: (() -> Void)?
     private let onTextAndCursorChange: ((String, Int) -> Void)?
     private let onEscape: (() -> Void)?
+    private let onFocusChange: ((Bool) -> Void)?
     private let onPasteAttachments: (() -> Bool)?
     private let onSubmit: () -> Void
 
@@ -160,6 +184,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         onSlashDismiss: (() -> Void)? = nil,
         onTextAndCursorChange: ((String, Int) -> Void)? = nil,
         onEscape: (() -> Void)? = nil,
+        onFocusChange: ((Bool) -> Void)? = nil,
         onPasteAttachments: (() -> Bool)? = nil,
         onSubmit: @escaping () -> Void
     ) {
@@ -173,6 +198,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         self.onSlashDismiss = onSlashDismiss
         self.onTextAndCursorChange = onTextAndCursorChange
         self.onEscape = onEscape
+        self.onFocusChange = onFocusChange
         self.onPasteAttachments = onPasteAttachments
         self.onSubmit = onSubmit
     }
@@ -225,6 +251,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         textView.onSlashDismiss = onSlashDismiss
         textView.onTextAndCursorChange = onTextAndCursorChange
         textView.onEscape = onEscape
+        textView.onFocusChange = onFocusChange
         textView.onPasteAttachments = onPasteAttachments
         textView.unregisterDraggedTypes()
 
@@ -243,6 +270,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         textView.onSlashDismiss = onSlashDismiss
         textView.onTextAndCursorChange = onTextAndCursorChange
         textView.onEscape = onEscape
+        textView.onFocusChange = onFocusChange
         textView.onPasteAttachments = onPasteAttachments
 
         if textView.font?.pointSize != fontSize {

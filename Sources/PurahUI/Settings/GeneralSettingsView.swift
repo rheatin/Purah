@@ -7,9 +7,11 @@ import PurahCore
 public struct GeneralSettingsView: View {
     public let store: PurahWorkspaceStore
     private let onBrowseThemesInMarket: (() -> Void)?
+    private let previewAppearanceCardOnly: Bool
 
     @State private var showingResetAlert = false
     @State private var showingOnboardingAlert = false
+    @State private var isTactilityExpanded = false
     @State private var statusMessage: String?
     @State private var isErrorMessage = false
     @Environment(\.colorScheme) private var colorScheme
@@ -30,12 +32,34 @@ public struct GeneralSettingsView: View {
     ) {
         self.store = store
         self.onBrowseThemesInMarket = onBrowseThemesInMarket
+        self.previewAppearanceCardOnly = false
+        _isTactilityExpanded = State(initialValue: false)
+    }
+
+    internal init(
+        store: PurahWorkspaceStore,
+        onBrowseThemesInMarket: (() -> Void)? = nil,
+        initialTactilityExpanded: Bool,
+        previewAppearanceCardOnly: Bool = false
+    ) {
+        self.store = store
+        self.onBrowseThemesInMarket = onBrowseThemesInMarket
+        self.previewAppearanceCardOnly = previewAppearanceCardOnly
+        _isTactilityExpanded = State(initialValue: initialTactilityExpanded)
     }
 
     public var body: some View {
+        if previewAppearanceCardOnly {
+            appearanceSettingsCard
+        } else {
+            fullSettingsBody
+        }
+    }
+
+    private var fullSettingsBody: some View {
         let palette = theme.palette
 
-        ScrollView(.vertical, showsIndicators: true) {
+        return ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 20) {
                 // Top Header
                 HStack(alignment: .center) {
@@ -82,28 +106,7 @@ public struct GeneralSettingsView: View {
                 }
 
                 // 1b. Appearance Mode Card (System / Dark / Light)
-                PurahSettingsCard(title: "general.appearance.card".localized, icon: "circle.lefthalf.filled", usesNeutralIcon: true) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("general.appearance.title".localized)
-                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                                .foregroundColor(tokens.hudPrimaryInk)
-                            Text("general.appearance.subtitle".localized)
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                        PurahThemedSegmentedPicker(
-                            options: AppAppearanceMode.allCases,
-                            selection: Binding(
-                                get: { ThemeManager.shared.appearanceMode },
-                                set: { ThemeManager.shared.appearanceMode = $0 }
-                            ),
-                            titleForOption: { $0.localizationKey.localized },
-                            iconForOption: { $0.systemIcon }
-                        )
-                        themeSummaryRow
-                    }
-                }
+                appearanceSettingsCard
 
                 // 2. Display & Multi-Monitor Card
                 PurahSettingsCard(title: "general.display.card".localized, icon: "display.2", usesNeutralIcon: true) {
@@ -177,7 +180,7 @@ public struct GeneralSettingsView: View {
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
                                     .background(Color.primary)
-                                    .foregroundColor(Color(nsColor: .windowBackgroundColor))
+                                    .foregroundColor(tokens.surface1)
                                     .cornerRadius(8)
                             }
                             .buttonStyle(.tactile)
@@ -400,56 +403,190 @@ public struct GeneralSettingsView: View {
     }
 
     @ViewBuilder
-    private var themeSummaryRow: some View {
-        let pack = ThemeManager.shared.activeThemePack
+    internal var appearanceSettingsCard: some View {
+        PurahSettingsCard(title: "general.appearance.card".localized, icon: "circle.lefthalf.filled", usesNeutralIcon: true) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("general.appearance.title".localized)
+                        .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                    Text("general.appearance.subtitle".localized)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                let fixedAppearance = theme.activeThemePack.fixedAppearanceMode
+                PurahThemedSegmentedPicker(
+                    options: AppAppearanceMode.allCases,
+                    selection: Binding(
+                        get: { fixedAppearance ?? ThemeManager.shared.appearanceMode },
+                        set: { ThemeManager.shared.appearanceMode = $0 }
+                    ),
+                    titleForOption: { $0.localizationKey.localized },
+                    iconForOption: { $0.systemIcon }
+                )
+                .disabled(fixedAppearance != nil)
+                .opacity(fixedAppearance != nil ? 0.55 : 1.0)
 
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(pack.name)
-                    .font(.system(size: 11.5, weight: .semibold, design: tokens.fontDesign))
-                    .foregroundColor(tokens.hudPrimaryInk)
-                if !pack.summary.isEmpty {
-                    Text(pack.summary)
+                if fixedAppearance != nil {
+                    Text("general.appearance.lockedByTheme".localized)
                         .font(.caption2)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                 }
-            }
-            Spacer(minLength: 8)
-            let swatches = [tokens.surface0, tokens.surface2, tokens.primaryAccent, tokens.warningAccent]
-            HStack(spacing: 5) {
-                ForEach(swatches.indices, id: \.self) { index in
-                    Circle()
-                        .fill(swatches[index])
-                        .frame(width: 10, height: 10)
-                        .overlay(Circle().stroke(Color.primary.opacity(0.24), lineWidth: 1))
-                }
-            }
-            if onBrowseThemesInMarket != nil {
-                Button {
-                    onBrowseThemesInMarket?()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("general.theme.browseMarket".localized)
-                            .font(tokens.bodyFont(size: 10.5, weight: .semibold))
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8.5, weight: .bold))
-                    }
-                    .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
-                    .background(tokens.controlFill)
-                    .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .stroke(tokens.cardBorder, lineWidth: 1)
+
+                Divider()
+
+                themeSelectionSection
+
+                Divider()
+
+                monochromeToggleRow
+
+                Divider()
+
+                DisclosureGroup(isExpanded: $isTactilityExpanded) {
+                    PurahThemeTactilityEditorView(
+                        themePackId: theme.activeThemePack.id,
+                        showsCardChrome: false
                     )
+                    .padding(.top, 8)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                        Text("theme.tactility.title".localized)
+                            .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                    }
                 }
-                .buttonStyle(.tactile)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var themeSelectionSection: some View {
+        let activeId = theme.activeThemePack.id
+        let columns = [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10)
+        ]
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("general.theme.sectionTitle".localized)
+                    .font(tokens.bodyFont(size: 11.5, weight: .semibold))
+                    .foregroundColor(tokens.hudPrimaryInk)
+
+                Spacer(minLength: 8)
+
+                if onBrowseThemesInMarket != nil {
+                    Button {
+                        onBrowseThemesInMarket?()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("general.theme.browseMarket".localized)
+                                .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 8.5, weight: .bold))
+                        }
+                        .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(tokens.controlFill)
+                        .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.tactile)
+                }
+            }
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(theme.availableThemePacks) { pack in
+                    themeSelectionCell(pack: pack, isActive: pack.id == activeId)
+                }
             }
         }
         .padding(.top, 2)
+    }
 
+    @ViewBuilder
+    private func themeSelectionCell(pack: PurahThemePack, isActive: Bool) -> some View {
+        let packTokens = PurahSurfaceTokens(
+            themePack: pack.id == theme.activeThemePack.id ? theme.activeThemePack : theme.resolvedThemePack(for: pack.id),
+            colorScheme: colorScheme
+        )
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+        let hasOverrides = theme.hasOverrides(for: pack.id)
+
+        Button {
+            withAnimation(PurahMotionPolicy.surface) {
+                ThemeManager.shared.selectThemePack(id: pack.id)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                PurahThemeMiniStageView(pack: pack)
+
+                HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(pack.name)
+                                .font(packTokens.displayFont(size: 11.5, weight: .bold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                                .lineLimit(1)
+
+                            if hasOverrides {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundColor(accentInk)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1.5)
+                                    .background(accentInk.opacity(0.12))
+                                    .clipShape(Capsule())
+                                    .help("theme.tactility.title".localized)
+                            }
+                        }
+
+                        Text(pack.summary.isEmpty ? pack.materialPreset.displayTitle : pack.summary)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if isActive {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(accentInk)
+                    }
+                }
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(isActive ? tokens.controlElevatedFill : tokens.controlFill.opacity(0.72))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .strokeBorder(
+                        isActive ? accentInk.opacity(0.85) : tokens.cardBorder,
+                        lineWidth: isActive ? 1.6 : 1.0
+                    )
+            )
+        }
+        .buttonStyle(.tactile)
+        .accessibilityLabel(pack.name)
+        .accessibilityAddTraits(isActive ? [.isSelected] : [])
+    }
+
+    @ViewBuilder
+    private var monochromeToggleRow: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("general.theme.monochrome".localized)
@@ -472,4 +609,16 @@ public struct GeneralSettingsView: View {
         }
     }
 
+}
+
+private extension PurahThemeMaterialPreset {
+    var displayTitle: String {
+        switch self {
+        case .liquidGlass: return "Liquid Glass"
+        case .frostedTonal: return "Frosted Tonal"
+        case .mattePaper: return "Matte Paper"
+        case .slateNeon: return "Slate Neon"
+        case .neumorphicSoft: return "Neumorphic Soft"
+        }
+    }
 }

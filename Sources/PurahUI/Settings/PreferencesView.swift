@@ -253,7 +253,7 @@ public struct PreferencesView: View {
             .layoutPriority(0)
 
             Rectangle()
-                .fill(palette.borderColor)
+                .fill(tokens.cardBorder)
                 .frame(height: 1)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -368,11 +368,11 @@ public struct PreferencesView: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? palette.surfaceBackground : Color.clear)
+                    .fill(isSelected ? tokens.cardFill : Color.clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(isSelected ? palette.borderColor : Color.clear, lineWidth: 1)
+                    .stroke(isSelected ? tokens.cardBorder : Color.clear, lineWidth: 1)
             )
         }
         .buttonStyle(.tactile)
@@ -403,9 +403,7 @@ public struct PreferencesView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Purah")
                             .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                            .foregroundColor(
-                                palette.style == .native ? Color.primary : .white
-                            )
+                            .foregroundColor(tokens.hudPrimaryInk)
 
                         Text("v\(PurahCore.version)")
                             .font(.system(size: 9, design: .monospaced))
@@ -452,7 +450,13 @@ public struct PreferencesView: View {
                 focusNonce: focus.nonce
             )
         case .market:
-            PluginMarketplaceView(store: store, segment: $marketSegment)
+            PluginMarketplaceView(
+                store: store,
+                segment: $marketSegment,
+                onOpenGeneralThemes: {
+                    selection = .general
+                }
+            )
         case .permissions:
             SystemAccessSettingsView(store: store)
         case .system:

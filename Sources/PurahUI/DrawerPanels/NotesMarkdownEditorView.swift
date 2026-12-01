@@ -45,17 +45,25 @@ public final class PurahNotesNSTextView: NSTextView {
         isHorizontallyResizable = false
         autoresizingMask = [.width]
         font = editorTypography.bodyFont()
-        textColor = NSColor.labelColor
+        textColor = resolvedPrimaryTextColor
     }
 
-    /// A recessed Markdown block should be darker than the paper in dark mode
-    /// and a quiet grey wash in light mode. A fixed black overlay looked
-    /// correct at night and became a muddy rectangle during the day.
+    private var resolvedColorScheme: ColorScheme {
+        let systemScheme: ColorScheme = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        return ThemeManager.shared.effectiveColorScheme(fallback: systemScheme)
+    }
+
+    private var surfaceTokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: resolvedColorScheme)
+    }
+
+    public var resolvedPrimaryTextColor: NSColor {
+        NSColor(surfaceTokens.hudPrimaryInk)
+    }
+
+    /// A recessed Markdown block routes through the active theme's `recessedWellFill`.
     private var recessedSurfaceColor: NSColor {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-            ? NSColor(calibratedWhite: 0.02, alpha: 0.26)
-            : NSColor(calibratedWhite: 0.46, alpha: 0.06)
+        NSColor(surfaceTokens.recessedWellFill)
     }
 
     public override func updateTrackingAreas() {
@@ -422,6 +430,74 @@ public final class PurahNotesNSTextView: NSTextView {
             }
             NSGraphicsContext.restoreGraphicsState()
         }
+
+        // Draw neutral 4pt rounded micro-capsules for short inline code spans
+        if let textStorage = self.textStorage, textStorage.length > 0 {
+            let containerRect = rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
+            let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+            let visibleCharRange = layoutManager.characterRange(forGlyphRange: visibleGlyphRange, actualGlyphRange: nil)
+            let clampedCharRange = NSIntersectionRange(visibleCharRange, NSRange(location: 0, length: textStorage.length))
+
+            if clampedCharRange.length > 0 {
+                let tokens = surfaceTokens
+                let fillColor = NSColor(tokens.recessedWellFill)
+                let borderColor = NSColor(tokens.cardBorder)
+                let nsString = textStorage.string as NSString
+                let origin = textContainerOrigin
+                let trimChars = CharacterSet(charactersIn: " \t\n\r")
+
+                textStorage.enumerateAttribute(.purahInlineCodeCapsule, in: clampedCharRange, options: []) { value, attrCharRange, _ in
+                    guard (value as? Bool) == true, attrCharRange.length > 0 else { return }
+                    let capsuleGlyphRange = layoutManager.glyphRange(forCharacterRange: attrCharRange, actualCharacterRange: nil)
+                    guard capsuleGlyphRange.length > 0 else { return }
+
+                    layoutManager.enumerateLineFragments(forGlyphRange: capsuleGlyphRange) { _, _, tc, lineGlyphRange, _ in
+                        let fragGlyphRange = NSIntersectionRange(capsuleGlyphRange, lineGlyphRange)
+                        guard fragGlyphRange.length > 0 else { return }
+
+                        let fragCharRange = layoutManager.characterRange(forGlyphRange: fragGlyphRange, actualGlyphRange: nil)
+                        guard fragCharRange.length > 0 else { return }
+
+                        var start = fragCharRange.location
+                        var end = fragCharRange.location + fragCharRange.length
+                        while start < end {
+                            let ch = nsString.character(at: start)
+                            if let scalar = UnicodeScalar(ch), trimChars.contains(scalar) {
+                                start += 1
+                            } else {
+                                break
+                            }
+                        }
+                        while end > start {
+                            let ch = nsString.character(at: end - 1)
+                            if let scalar = UnicodeScalar(ch), trimChars.contains(scalar) {
+                                end -= 1
+                            } else {
+                                break
+                            }
+                        }
+                        guard end > start else { return }
+
+                        let tightCharRange = NSRange(location: start, length: end - start)
+                        let tightGlyphRange = layoutManager.glyphRange(forCharacterRange: tightCharRange, actualCharacterRange: nil)
+                        guard tightGlyphRange.length > 0 else { return }
+
+                        var r = layoutManager.boundingRect(forGlyphRange: tightGlyphRange, in: tc)
+                        guard r.width >= 1 else { return }
+                        r.origin.x += origin.x
+                        r.origin.y += origin.y
+                        r = r.insetBy(dx: -2.5, dy: 0.5)
+
+                        let path = NSBezierPath(roundedRect: r, xRadius: 4.0, yRadius: 4.0)
+                        fillColor.setFill()
+                        path.fill()
+                        borderColor.setStroke()
+                        path.lineWidth = 0.75
+                        path.stroke()
+                    }
+                }
+            }
+        }
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -743,7 +819,7 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
         )
         textView.typingAttributes = [
             .font: editorTypography.bodyFont(),
-            .foregroundColor: NSColor.labelColor
+            .foregroundColor: textView.resolvedPrimaryTextColor
         ]
 
         DispatchQueue.main.async {
@@ -763,9 +839,10 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             textView.insertionPointColor = nsAccentColor
             textView.editorTypography = editorTypography
             textView.font = editorTypography.bodyFont()
+            textView.textColor = textView.resolvedPrimaryTextColor
             textView.typingAttributes = [
                 .font: editorTypography.bodyFont(),
-                .foregroundColor: NSColor.labelColor
+                .foregroundColor: textView.resolvedPrimaryTextColor
             ]
 
             if !textView.hasMarkedText(), let textStorage = textView.textStorage {
@@ -810,7 +887,7 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             }
             textView.typingAttributes = [
                 .font: editorTypography.bodyFont(),
-                .foregroundColor: NSColor.labelColor
+                .foregroundColor: textView.resolvedPrimaryTextColor
             ]
             textView.needsDisplay = true
         }
@@ -848,10 +925,11 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                 selectedRange: activeRange,
                 typography: parent.editorTypography
             )
+            let primaryInk = (textView as? PurahNotesNSTextView)?.resolvedPrimaryTextColor ?? NSColor.labelColor
             textView.selectedRanges = savedRanges
             textView.typingAttributes = [
                 .font: parent.editorTypography.bodyFont(),
-                .foregroundColor: NSColor.labelColor
+                .foregroundColor: primaryInk
             ]
             textView.needsDisplay = true
         }
@@ -878,10 +956,11 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                     selectedRange: activeRange,
                     typography: parent.editorTypography
                 )
+                let primaryInk = (textView as? PurahNotesNSTextView)?.resolvedPrimaryTextColor ?? NSColor.labelColor
                 textView.selectedRanges = savedRanges
                 textView.typingAttributes = [
                     .font: parent.editorTypography.bodyFont(),
-                    .foregroundColor: NSColor.labelColor
+                    .foregroundColor: primaryInk
                 ]
                 textView.needsDisplay = true
             }

@@ -131,9 +131,10 @@ struct NotesFindBarView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
+            .purahRecessedWell(
+                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                isFocused: isQueryFocused,
+                accentColor: accentColor
             )
 
             HStack(spacing: 6) {

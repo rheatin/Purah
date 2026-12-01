@@ -154,7 +154,7 @@ public struct PodSettingsPage: View {
                         HStack {
                             Text(activePlugin.manifest.displayName)
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
 
                             Text("v\(activePlugin.manifest.version)")
                                 .font(.system(size: 9, design: .monospaced))
@@ -236,7 +236,7 @@ public struct PodSettingsPage: View {
             HStack {
                 Label("Theme Accent Color", systemImage: "paintpalette.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(palette.style == .native ? Color.primary : .white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
 
                 Spacer()
@@ -318,7 +318,7 @@ public struct PodSettingsPage: View {
                         HStack {
                             Text("Rail Display Mode")
                                 .font(.system(size: 11, weight: .medium, design: .rounded))
-                                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                                .foregroundColor(tokens.hudPrimaryInk)
 
                             Spacer()
 
@@ -369,7 +369,7 @@ public struct PodSettingsPage: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundColor(palette.style == .native ? Color.primary : .white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
 
                     Text(summary)
@@ -446,7 +446,7 @@ public struct PodSettingsPage: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Management", systemImage: "trash")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(palette.style == .native ? Color.primary : .white)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
 
             Divider()

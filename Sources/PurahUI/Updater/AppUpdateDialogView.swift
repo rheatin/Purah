@@ -6,6 +6,10 @@ import PurahCore
 public struct AppUpdateDialogView: View {
     public let updater: AppUpdaterManager
     public let onClose: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(updater: AppUpdaterManager = .shared, onClose: @escaping () -> Void) {
         self.updater = updater
@@ -13,19 +17,27 @@ public struct AppUpdateDialogView: View {
     }
 
     public var body: some View {
+        let dialogShape = UnevenRoundedRectangle(
+            topLeadingRadius: CGFloat(tokens.geometry.drawerOuterRadius),
+            bottomLeadingRadius: CGFloat(tokens.geometry.drawerOuterRadius),
+            bottomTrailingRadius: CGFloat(tokens.geometry.drawerOuterRadius),
+            topTrailingRadius: CGFloat(tokens.geometry.drawerOuterRadius),
+            style: .continuous
+        )
+
         VStack(spacing: 16) {
             // Header
             HStack(spacing: 12) {
                 Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                     .font(.system(size: 32))
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("updater.title".localized)
-                        .font(.system(.headline, design: .rounded).weight(.bold))
-                        .foregroundColor(.primary)
+                        .font(tokens.displayFont(size: 15, weight: .bold))
+                        .foregroundColor(tokens.hudPrimaryInk)
                     Text(String(format: "updater.currentVersion".localized, updater.currentVersion))
-                        .font(.system(.caption, design: .monospaced))
+                        .font(tokens.monoFont(size: 11, weight: .regular))
                         .foregroundColor(.secondary)
                 }
                 Spacer()
@@ -121,8 +133,15 @@ public struct AppUpdateDialogView: View {
                                 .padding(8)
                         }
                         .frame(height: 120)
-                        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-                        .cornerRadius(8)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                                .fill(tokens.recessedWellFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                                .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous))
                     }
 
                 case .downloading(let progress):
@@ -225,14 +244,7 @@ public struct AppUpdateDialogView: View {
         }
         .padding(20)
         .frame(width: 460)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
-        )
+        .liquidDrawerBackground(shape: dialogShape, accentColor: tokens.primaryAccent)
         .task {
             // Opening the dialog *is* the request to check. The menu item
             // starts one too; `checkForUpdates` ignores a second call while

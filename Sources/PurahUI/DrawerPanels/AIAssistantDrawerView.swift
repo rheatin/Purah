@@ -100,6 +100,7 @@ public struct AIAssistantSteppedDrawerView: View {
     @State private var measuredContentHeight: CGFloat? = nil
     @State private var currentStreamTask: Task<Void, Never>? = nil
     @State private var currentRunID = UUID()
+    @FocusState private var isSteppedInputFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(role: AIRolePreset, state: AIAssistantPluginState, context: PurahPluginContext, minChipHeight: CGFloat) {
@@ -215,8 +216,9 @@ public struct AIAssistantSteppedDrawerView: View {
                                     text: $roleInput
                                 )
                                 .textFieldStyle(.plain)
-                                .font(.system(size: 11 * scale))
+                                .font(tokens.bodyFont(size: 11 * scale, weight: .regular))
                                 .foregroundColor(ink)
+                                .focused($isSteppedInputFocused)
                                 .onSubmit {
                                     runSingleTurn(input: roleInput)
                                 }
@@ -239,6 +241,12 @@ public struct AIAssistantSteppedDrawerView: View {
                                 .accessibilityLabel(roleInput.isEmpty ? "ai.stepped.pasteAndRun".localized : "Run")
                             }
                             .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .purahRecessedWell(
+                                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                                isFocused: isSteppedInputFocused,
+                                accentColor: roleColor
+                            )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else if isRoleRunning && roleOutput.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
@@ -380,7 +388,10 @@ public struct AIAssistantSteppedDrawerView: View {
                 .padding(.trailing, edge == .left ? 18 : 12)
                 .padding(.vertical, PurahSteppedCardMetrics.verticalPadding)
                 .frame(width: drawerW, height: cardH, alignment: edge == .left ? .leading : .trailing)
-                .liquidDrawerBackground(shape: PurahDrawerShape.stepped(edge: edge), accentColor: roleColor)
+                .liquidDrawerBackground(
+                    shape: PurahDrawerShape.stepped(edge: edge, radius: CGFloat(tokens.geometry.steppedOuterRadius)),
+                    accentColor: roleColor
+                )
                 .transition(.move(edge: edge == .right ? .trailing : .leading))
             }
         }
@@ -643,7 +654,8 @@ public struct AISlashSuggestionsPopupView: View {
     }
     public var body: some View {
         let commands = state.filteredSlashCommands
-        VStack(alignment: .leading, spacing: 0) {
+        let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
             // Header hint row
             HStack(spacing: 4) {
                 Image(systemName: "slash.circle.fill")
@@ -699,14 +711,22 @@ public struct AISlashSuggestionsPopupView: View {
         // let all of it read through — the panel looked broken rather than
         // floating.
         .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .fill(isDark ? Color(hex: "#10131A") : Color(nsColor: .windowBackgroundColor))
+            ZStack {
+                shape.fill(tokens.surface1)
+                shape.fill(tokens.cardFill)
+                PurahMaterialGrainOverlay(
+                    grainKind: tokens.grainKind,
+                    intensity: tokens.grainIntensity * 0.55,
+                    scale: tokens.grainScale,
+                    isDark: tokens.isDark
+                )
+                .clipShape(shape)
+            }
         )
         .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .stroke(ink.opacity(isDark ? 0.22 : 0.14), lineWidth: 1.0)
+            shape.strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
-        .shadow(color: Color.black.opacity(isDark ? 0.55 : 0.16), radius: 14, x: 0, y: -4)
+        .shadow(color: tokens.ambientShadow, radius: 14, x: 0, y: -4)
     }
 
     private func suggestionRow(item: AISlashCommandItem, isSelected: Bool) -> some View {
@@ -795,6 +815,7 @@ public struct AISessionHistoryManagerView: View {
     @State private var filterStarredOnly: Bool = false
     @State private var renamingSessionId: String? = nil
     @State private var renameDraft: String = ""
+    @FocusState private var isHistorySearchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     public init(state: AIAssistantPluginState, store: PurahWorkspaceStore) {
@@ -837,7 +858,8 @@ public struct AISessionHistoryManagerView: View {
                         .foregroundColor(.secondary)
                     TextField("ai.history.searchPlaceholder".localized, text: $searchQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 10.5))
+                        .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                        .focused($isHistorySearchFocused)
                     if !searchQuery.isEmpty {
                         Button {
                             searchQuery = ""
@@ -852,8 +874,10 @@ public struct AISessionHistoryManagerView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .background(ink.opacity(0.06))
-                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                .purahRecessedWell(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    isFocused: isHistorySearchFocused
+                )
 
                 // Filter Pill [All | ★ Starred]
                 HStack(spacing: 2) {
@@ -934,15 +958,25 @@ public struct AISessionHistoryManagerView: View {
             }
         }
         .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .fill(isDark ? Color(hex: "#161922").opacity(0.98) : Color(nsColor: .windowBackgroundColor).opacity(0.97))
-        )
+        .background {
+            let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+            ZStack {
+                shape.fill(tokens.surface1)
+                shape.fill(tokens.cardFill)
+                PurahMaterialGrainOverlay(
+                    grainKind: tokens.grainKind,
+                    intensity: tokens.grainIntensity * 0.55,
+                    scale: tokens.grainScale,
+                    isDark: tokens.isDark
+                )
+                .clipShape(shape)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .stroke(ink.opacity(0.14), lineWidth: 1)
+                .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
-        .shadow(color: Color.black.opacity(isDark ? 0.5 : 0.16), radius: 10, x: 0, y: 4)
+        .shadow(color: tokens.ambientShadow, radius: 10, x: 0, y: 4)
     }
 
     @ViewBuilder
@@ -1356,12 +1390,21 @@ struct InDrawerDropdown<Trigger: View>: View {
     }
 
     private var panelBackground: some View {
-        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-            .fill(isDark ? Color(hex: "#10131A").opacity(0.97) : Color(nsColor: .windowBackgroundColor).opacity(0.98))
-            .overlay(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                    .stroke(ink.opacity(0.16), lineWidth: 0.8)
+        let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+        return ZStack {
+            shape.fill(tokens.surface1)
+            shape.fill(tokens.cardFill)
+            PurahMaterialGrainOverlay(
+                grainKind: tokens.grainKind,
+                intensity: tokens.grainIntensity * 0.55,
+                scale: tokens.grainScale,
+                isDark: tokens.isDark
             )
+            .clipShape(shape)
+        }
+        .overlay(
+            shape.strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
     }
 
     private var optionsList: some View {

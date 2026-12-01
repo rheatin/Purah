@@ -35,6 +35,7 @@ public enum PurahRailBarDescriptor {
 public struct PurahHostRailBarView: View {
     public let descriptor: PurahRailBarDescriptor
     public let context: PurahPluginContext
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(descriptor: PurahRailBarDescriptor, context: PurahPluginContext) {
         self.descriptor = descriptor
@@ -45,6 +46,7 @@ public struct PurahHostRailBarView: View {
         let barW = context.railWidth
         let barH = context.slotHeight
         let radius = min(barW / 2, 4)
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
 
         switch descriptor {
         case .solid(let customColor, let hasContent, let isGradient):
@@ -61,10 +63,26 @@ public struct PurahHostRailBarView: View {
                             endPoint: .bottom
                         )
                     )
+                    .overlay(
+                        PurahRailFinishOverlay(
+                            finish: tokens.railFinish,
+                            barWidth: barW,
+                            cornerRadius: barW / 2,
+                            tintColor: activeColor
+                        )
+                    )
                     .frame(width: barW, height: barH)
             } else {
                 RoundedRectangle(cornerRadius: radius)
                     .fill(activeColor.opacity(hasContent ? 0.88 : 0.40))
+                    .overlay(
+                        PurahRailFinishOverlay(
+                            finish: tokens.railFinish,
+                            barWidth: barW,
+                            cornerRadius: radius,
+                            tintColor: activeColor
+                        )
+                    )
                     .frame(width: barW, height: barH)
             }
 
