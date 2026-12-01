@@ -46,7 +46,18 @@ public struct CalendarSteppedRowAccessory: View {
                 .font(.system(size: 10 * rowScale, weight: .bold))
                 .frame(width: size, height: size)
                 .background(Circle().fill(calColor))
-                .foregroundColor(calColor.highContrastInk)
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.28), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+                .foregroundColor(calColor.contrastingSolidInk)
                 .modifier(OptionalGlow(color: calColor, enabled: event.isOngoing))
         }
         .buttonStyle(.tactile)
@@ -70,11 +81,8 @@ public struct CalendarSteppedRowAccessory: View {
     }
 }
 
-/// Body of a calendar chip's drawer: the notes, and nothing else.
-///
-/// The row already says title, status, time, place and carries the Join/open
-/// actions. A progress bar under a centred row only left a band of empty card
-/// below it, so progress lives in the composite drawer instead.
+/// Body of a calendar chip's drawer: progressive event details (calendar badge,
+/// time range, ongoing progress bar, and notes when present).
 public struct CalendarSteppedBodyView: View {
     public let event: CalendarEventItem
     public let availableHeight: CGFloat
@@ -91,14 +99,90 @@ public struct CalendarSteppedBodyView: View {
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
+    private var calColor: Color {
+        event.colorHex.flatMap { Color(hex: $0) } ?? palette.podInkColor(for: "calendar", store: store, colorScheme: colorScheme)
+    }
 
     public var body: some View {
+        let notes = (event.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let location = event.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasLocation = !location.isEmpty && location != "Apple Calendar"
+
         PurahScrollableBody {
-            Text(event.notes ?? "")
-                .font(tokens.bodyFont(size: 9))
-                .foregroundColor(tokens.hudPrimaryInk.opacity(0.78))
-                .lineSpacing(1.5)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 5) {
+                if event.isOngoing {
+                    let total = max(event.endTime.timeIntervalSince(event.startTime), 60.0)
+                    let elapsed = max(Date().timeIntervalSince(event.startTime), 0.0)
+                    let progress = min(max(elapsed / total, 0.0), 1.0)
+                    let remainingMins = max(Int(ceil(event.endTime.timeIntervalSince(Date()) / 60.0)), 0)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text("calendar.inProgress".localized)
+                                .purahCaption(size: 8.5, weight: .semibold)
+                                .foregroundColor(calColor)
+                            Spacer()
+                            Text(String(format: "calendar.remainingMinutes".localized, remainingMins))
+                                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(calColor.opacity(0.18))
+                                Capsule().fill(calColor)
+                                    .frame(width: max(geo.size.width * CGFloat(progress), 6.0))
+                            }
+                        }
+                        .frame(height: 3.5)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    if !event.calendarTitle.isEmpty {
+                        HStack(spacing: 3.5) {
+                            Circle()
+                                .fill(calColor)
+                                .frame(width: 4.5, height: 4.5)
+                            Text(event.calendarTitle)
+                                .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 2)
+                        .background(calColor.opacity(0.15))
+                        .foregroundColor(calColor)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                    }
+
+                    Text(event.timeRangeLabel)
+                        .font(tokens.monoFont(size: 8.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+
+                    if hasLocation {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "mappin.and.ellipse")
+                                .font(.system(size: 7.5))
+                            Text(location)
+                                .font(tokens.bodyFont(size: 8.5))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .foregroundColor(.secondary)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                if !notes.isEmpty {
+                    Text(notes)
+                        .font(tokens.bodyFont(size: 9))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.80))
+                        .lineSpacing(1.5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

@@ -461,7 +461,7 @@ struct VitalsMetricColumnBand: View {
     var body: some View {
         VStack(
             alignment: .leading,
-            spacing: collapsesWhenEmpty && displayedBuckets.isEmpty ? 0 : 5
+            spacing: collapsesWhenEmpty && displayedBuckets.isEmpty ? 0 : (collapsesWhenEmpty ? 3.5 : 5)
         ) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
@@ -675,7 +675,7 @@ public struct VitalsFocusedColumnBand: View {
             liveFooter: nil,
             rangeFooter: copy.footerTrailing,
             valueFormatter: valueFormatter,
-            plotMinHeight: max(min(24, availableHeight - 38), 12),
+            plotMinHeight: max(min(22, availableHeight - 40), 12),
             plotMaxHeight: nil,
             extra: nil,
             onCycle: { cycleScope() },

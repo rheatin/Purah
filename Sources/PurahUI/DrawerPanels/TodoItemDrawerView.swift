@@ -46,7 +46,7 @@ public struct TodoItemDrawerView: View {
     public var body: some View {
         let isDone = todo.isCompleted
         let isExpanded = (state == .expandedDrawer)
-        let cardH = isExpanded ? max(height, 32.0) : max(height, 6.0)
+        let cardH = isExpanded ? max(height, 48.0) : max(height, 6.0)
         let urgency = TodoPlugin.urgencyPresentation(for: todo)
         // Same factor the host row uses, so a tall task chip's type grows with
         // the pod instead of leaving a small row floating in a big card.
@@ -109,7 +109,7 @@ public struct TodoItemDrawerView: View {
                     .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
                     .font(tokens.bodyFont(size: 11 * scale, weight: .semibold))
                     .opticalTracking(size: 11 * scale)
-                    .lineLimit(1)
+                    .lineLimit(cardH >= 96 ? 2 : 1)
 
                     if !isDone, let status = statusPresentation() {
                         Text(status.text)
@@ -150,6 +150,45 @@ public struct TodoItemDrawerView: View {
                 }
                 .font(.system(size: 9 * scale, design: .monospaced))
                 .foregroundColor(isDone ? .secondary.opacity(0.42) : .secondary.opacity(0.78))
+
+                if cardH >= 68 {
+                    HStack(spacing: 5) {
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(listColor)
+                                .frame(width: 4, height: 4)
+                            Text(todo.listTitle)
+                                .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(listColor.opacity(0.14))
+                        .foregroundColor(listColor)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+
+                        if let recurrence = todo.recurrence {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                Text(recurrence.badgeText)
+                                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                            }
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.primary.opacity(0.06))
+                            .foregroundColor(.secondary)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        }
+
+                        if let due = todo.dueDate {
+                            Text(due.formatted(date: .abbreviated, time: .shortened))
+                                .font(.system(size: 8, design: .monospaced))
+                                .foregroundColor(.secondary.opacity(0.85))
+                                .lineLimit(1)
+                        }
+                    }
+                }
             }
             // The text column claims its width before the spacer and the tools
             // plate do; without it the list name truncated at "Remi…" with

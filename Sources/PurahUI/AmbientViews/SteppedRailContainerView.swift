@@ -435,7 +435,7 @@ public struct SteppedRailContainerView: View {
         tintColor: Color
     ) -> some View {
         if subItem.showsRowFill, subItem.gaugeStyle == .solid, subItem.gaugeRatio != nil {
-            gaugeRow(subItem: subItem, rowH: rowH, tintColor: tintColor)
+            gaugeRow(subItem: subItem, scale: scale, rowH: rowH, tintColor: tintColor)
         } else {
             standardSteppedRow(
                 subItem: subItem,
@@ -453,28 +453,29 @@ public struct SteppedRailContainerView: View {
     /// hairline gauge competing with the type.
     private func gaugeRow(
         subItem: PurahPluginSubItem,
+        scale: CGFloat,
         rowH: CGFloat,
         tintColor: Color
     ) -> some View {
         let inkColor = tintColor.adaptiveInk(for: colorScheme)
-        return HStack(alignment: .center, spacing: 6) {
+        return HStack(alignment: .center, spacing: 6 * scale) {
             Circle()
                 .fill(inkColor)
-                .frame(width: 6, height: 6)
+                .frame(width: 6 * scale, height: 6 * scale)
 
             VStack(alignment: .leading, spacing: 1) {
                 // The five metric names are short by design; the name keeps
                 // its width and the value gives way, never the other way
                 // round (a "DI…" chip says nothing).
                 Text(subItem.title)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 10.5 * scale, weight: .semibold))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 
                 if let subtitle = subItem.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 8.5, design: .monospaced))
+                        .font(.system(size: 8.5 * scale, design: .monospaced))
                         .foregroundColor(.secondary.opacity(0.85))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -482,11 +483,11 @@ public struct SteppedRailContainerView: View {
             }
             .layoutPriority(2)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 6 * scale)
 
             if let value = subItem.gaugeValue {
                 Text(value)
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 14 * scale, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundColor(inkColor)
                     .lineLimit(1)
