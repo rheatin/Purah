@@ -29,7 +29,7 @@ Sources/
   - `Theme`: `ThemeManager`, `ThemePalette` (macOS Native and Purah Pad Sheikah Slate styles), and `TactileButtonStyle`.
 - **`PurahApp`**:
   - `AmbientRailWindow`: Borderless `.floating` NSPanel anchoring to physical screen boundaries with custom frame hit-testing.
-  - `EdgeMouseMonitor`: Global mouse monitor tracking strict 8pt (railBarWidth) edge triggers, 2D bounding boxes, velocity speed suppression, and exit grace windows.
+  - `EdgeMouseMonitor`: Global mouse monitor tracking strict 4pt (railBarWidth) edge triggers, 2D bounding boxes, velocity speed suppression, and exit grace windows.
   - `GlobalHotKeyManager`: Low-latency Carbon global hotkey manager (`⌥⇥` Freeze Rails & `⌃⌥E` Live Rail Sculptor) operating without accessibility permissions.
   - `ScreenEdgeCoordinator`: Multi-screen lifecycle manager and rail window synchronizer.
 
@@ -103,7 +103,7 @@ public protocol PurahPodPlugin: PurahPodCapabilityProvider, Identifiable, Sendab
 ```
 
 - **`PluginRegistry.shared`**: Manages registration, discovery, and lifecycle. Built-in plugins are registered on startup.
-- **Host-Owned Rail Bar (`railBarDescriptor` / `PurahRailBarDescriptor`)**: Plugins NEVER draw arbitrary views on the 8pt edge rail (`makeRailBarView` is synthesized by the host via `PurahHostRailBarView`). Instead, plugins declare a data-driven `PurahRailBarDescriptor` (`.solid`, `.gauge`, or `.audioWave`) in Swift, or export `purahRailBarStateJSON` over the C-ABI (`style: "solid" | "gauge"`, `ratio`, `segments`, `colorHex`), and the host renders both composite and stepped 8pt edge rail bars uniformly.
+- **Host-Owned Rail Bar (`railBarDescriptor` / `PurahRailBarDescriptor`)**: Plugins NEVER draw arbitrary views on the 4pt edge rail (`makeRailBarView` is synthesized by the host via `PurahHostRailBarView`). Instead, plugins declare a data-driven `PurahRailBarDescriptor` (`.solid`, `.gauge`, or `.audioWave`) in Swift, or export `purahRailBarStateJSON` over the C-ABI (`style: "solid" | "gauge"`, `ratio`, `segments`, `colorHex`), and the host renders both composite and stepped 8pt edge rail bars uniformly.
 - **Autonomous Dynamic Accent Color & Telemetry (`dynamicAccentColor` & `usesAdaptiveTelemetryColor`)**: Plugins declare dynamic real-time accent colors autonomously via `dynamicAccentColor(store: PurahWorkspaceStore?) -> Color?` (e.g. Hardware Vitals returning telemetry health thresholds) and declare whether they use adaptive telemetry tinting via `usesAdaptiveTelemetryColor: Bool`. `ThemePalette.podColor(for:store:)` queries plugins polymorphically, ensuring zero hardcoded plugin IDs in the host theme engine.
 - **Alert Management (`acknowledgeAllAlerts`)**: Plugins implement `acknowledgeAllAlerts(context: PurahPluginContext)` to dismiss active alert badges or visual warning pulses across rail bars and drawers in a single action.
 - **Autonomous Adaptive Width & Preferred Height (`adaptiveDrawerWidth` & `preferredDrawerHeight`)**: Plugins declare their optimal adaptive width via `adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat?` (e.g. Music: 360pt, Shelf: 360pt, Clipboard: 380pt, Terminal: 520pt, Notes: 320pt) and their optimal expanded height via `preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat`. The base workspace store contains ZERO hardcoded plugin dimensions and gracefully falls back to text-length estimation only when a plugin returns `nil`.
