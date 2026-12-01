@@ -5,6 +5,7 @@ public enum PurahThemeMaterialPreset: String, Codable, Sendable, CaseIterable, E
     case frostedTonal = "frostedTonal"
     case mattePaper = "mattePaper"
     case slateNeon = "slateNeon"
+    case neumorphicSoft = "neumorphicSoft"
 
     public init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .liquidGlass
@@ -24,6 +25,7 @@ public enum PurahThemeBorderStyle: String, Codable, Sendable, CaseIterable, Equa
     case razorHairline = "razorHairline"
     case bevelTactile = "bevelTactile"
     case runeAccent = "runeAccent"
+    case neumorphicExtruded = "neumorphicExtruded"
 
     public init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .refractiveDoubleRim
@@ -278,6 +280,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     public var podAccentPolicy: PurahPodAccentPolicy
     public var geometry: PurahThemeGeometry
     public var typography: PurahThemeTypography
+    public var physics: PurahThemeSurfacePhysics
+    public var customizableSettings: [PurahThemeSettingDescriptor]?
     public var dark: PurahThemeVariant?
     public var light: PurahThemeVariant?
     public var isBuiltIn: Bool
@@ -285,12 +289,12 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, version, summary
         case materialPreset, borderStyle, typographyStyle, podAccentPolicy, geometry
-        case typography
+        case typography, physics, customizableSettings
         case dark, light
     }
 
     public init(
-        schemaVersion: Int = 1,
+        schemaVersion: Int = 2,
         id: String,
         name: String,
         author: String = "Community",
@@ -302,6 +306,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         podAccentPolicy: PurahPodAccentPolicy,
         geometry: PurahThemeGeometry = .init(),
         typography: PurahThemeTypography = .default,
+        physics: PurahThemeSurfacePhysics? = nil,
+        customizableSettings: [PurahThemeSettingDescriptor]? = nil,
         dark: PurahThemeVariant?,
         light: PurahThemeVariant?,
         isBuiltIn: Bool = false
@@ -318,6 +324,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         self.podAccentPolicy = podAccentPolicy
         self.geometry = geometry
         self.typography = typography
+        self.physics = physics ?? PurahThemeSurfacePhysics.defaultPhysics(for: materialPreset)
+        self.customizableSettings = customizableSettings
         self.dark = dark
         self.light = light
         self.isBuiltIn = isBuiltIn
@@ -325,6 +333,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedMaterialPreset = try container.decodeIfPresent(PurahThemeMaterialPreset.self, forKey: .materialPreset) ?? .liquidGlass
         self.init(
             schemaVersion: try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1,
             id: try container.decodeIfPresent(String.self, forKey: .id) ?? "",
@@ -332,12 +341,15 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
             author: try container.decodeIfPresent(String.self, forKey: .author) ?? "Community",
             version: try container.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0",
             summary: try container.decodeIfPresent(String.self, forKey: .summary) ?? "",
-            materialPreset: try container.decodeIfPresent(PurahThemeMaterialPreset.self, forKey: .materialPreset) ?? .liquidGlass,
+            materialPreset: decodedMaterialPreset,
             borderStyle: try container.decodeIfPresent(PurahThemeBorderStyle.self, forKey: .borderStyle) ?? .refractiveDoubleRim,
             typographyStyle: try container.decodeIfPresent(PurahThemeTypographyStyle.self, forKey: .typographyStyle) ?? .rounded,
             podAccentPolicy: try container.decodeIfPresent(PurahPodAccentPolicy.self, forKey: .podAccentPolicy) ?? .perPod,
             geometry: try container.decodeIfPresent(PurahThemeGeometry.self, forKey: .geometry) ?? .init(),
             typography: try container.decodeIfPresent(PurahThemeTypography.self, forKey: .typography) ?? .default,
+            physics: try container.decodeIfPresent(PurahThemeSurfacePhysics.self, forKey: .physics)
+                ?? PurahThemeSurfacePhysics.defaultPhysics(for: decodedMaterialPreset),
+            customizableSettings: try container.decodeIfPresent([PurahThemeSettingDescriptor].self, forKey: .customizableSettings),
             dark: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .dark),
             light: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .light),
             isBuiltIn: false
@@ -358,6 +370,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         try container.encode(podAccentPolicy, forKey: .podAccentPolicy)
         try container.encode(geometry, forKey: .geometry)
         try container.encode(typography, forKey: .typography)
+        try container.encode(physics, forKey: .physics)
+        try container.encodeIfPresent(customizableSettings, forKey: .customizableSettings)
         try container.encodeIfPresent(dark, forKey: .dark)
         try container.encodeIfPresent(light, forKey: .light)
     }
@@ -372,8 +386,16 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         }
     }
 
+    /// Non-nil when a theme pack defines only a single polarity (`dark` only or `light` only),
+    /// locking the interface appearance to that polarity regardless of system/user toggle.
+    public var fixedAppearanceMode: AppAppearanceMode? {
+        if dark != nil && light == nil { return .dark }
+        if light != nil && dark == nil { return .light }
+        return nil
+    }
+
     public func resolvedVariant(forDark isDark: Bool, fallback: PurahThemePack = BuiltInThemePacks.liquidNative) -> PurahThemeVariant {
-        let preferred = isDark ? dark : light
+        let preferred = isDark ? (dark ?? light) : (light ?? dark)
         let fallbackVariant = isDark ? fallback.dark : fallback.light
         return preferred ?? fallbackVariant ?? (fallback.dark ?? fallback.light)
             ?? (isDark ? BuiltInThemePacks.liquidNative.dark : BuiltInThemePacks.liquidNative.light)!
