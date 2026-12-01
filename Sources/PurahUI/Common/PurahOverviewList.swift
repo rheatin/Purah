@@ -155,7 +155,8 @@ public struct PurahOverviewList<Primary: View, Secondary: View>: View {
                 }
                 secondary
             }
-            .padding(.vertical, 2)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
         }
         .modifier(OverviewAnchorModifier(anchor: scrollAnchor))
     }

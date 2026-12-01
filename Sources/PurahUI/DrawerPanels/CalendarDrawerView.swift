@@ -40,6 +40,9 @@ public struct CalendarDrawerView: View {
             } else if let activeEvent = state.events.first(where: { $0.id == store.activeDrawerItemId }) {
                 // Single event drawer mode
                 singleEventCard(event: activeEvent)
+                    .padding(.horizontal, 7)
+                    .padding(.top, 5)
+                    .padding(.bottom, 6)
             } else {
                 // Full agenda event schedule list
                 agendaListView()
@@ -176,7 +179,18 @@ public struct CalendarDrawerView: View {
                                 Capsule(style: .continuous)
                                     .fill(podColor)
                             )
-                            .foregroundColor(podColor.highContrastInk)
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.28), Color.clear],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        ),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                            .foregroundColor(podColor.contrastingSolidInk)
                             .modifier(OptionalGlow(color: podColor, enabled: isOngoing || isAlerting))
                         }
                         .buttonStyle(.tactile)
@@ -392,9 +406,12 @@ public struct CalendarDrawerView: View {
     @ViewBuilder
     private func agendaListView() -> some View {
         let now = Date()
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             if let upNext = observedUpNext(at: now) {
                 nextUpRow(event: upNext, now: now)
+                    .padding(.horizontal, 7)
+                    .padding(.top, 5)
+                    .padding(.bottom, 3)
             }
 
             // Chrono Event Cards — the viewport lands on "now" every open
@@ -419,7 +436,8 @@ public struct CalendarDrawerView: View {
                         agendaRow(event: event)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
             }
             .scrollPosition(id: $agendaAnchorID)
             .onAppear { anchorAgendaViewport() }
@@ -495,8 +513,22 @@ public struct CalendarDrawerView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Capsule().fill(podColor))
-                .foregroundColor(podColor.highContrastInk)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(podColor)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.28), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+                .foregroundColor(podColor.contrastingSolidInk)
             }
             .buttonStyle(.tactile)
             .help(actionTitle)

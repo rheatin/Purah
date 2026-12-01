@@ -133,8 +133,8 @@ public struct ScriptRunwayDrawerView: View {
                         .zIndex(isHovered ? 1 : 0)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
 
             let anyRunning = state.isRunning || runway.isRunning
