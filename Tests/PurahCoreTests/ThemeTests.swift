@@ -205,10 +205,28 @@ struct ThemeTests {
 
         _ = PluginMarketplaceView(store: store)
         _ = PluginMarketplaceView(store: store, segment: .constant(.themes))
+        _ = PluginMarketplaceView(store: store, segment: .constant(.themes), onOpenGeneralThemes: {})
         _ = GeneralSettingsView(store: store)
         _ = GeneralSettingsView(store: store) {
             ThemeManager.shared.selectThemePack(id: BuiltInThemePacks.obsidianMono.id)
         }
+    }
+
+    @Test("Phase 2 live mini-stage, aperture preview, and sculptor dock instantiate cleanly across built-in themes")
+    func testPhase2MiniStageAndTactileSurfacesInstantiate() {
+        let store = PurahWorkspaceStore(userDefaults: TestDefaults.make(TestDefaults.uniqueName("phase2_surfaces")))
+        let palette = ThemeManager.shared.palette
+
+        for pack in BuiltInThemePacks.all {
+            let miniStage = PurahThemeMiniStageView(pack: pack)
+            let hosting = NSHostingView(rootView: miniStage.frame(width: 240, height: 58))
+            hosting.layoutSubtreeIfNeeded()
+            #expect(hosting.fittingSize.height >= 58)
+        }
+
+        let item = ClipboardItem(type: .text("Phase 2 tactile preview"))
+        _ = ClipboardHoverApertureView(item: item, palette: palette)
+        _ = LiveRailSculptorDockView(store: store)
     }
 
     @Test("reloadFromDefaults restores preferences and imported packs from disk")
@@ -490,5 +508,154 @@ struct ThemeTests {
                 }
             }
         }
+    }
+
+    @Test("contrastingSolidInk achieves >= 4.5:1 WCAG contrast across solid button fills and all 5 built-in themes")
+    func testContrastingSolidInkWCAGContrast() throws {
+        let benchmarkHexes: [(label: String, hex: String)] = [
+            ("macOS Blue", "#007AFF"),
+            ("Translate Role Blue", "#5BA8FF"),
+            ("Sheikah Cyan", "#00F5D4"),
+            ("Braun Orange Bright", "#FF581A"),
+            ("Braun Orange Deep", "#B83500"),
+            ("Forest Green", "#15803D"),
+            ("Obsidian Silver", "#D6D8DB")
+        ]
+
+        for entry in benchmarkHexes {
+            let bgColor = Color(hex: entry.hex)
+            let inkColor = bgColor.contrastingSolidInk
+            let bgHex = try #require(bgColor.toHex())
+            let inkHex = try #require(inkColor.toHex())
+            let bgComp = try #require(HexColor.parse(bgHex))
+            let inkComp = try #require(HexColor.parse(inkHex))
+            let ratio = TagTintContrast.contrastRatio(foreground: inkComp, background: bgComp)
+            #expect(
+                ratio >= 4.5,
+                "\(entry.label) (\(entry.hex)) with ink \(inkHex) contrast \(ratio) must be >= 4.5"
+            )
+        }
+
+        // Bright fills must pick dark ink #0D1117; deep fills must pick white #FFFFFF
+        #expect(Color(hex: "#00F5D4").contrastingSolidInk.toHex() == "#0D1117")
+        #expect(Color(hex: "#D6D8DB").contrastingSolidInk.toHex() == "#0D1117")
+        #expect(Color(hex: "#B83500").contrastingSolidInk.toHex() == "#FFFFFF")
+        #expect(Color(hex: "#15803D").contrastingSolidInk.toHex() == "#FFFFFF")
+
+        // All 5 built-in themes' primaryAccent & successAccent (Dark & Light)
+        for pack in BuiltInThemePacks.all {
+            for isDark in [true, false] {
+                let variant = pack.resolvedVariant(forDark: isDark)
+                for (name, hex) in [
+                    ("primaryAccent", variant.primaryAccentHex),
+                    ("successAccent", variant.successAccentHex)
+                ] {
+                    let bgColor = Color(hex: hex)
+                    let inkColor = bgColor.contrastingSolidInk
+                    let bgComp = try #require(HexColor.parse(hex))
+                    let inkHex = try #require(inkColor.toHex())
+                    let inkComp = try #require(HexColor.parse(inkHex))
+                    let ratio = TagTintContrast.contrastRatio(foreground: inkComp, background: bgComp)
+                    #expect(
+                        ratio >= 4.5,
+                        "\(pack.id) (\(isDark ? "dark" : "light")) \(name) \(hex) with ink \(inkHex) contrast \(ratio) must be >= 4.5"
+                    )
+                }
+            }
+        }
+    }
+
+    @Test("Single-mode theme packs lock PurahSurfaceTokens, ThemeManager.resolvedNSAppearance, and effectiveColorScheme")
+    func testSingleModeThemeAppearanceLock() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_single_mode_lock"))
+        let packStore = makePackStore(defaults: defaults, name: "single-mode-lock")
+
+        let darkVariant = PurahThemeVariant(
+            surface0Hex: "#121318", surface1Hex: "#171920", surface2Hex: "#1E212B",
+            surface3Hex: "#242834", surface4Hex: "#2B303E",
+            drawerFillHex: "#14161D", drawerFillOpacity: 0.96,
+            cardFillHex: "#1D202A", cardFillOpacity: 0.96,
+            controlFillHex: "#242834", controlFillOpacity: 0.94,
+            controlElevatedFillHex: "#2D3240", controlElevatedFillOpacity: 0.98,
+            hairlineBorderHex: "#FFFFFF", hairlineBorderOpacity: 0.14,
+            specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.24,
+            primaryInkHex: "#F4F6FA", secondaryInkHex: "#9DA5B4",
+            primaryAccentHex: "#38BDF8", warningAccentHex: "#FBBF24",
+            dangerAccentHex: "#F87171", successAccentHex: "#34D399",
+            auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
+            shadowOpacity: 0.4, shadowRadius: 20,
+            podPalette: [:], terminal: BuiltInThemePacks.defaultDarkTerminal
+        )
+        let lightVariant = PurahThemeVariant(
+            surface0Hex: "#FAF7F0", surface1Hex: "#F3EEE3", surface2Hex: "#EAE3D5",
+            surface3Hex: "#DFD7C5", surface4Hex: "#D3C9B5",
+            drawerFillHex: "#FAF7F0", drawerFillOpacity: 0.98,
+            cardFillHex: "#F1ECE0", cardFillOpacity: 0.98,
+            controlFillHex: "#EAE3D5", controlFillOpacity: 0.96,
+            controlElevatedFillHex: "#FFFDF8", controlElevatedFillOpacity: 0.99,
+            hairlineBorderHex: "#3D3226", hairlineBorderOpacity: 0.20,
+            specularBorderHex: "#FFFFFF", specularBorderOpacity: 0.80,
+            primaryInkHex: "#231E18", secondaryInkHex: "#655C50",
+            primaryAccentHex: "#A23B14", warningAccentHex: "#8A5B0A",
+            dangerAccentHex: "#8C261C", successAccentHex: "#1F6B4E",
+            auroraEnabled: false, auroraStrength: 0, glowEnabled: false, glowStrength: 0,
+            shadowOpacity: 0.14, shadowRadius: 14,
+            podPalette: [:], terminal: BuiltInThemePacks.defaultLightTerminal
+        )
+
+        let darkOnlyPack = PurahThemePack(
+            id: "com.example.dark-only",
+            name: "Dark Only",
+            materialPreset: .frostedTonal,
+            borderStyle: .razorHairline,
+            typographyStyle: .sans,
+            podAccentPolicy: .perPod,
+            dark: darkVariant,
+            light: nil
+        )
+        let lightOnlyPack = PurahThemePack(
+            id: "com.example.light-only",
+            name: "Light Only",
+            materialPreset: .mattePaper,
+            borderStyle: .bevelTactile,
+            typographyStyle: .serif,
+            podAccentPolicy: .perPod,
+            dark: nil,
+            light: lightVariant
+        )
+
+        _ = try packStore.importThemePack(from: JSONEncoder().encode(darkOnlyPack))
+        _ = try packStore.importThemePack(from: JSONEncoder().encode(lightOnlyPack))
+
+        let theme = ThemeManager(defaults: defaults, packStore: packStore)
+
+        // PurahSurfaceTokens forces polarity even when queried with opposite ColorScheme
+        let darkTokensInLightEnv = PurahSurfaceTokens(themePack: darkOnlyPack, colorScheme: .light)
+        #expect(darkTokensInLightEnv.isDark == true)
+        #expect(darkTokensInLightEnv.colorScheme == .dark)
+        #expect(darkTokensInLightEnv.variant.surface0Hex == "#121318")
+
+        let lightTokensInDarkEnv = PurahSurfaceTokens(themePack: lightOnlyPack, colorScheme: .dark)
+        #expect(lightTokensInDarkEnv.isDark == false)
+        #expect(lightTokensInDarkEnv.colorScheme == .light)
+        #expect(lightTokensInDarkEnv.variant.surface0Hex == "#FAF7F0")
+
+        // ThemeManager locks resolvedNSAppearance and effectiveColorScheme regardless of appearanceMode
+        theme.appearanceMode = .light
+        theme.selectThemePack(id: darkOnlyPack.id)
+        #expect(theme.resolvedNSAppearance?.name == .darkAqua)
+        #expect(theme.effectiveColorScheme(fallback: .light) == .dark)
+
+        theme.appearanceMode = .dark
+        theme.selectThemePack(id: lightOnlyPack.id)
+        #expect(theme.resolvedNSAppearance?.name == .aqua)
+        #expect(theme.effectiveColorScheme(fallback: .dark) == .light)
+
+        // Switching back to a dual-mode pack restores user appearanceMode
+        theme.selectThemePack(id: BuiltInThemePacks.liquidNative.id)
+        #expect(theme.resolvedNSAppearance?.name == .darkAqua)
+        theme.appearanceMode = .system
+        #expect(theme.resolvedNSAppearance == nil)
+        #expect(theme.effectiveColorScheme(fallback: .light) == .light)
     }
 }

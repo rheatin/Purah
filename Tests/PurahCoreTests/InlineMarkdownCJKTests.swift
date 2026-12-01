@@ -1,6 +1,7 @@
 // Tests/PurahCoreTests/InlineMarkdownCJKTests.swift
 import Testing
 import Foundation
+import SwiftUI
 @testable import PurahUI
 
 @MainActor
@@ -44,5 +45,28 @@ struct InlineMarkdownCJKTests {
     func emptyBoldIgnored() {
         let segments = InteractiveMarkdownPreviewView.splitInlineSegments("a****b")
         #expect(segments == [.plain("a****b")])
+    }
+
+    @Test("Option C inline code renders short capsule and long command cleanly with CJK neighbors")
+    func optionCInlineCodeAndCJK() {
+        let mixed = #"运行`swift test`并执行`mdfind "kMDItemCFBundleIdentifier == 'com.sheikah.native'"`完成"#
+        let segments = InteractiveMarkdownPreviewView.splitInlineSegments(mixed)
+        #expect(segments.contains(.code("swift test")))
+        #expect(segments.contains(.code(#"mdfind "kMDItemCFBundleIdentifier == 'com.sheikah.native'""#)))
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: "swift test") == true)
+        #expect(PurahInlineCodeClassifier.shouldUseCapsule(for: #"mdfind "kMDItemCFBundleIdentifier == 'com.sheikah.native'""#) == false)
+
+        let textView = InteractiveMarkdownPreviewView.composeInlineMarkdown(
+            mixed,
+            fontSize: 11.5,
+            accentColor: .orange
+        )
+        if #available(macOS 15.0, *) {
+            let rendered = textView
+                .textRenderer(PurahInlineCodeTextRenderer(isDark: true))
+                .frame(width: 240)
+            let imageRenderer = ImageRenderer(content: rendered)
+            #expect(imageRenderer.cgImage != nil)
+        }
     }
 }

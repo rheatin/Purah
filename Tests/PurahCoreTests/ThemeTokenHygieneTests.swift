@@ -66,6 +66,80 @@ struct ThemeTokenHygieneTests {
         #expect(!codeOnly.contains(".glassEffect("), "SwiftUI .glassEffect on borderless nonactivating NSPanel drops blur on frame #1 and overwrites lower NSVisualEffectView")
     }
 
+    private static func swiftSources(under relativePath: String) throws -> [(url: URL, codeOnly: String)] {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(relativePath, isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: nil
+        ) else {
+            return []
+        }
+        var results: [(URL, String)] = []
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+            let raw = try String(contentsOf: fileURL, encoding: .utf8)
+            let codeOnly = raw
+                .components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            results.append((fileURL, codeOnly))
+        }
+        try #require(!results.isEmpty, "Expected Swift sources under \(root.path)")
+        return results
+    }
+
+    @Test("Built-in plugins and drawer panels never bypass PurahSurfaceTokens with system materials")
+    func testBuiltInPluginsAndPanelsAvoidSystemMaterialShortcuts() throws {
+        let forbiddenMaterials = [
+            ".ultraThinMaterial",
+            ".regularMaterial",
+            ".thinMaterial",
+            ".thickMaterial"
+        ]
+        let pluginFiles = try Self.swiftSources(under: "Sources/PurahUI/Plugins/BuiltIn")
+        let panelFiles = try Self.swiftSources(under: "Sources/PurahUI/DrawerPanels")
+        for (url, codeOnly) in pluginFiles + panelFiles {
+            for material in forbiddenMaterials {
+                #expect(
+                    !codeOnly.contains(material),
+                    "\(url.lastPathComponent) must not hardcode \(material); use PurahSurfaceTokens / .liquidDrawerBackground"
+                )
+            }
+        }
+    }
+
+    @Test("Zero legacy chained large neumorphic outer shadows remain in PurahUI or Examples")
+    func testZeroChainedNeumorphicOuterShadows() throws {
+        let legacyRegex = try NSRegularExpression(
+            pattern: #"isNeumorphic[^\n]*(4\.5|5\.0|5\.5|6\.0)|radius:\s*(5\.5|6\.0)\b"#
+        )
+        let uiFiles = try Self.swiftSources(under: "Sources/PurahUI")
+        let exampleFiles = try Self.swiftSources(under: "Examples")
+        for (url, codeOnly) in uiFiles + exampleFiles {
+            let range = NSRange(codeOnly.startIndex..<codeOnly.endIndex, in: codeOnly)
+            let matches = legacyRegex.numberOfMatches(in: codeOnly, range: range)
+            #expect(
+                matches == 0,
+                "\(url.lastPathComponent) still contains legacy chained neumorphic outer shadow radius; use PurahNeumorphicSeatedShadowBackground"
+            )
+        }
+    }
+
+    @Test("Settings and Permissions pages never branch on legacy palette.style == .native")
+    func testSettingsAndPermissionsZeroLegacyNativeStyleBranching() throws {
+        let settingsFiles = try Self.swiftSources(under: "Sources/PurahUI/Settings")
+        let permissionFiles = try Self.swiftSources(under: "Sources/PurahUI/Permissions")
+        for (url, codeOnly) in settingsFiles + permissionFiles {
+            #expect(
+                !codeOnly.contains("palette.style == .native"),
+                "\(url.lastPathComponent) must not branch on legacy palette.style == .native; use PurahSurfaceTokens"
+            )
+        }
+    }
+
     @Test("Active behind-window blur backdrop preserves alpha=1.0, active state, and click-through across color schemes")
     @MainActor
     func testActiveBlurBackdropInvariants() {
