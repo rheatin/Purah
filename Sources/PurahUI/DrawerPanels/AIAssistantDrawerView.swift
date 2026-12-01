@@ -180,19 +180,20 @@ public struct AIAssistantSteppedDrawerView: View {
             }
         }
 
+        let activeBarH = isExpanded ? cardH : slotH
         ZStack(alignment: edge == .right ? .topTrailing : .topLeading) {
             // Host owns the in-rail indicator bar; only overlay the activity sweep when this role is running
             ZStack(alignment: .top) {
                 Color.clear
-                    .frame(width: barW, height: slotH)
+                    .frame(width: barW, height: activeBarH)
 
                 if isRoleRunning {
                     PurahActivitySweepView(isAnimated: !reduceMotion)
-                        .frame(width: barW, height: slotH)
+                        .frame(width: barW, height: activeBarH)
                         .allowsHitTesting(false)
                 }
             }
-            .frame(width: barW, height: slotH)
+            .frame(width: barW, height: activeBarH)
 
             // 2. Expanded Floating Role Stepped Card (1:1 Co-Planar Height)
             if isExpanded {
@@ -395,7 +396,7 @@ public struct AIAssistantSteppedDrawerView: View {
                 .transition(.move(edge: edge == .right ? .trailing : .leading))
             }
         }
-        .frame(height: slotH, alignment: .top)
+        .frame(height: activeBarH, alignment: .top)
         .animation(isExpanded ? PurahMotionPolicy.drawerEntrance : PurahMotionPolicy.drawerExit, value: isExpanded)
         .onChange(of: isExpanded) { _, expanded in
             if !expanded {

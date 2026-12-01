@@ -269,8 +269,8 @@ public struct DropShelfDrawerView: View {
                             )
                         }
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .contentShape(Rectangle())
                 }

@@ -601,4 +601,54 @@ struct ClipboardPluginTests {
         }
         manager.currentLanguage = .english
     }
+
+    @Test("ClipboardPlugin +N More overview renders overflow items and never falls back to Clipboard Empty")
+    func testClipboardOverviewDrawerContent() throws {
+        let suite = TestDefaults.uniqueName("clipboard_overview")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanup() }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        store.splitPodFromMajorGroup(id: "clipboard")
+        let state = ClipboardPluginState(
+            storage: ScopedPluginStorage(pluginId: "clipboard", defaults: defaults),
+            service: service
+        )
+        let plugin = ClipboardPlugin(state: state)
+        plugin.onMount(store: store)
+        defer { plugin.onUnmount(store: store) }
+        state.isDecomposed = true
+        state.maxRailItems = 3
+        state.items = (1...6).map { idx in
+            ClipboardItem(id: "c-\(idx)", type: .text("Clip entry \(idx)"), isFavorite: idx == 5)
+        }
+
+        #expect(plugin.ownsSubItemId("clipboard_more_items", store: store) == true)
+        #expect(plugin.subItemCount(store: store) == 6)
+
+        let pod = try #require(store.pods.first(where: { $0.id == "clipboard" }))
+        let ctx = PurahPluginContext(
+            pod: pod,
+            edge: .left,
+            railWidth: 8,
+            slotHeight: 220,
+            drawerWidth: 360,
+            isExpanded: true,
+            isPinned: false,
+            accentColor: .orange,
+            palette: ThemeManager.shared.palette,
+            store: store,
+            visibleSubItemIds: ["clipboard-c-1", "clipboard-c-2", "clipboard_more_items"],
+            requestExpand: {},
+            requestDismiss: {},
+            togglePin: {}
+        )
+
+        #expect(plugin.makeOverviewDrawerContent(context: ctx) != nil)
+        #expect(plugin.makeSteppedDrawerView(subItemId: "clipboard_more_items", context: ctx) == nil)
+        #expect(HardwareVitalsPlugin().steppedDrawerMinimumBodyHeight(subItemId: "vitals-cpu") == 64.0)
+    }
 }

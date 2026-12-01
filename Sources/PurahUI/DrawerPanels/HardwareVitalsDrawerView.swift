@@ -622,7 +622,7 @@ public struct HardwareVitalsDrawerView: View {
                     case .processes:
                         processesTabContent(
                             metrics: metrics,
-                            availableHeight: proxy.size.height,
+                            availableHeight: max(proxy.size.height - 12, 0),
                             cpuColor: cpuColor,
                             ramColor: ramColor,
                             netColor: netColor,
@@ -631,7 +631,8 @@ public struct HardwareVitalsDrawerView: View {
                         )
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
             }
         }
     }
@@ -779,7 +780,7 @@ public struct HardwareVitalsDrawerView: View {
         // drawer. Everything outside that zone is a process list, so a tall
         // drawer shows more processes instead of taller charts.
         let split = VitalsTabLayout.split(
-            available: availableHeight - 4,
+            available: availableHeight - 12,
             naturalContent: Self.overviewContentNaturalHeight
         )
         let cpuBuckets = columnBuckets(.cpu, scope: .realTime30s, maximumColumns: 30)
@@ -881,7 +882,6 @@ public struct HardwareVitalsDrawerView: View {
             }
             .frame(height: Self.overviewSystemInfoHeight, alignment: .topLeading)
         }
-        .padding(.horizontal, 2)
         .frame(height: split.content, alignment: .top)
 
         return VStack(spacing: 0) {
@@ -1522,7 +1522,7 @@ public struct HardwareVitalsDrawerView: View {
         // The three bands draw at their natural height; the drawer's surplus
         // belongs to the process list below them.
         let split = VitalsTabLayout.split(
-            available: availableHeight - 4,
+            available: availableHeight - 12,
             naturalContent: Self.computeContentNaturalHeight
         )
 
@@ -1684,7 +1684,6 @@ public struct HardwareVitalsDrawerView: View {
                 .frame(height: Self.ramBandNaturalHeight, alignment: .topLeading)
             }
         }
-        .padding(.horizontal, 2)
         .frame(height: split.content, alignment: .top)
 
         VStack(spacing: 0) {
@@ -1917,7 +1916,7 @@ public struct HardwareVitalsDrawerView: View {
         // The plots keep their natural height; surplus height goes to the
         // network process list below them.
         let split = VitalsTabLayout.split(
-            available: availableHeight - 4,
+            available: availableHeight - 12,
             naturalContent: Self.ioContentNaturalHeight
         )
 
@@ -2025,7 +2024,6 @@ public struct HardwareVitalsDrawerView: View {
                 .frame(height: Self.diskBandNaturalHeight, alignment: .topLeading)
             }
         }
-        .padding(.horizontal, 2)
         .frame(height: split.content, alignment: .top)
 
         VStack(spacing: 0) {
@@ -2245,7 +2243,7 @@ public struct HardwareVitalsDrawerView: View {
                 ? Self.capacityBandNaturalHeight + Self.vitalsTileGap
                 : 0)
         let split = VitalsTabLayout.split(
-            available: availableHeight - 4,
+            available: availableHeight - 12,
             naturalContent: naturalContent
         )
 

@@ -102,20 +102,20 @@ public struct ClipboardPlugin: PurahPodPlugin {
 
     public func subItemCount(store: PurahWorkspaceStore) -> Int {
         guard isDecomposed(store: store) else { return 0 }
-        return max(min(state.items.count, store.clipboardMaxRailItems), 1)
+        return max(state.items.count, 1)
     }
     public func subItemId(at index: Int, store: PurahWorkspaceStore) -> String? {
-        if state.items.isEmpty { return "clipboard-empty" }
+        if state.items.isEmpty { return index == 0 ? "clipboard-empty" : nil }
         guard index >= 0 && index < state.items.count else { return nil }
         return "clipboard-\(state.items[index].id)"
     }
     public func subItemTitle(at index: Int, store: PurahWorkspaceStore) -> String? {
-        if state.items.isEmpty { return "Clipboard Empty" }
+        if state.items.isEmpty { return index == 0 ? "Clipboard Empty" : nil }
         guard index >= 0 && index < state.items.count else { return nil }
         return state.items[index].type.summary
     }
     public func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool {
-        itemId.hasPrefix("clipboard-") || itemId == "clipboard"
+        itemId.hasPrefix("clipboard-") || itemId == "clipboard" || itemId == "clipboard_more_items"
     }
     public func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat {
         if !isDecomposed(store: store) {
@@ -129,6 +129,7 @@ public struct ClipboardPlugin: PurahPodPlugin {
     /// hover preview can sit beside it instead of on top of it.
     public func steppedDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 290.0 }
     public func hasPinnedChild(store: PurahWorkspaceStore) -> Bool {
+        if store.isItemPinned(id: "clipboard_more_items") { return true }
         // A pin whose item was deleted or cleared is not a pinned child: the
         // pod stayed docked and could not be retracted with nothing in it.
         let pinned = store.pinnedDrawerItemIds.filter { $0.hasPrefix("clipboard-") }
@@ -155,7 +156,6 @@ public struct ClipboardPlugin: PurahPodPlugin {
 
     // 4. Stepped Items for SteppedRailContainerView
     public func steppedItems(context: PurahPluginContext) -> [PurahPluginSubItem] {
-        let maxItems = context.store.clipboardMaxRailItems
         if state.items.isEmpty {
             return [
                 PurahPluginSubItem(
@@ -170,7 +170,9 @@ public struct ClipboardPlugin: PurahPodPlugin {
                 )
             ]
         }
-        return state.items.prefix(maxItems).map { item in
+        // Return the full list so RailSpatialEngine.resolveSteppedSlice can fold
+        // overflow into "+N More" and report visibleSubItemIds cleanly.
+        return state.items.map { item in
             let subId = "clipboard-\(item.id)"
             let icon: String = {
                 switch item.type {
@@ -198,8 +200,57 @@ public struct ClipboardPlugin: PurahPodPlugin {
         }
     }
 
+    // 4b. Merged "+N More" Overview Content (host supplies overviewShell)
+    public func makeOverviewDrawerContent(context: PurahPluginContext) -> AnyView? {
+        let railIDs = context.visibleSubItemIds
+        let overflow: [ClipboardItem]
+        if railIDs.isEmpty {
+            let visibleCount = max(1, context.store.clipboardMaxRailItems - 1)
+            overflow = Array(state.items.dropFirst(visibleCount))
+        } else {
+            overflow = state.items.filter { !railIDs.contains("clipboard-\($0.id)") }
+        }
+        let starred = overflow.filter(\.isFavorite)
+        let unstarred = overflow.filter { !$0.isFavorite }
+        let primaryItems = starred.isEmpty ? unstarred : starred
+        let secondaryItems = starred.isEmpty ? [] : unstarred
+
+        return AnyView(
+            PurahOverviewList(
+                showsHeader: false,
+                icon: "doc.on.clipboard.fill",
+                title: manifest.displayName,
+                count: overflow.count,
+                accent: context.accentColor,
+                showsBoundary: !starred.isEmpty && !unstarred.isEmpty,
+                boundaryTitle: "Recent",
+                boundaryColor: context.accentColor,
+                primary: {
+                    if primaryItems.isEmpty {
+                        Text("clipboard.empty.subtitle".localized)
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    } else {
+                        ForEach(primaryItems) { item in
+                            ClipboardOverviewRow(item: item, state: state, context: context)
+                        }
+                    }
+                },
+                secondary: {
+                    ForEach(secondaryItems) { item in
+                        ClipboardOverviewRow(item: item, state: state, context: context)
+                    }
+                },
+                footerCaption: "\(state.items.count) clips"
+            )
+        )
+    }
+
     // 5. Stepped Drawer View (Single item popout; SteppedRailContainerView renders the in-rail indicator bar)
     public func makeSteppedDrawerView(subItemId: String, context: PurahPluginContext) -> AnyView? {
+        guard !PurahPluginSubItem.isMoreItemsID(subItemId) else { return nil }
         let cleanId = subItemId.replacingOccurrences(of: "clipboard-", with: "")
         let item = state.items.first(where: { $0.id == cleanId || $0.id == subItemId })
         let isPinned = context.isItemPinned(subItemId)
@@ -269,7 +320,7 @@ public struct ClipboardItemDrawerView: View {
 
     public var body: some View {
         let isExpanded = (state == .expandedDrawer)
-        let cardH = max(height, 44.0)
+        let cardH = max(height, 42.0)
         let itemColor: Color = {
             if let item = item, case .color(let hex, _, _, _, _) = item.type {
                 return Color(hex: hex)
@@ -343,10 +394,11 @@ public struct ClipboardItemDrawerView: View {
                     }
 
                 case .text(let text):
+                    let textLineLimit = max(2, Int((cardH - 18.0) / 13.0))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(text.prefix(70))
+                        Text(String(text.prefix(400)))
                             .font(.system(size: 11, design: .monospaced))
-                            .lineLimit(2)
+                            .lineLimit(textLineLimit)
                             .foregroundColor(tokens.hudPrimaryInk)
                         if isHovered, !ClipboardTextFormatter.availableActions(for: text).isEmpty {
                             ClipboardFormatPills(
@@ -403,7 +455,7 @@ public struct ClipboardItemDrawerView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .frame(width: drawerW, height: max(cardH, 44.0))
+        .frame(width: drawerW, height: max(cardH, 42.0))
         .liquidDrawerBackground(
             shape: drawerShape,
             accentColor: itemColor
@@ -454,6 +506,122 @@ public struct ClipboardItemDrawerView: View {
             return NSItemProvider(object: hex as NSString)
         case .image(let path, _, _, _, _):
             return NSItemProvider(contentsOf: URL(fileURLWithPath: path)) ?? NSItemProvider()
+        }
+    }
+}
+
+/// Compact tactile row rendered inside Clipboard's `+N More` Merged Overview.
+private struct ClipboardOverviewRow: View {
+    let item: ClipboardItem
+    let state: ClipboardPluginState
+    let context: PurahPluginContext
+
+    @State private var isHovered: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette { context.palette }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
+
+    private var rowAccent: Color {
+        if item.isFavorite { return tokens.warningAccent }
+        if case .color(let hex, _, _, _, _) = item.type { return Color(hex: hex) }
+        return context.accentColor
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch item.type {
+            case .color(let hex, let r, let g, let b, _):
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                    .fill(Color(hex: hex))
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            .stroke(Color.white.opacity(0.30), lineWidth: 0.9)
+                    )
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(hex.uppercased())
+                        .font(tokens.monoFont(size: 11, weight: .bold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(1)
+                    Text("RGB(\(Int(r * 255)), \(Int(g * 255)), \(Int(b * 255)))")
+                        .font(.system(size: 8.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+
+            case .image(let path, let thumbPath, let w, let h, let bytes):
+                if let nsImg = ClipboardThumbnailCache.image(for: thumbPath, fallbackPath: path) {
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 26, height: 26)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .clipped()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 12))
+                        .frame(width: 26, height: 26)
+                        .background(Color.secondary.opacity(0.12))
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                }
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("clipboard.imageClip".localized)
+                        .font(tokens.monoFont(size: 10.5, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(1)
+                    Text(String(format: "clipboard.imageMeta".localized, w, h, max(bytes / 1024, 1)))
+                        .font(.system(size: 8.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+
+            case .text(let text):
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(text)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                    Text(String(format: "clipboard.preview.charCount".localized, text.count))
+                        .font(.system(size: 8.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                state.toggleFavorite(id: item.id)
+                context.performHaptic(.alignment)
+            } label: {
+                Image(systemName: item.isFavorite ? "star.fill" : "star")
+                    .font(.system(size: 10))
+                    .foregroundColor(item.isFavorite ? tokens.warningAccent : (isHovered ? rowAccent : .secondary.opacity(0.45)))
+            }
+            .buttonStyle(.plain)
+            .help(item.isFavorite ? "Unstar item" : "Star item")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .purahItemCard(
+            accent: rowAccent,
+            isHovered: isHovered,
+            isActive: false,
+            cornerRadius: CGFloat(tokens.geometry.cardRadius)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(PurahMotionPolicy.hover) { isHovered = hovering }
+        }
+        .onTapGesture {
+            state.copyItem(item)
+            context.performHaptic(.levelChange)
+            context.showToast("Copied", "checkmark.circle.fill")
+            if !context.isPinned {
+                context.requestDismiss()
+            }
         }
     }
 }

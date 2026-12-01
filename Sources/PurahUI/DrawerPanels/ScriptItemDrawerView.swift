@@ -13,6 +13,7 @@ public struct ScriptItemDrawerView: View {
     public let onTogglePin: () -> Void
 
     @State private var isHovered = false
+    @State private var armedForExecution = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette { ThemeManager.shared.palette }
@@ -61,9 +62,9 @@ public struct ScriptItemDrawerView: View {
     }
 
     public var body: some View {
-        let cardH = height
-        let barW = CGFloat(store.railBarWidth)
         let isExpanded = (state == .expandedDrawer)
+        let cardH = isExpanded ? max(height, 56.0) : max(height, 6.0)
+        let barW = CGFloat(store.railBarWidth)
 
         ZStack(alignment: edge == .right ? .trailing : .leading) {
             Color.clear
@@ -77,6 +78,9 @@ public struct ScriptItemDrawerView: View {
         .frame(height: cardH)
         .onHover { hovering in
             isHovered = hovering
+            if !hovering && armedForExecution {
+                armedForExecution = false
+            }
         }
         .animation(isExpanded ? PurahMotionPolicy.drawerEntrance : PurahMotionPolicy.drawerExit, value: isExpanded)
     }
@@ -85,15 +89,24 @@ public struct ScriptItemDrawerView: View {
     private func expandedCard(cardH: CGFloat) -> some View {
         let effectiveW = store.effectiveDrawerWidth(for: action.name, baseWidth: 280.0, podId: "scripts")
         let isRunning = runway.isRunning && runway.lastExecutedActionId == action.id
+        let scale = PurahSteppedCardMetrics.rowScale(cardHeight: cardH)
+        let isDangerous = CommandRiskClassifier.classify(action.scriptContent) == .dangerous
+        let borderAccent: Color = armedForExecution ? tokens.dangerAccent : podColor
 
         HStack(spacing: 8) {
             // Entire card body is the control: click runs, click again while
-            // it is running stops. The separate stop chip that used to sit
-            // here was a second target for the same job.
+            // it is running stops. A `.dangerous` command requires double-click
+            // confirmation arming, matching ScriptRunwayDrawerView.
             Button {
                 if isRunning {
+                    armedForExecution = false
                     runway.stopRunningScript()
+                } else if isDangerous && !armedForExecution {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        armedForExecution = true
+                    }
                 } else {
+                    armedForExecution = false
                     Task {
                         let res = await runway.executeAction(action)
                         if action.showNotification {
@@ -103,59 +116,60 @@ public struct ScriptItemDrawerView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 8 * scale) {
                     // Action Icon Tile (Animates when executing)
                     ZStack {
                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .fill(podColor.opacity(isRunning ? 0.35 : 0.16))
-                            .frame(width: 24, height: 24)
+                            .fill(borderAccent.opacity(isRunning || armedForExecution ? 0.35 : 0.16))
+                            .frame(width: 24 * scale, height: 24 * scale)
                             .overlay(
                                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                    .stroke(podColor.opacity(0.35), lineWidth: 1)
+                                    .stroke(borderAccent.opacity(0.35), lineWidth: 1)
                             )
 
                         if isRunning {
                             ProgressView()
                                 .controlSize(.mini)
-                                .scaleEffect(0.6)
+                                .scaleEffect(0.6 * scale)
                         } else {
-                            Image(systemName: action.systemIcon)
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(podColor)
+                            Image(systemName: armedForExecution ? "exclamationmark.triangle.fill" : action.systemIcon)
+                                .font(.system(size: 11 * scale, weight: .bold))
+                                .foregroundColor(borderAccent)
                         }
                     }
 
-                    // Name & Secondary subtitle
+                    // Name & Secondary subtitle + progressive command preview
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 5 * scale) {
                             Text(action.name)
-                                .font(tokens.displayFont(size: 11.5, weight: .bold))
+                                .font(tokens.displayFont(size: 11.5 * scale, weight: .bold))
                                 .tracking(tokens.titleTracking)
                                 .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
 
-                            Text(badgeText(for: action.commandType))
-                                .purahBadge(size: 7, weight: .bold)
-                                .padding(.horizontal, 4)
+                            Text(armedForExecution ? "runway.confirmRun".localized : badgeText(for: action.commandType))
+                                .purahBadge(size: 7 * scale, weight: .bold)
+                                .padding(.horizontal, 4 * scale)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(podColor.opacity(0.16)))
-                                .foregroundColor(podColor)
+                                .background(Capsule().fill(borderAccent.opacity(0.16)))
+                                .foregroundColor(borderAccent)
+                                .fixedSize()
                         }
 
                         if isRunning {
                             let streamLine = runway.liveStreamingOutput.components(separatedBy: .newlines).last ?? ""
                             Text(streamLine.isEmpty ? "Executing command..." : streamLine)
-                                .purahCaption(size: 8.5, weight: .medium, design: streamLine.isEmpty ? .default : .monospaced)
+                                .purahCaption(size: 8.5 * scale, weight: .medium, design: streamLine.isEmpty ? .default : .monospaced)
                                 .foregroundColor(podColor)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         } else if let output = runway.lastOutput, runway.lastExecutedActionId == action.id {
                             HStack(spacing: 3) {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 8))
+                                    .font(.system(size: 8 * scale))
                                     .foregroundColor(.green)
                                 Text(output)
-                                    .purahCaption(size: 8.5, weight: .regular, design: .monospaced)
+                                    .purahCaption(size: 8.5 * scale, weight: .regular, design: .monospaced)
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
@@ -163,10 +177,26 @@ public struct ScriptItemDrawerView: View {
                         } else {
                             let preview = !action.description.isEmpty ? action.description : (action.commandType == .shortcut ? "Click to run shortcut" : action.scriptContent)
                             Text(preview)
-                                .purahCaption(size: 8.5, weight: .regular, design: .monospaced)
+                                .purahCaption(size: 8.5 * scale, weight: .regular, design: .monospaced)
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+                        }
+
+                        if cardH >= 76, action.commandType != .shortcut {
+                            let cmd = action.scriptContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !cmd.isEmpty {
+                                Text("$ \(cmd)")
+                                    .font(tokens.monoFont(size: 8.5, weight: .regular))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                                    .lineLimit(cardH >= 98 ? 2 : 1)
+                                    .truncationMode(.tail)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.primary.opacity(0.045))
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            }
                         }
                     }
 
@@ -183,13 +213,13 @@ public struct ScriptItemDrawerView: View {
         .padding(.trailing, edge == .left ? 22 : 12)
         .padding(.vertical, 6)
         .frame(width: effectiveW, height: cardH)
-        .liquidDrawerBackground(shape: drawerShape, accentColor: podColor)
+        .liquidDrawerBackground(shape: drawerShape, accentColor: borderAccent)
         // Same hover language as a Shelf or Runway row. The card is edge-flush,
         // so this is a border rather than an outer glow — a glow would be cut
         // off by the bezel on the rail side.
         .overlay(
             drawerShape.strokeBorder(
-                podColor.opacity(isHovered || isRunning ? 0.55 : 0),
+                borderAccent.opacity(isHovered || isRunning || armedForExecution ? 0.55 : 0),
                 lineWidth: 0.9
             )
         )

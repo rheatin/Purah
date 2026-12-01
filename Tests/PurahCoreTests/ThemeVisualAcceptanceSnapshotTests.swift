@@ -1089,7 +1089,43 @@ struct ThemeVisualAcceptanceSnapshotTests {
         )
         generated.append(("07-real-clipboard-drawer-tactile-studio.png", clipboardBoardSize))
 
-        // 08-12: Individual High-Res Theme Showcase Cards (Dark + Light side by side per built-in pack)
+        // 08: Calendar & Composite Gutters in Tactile Studio Dark & Light
+        theme.resetOverrides(for: "tactile-studio")
+        theme.selectThemePack(id: "tactile-studio")
+        let calTodoBoardSize = CGSize(width: 1470, height: 520)
+        let calTodoPngURL = dir.appendingPathComponent("08-calendar-and-composite-gutters-tactile-studio.png")
+        let calendarSpecimens = try renderCalendarAndTodoCompositeGutters(
+            size: calTodoBoardSize,
+            to: calTodoPngURL
+        )
+        generated.append(("08-calendar-and-composite-gutters-tactile-studio.png", calTodoBoardSize))
+
+        // 09 & 10: All 6 Decomposed Pods (Compact 1-Row & 110pt Stretched) across 4 Themes (Dark & Light)
+        let steppedBoardSize = CGSize(width: 1690, height: 1180)
+        try renderSixDecomposedSteppedPods(
+            isDark: true,
+            size: steppedBoardSize,
+            to: dir.appendingPathComponent("09-decomposed-stepped-chips-six-pods-dark.png")
+        )
+        generated.append(("09-decomposed-stepped-chips-six-pods-dark.png", steppedBoardSize))
+
+        try renderSixDecomposedSteppedPods(
+            isDark: false,
+            size: steppedBoardSize,
+            to: dir.appendingPathComponent("10-decomposed-stepped-chips-six-pods-light.png")
+        )
+        generated.append(("10-decomposed-stepped-chips-six-pods-light.png", steppedBoardSize))
+
+        // 11: +N More Merged Overview Drawers (Tactile Studio Dark & Sheikah Slate Dark)
+        let overviewsBoardSize = CGSize(width: 1200, height: 920)
+        let overviewsPngURL = dir.appendingPathComponent("11-decomposed-plus-n-more-overviews.png")
+        try renderDecomposedPlusNMoreOverviews(
+            size: overviewsBoardSize,
+            to: overviewsPngURL
+        )
+        generated.append(("11-decomposed-plus-n-more-overviews.png", overviewsBoardSize))
+
+        // theme-*.png: Individual High-Res Theme Showcase Cards (Dark + Light side by side per built-in pack)
         let showcaseSize = CGSize(width: 716, height: 420)
         for pack in BuiltInThemePacks.all {
             theme.selectThemePack(id: pack.id)
@@ -1115,8 +1151,8 @@ struct ThemeVisualAcceptanceSnapshotTests {
             generated.append((fileName, showcaseSize))
         }
 
-        // Verify all 12 PNGs exist, are non-empty, and are true 2x Retina pixel dimensions
-        #expect(generated.count == 12)
+        // Verify all 16 PNGs exist, are non-empty, and are true 2x Retina pixel dimensions
+        #expect(generated.count == 16)
         for (name, ptSize) in generated {
             let fileURL = dir.appendingPathComponent(name)
             #expect(FileManager.default.fileExists(atPath: fileURL.path), "Missing acceptance PNG: \(name)")
@@ -1130,6 +1166,12 @@ struct ThemeVisualAcceptanceSnapshotTests {
         // Verify zero clipped straight-line shadow cutoff step inside the 8pt scroll gutter
         // of the real Tactile Studio Dark & Light Clipboard drawers.
         try assertNoShadowCutoffStepInClipboardDrawer(pngURL: clipboardPngURL)
+
+        // Verify zero clipped straight-line shadow cutoff step inside CalendarDrawerView's
+        // outer left/right/top scroll & clip gutters in Tactile Studio Dark & Light.
+        for (label, rep) in calendarSpecimens {
+            try assertNoShadowCutoffStepInCalendarDrawer(label: label, rep: rep)
+        }
 
         // 3. Automated optical pixel-delta verification on flat drawer background patches
         // Ensures anodizedMetal, etchedSlate, cottonPaper, and ceramicMatte grain are genuinely perceptible
@@ -1274,5 +1316,797 @@ struct ThemeVisualAcceptanceSnapshotTests {
             .padding(.vertical, 14)
         }
         try renderRetinaPNG(composed, size: size, isDark: isDark, to: url)
+    }
+
+    // MARK: - Acceptance Sheet 08: Calendar & Todo Composite Gutters
+
+    @ViewBuilder
+    private func hostCompositeDrawerFrame<Content: View>(
+        title: String,
+        icon: String,
+        accent: Color,
+        drawerWidth: CGFloat = 340,
+        drawerHeight: CGFloat = 460,
+        isDark: Bool,
+        pack: PurahThemePack,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let scheme: ColorScheme = isDark ? .dark : .light
+        let tokens = PurahSurfaceTokens(themePack: pack, colorScheme: scheme)
+        let drawerShape = PurahDrawerShape.composite(
+            edge: .right,
+            radius: CGFloat(tokens.geometry.drawerOuterRadius)
+        )
+        let padV = min(CGFloat(tokens.geometry.drawerPadding), max(6, drawerHeight * 0.12))
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(accent.adaptiveInk(for: scheme))
+                Text(title)
+                    .font(tokens.displayFont(size: 12.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                PurahHeaderGroup(showsSurface: true) {
+                    PurahHeaderButton(systemImage: "gearshape", help: "Settings") {}
+                    PurahPinButton(isPinned: true, tintColor: accent, showsDisc: false) {}
+                }
+            }
+            .frame(height: 22)
+
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
+        .padding(.vertical, padV)
+        .frame(width: drawerWidth, height: drawerHeight, alignment: .topTrailing)
+        .clipped()
+        .liquidDrawerBackground(shape: drawerShape, accentColor: accent)
+        .environment(\.colorScheme, scheme)
+        .fontDesign(tokens.fontDesign)
+        .tint(accent)
+    }
+
+    private func makeSeededCalendarState(
+        defaults: UserDefaults,
+        now: Date
+    ) -> CalendarPluginState {
+        let storage = ScopedPluginStorage(pluginId: "calendar", defaults: defaults)
+        let state = CalendarPluginState(
+            storage: storage,
+            permissionStatus: { .authorized },
+            eventFetcher: { _ in [] }
+        )
+        state.scope = .next7Days
+        state.isDecomposed = false
+        state.maxRailEvents = 3
+        state.isUsingRealCalendar = true
+
+        let cal = Foundation.Calendar.current
+        let tomorrowStart = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+        let dayAfterStart = cal.date(byAdding: .day, value: 2, to: cal.startOfDay(for: now))!
+
+        state.events = [
+            CalendarEventItem(
+                id: "evt-up-next",
+                title: "Architecture & Tactile Sync",
+                location: "Studio Room 4A",
+                calendarTitle: "Engineering",
+                colorHex: "#0A84FF",
+                url: URL(string: "https://meet.example.com/purah"),
+                notes: "Verify 7pt scroll gutters and stepped progressive disclosure.",
+                startTime: now.addingTimeInterval(420),
+                endTime: now.addingTimeInterval(3_120)
+            ),
+            CalendarEventItem(
+                id: "evt-tomorrow-allday",
+                title: "Release Freeze Window",
+                location: "",
+                calendarTitle: "Release",
+                colorHex: "#FF9F0A",
+                startTime: tomorrowStart,
+                endTime: tomorrowStart.addingTimeInterval(86_400),
+                isAllDay: true
+            ),
+            CalendarEventItem(
+                id: "evt-tomorrow-1",
+                title: "Design Critique · Edge Rails",
+                location: "Apple Park",
+                calendarTitle: "Design",
+                colorHex: "#30D158",
+                url: URL(string: "https://meet.example.com/design"),
+                startTime: tomorrowStart.addingTimeInterval(10 * 3_600),
+                endTime: tomorrowStart.addingTimeInterval(11 * 3_600)
+            ),
+            CalendarEventItem(
+                id: "evt-tomorrow-2",
+                title: "Metal Shader Benchmark",
+                location: "Lab 2",
+                calendarTitle: "Graphics",
+                colorHex: "#BF5AF2",
+                startTime: tomorrowStart.addingTimeInterval(14 * 3_600),
+                endTime: tomorrowStart.addingTimeInterval(15 * 3_600)
+            ),
+            CalendarEventItem(
+                id: "evt-fri-1",
+                title: "Weekly Kernel Triage",
+                location: "Huddle",
+                calendarTitle: "Engineering",
+                colorHex: "#0A84FF",
+                startTime: dayAfterStart.addingTimeInterval(9.5 * 3_600),
+                endTime: dayAfterStart.addingTimeInterval(10.5 * 3_600)
+            ),
+            CalendarEventItem(
+                id: "evt-fri-2",
+                title: "Weekend Prep Checklist",
+                location: "Personal",
+                calendarTitle: "Personal",
+                colorHex: "#FF453A",
+                startTime: dayAfterStart.addingTimeInterval(16 * 3_600),
+                endTime: dayAfterStart.addingTimeInterval(17 * 3_600)
+            )
+        ]
+        return state
+    }
+
+    private func makeSeededTodoState(defaults: UserDefaults, now: Date) -> TodoPluginState {
+        let storage = ScopedPluginStorage(pluginId: "todo", defaults: defaults)
+        let state = TodoPluginState(storage: storage)
+        state.todos = [
+            TodoItem(
+                id: "todo-1",
+                title: "Audit Calendar scroll gutter shadows",
+                listTitle: "Purah",
+                listColorHex: "#FF453A",
+                dueDate: now.addingTimeInterval(-3_600),
+                isCompleted: false,
+                recurrence: TodoRecurrence(frequency: .daily)
+            ),
+            TodoItem(
+                id: "todo-2",
+                title: "Verify +N More Clipboard overview clips",
+                listTitle: "Engineering",
+                listColorHex: "#FF9F0A",
+                dueDate: now.addingTimeInterval(5_400),
+                isCompleted: false
+            ),
+            TodoItem(
+                id: "todo-3",
+                title: "Check Vitals 5m stepped band height",
+                listTitle: "Performance",
+                listColorHex: "#30D158",
+                dueDate: now.addingTimeInterval(86_400),
+                isCompleted: false
+            ),
+            TodoItem(
+                id: "todo-4",
+                title: "Sync Retina gallery 08..11",
+                listTitle: "QA",
+                listColorHex: "#0A84FF",
+                dueDate: now.addingTimeInterval(172_800),
+                isCompleted: false
+            ),
+            TodoItem(
+                id: "todo-5",
+                title: "Release signed build",
+                listTitle: "Release",
+                listColorHex: "#BF5AF2",
+                dueDate: nil,
+                isCompleted: false
+            ),
+            TodoItem(
+                id: "todo-6",
+                title: "Ship Tactile Studio Material v2",
+                listTitle: "Design",
+                listColorHex: "#30D158",
+                dueDate: now.addingTimeInterval(-86_400),
+                isCompleted: true
+            )
+        ]
+        return state
+    }
+
+    private func renderCalendarAndTodoCompositeGutters(
+        size: CGSize,
+        to url: URL
+    ) throws -> [(label: String, rep: NSBitmapImageRep)] {
+        let pack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
+        let colSize = CGSize(width: 360, height: 484)
+        let now = Date()
+        var columnImages: [NSImage] = []
+        var calendarBitmaps: [(String, NSBitmapImageRep)] = []
+
+        for isDark in [true, false] {
+            let defaults = TestDefaults.make(TestDefaults.uniqueName("acceptance_cal_todo_\(isDark)"))
+            let store = PurahWorkspaceStore(userDefaults: defaults)
+            let calState = makeSeededCalendarState(defaults: defaults, now: now)
+            let todoState = makeSeededTodoState(defaults: defaults, now: now)
+            store._calendarEvents = calState.events
+            store._todos = todoState.todos
+
+            let calAccent = Color(hex: pack.resolvedVariant(forDark: isDark).podPalette["calendar"] ?? "#0A84FF")
+            let calTempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("purah-cal-\(isDark)-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: calTempURL) }
+
+            let calView = ZStack {
+                simulatedDesktopBackdrop(isDark: isDark)
+                hostCompositeDrawerFrame(
+                    title: "Calendar Timeline",
+                    icon: "calendar",
+                    accent: calAccent,
+                    drawerWidth: 340,
+                    drawerHeight: 460,
+                    isDark: isDark,
+                    pack: pack
+                ) {
+                    CalendarDrawerView(state: calState, store: store)
+                }
+            }
+            try renderRetinaPNG(calView, size: colSize, isDark: isDark, to: calTempURL)
+            let calData = try Data(contentsOf: calTempURL)
+            let calRep = try #require(NSBitmapImageRep(data: calData))
+            calendarBitmaps.append((isDark ? "Dark" : "Light", calRep))
+            if let img = NSImage(contentsOf: calTempURL) {
+                columnImages.append(img)
+            }
+
+            let todoAccent = Color(hex: pack.resolvedVariant(forDark: isDark).podPalette["todo"] ?? "#30D158")
+            let todoTempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("purah-todo-\(isDark)-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: todoTempURL) }
+
+            let todoView = ZStack {
+                simulatedDesktopBackdrop(isDark: isDark)
+                hostCompositeDrawerFrame(
+                    title: "Reminders & Todos",
+                    icon: "checklist",
+                    accent: todoAccent,
+                    drawerWidth: 340,
+                    drawerHeight: 460,
+                    isDark: isDark,
+                    pack: pack
+                ) {
+                    TodoDrawerView(state: todoState, store: store)
+                }
+            }
+            try renderRetinaPNG(todoView, size: colSize, isDark: isDark, to: todoTempURL)
+            if let img = NSImage(contentsOf: todoTempURL) {
+                columnImages.append(img)
+            }
+        }
+
+        try #require(columnImages.count == 4)
+
+        let board = ZStack {
+            LinearGradient(
+                colors: [Color(hex: "#0D1528"), Color(hex: "#1A243B")],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            HStack(spacing: 6) {
+                ForEach(Array(columnImages.enumerated()), id: \.offset) { _, image in
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: colSize.width, height: colSize.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(12)
+        }
+
+        try renderRetinaPNG(board, size: size, isDark: true, to: url)
+        return calendarBitmaps
+    }
+
+    private func assertNoShadowCutoffStepInCalendarDrawer(
+        label: String,
+        rep: NSBitmapImageRep
+    ) throws {
+        // 360x484 column centers a 340x460 drawer at x_pt 10..350, y_pt 12..472.
+        // Host .padding(.leading, 14) / .trailing 12 / .vertical 12 puts makeDrawerView at:
+        // x_px 48..676, y_px 108..920 (2x Retina).
+        // With 7pt horizontal & 5-6pt vertical gutters inside CalendarDrawerView,
+        // the outer clip boundary pixels (dx = 2..5 inside x_px 48 and 676, dy = 2..4 below y_px 108)
+        // must exhibit smooth shadow decay with maxDeltaRGB <= 6.0.
+        let leftEdgePx = 48
+        let rightEdgePx = 676
+        let topEdgePx = 108
+
+        var maxLeftStep = 0.0
+        var maxRightStep = 0.0
+        for y in 124..<896 {
+            for dx in 2..<6 {
+                if let c0 = rep.colorAt(x: leftEdgePx + dx, y: y)?.usingColorSpace(.deviceRGB),
+                   let c1 = rep.colorAt(x: leftEdgePx + dx + 1, y: y)?.usingColorSpace(.deviceRGB) {
+                    let d = max(
+                        abs(c0.redComponent - c1.redComponent) * 255.0,
+                        max(abs(c0.greenComponent - c1.greenComponent) * 255.0, abs(c0.blueComponent - c1.blueComponent) * 255.0)
+                    )
+                    maxLeftStep = max(maxLeftStep, d)
+                }
+                if let c0 = rep.colorAt(x: rightEdgePx - dx, y: y)?.usingColorSpace(.deviceRGB),
+                   let c1 = rep.colorAt(x: rightEdgePx - dx - 1, y: y)?.usingColorSpace(.deviceRGB) {
+                    let d = max(
+                        abs(c0.redComponent - c1.redComponent) * 255.0,
+                        max(abs(c0.greenComponent - c1.greenComponent) * 255.0, abs(c0.blueComponent - c1.blueComponent) * 255.0)
+                    )
+                    maxRightStep = max(maxRightStep, d)
+                }
+            }
+        }
+        #expect(maxLeftStep <= 6.0, "\(label) Calendar left gutter clipped shadow step: ΔRGB=\(maxLeftStep)")
+        #expect(maxRightStep <= 6.0, "\(label) Calendar right gutter clipped shadow step: ΔRGB=\(maxRightStep)")
+
+        var maxTopStep = 0.0
+        for x in (leftEdgePx + 24)..<(rightEdgePx - 24) {
+            for dy in 2..<5 {
+                if let c0 = rep.colorAt(x: x, y: topEdgePx + dy)?.usingColorSpace(.deviceRGB),
+                   let c1 = rep.colorAt(x: x, y: topEdgePx + dy + 1)?.usingColorSpace(.deviceRGB) {
+                    let d = max(
+                        abs(c0.redComponent - c1.redComponent) * 255.0,
+                        max(abs(c0.greenComponent - c1.greenComponent) * 255.0, abs(c0.blueComponent - c1.blueComponent) * 255.0)
+                    )
+                    maxTopStep = max(maxTopStep, d)
+                }
+            }
+        }
+        #expect(maxTopStep <= 6.0, "\(label) Calendar top gutter clipped shadow step: ΔRGB=\(maxTopStep)")
+    }
+
+    // MARK: - Acceptance Sheets 09 & 10: All 6 Decomposed Stepped Pods (Compact & 110pt Stretched)
+
+    private struct SixPodFixture {
+        let store: PurahWorkspaceStore
+        let calendarPlugin: CalendarPlugin
+        let todoPlugin: TodoPlugin
+        let vitalsPlugin: HardwareVitalsPlugin
+        let scriptsPlugin: ScriptRunwayPlugin
+        let clipboardPlugin: ClipboardPlugin
+        let aiPlugin: AIAssistantPlugin
+        let cleanup: () -> Void
+
+        @MainActor
+        func steppedEntries() -> [(label: String, podId: String, plugin: any PurahPodPlugin, subItemId: String, minHeight: CGFloat, width: CGFloat)] {
+            [
+                ("Calendar", "calendar", calendarPlugin, calendarPlugin.steppedItems(context: context(for: "calendar", height: 40)).first?.id ?? "evt-1", 40, 310),
+                ("Todo", "todo", todoPlugin, todoPlugin.steppedItems(context: context(for: "todo", height: 48)).first?.id ?? "todo-1", 48, 340),
+                ("Hardware Vitals", "vitals", vitalsPlugin, "vitals-cpu", 56, 300),
+                ("Script Runway", "scripts", scriptsPlugin, "scripts-flush", 56, 300),
+                ("Clipboard", "clipboard", clipboardPlugin, clipboardPlugin.steppedItems(context: context(for: "clipboard", height: 42)).first?.id ?? "clip-1", 42, 290),
+                ("AI Assistant", "ai", aiPlugin, "ai-translate", 52, 340)
+            ]
+        }
+
+        @MainActor
+        func context(for podId: String, height: CGFloat, width: CGFloat = 340, visibleIDs: Set<String> = []) -> PurahPluginContext {
+            let pod = store.pods.first(where: { $0.id == podId }) ?? SlotPod(
+                id: podId,
+                name: podId.capitalized,
+                systemIcon: "sparkles",
+                edge: .right,
+                range: .init(start: 0.1, length: 0.25),
+                ambientStyle: .ghostDot,
+                preferredZone: .goldenAction,
+                ergonomicWeight: 35
+            )
+            let accent = ThemeManager.shared.palette.podColor(for: podId, store: store)
+            return PurahPluginContext(
+                pod: pod,
+                edge: .right,
+                railWidth: 8.0,
+                slotHeight: height,
+                drawerWidth: width,
+                isExpanded: true,
+                isPinned: false,
+                accentColor: accent,
+                palette: ThemeManager.shared.palette,
+                store: store,
+                visibleSubItemIds: visibleIDs,
+                requestExpand: {},
+                requestDismiss: {},
+                togglePin: {}
+            )
+        }
+    }
+
+    private func makeIsolatedSixPodFixture(overflowMode: Bool) throws -> SixPodFixture {
+        let suiteName = TestDefaults.uniqueName("acceptance_six_pods")
+        let defaults = TestDefaults.make(suiteName)
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let now = Date()
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-six-pods-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let (clipService, clipCleanup) = SystemClipboardSyncService.createIsolatedTestService()
+
+        // 1. Calendar
+        let calState = makeSeededCalendarState(defaults: defaults, now: now)
+        calState.isDecomposed = true
+        calState.maxRailEvents = overflowMode ? 3 : 4
+        if !overflowMode {
+            calState.events = [calState.events[0]]
+        }
+        let calPlugin = CalendarPlugin(state: calState)
+
+        // 2. Todo
+        let todoState = makeSeededTodoState(defaults: defaults, now: now)
+        todoState.maxRailTodos = overflowMode ? 3 : 4
+        if !overflowMode {
+            todoState.todos = [todoState.todos[0]]
+        }
+        let todoPlugin = TodoPlugin(state: todoState)
+        todoPlugin.setDecomposed(true, store: store)
+
+        // 3. Vitals
+        let vitalsDir = tempDir.appendingPathComponent("vitals", isDirectory: true)
+        try FileManager.default.createDirectory(at: vitalsDir, withIntermediateDirectories: true)
+        let vitalsService = HardwareVitalsService(
+            storageDirectory: vitalsDir,
+            processNetworkSampler: ProcessNetworkSampler(runner: { nil }),
+            diskIOProbe: { (0, 0, 0, 0) },
+            batteryProbe: { (84, false, "Battery", 95, 110, 32, true, 12.1, -9, 210, "Normal", 9, 12.1, 0.74, 0, 5000, 5400) }
+        )
+        vitalsService.isDrawerVisible = true
+        vitalsService.refreshMetrics(includeProcesses: false)
+        let vitalsState = VitalsPluginState(
+            storage: ScopedPluginStorage(pluginId: "vitals", defaults: defaults),
+            vitalsService: vitalsService
+        )
+        vitalsState.isDecomposed = true
+        vitalsState.setScope(.minutes5, for: .cpu)
+        vitalsState.enabledMetrics = overflowMode ? [.cpu, .gpu, .ram, .power] : [.cpu]
+        let vitalsPlugin = HardwareVitalsPlugin(state: vitalsState)
+
+        // 4. Scripts
+        let scriptsState = ScriptsPluginState(storage: ScopedPluginStorage(pluginId: "scripts", defaults: defaults))
+        scriptsState.isDecomposed = true
+        let sampleScript = ScriptActionItem(
+            id: "flush",
+            name: "Flush DNS Cache",
+            systemIcon: "network",
+            commandType: .shell,
+            scriptContent: "sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder",
+            description: "Clear local macOS resolver cache"
+        )
+        scriptsState.actions = [sampleScript]
+        scriptsState.enabledActionIds = [sampleScript.id]
+        let scriptsPlugin = ScriptRunwayPlugin(state: scriptsState)
+
+        // 5. Clipboard
+        let imgURL = clipService.storageDirectory.appendingPathComponent("images/thumb.png")
+        try FileManager.default.createDirectory(at: imgURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try synthesizeSamplePNG(at: imgURL)
+        let clipItems: [ClipboardItem] = [
+            ClipboardItem(
+                id: "clip-1",
+                type: .text("Conform to PurahPodPlugin & PurahSurfaceTokens for zero-clip tactile surfaces.\nlet gutter = 7.0\nlet scale = rowScale(cardH)"),
+                isFavorite: true
+            ),
+            ClipboardItem(
+                id: "clip-2",
+                type: .color(hex: "#00E5A3", red: 0.0, green: 0.90, blue: 0.64, alpha: 1.0),
+                isFavorite: true
+            ),
+            ClipboardItem(
+                id: "clip-3",
+                type: .image(filePath: imgURL.path, thumbnailPath: imgURL.path, pixelWidth: 92, pixelHeight: 92, byteSize: 4096),
+                isFavorite: false
+            ),
+            ClipboardItem(
+                id: "clip-4",
+                type: .text("swift test --disable-sandbox --no-parallel"),
+                isFavorite: false
+            ),
+            ClipboardItem(
+                id: "clip-5",
+                type: .color(hex: "#FF6B35", red: 1.0, green: 0.42, blue: 0.21, alpha: 1.0),
+                isFavorite: false
+            ),
+            ClipboardItem(
+                id: "clip-6",
+                type: .text("git checkout -b fix/calendar-and-decomposed-tactile-polish"),
+                isFavorite: false
+            )
+        ]
+        let clipState = ClipboardPluginState(
+            storage: ScopedPluginStorage(pluginId: "clipboard", defaults: defaults),
+            service: clipService
+        )
+        clipState.isDecomposed = true
+        clipState.maxRailItems = overflowMode ? 3 : 4
+        clipState.items = overflowMode ? clipItems : [clipItems[0]]
+        let clipPlugin = ClipboardPlugin(state: clipState)
+
+        // 6. AI Assistant
+        let aiDir = tempDir.appendingPathComponent("ai", isDirectory: true)
+        try FileManager.default.createDirectory(at: aiDir, withIntermediateDirectories: true)
+        let aiFileStorage = PurahPluginFileStorage(pluginId: "ai", customBaseDirectory: aiDir)
+        let aiRepo = PurahDiskRepository<AIChatSession>(pluginId: "ai", customStorage: aiFileStorage)
+        let aiState = AIAssistantPluginState(
+            storage: ScopedPluginStorage(pluginId: "ai", defaults: defaults),
+            repository: aiRepo
+        )
+        aiState.isDecomposed = true
+        let role = AIRolePreset(
+            id: "translate",
+            title: "Translate",
+            systemIcon: "globe",
+            systemPrompt: "Translate cleanly",
+            isEnabled: true,
+            colorHex: "#0A84FF"
+        )
+        aiState.rolePresets = [role]
+        let aiPlugin = AIAssistantPlugin(state: aiState)
+
+        store._calendarEvents = calState.events
+        store._todos = todoState.todos
+        store._isVitalsDecomposed = true
+        store._isScriptsDecomposed = true
+        store._isAIDecomposed = true
+        store.clipboardMaxRailItems = clipState.maxRailItems
+        store._vitalsEnabledMetrics = vitalsState.enabledMetrics
+        store._scriptsEnabledActionIds = scriptsState.enabledActionIds
+        store._aiRolePresets = [role]
+
+        for idx in store.pods.indices {
+            store.pods[idx].edge = .right
+            store.pods[idx].isEnabled = true
+            store.pods[idx].majorGroupId = nil
+        }
+
+        return SixPodFixture(
+            store: store,
+            calendarPlugin: calPlugin,
+            todoPlugin: todoPlugin,
+            vitalsPlugin: vitalsPlugin,
+            scriptsPlugin: scriptsPlugin,
+            clipboardPlugin: clipPlugin,
+            aiPlugin: aiPlugin,
+            cleanup: {
+                vitalsService.stopMonitoring()
+                clipCleanup()
+                defaults.removePersistentDomain(forName: suiteName)
+                try? FileManager.default.removeItem(at: tempDir)
+            }
+        )
+    }
+
+    private func renderSixDecomposedSteppedPods(
+        isDark: Bool,
+        size: CGSize,
+        to url: URL
+    ) throws {
+        let targetPackIDs = ["tactile-studio", "sheikah-slate", "obsidian-mono", "daylight-paper"]
+        let theme = ThemeManager.shared
+        let colSize = CGSize(width: 408, height: 1152)
+        var columnImages: [NSImage] = []
+
+        for packId in targetPackIDs {
+            let pack = try #require(BuiltInThemePacks.builtIn(id: packId))
+            theme.selectThemePack(id: pack.id)
+            let fixture = try makeIsolatedSixPodFixture(overflowMode: false)
+            defer { fixture.cleanup() }
+            let entries = fixture.steppedEntries()
+            fixture.store.pinnedDrawerItemIds = Set(entries.map(\.subItemId))
+
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("purah-stepped-\(packId)-\(isDark)-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+
+            let scheme: ColorScheme = isDark ? .dark : .light
+            let tokens = PurahSurfaceTokens(themePack: pack, colorScheme: scheme)
+
+            let columnView = ZStack {
+                simulatedDesktopBackdrop(isDark: isDark)
+
+                VStack(alignment: .trailing, spacing: 10) {
+                    HStack {
+                        Text("\(pack.name) · \(isDark ? "Dark" : "Light")")
+                            .font(tokens.displayFont(size: 12.5, weight: .bold))
+                            .foregroundColor(isDark ? .white : Color.slateInk)
+                        Spacer()
+                        Text("Compact + 110pt")
+                            .font(tokens.monoFont(size: 8.5, weight: .semibold))
+                            .foregroundColor((isDark ? Color.white : Color.slateInk).opacity(0.75))
+                    }
+
+                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                        VStack(alignment: .trailing, spacing: 6) {
+                            // 1. Compact 1-row chip at minChipHeight
+                            SteppedRailContainerView(
+                                plugin: entry.plugin,
+                                pod: SlotPod(
+                                    id: entry.podId,
+                                    name: entry.label,
+                                    systemIcon: "sparkles",
+                                    edge: .right,
+                                    range: .init(start: 0.1, length: 0.1),
+                                    ambientStyle: .ghostDot,
+                                    preferredZone: .goldenAction,
+                                    ergonomicWeight: 30,
+                                    drawerWidth: entry.width
+                                ),
+                                context: fixture.context(for: entry.podId, height: entry.minHeight, width: entry.width),
+                                totalHeight: entry.minHeight,
+                                edge: .right,
+                                store: fixture.store,
+                                startY: 100,
+                                screenHeight: 900
+                            )
+                            .frame(width: 380, height: entry.minHeight, alignment: .trailing)
+
+                            // 2. Stretched 110pt progressive disclosure chip
+                            SteppedRailContainerView(
+                                plugin: entry.plugin,
+                                pod: SlotPod(
+                                    id: entry.podId,
+                                    name: entry.label,
+                                    systemIcon: "sparkles",
+                                    edge: .right,
+                                    range: .init(start: 0.1, length: 0.2),
+                                    ambientStyle: .ghostDot,
+                                    preferredZone: .goldenAction,
+                                    ergonomicWeight: 30,
+                                    drawerWidth: entry.width
+                                ),
+                                context: fixture.context(for: entry.podId, height: 110, width: entry.width),
+                                totalHeight: 110,
+                                edge: .right,
+                                store: fixture.store,
+                                startY: 200,
+                                screenHeight: 900
+                            )
+                            .frame(width: 380, height: 110, alignment: .trailing)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            try renderRetinaPNG(columnView, size: colSize, isDark: isDark, to: tempURL)
+            if let img = NSImage(contentsOf: tempURL) {
+                columnImages.append(img)
+            }
+        }
+
+        try #require(columnImages.count == 4)
+
+        let board = ZStack {
+            LinearGradient(
+                colors: isDark
+                    ? [Color(hex: "#0D1528"), Color(hex: "#192647")]
+                    : [Color(hex: "#BFD9F2"), Color(hex: "#E6D5EB")],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            HStack(spacing: 10) {
+                ForEach(Array(columnImages.enumerated()), id: \.offset) { _, image in
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: colSize.width, height: colSize.height)
+                }
+            }
+            .padding(14)
+        }
+
+        try renderRetinaPNG(board, size: size, isDark: isDark, to: url)
+    }
+
+    // MARK: - Acceptance Sheet 11: +N More Merged Overviews (Tactile Studio & Sheikah Slate Dark)
+
+    private func renderDecomposedPlusNMoreOverviews(
+        size: CGSize,
+        to url: URL
+    ) throws {
+        let targetPackIDs = ["tactile-studio", "sheikah-slate"]
+        let theme = ThemeManager.shared
+        let colSize = CGSize(width: 576, height: 892)
+        var columnImages: [NSImage] = []
+
+        for packId in targetPackIDs {
+            let pack = try #require(BuiltInThemePacks.builtIn(id: packId))
+            theme.selectThemePack(id: pack.id)
+            let fixture = try makeIsolatedSixPodFixture(overflowMode: true)
+            defer { fixture.cleanup() }
+
+            // Verify Clipboard +N More returns real overflow content (NOT Clipboard Empty)
+            let clipOverviewCtx = fixture.context(
+                for: "clipboard",
+                height: 260,
+                width: 360,
+                visibleIDs: Set(fixture.clipboardPlugin.state.items.prefix(2).map { "clipboard-\($0.id)" })
+            )
+            #expect(fixture.clipboardPlugin.makeOverviewDrawerContent(context: clipOverviewCtx) != nil)
+
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("purah-overviews-\(packId)-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+
+            let tokens = PurahSurfaceTokens(themePack: pack, colorScheme: .dark)
+            let smartFoldSpecs: [(label: String, podId: String, moreId: String, plugin: any PurahPodPlugin)] = [
+                ("Calendar +N More", "calendar", "calendar_more_events", fixture.calendarPlugin),
+                ("Todo +N More", "todo", "todo_more_items", fixture.todoPlugin),
+                ("Clipboard +N More", "clipboard", "clipboard_more_items", fixture.clipboardPlugin)
+            ]
+            fixture.store.pinnedDrawerItemIds = Set(smartFoldSpecs.map(\.moreId))
+
+            let columnView = ZStack {
+                simulatedDesktopBackdrop(isDark: true)
+
+                VStack(alignment: .trailing, spacing: 10) {
+                    HStack {
+                        Text("\(pack.name) · +N More Merged Overviews (360×260)")
+                            .font(tokens.displayFont(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                        Spacer()
+                    }
+
+                    ForEach(Array(smartFoldSpecs.enumerated()), id: \.offset) { _, spec in
+                        SteppedRailContainerView(
+                            plugin: spec.plugin,
+                            pod: SlotPod(
+                                id: spec.podId,
+                                name: spec.label,
+                                systemIcon: "ellipsis",
+                                edge: .right,
+                                range: .init(start: 0.1, length: 0.3),
+                                ambientStyle: .ghostDot,
+                                preferredZone: .goldenAction,
+                                ergonomicWeight: 35,
+                                drawerWidth: 360.0
+                            ),
+                            context: fixture.context(for: spec.podId, height: 260, width: 360),
+                            totalHeight: 260,
+                            edge: .right,
+                            store: fixture.store,
+                            startY: 120,
+                            screenHeight: 900
+                        )
+                        .frame(width: 540, height: 260, alignment: .trailing)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            try renderRetinaPNG(columnView, size: colSize, isDark: true, to: tempURL)
+            if let img = NSImage(contentsOf: tempURL) {
+                columnImages.append(img)
+            }
+        }
+
+        try #require(columnImages.count == 2)
+
+        let board = ZStack {
+            LinearGradient(
+                colors: [Color(hex: "#0D1528"), Color(hex: "#192647")],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            HStack(spacing: 16) {
+                ForEach(Array(columnImages.enumerated()), id: \.offset) { _, image in
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: colSize.width, height: colSize.height)
+                }
+            }
+            .padding(14)
+        }
+
+        try renderRetinaPNG(board, size: size, isDark: true, to: url)
     }
 }

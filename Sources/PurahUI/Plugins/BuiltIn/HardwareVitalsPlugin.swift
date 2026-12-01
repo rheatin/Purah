@@ -351,8 +351,8 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
 
     /// The focused column band needs its header, plot and footer; below that
     /// the row's badge is the whole story and a squeezed band would overlap
-    /// its own footer.
-    public func steppedDrawerMinimumBodyHeight(subItemId: String) -> CGFloat { 58.0 }
+    /// its own footer (especially with `5m`/`1h`/`24h` range footers).
+    public func steppedDrawerMinimumBodyHeight(subItemId: String) -> CGFloat { 64.0 }
 
     /// One focused band needs the title/detail/value header, a 60-column plot
     /// and the range footer. At 300pt the content is ~270pt after the host's

@@ -295,6 +295,8 @@ public struct TodoDrawerView: View {
             } else if let activeItem = state.todos.first(where: { $0.id == store.activeDrawerItemId }) {
                 // Single item stepped drawer mode
                 todoCard(todo: activeItem)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 6)
             } else {
                 let visibleTodos = state.todos.filter {
                     $0.isCompleted == state.showsCompleted && !excludeIDs.contains($0.id)
@@ -316,7 +318,8 @@ public struct TodoDrawerView: View {
                                 ))
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 6)
                 }
             }
         }

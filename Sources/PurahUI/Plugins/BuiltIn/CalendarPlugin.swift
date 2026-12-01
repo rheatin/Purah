@@ -402,10 +402,13 @@ public struct CalendarPlugin: PurahPodPlugin {
         guard !PurahPluginSubItem.isMoreItemsID(subItemId) else { return nil }
         let events = effectiveEvents(store: context.store)
         guard let event = events.first(where: { $0.id == subItemId }) else { return nil }
-        // Nothing to add under the row: an empty body would still hold its
-        // share of the card and push the row off centre.
         let notes = (event.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !notes.isEmpty else { return AnyView(EmptyView()) }
+        let location = event.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasLocation = !location.isEmpty && location != "Apple Calendar"
+        let hasCalendar = !event.calendarTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !notes.isEmpty || hasLocation || hasCalendar || event.isOngoing || event.url != nil else {
+            return nil
+        }
         return AnyView(
             CalendarSteppedBodyView(
                 event: event,
