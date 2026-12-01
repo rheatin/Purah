@@ -3295,7 +3295,7 @@ public final class PurahWorkspaceStore {
                         }
                         let shift = PurahSteppedCardMetrics.verticalShift(
                             itemTop: frameTop,
-                            cardHeight: cardH,
+                            cardHeight: isMergedOverview ? item.spanH : cardH,
                             screenHeight: totalHeight
                         )
                         let shiftedTop = frameTop - shift
