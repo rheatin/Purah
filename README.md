@@ -150,6 +150,8 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
 | **Script Runway** | `terminal.fill` | Quick-fire developer automation runway for everyday maintenance tasks, with one-sentence script drafting: describe the job and review the zsh it writes. |
 
 > 🔌 **Build Your Own Plugins**: Purah ships a zero-dependency C-ABI External Plugin SDK (`Examples/PurahExamplePlugin`) and instant SPM JIT loading (`Dev: Load Package...`) with host-owned rail bars, stepped cards, declarative headers, and declarative settings. See the [Plugin Development Guide (English)](docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md) or [插件开发指南 (中文)](docs/PLUGIN_DEVELOPMENT_GUIDE.md).
+>
+> 🎨 **Build Your Own Themes**: Purah ships a microkernel dual-track theme engine supporting both orthogonal declarative `.purahtheme` JSON / asset bundles and programmable Swift Theme Packages via a zero-dependency C-ABI (`PurahExternalThemeSDK.swift`). See the [Theme Development Guide (English)](docs/THEME_DEVELOPMENT_GUIDE_EN.md) or [主题开发指南 (中文)](docs/THEME_DEVELOPMENT_GUIDE.md).
 
 ---
 

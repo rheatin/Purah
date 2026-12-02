@@ -150,6 +150,8 @@ Purah 纯粹驻留后台运行，不占据 Dock 栏，不抢夺输入焦点，�
 | **终端跑道** | `terminal.fill` | 一键执行常用维护脚本与开发者常用自动化指令，并支持一句话生成脚本：描述任务，审阅它写出的 zsh 再保存。 |
 
 > 🔌 **开发你自己的插件**：Purah 内置零依赖 C-ABI 外部插件 SDK（`Examples/PurahExamplePlugin`）与 SPM 源码即时热编译加载（`Dev: Load Package...`），由宿主统一接管导轨条、胶囊卡片、声明式顶栏与声明式设置页。详见 [插件开发指南 (中文)](docs/PLUGIN_DEVELOPMENT_GUIDE.md) 或 [Plugin Development Guide (English)](docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md)。
+>
+> 🎨 **定制与开发主题**：Purah 内置微内核双轨主题引擎，同时支持正交声明式 `.purahtheme` JSON / 资源包，以及基于零依赖 C-ABI（`PurahExternalThemeSDK.swift`）的程序化 Swift 主题包。详见 [主题开发指南 (中文)](docs/THEME_DEVELOPMENT_GUIDE.md) 或 [Theme Development Guide (English)](docs/THEME_DEVELOPMENT_GUIDE_EN.md)。
 
 ---
 
