@@ -75,6 +75,10 @@ internal struct PurahActiveBlurBackdropView: NSViewRepresentable {
         view.isEmphasized = false
         view.alphaValue = 1.0
         view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         return view
     }
 
@@ -88,18 +92,28 @@ internal struct PurahActiveBlurBackdropView: NSViewRepresentable {
             view.appearance = targetAppearance
         }
     }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: PassThroughVisualEffectView,
+        context: Context
+    ) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
 }
 
 // MARK: - Apple Music Live Lyrics Aurora Background Modifier for Drawers
 public struct LiquidDrawerBackgroundModifier: ViewModifier {
     public let shape: UnevenRoundedRectangle
     public let accentColor: Color
+    public let includesOuterShadow: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    public init(shape: UnevenRoundedRectangle, accentColor: Color) {
+    public init(shape: UnevenRoundedRectangle, accentColor: Color, includesOuterShadow: Bool = true) {
         self.shape = shape
         self.accentColor = accentColor
+        self.includesOuterShadow = includesOuterShadow
     }
 
     @ViewBuilder
@@ -111,7 +125,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
             ? Color(hex: "#524634").opacity(tokens.variant.shadowOpacity)
             : tokens.ambientShadow
 
-        content
+        let card = content
             .background(
                 auroraBackground(tokens: tokens)
             )
@@ -120,18 +134,24 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
             .overlay(
                 rimOverlay(for: tokens)
             )
-            .shadow(
-                color: ambientColor,
-                radius: tokens.variant.shadowRadius,
-                x: 0,
-                y: isDark ? 5 : 6
-            )
-            .shadow(
-                color: tokens.elevatedBottomContactShadow,
-                radius: 3,
-                x: 0,
-                y: 1
-            )
+
+        if includesOuterShadow {
+            card
+                .shadow(
+                    color: ambientColor,
+                    radius: tokens.variant.shadowRadius,
+                    x: 0,
+                    y: isDark ? 5 : 6
+                )
+                .shadow(
+                    color: tokens.elevatedBottomContactShadow,
+                    radius: 3,
+                    x: 0,
+                    y: 1
+                )
+        } else {
+            card
+        }
     }
 
     @ViewBuilder
@@ -638,8 +658,16 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
 }
 
 public extension View {
-    func liquidDrawerBackground(shape: UnevenRoundedRectangle, accentColor: Color) -> some View {
-        modifier(LiquidDrawerBackgroundModifier(shape: shape, accentColor: accentColor))
+    func liquidDrawerBackground(
+        shape: UnevenRoundedRectangle,
+        accentColor: Color,
+        includesOuterShadow: Bool = true
+    ) -> some View {
+        modifier(LiquidDrawerBackgroundModifier(
+            shape: shape,
+            accentColor: accentColor,
+            includesOuterShadow: includesOuterShadow
+        ))
     }
 
     func liquidCardBackground(cornerRadius: CGFloat? = nil, strokeColor: Color? = nil) -> some View {

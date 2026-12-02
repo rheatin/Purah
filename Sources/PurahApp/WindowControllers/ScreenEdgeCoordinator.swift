@@ -20,6 +20,7 @@ private final class SculptorDockPanel: NSPanel {
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = true
+        self.hidesOnDeactivate = false
         self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
     }
 
@@ -321,6 +322,7 @@ public final class ScreenEdgeCoordinator {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.contentView = NSHostingView(rootView: EmptyView())

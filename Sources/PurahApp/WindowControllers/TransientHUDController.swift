@@ -39,8 +39,7 @@ public struct TransientHUDCapsuleView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .liquidDrawerBackground(shape: capsuleShape, accentColor: tokens.primaryAccent)
-        .padding(8)
+        .liquidDrawerBackground(shape: capsuleShape, accentColor: tokens.primaryAccent, includesOuterShadow: false)
         .fixedSize(horizontal: true, vertical: true)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
@@ -75,6 +74,7 @@ public final class TransientHUDController {
         let panel = getOrCreatePanel()
         let hudView = TransientHUDCapsuleView(text: message, icon: icon)
         let hostingView = NSHostingView(rootView: hudView)
+        hostingView.sizingOptions = [.intrinsicContentSize]
         hostingView.wantsLayer = true
         panel.contentView = hostingView
 
@@ -117,6 +117,7 @@ public final class TransientHUDController {
         let panel = getOrCreatePanel()
         let hudView = TransientHUDCapsuleView(text: message)
         let hostingView = NSHostingView(rootView: hudView)
+        hostingView.sizingOptions = [.intrinsicContentSize]
         hostingView.wantsLayer = true
         panel.contentView = hostingView
 
@@ -147,8 +148,16 @@ public final class TransientHUDController {
     private func positionPanel(_ panel: NSPanel, hostingView: NSView, minWidth: CGFloat = 180) {
         hostingView.layoutSubtreeIfNeeded()
         let fittingSize = hostingView.fittingSize
-        let width = ceil(max(fittingSize.width, minWidth))
-        let height = ceil(max(fittingSize.height, 48))
+        let rawW = fittingSize.width.isFinite ? fittingSize.width : minWidth
+        let rawH = fittingSize.height.isFinite ? fittingSize.height : 40
+        let width = min(max(ceil(rawW), minWidth), 520)
+        let height = min(max(ceil(rawH), 36), 120)
+
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        hostingView.layer?.cornerRadius = min(20, height * 0.5)
+        hostingView.layer?.cornerCurve = .continuous
+        hostingView.layer?.masksToBounds = true
 
         let mouseLoc = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
@@ -159,6 +168,7 @@ public final class TransientHUDController {
             let x = round(screen.frame.midX - width * 0.5)
             let y = round(screen.visibleFrame.minY + 90.0)
             panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+            panel.invalidateShadow()
         }
     }
 
@@ -183,7 +193,7 @@ public final class TransientHUDController {
         p.level = .floating
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = false
+        p.hasShadow = true
         p.ignoresMouseEvents = true
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         p.hidesOnDeactivate = false

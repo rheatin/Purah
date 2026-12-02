@@ -52,6 +52,7 @@ public final class AmbientRailWindow: NSPanel {
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false
+        self.hidesOnDeactivate = false
         self.ignoresMouseEvents = true // Pass-through by default when docked
         self.acceptsMouseMovedEvents = true // Enable local .mouseMoved event dispatch for edge tracking
         self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
