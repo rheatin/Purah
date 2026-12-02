@@ -522,6 +522,7 @@ public struct GeneralSettingsView: View {
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
         let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
         let hasOverrides = theme.hasOverrides(for: pack.id)
+        let hasCustomRenderer = theme.hasCustomRenderer(for: pack)
 
         Button {
             withAnimation(PurahMotionPolicy.surface) {
@@ -538,6 +539,17 @@ public struct GeneralSettingsView: View {
                                 .font(packTokens.displayFont(size: 11.5, weight: .bold))
                                 .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
+
+                            if hasCustomRenderer {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundColor(accentInk)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1.5)
+                                    .background(accentInk.opacity(0.12))
+                                    .clipShape(Capsule())
+                                    .help("market.theme.customRendererBadge".localized)
+                            }
 
                             if hasOverrides {
                                 Image(systemName: "slider.horizontal.3")

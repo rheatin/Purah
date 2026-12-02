@@ -191,6 +191,59 @@ struct HostedPluginNSView: NSViewRepresentable {
 }
 
 // MARK: - C-ABI Context Payload
+
+public struct PurahABIThemeSurfaceSpec: Codable, Equatable, Sendable {
+    public let recessedFillStyle: String
+    public let sheenSpecularCrispness: Double
+    public let cardOuterShadows: [PurahShadowLayerSpec]
+    public let cardInnerShadows: [PurahShadowLayerSpec]
+    public let cardStrokes: [PurahStrokePassSpec]
+    public let wellInnerShadows: [PurahShadowLayerSpec]
+    public let wellStrokes: [PurahStrokePassSpec]
+    public let buttonOuterShadows: [PurahShadowLayerSpec]
+    public let buttonStrokes: [PurahStrokePassSpec]
+    public let kinematics: PurahPressKinematicsSpec
+
+    public init(
+        recessedFillStyle: String = PurahRecessedFillStyle.darkenedCutout.rawValue,
+        sheenSpecularCrispness: Double = 0.42,
+        cardOuterShadows: [PurahShadowLayerSpec] = [],
+        cardInnerShadows: [PurahShadowLayerSpec] = [],
+        cardStrokes: [PurahStrokePassSpec] = [],
+        wellInnerShadows: [PurahShadowLayerSpec] = [],
+        wellStrokes: [PurahStrokePassSpec] = [],
+        buttonOuterShadows: [PurahShadowLayerSpec] = [],
+        buttonStrokes: [PurahStrokePassSpec] = [],
+        kinematics: PurahPressKinematicsSpec = .default
+    ) {
+        self.recessedFillStyle = recessedFillStyle
+        self.sheenSpecularCrispness = sheenSpecularCrispness
+        self.cardOuterShadows = cardOuterShadows
+        self.cardInnerShadows = cardInnerShadows
+        self.cardStrokes = cardStrokes
+        self.wellInnerShadows = wellInnerShadows
+        self.wellStrokes = wellStrokes
+        self.buttonOuterShadows = buttonOuterShadows
+        self.buttonStrokes = buttonStrokes
+        self.kinematics = kinematics
+    }
+
+    public init(from spec: PurahThemeSurfaceSpec) {
+        self.init(
+            recessedFillStyle: spec.recessedFillStyle.rawValue,
+            sheenSpecularCrispness: spec.sheenSpecularCrispness,
+            cardOuterShadows: spec.cardOuterShadows,
+            cardInnerShadows: spec.cardInnerShadows,
+            cardStrokes: spec.cardStrokes,
+            wellInnerShadows: spec.wellInnerShadows,
+            wellStrokes: spec.wellStrokes,
+            buttonOuterShadows: spec.buttonOuterShadows,
+            buttonStrokes: spec.buttonStrokes,
+            kinematics: spec.kinematics
+        )
+    }
+}
+
 public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
     public let themeId: String
     public let materialPreset: String
@@ -232,6 +285,8 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
     public let specularBorderOpacity: Double?
     public let controlElevatedFillHex: String?
     public let controlElevatedFillOpacity: Double?
+    // Additive ABI v3 orthogonal parametric surface spec (optional so v1/v2 JSON decodes cleanly)
+    public let surfaceSpec: PurahABIThemeSurfaceSpec?
 
     public init(
         themeId: String,
@@ -272,7 +327,8 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
         specularBorderHex: String? = nil,
         specularBorderOpacity: Double? = nil,
         controlElevatedFillHex: String? = nil,
-        controlElevatedFillOpacity: Double? = nil
+        controlElevatedFillOpacity: Double? = nil,
+        surfaceSpec: PurahABIThemeSurfaceSpec? = nil
     ) {
         self.themeId = themeId
         self.materialPreset = materialPreset
@@ -313,6 +369,7 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
         self.specularBorderOpacity = specularBorderOpacity
         self.controlElevatedFillHex = controlElevatedFillHex
         self.controlElevatedFillOpacity = controlElevatedFillOpacity
+        self.surfaceSpec = surfaceSpec
     }
 
     @MainActor
@@ -322,6 +379,7 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
     ) -> PurahABIThemeTokens {
         let variant = pack.resolvedVariant(forDark: isDark)
         let physics = pack.physics
+        let resolvedSpec = pack.resolvedSurfaceSpec()
         return PurahABIThemeTokens(
             themeId: pack.id,
             materialPreset: pack.materialPreset.rawValue,
@@ -361,7 +419,8 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
             specularBorderHex: variant.specularBorderHex,
             specularBorderOpacity: variant.specularBorderOpacity,
             controlElevatedFillHex: variant.controlElevatedFillHex,
-            controlElevatedFillOpacity: variant.controlElevatedFillOpacity
+            controlElevatedFillOpacity: variant.controlElevatedFillOpacity,
+            surfaceSpec: PurahABIThemeSurfaceSpec(from: resolvedSpec)
         )
     }
 }

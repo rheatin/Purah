@@ -4,11 +4,172 @@ import AppKit
 import Foundation
 
 // MARK: - Context Payload
+
+public struct PurahExternalShadowLayerSpec: Codable, Equatable, Sendable {
+    public let colorRole: String
+    public let customHex: String?
+    public let opacity: Double
+    public let radius: CGFloat
+    public let x: CGFloat
+    public let y: CGFloat
+
+    public init(
+        colorRole: String = "ambientDark",
+        customHex: String? = nil,
+        opacity: Double = 0.25,
+        radius: CGFloat = 4.0,
+        x: CGFloat = 0.0,
+        y: CGFloat = 1.5
+    ) {
+        self.colorRole = colorRole
+        self.customHex = customHex
+        self.opacity = opacity
+        self.radius = radius
+        self.x = x
+        self.y = y
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.colorRole = try c.decodeIfPresent(String.self, forKey: .colorRole) ?? "ambientDark"
+        self.customHex = try c.decodeIfPresent(String.self, forKey: .customHex)
+        self.opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.25
+        self.radius = try c.decodeIfPresent(CGFloat.self, forKey: .radius) ?? 4.0
+        self.x = try c.decodeIfPresent(CGFloat.self, forKey: .x) ?? 0.0
+        self.y = try c.decodeIfPresent(CGFloat.self, forKey: .y) ?? 1.5
+    }
+}
+
+public struct PurahExternalStrokePassSpec: Codable, Equatable, Sendable {
+    public let colorRole: String
+    public let customHex: String?
+    public let width: CGFloat
+    public let inset: CGFloat
+    public let gradientMode: String
+    public let primaryOpacity: Double
+    public let secondaryOpacity: Double
+    public let dashPattern: [CGFloat]
+
+    public init(
+        colorRole: String = "border",
+        customHex: String? = nil,
+        width: CGFloat = 1.0,
+        inset: CGFloat = 0.0,
+        gradientMode: String = "uniform",
+        primaryOpacity: Double = 1.0,
+        secondaryOpacity: Double = 1.0,
+        dashPattern: [CGFloat] = []
+    ) {
+        self.colorRole = colorRole
+        self.customHex = customHex
+        self.width = width
+        self.inset = inset
+        self.gradientMode = gradientMode
+        self.primaryOpacity = primaryOpacity
+        self.secondaryOpacity = secondaryOpacity
+        self.dashPattern = dashPattern
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.colorRole = try c.decodeIfPresent(String.self, forKey: .colorRole) ?? "border"
+        self.customHex = try c.decodeIfPresent(String.self, forKey: .customHex)
+        self.width = try c.decodeIfPresent(CGFloat.self, forKey: .width) ?? 1.0
+        self.inset = try c.decodeIfPresent(CGFloat.self, forKey: .inset) ?? 0.0
+        self.gradientMode = try c.decodeIfPresent(String.self, forKey: .gradientMode) ?? "uniform"
+        self.primaryOpacity = try c.decodeIfPresent(Double.self, forKey: .primaryOpacity) ?? 1.0
+        self.secondaryOpacity = try c.decodeIfPresent(Double.self, forKey: .secondaryOpacity) ?? 1.0
+        self.dashPattern = try c.decodeIfPresent([CGFloat].self, forKey: .dashPattern) ?? []
+    }
+}
+
+public struct PurahExternalPressKinematicsSpec: Codable, Equatable, Sendable {
+    public let hoverScale: CGFloat
+    public let pressScale: CGFloat
+    public let pressOffsetX: CGFloat
+    public let pressOffsetY: CGFloat
+    public let hoverBorderBoost: Double
+
+    public static let `default` = PurahExternalPressKinematicsSpec()
+
+    public init(
+        hoverScale: CGFloat = 1.0,
+        pressScale: CGFloat = 0.965,
+        pressOffsetX: CGFloat = 0.0,
+        pressOffsetY: CGFloat = 0.6,
+        hoverBorderBoost: Double = 0.32
+    ) {
+        self.hoverScale = hoverScale
+        self.pressScale = pressScale
+        self.pressOffsetX = pressOffsetX
+        self.pressOffsetY = pressOffsetY
+        self.hoverBorderBoost = hoverBorderBoost
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.hoverScale = try c.decodeIfPresent(CGFloat.self, forKey: .hoverScale) ?? 1.0
+        self.pressScale = try c.decodeIfPresent(CGFloat.self, forKey: .pressScale) ?? 0.965
+        self.pressOffsetX = try c.decodeIfPresent(CGFloat.self, forKey: .pressOffsetX) ?? 0.0
+        self.pressOffsetY = try c.decodeIfPresent(CGFloat.self, forKey: .pressOffsetY) ?? 0.6
+        self.hoverBorderBoost = try c.decodeIfPresent(Double.self, forKey: .hoverBorderBoost) ?? 0.32
+    }
+}
+
+public struct PurahExternalSurfaceSpec: Codable, Equatable, Sendable {
+    public let recessedFillStyle: String
+    public let sheenSpecularCrispness: Double
+    public let cardOuterShadows: [PurahExternalShadowLayerSpec]
+    public let cardInnerShadows: [PurahExternalShadowLayerSpec]
+    public let cardStrokes: [PurahExternalStrokePassSpec]
+    public let wellInnerShadows: [PurahExternalShadowLayerSpec]
+    public let wellStrokes: [PurahExternalStrokePassSpec]
+    public let buttonOuterShadows: [PurahExternalShadowLayerSpec]
+    public let buttonStrokes: [PurahExternalStrokePassSpec]
+    public let kinematics: PurahExternalPressKinematicsSpec
+
+    public init(
+        recessedFillStyle: String = "darkenedCutout",
+        sheenSpecularCrispness: Double = 0.42,
+        cardOuterShadows: [PurahExternalShadowLayerSpec] = [],
+        cardInnerShadows: [PurahExternalShadowLayerSpec] = [],
+        cardStrokes: [PurahExternalStrokePassSpec] = [],
+        wellInnerShadows: [PurahExternalShadowLayerSpec] = [],
+        wellStrokes: [PurahExternalStrokePassSpec] = [],
+        buttonOuterShadows: [PurahExternalShadowLayerSpec] = [],
+        buttonStrokes: [PurahExternalStrokePassSpec] = [],
+        kinematics: PurahExternalPressKinematicsSpec = .default
+    ) {
+        self.recessedFillStyle = recessedFillStyle
+        self.sheenSpecularCrispness = sheenSpecularCrispness
+        self.cardOuterShadows = cardOuterShadows
+        self.cardInnerShadows = cardInnerShadows
+        self.cardStrokes = cardStrokes
+        self.wellInnerShadows = wellInnerShadows
+        self.wellStrokes = wellStrokes
+        self.buttonOuterShadows = buttonOuterShadows
+        self.buttonStrokes = buttonStrokes
+        self.kinematics = kinematics
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.recessedFillStyle = try c.decodeIfPresent(String.self, forKey: .recessedFillStyle) ?? "darkenedCutout"
+        self.sheenSpecularCrispness = try c.decodeIfPresent(Double.self, forKey: .sheenSpecularCrispness) ?? 0.42
+        self.cardOuterShadows = try c.decodeIfPresent([PurahExternalShadowLayerSpec].self, forKey: .cardOuterShadows) ?? []
+        self.cardInnerShadows = try c.decodeIfPresent([PurahExternalShadowLayerSpec].self, forKey: .cardInnerShadows) ?? []
+        self.cardStrokes = try c.decodeIfPresent([PurahExternalStrokePassSpec].self, forKey: .cardStrokes) ?? []
+        self.wellInnerShadows = try c.decodeIfPresent([PurahExternalShadowLayerSpec].self, forKey: .wellInnerShadows) ?? []
+        self.wellStrokes = try c.decodeIfPresent([PurahExternalStrokePassSpec].self, forKey: .wellStrokes) ?? []
+        self.buttonOuterShadows = try c.decodeIfPresent([PurahExternalShadowLayerSpec].self, forKey: .buttonOuterShadows) ?? []
+        self.buttonStrokes = try c.decodeIfPresent([PurahExternalStrokePassSpec].self, forKey: .buttonStrokes) ?? []
+        self.kinematics = try c.decodeIfPresent(PurahExternalPressKinematicsSpec.self, forKey: .kinematics) ?? .default
+    }
+}
+
 public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     public let themeId: String
-    /// `"liquidGlass" | "frostedTonal" | "mattePaper" | "slateNeon" | "neumorphicSoft"`
     public let materialPreset: String
-    /// `"refractiveDoubleRim" | "razorHairline" | "bevelTactile" | "runeAccent" | "neumorphicExtruded"`
     public let borderStyle: String
     /// `"rounded" | "sans" | "monospaced" | "serif"`
     public let typographyStyle: String
@@ -38,34 +199,117 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     // Additive ABI v2 surface physics & tactile tokens
     /// `"hudGlass" | "frostedMaterial" | "opaqueMatte"`
     public let backdropMode: String?
-    /// `"none" | "anodizedMetal" | "cottonPaper" | "etchedSlate" | "ceramicMatte"`
     public let grainKind: String?
     public let grainIntensity: Double?
     public let topLightSheenStrength: Double?
     public let elevatedSpecularStrength: Double?
     public let elevatedBottomShadowStrength: Double?
     public let recessedInnerShadowStrength: Double?
-    /// `"glassSheath" | "machinedMetal" | "etchedRunes" | "paperBookmark" | "moldedSilicone"`
     public let railFinish: String?
     public let specularBorderHex: String?
     public let specularBorderOpacity: Double?
     public let controlElevatedFillHex: String?
     public let controlElevatedFillOpacity: Double?
+    // Additive ABI v3 orthogonal parametric surface spec
+    public let surfaceSpec: PurahExternalSurfaceSpec?
 
-    public var isNeumorphic: Bool {
-        borderStyle == "neumorphicExtruded" || materialPreset == "neumorphicSoft"
-    }
-
-    public func neumorphicLightShadowColor(isDark: Bool) -> Color {
-        isDark
-            ? Color.white.opacity(0.065 + 0.055 * resolvedElevatedSpecularStrength)
-            : Color.white.opacity(0.75 + 0.20 * resolvedElevatedSpecularStrength)
-    }
-
-    public func neumorphicDarkShadowColor(isDark: Bool) -> Color {
-        isDark
-            ? Color.black.opacity(0.55 + 0.25 * resolvedElevatedBottomShadowStrength)
-            : Color(hex: "#B5BDCB").opacity(0.52 + 0.28 * resolvedElevatedBottomShadowStrength)
+    /// Returns the host-supplied parametric `surfaceSpec` or synthesizes a clean
+    /// style-agnostic fallback when running against an older v1/v2 host.
+    public var resolvedSurfaceSpec: PurahExternalSurfaceSpec {
+        if let surfaceSpec {
+            return surfaceSpec
+        }
+        let specStrength = resolvedElevatedSpecularStrength
+        let bottomStrength = resolvedElevatedBottomShadowStrength
+        let recessStrength = resolvedRecessedInnerShadowStrength
+        let bw = CGFloat(borderWidth)
+        return PurahExternalSurfaceSpec(
+            recessedFillStyle: "darkenedCutout",
+            sheenSpecularCrispness: 0.42,
+            cardOuterShadows: [
+                PurahExternalShadowLayerSpec(
+                    colorRole: "ambientDark",
+                    opacity: min(1.0, 0.14 + 0.30 * bottomStrength),
+                    radius: 2.5,
+                    x: 0,
+                    y: 1.2
+                )
+            ],
+            cardInnerShadows: [],
+            cardStrokes: [
+                PurahExternalStrokePassSpec(
+                    colorRole: "specularWhite",
+                    width: 0.9,
+                    inset: 0.5,
+                    gradientMode: "topDownSpecular",
+                    primaryOpacity: specStrength,
+                    secondaryOpacity: 0.0
+                ),
+                PurahExternalStrokePassSpec(
+                    colorRole: "border",
+                    width: max(0.5, bw),
+                    inset: 0.0,
+                    gradientMode: "uniform",
+                    primaryOpacity: 1.0,
+                    secondaryOpacity: 1.0
+                )
+            ],
+            wellInnerShadows: [
+                PurahExternalShadowLayerSpec(
+                    colorRole: "ambientDark",
+                    opacity: min(1.0, 0.54 * recessStrength),
+                    radius: 3.2,
+                    x: 0,
+                    y: 1.6
+                )
+            ],
+            wellStrokes: [
+                PurahExternalStrokePassSpec(
+                    colorRole: "specularWhite",
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: "topBottomContact",
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: min(1.0, 0.72 * recessStrength)
+                ),
+                PurahExternalStrokePassSpec(
+                    colorRole: "border",
+                    width: max(0.75, bw),
+                    inset: 0.0,
+                    gradientMode: "uniform",
+                    primaryOpacity: 0.88,
+                    secondaryOpacity: 0.88
+                )
+            ],
+            buttonOuterShadows: [
+                PurahExternalShadowLayerSpec(
+                    colorRole: "ambientDark",
+                    opacity: min(1.0, 0.14 + 0.30 * bottomStrength),
+                    radius: 1.6,
+                    x: 0,
+                    y: 1.0
+                )
+            ],
+            buttonStrokes: [
+                PurahExternalStrokePassSpec(
+                    colorRole: "specularWhite",
+                    width: 0.95,
+                    inset: 0.4,
+                    gradientMode: "topDownSpecular",
+                    primaryOpacity: specStrength,
+                    secondaryOpacity: 0.0
+                ),
+                PurahExternalStrokePassSpec(
+                    colorRole: "border",
+                    width: min(1.0, max(0.75, bw)),
+                    inset: 0.0,
+                    gradientMode: "uniform",
+                    primaryOpacity: 0.85,
+                    secondaryOpacity: 0.85
+                )
+            ],
+            kinematics: .default
+        )
     }
 
     public var cardFill: Color { Color(hex: cardFillHex).opacity(cardFillOpacity) }
@@ -1163,202 +1407,332 @@ public struct PurahExternalHeaderTrailingItem: Identifiable, Codable, Sendable, 
     }
 }
 
-// MARK: - Tactile Surface Primitives (C-ABI v2)
+// MARK: - Parametric Surface Primitives (C-ABI v3)
 
-private struct PurahExternalNeumorphicInnerPillowOverlay<S: InsettableShape>: View {
+private enum PurahExternalParametricColorResolver {
+    static func shadowColor(
+        for layer: PurahExternalShadowLayerSpec,
+        theme: PurahExternalThemeTokens?,
+        isDark: Bool,
+        opacityMultiplier: Double = 1.0,
+        isInnerShadow: Bool = false
+    ) -> Color {
+        let clampedMult = max(0.0, opacityMultiplier)
+        let isHardOffset = layer.radius <= 0.01
+        let spec = theme?.resolvedSurfaceSpec
+
+        switch layer.colorRole {
+        case "ambientDark":
+            let base: Color
+            if isDark {
+                base = Color.black
+            } else if theme?.backdropMode == "opaqueMatte" {
+                base = spec?.recessedFillStyle == "tintedSameSurface"
+                    ? Color(hex: "#9EA7B8")
+                    : Color(hex: "#524634")
+            } else {
+                base = Color.black
+            }
+            let polarityFactor: Double
+            if isHardOffset {
+                polarityFactor = 1.0
+            } else if isInnerShadow {
+                polarityFactor = isDark ? 1.0 : 0.62
+            } else {
+                polarityFactor = isDark ? 1.15 : 0.60
+            }
+            return base.opacity(min(1.0, layer.opacity * polarityFactor * clampedMult))
+
+        case "specularLight":
+            let base = Color(hex: theme?.specularBorderHex ?? "#FFFFFF")
+            let polarityFactor: Double
+            if isHardOffset {
+                polarityFactor = 1.0
+            } else if isInnerShadow {
+                polarityFactor = isDark ? 0.16 : 0.94
+            } else {
+                polarityFactor = isDark ? 0.12 : 0.92
+            }
+            return base.opacity(min(1.0, layer.opacity * polarityFactor * clampedMult))
+
+        case "primaryInk":
+            let base = theme?.primaryInk ?? Color.primary
+            return base.opacity(min(1.0, layer.opacity * clampedMult))
+
+        case "accent":
+            let base = theme?.primaryAccent ?? Color.accentColor
+            return base.opacity(min(1.0, layer.opacity * clampedMult))
+
+        case "customHex":
+            return Color(hex: layer.customHex ?? "#000000").opacity(min(1.0, layer.opacity * clampedMult))
+
+        default:
+            return Color.black.opacity(min(1.0, layer.opacity * clampedMult))
+        }
+    }
+
+    static func strokeBaseColor(
+        for pass: PurahExternalStrokePassSpec,
+        theme: PurahExternalThemeTokens?,
+        isDark: Bool,
+        borderColorOverride: Color? = nil
+    ) -> Color {
+        switch pass.colorRole {
+        case "border":
+            return borderColorOverride ?? theme?.hairlineBorder ?? Color.primary.opacity(isDark ? 0.16 : 0.12)
+        case "specularWhite":
+            return theme?.specularBorder ?? Color.white.opacity(isDark ? 0.18 : 0.72)
+        case "primaryInk":
+            return theme?.primaryInk ?? Color.primary
+        case "accent":
+            return theme?.primaryAccent ?? Color.accentColor
+        case "customHex":
+            return Color(hex: pass.customHex ?? "#000000")
+        default:
+            return borderColorOverride ?? theme?.hairlineBorder ?? Color.primary.opacity(isDark ? 0.16 : 0.12)
+        }
+    }
+
+    static func pillowDarkCounterColor(isDark: Bool) -> Color {
+        isDark ? Color.black.opacity(0.68) : Color(hex: "#B5BDCB").opacity(0.62)
+    }
+
+    static func pillowLightCounterColor(theme: PurahExternalThemeTokens?, isDark: Bool) -> Color {
+        Color(hex: theme?.specularBorderHex ?? "#FFFFFF").opacity(isDark ? 0.14 : 0.92)
+    }
+}
+
+private struct PurahExternalSeatedShadowStackBackground<S: Shape>: View {
     let shape: S
+    let baseFill: Color
+    let shadows: [PurahExternalShadowLayerSpec]
+    let theme: PurahExternalThemeTokens?
     let isDark: Bool
-    let lightColor: Color
-    let darkColor: Color
-    var isPressed: Bool = false
+    var opacityMultiplier: Double = 1.0
+    var radiusScale: CGFloat = 1.0
+    var offsetScale: CGFloat = 1.0
 
     var body: some View {
         ZStack {
-            if isPressed {
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        stops: [
-                            .init(color: darkColor.opacity(isDark ? 0.72 : 0.48), location: 0.0),
-                            .init(color: darkColor.opacity(isDark ? 0.22 : 0.14), location: 0.45),
-                            .init(color: Color.clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 5.0)
-                    Spacer(minLength: 0)
-                }
-                HStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [
-                            darkColor.opacity(isDark ? 0.58 : 0.38),
-                            darkColor.opacity(isDark ? 0.16 : 0.10),
-                            Color.clear
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 5.0)
-                    Spacer(minLength: 0)
-                }
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        colors: [
-                            Color.clear,
-                            lightColor.opacity(isDark ? 0.10 : 0.24),
-                            lightColor.opacity(isDark ? 0.30 : 0.68)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 4.0)
-                }
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        colors: [
-                            Color.clear,
-                            lightColor.opacity(isDark ? 0.08 : 0.18),
-                            lightColor.opacity(isDark ? 0.24 : 0.55)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 4.0)
-                }
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            darkColor.opacity(isDark ? 0.78 : 0.50),
-                            Color.clear,
-                            lightColor.opacity(isDark ? 0.38 : 0.72)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.75
-                )
+            if shadows.isEmpty || opacityMultiplier <= 0.001 {
+                shape.fill(baseFill)
             } else {
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        stops: [
-                            .init(color: lightColor.opacity(isDark ? 0.42 : 0.78), location: 0.0),
-                            .init(color: lightColor.opacity(isDark ? 0.12 : 0.25), location: 0.45),
-                            .init(color: Color.clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 7.0)
-                    Spacer(minLength: 0)
+                ForEach(Array(shadows.enumerated()), id: \.offset) { _, layer in
+                    if layer.opacity > 0.001 {
+                        let color = PurahExternalParametricColorResolver.shadowColor(
+                            for: layer,
+                            theme: theme,
+                            isDark: isDark,
+                            opacityMultiplier: opacityMultiplier,
+                            isInnerShadow: false
+                        )
+                        let resolvedRadius = layer.radius <= 0.01 ? 0 : max(0, layer.radius * radiusScale)
+                        shape
+                            .fill(baseFill)
+                            .shadow(
+                                color: color,
+                                radius: resolvedRadius,
+                                x: layer.x * offsetScale,
+                                y: layer.y * offsetScale
+                            )
+                    }
                 }
-                HStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [
-                            lightColor.opacity(isDark ? 0.32 : 0.65),
-                            lightColor.opacity(isDark ? 0.09 : 0.18),
-                            Color.clear
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 7.0)
-                    Spacer(minLength: 0)
-                }
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        colors: [
-                            Color.clear,
-                            darkColor.opacity(isDark ? 0.16 : 0.10),
-                            darkColor.opacity(isDark ? 0.55 : 0.36)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 7.0)
-                }
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        colors: [
-                            Color.clear,
-                            darkColor.opacity(isDark ? 0.12 : 0.08),
-                            darkColor.opacity(isDark ? 0.42 : 0.28)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 7.0)
-                }
-                LinearGradient(
-                    colors: [
-                        lightColor.opacity(isDark ? 0.09 : 0.22),
-                        Color.clear,
-                        darkColor.opacity(isDark ? 0.08 : 0.06)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            lightColor.opacity(isDark ? 0.55 : 0.85),
-                            Color.clear,
-                            darkColor.opacity(isDark ? 0.65 : 0.45)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.6
-                )
+                shape.fill(baseFill)
             }
         }
-        .clipShape(shape)
         .allowsHitTesting(false)
     }
 }
 
-private struct PurahExternalNeumorphicSeatedShadowBackground<S: Shape>: View {
+private struct PurahExternalInnerShadowStackOverlay<S: Shape>: View {
     let shape: S
-    let baseFill: Color
+    let shadows: [PurahExternalShadowLayerSpec]
+    let theme: PurahExternalThemeTokens?
     let isDark: Bool
-    let lightColor: Color
-    let darkColor: Color
-    var isHovered: Bool = false
-    var isPressed: Bool = false
+    var opacityMultiplier: Double = 1.0
+    var invertForPressed: Bool = false
 
     var body: some View {
-        ZStack {
-            if isPressed {
-                shape.fill(baseFill)
-            } else {
-                shape
-                    .fill(baseFill)
-                    .shadow(
-                        color: lightColor.opacity(isDark ? 0.26 : 0.58),
-                        radius: isHovered ? 2.0 : 1.5,
-                        x: -0.9,
-                        y: -0.9
-                    )
-                shape
-                    .fill(baseFill)
-                    .shadow(
-                        color: darkColor.opacity(isDark ? 0.55 : 0.36),
-                        radius: isHovered ? 2.4 : 1.8,
-                        x: 1.1,
-                        y: 1.4
-                    )
+        if !shadows.isEmpty && opacityMultiplier > 0.001 {
+            ZStack {
+                ForEach(Array(shadows.enumerated()), id: \.offset) { _, layer in
+                    if layer.opacity > 0.001 {
+                        innerShadowLayer(layer)
+                    }
+                }
             }
+            .clipShape(shape)
+            .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func innerShadowLayer(_ layer: PurahExternalShadowLayerSpec) -> some View {
+        let ox = invertForPressed ? -layer.x : layer.x
+        let oy = invertForPressed ? -layer.y : layer.y
+        let color = PurahExternalParametricColorResolver.shadowColor(
+            for: layer,
+            theme: theme,
+            isDark: isDark,
+            opacityMultiplier: opacityMultiplier,
+            isInnerShadow: true
+        )
+
+        if layer.radius <= 0.01 {
+            let strokeWidth = max(1.5, hypot(ox, oy) * 1.6)
+            shape
+                .stroke(color, lineWidth: strokeWidth)
+                .padding(-strokeWidth * 0.5)
+                .offset(x: ox, y: oy)
+        } else {
+            let strokeWidth = max(3.5, min(layer.radius * 1.45, 11.0))
+            let blurRadius = max(0.8, min(layer.radius * 0.52, 4.5))
+            let pushX = ox * (layer.radius >= 5.0 ? 1.85 : 1.15)
+            let pushY = oy * (layer.radius >= 5.0 ? 1.85 : 1.15)
+            shape
+                .stroke(color, lineWidth: strokeWidth)
+                .padding(-strokeWidth * 0.48)
+                .offset(x: pushX, y: pushY)
+                .blur(radius: blurRadius)
+        }
+    }
+}
+
+private struct PurahExternalStrokeStackOverlay<S: InsettableShape>: View {
+    let shape: S
+    let strokes: [PurahExternalStrokePassSpec]
+    let theme: PurahExternalThemeTokens?
+    let isDark: Bool
+    var borderColorOverride: Color? = nil
+    var borderWidthBoost: CGFloat = 0.0
+    var opacityMultiplier: Double = 1.0
+    var invertForPressed: Bool = false
+
+    var body: some View {
+        if !strokes.isEmpty {
+            ZStack {
+                ForEach(Array(strokes.enumerated()), id: \.offset) { _, pass in
+                    if pass.width > 0.001 && (pass.primaryOpacity > 0.001 || pass.secondaryOpacity > 0.001) {
+                        strokePassView(pass)
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private func strokePassView(_ pass: PurahExternalStrokePassSpec) -> some View {
+        let resolvedWidth = pass.colorRole == "border"
+            ? max(0.4, pass.width + borderWidthBoost)
+            : pass.width
+        let gradient = strokeStyleGradient(for: pass)
+
+        if pass.dashPattern.isEmpty {
+            shape
+                .strokeBorder(gradient, lineWidth: resolvedWidth)
+                .padding(pass.inset)
+        } else {
+            shape
+                .inset(by: resolvedWidth * 0.5)
+                .stroke(
+                    gradient,
+                    style: StrokeStyle(
+                        lineWidth: resolvedWidth,
+                        lineCap: .round,
+                        lineJoin: .round,
+                        dash: pass.dashPattern
+                    )
+                )
+                .padding(pass.inset)
+        }
+    }
+
+    private func strokeStyleGradient(for pass: PurahExternalStrokePassSpec) -> LinearGradient {
+        let mult = max(0.0, opacityMultiplier)
+        let baseColor = PurahExternalParametricColorResolver.strokeBaseColor(
+            for: pass,
+            theme: theme,
+            isDark: isDark,
+            borderColorOverride: borderColorOverride
+        )
+        let crispness = theme?.resolvedSurfaceSpec.sheenSpecularCrispness ?? 0.42
+
+        switch pass.gradientMode {
+        case "topDownSpecular":
+            let topAlpha = min(1.0, pass.primaryOpacity * mult)
+            let bottomAlpha = min(1.0, pass.secondaryOpacity * mult)
+            let midLocation: CGFloat = crispness >= 0.72 ? 0.16 : 0.42
+            let midFactor: Double = crispness >= 0.72 ? 0.22 : 0.25
+            let endLocation: CGFloat = (bottomAlpha > 0.001 || crispness < 0.72) ? 1.0 : 0.34
+            return LinearGradient(
+                stops: [
+                    .init(color: baseColor.opacity(topAlpha), location: 0.0),
+                    .init(color: baseColor.opacity(topAlpha * midFactor), location: midLocation),
+                    .init(
+                        color: bottomAlpha > 0.001 ? baseColor.opacity(bottomAlpha) : Color.clear,
+                        location: endLocation
+                    )
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+        case "diagonalPillow":
+            let lightSide: Color
+            let darkSide: Color
+            if pass.colorRole == "specularWhite" {
+                lightSide = PurahExternalParametricColorResolver.pillowLightCounterColor(theme: theme, isDark: isDark)
+                    .opacity(min(1.0, pass.primaryOpacity * mult))
+                darkSide = PurahExternalParametricColorResolver.pillowDarkCounterColor(isDark: isDark)
+                    .opacity(min(1.0, pass.secondaryOpacity * mult))
+            } else {
+                lightSide = baseColor.opacity(min(1.0, pass.primaryOpacity * mult))
+                darkSide = baseColor.opacity(min(1.0, pass.secondaryOpacity * mult))
+            }
+            let startColor = invertForPressed ? darkSide : lightSide
+            let endColor = invertForPressed ? lightSide : darkSide
+            return LinearGradient(
+                colors: [startColor, Color.clear, endColor],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+        case "topBottomContact":
+            let topAlpha = min(1.0, pass.primaryOpacity * mult)
+            let bottomAlpha = min(1.0, pass.secondaryOpacity * mult)
+            let contactColor: Color
+            if pass.colorRole == "primaryInk" {
+                let inkBase = isDark ? Color.black : (theme?.primaryInk ?? Color.primary)
+                let polarityScale: Double = isDark ? 0.90 : 0.55
+                contactColor = inkBase.opacity(min(1.0, bottomAlpha * polarityScale))
+            } else if pass.colorRole == "specularWhite" {
+                let polarityScale: Double = isDark ? 0.36 : 0.92
+                contactColor = Color(hex: theme?.specularBorderHex ?? "#FFFFFF")
+                    .opacity(min(1.0, bottomAlpha * polarityScale))
+            } else {
+                contactColor = baseColor.opacity(bottomAlpha)
+            }
+            return LinearGradient(
+                stops: [
+                    .init(color: topAlpha > 0.001 ? baseColor.opacity(topAlpha) : Color.clear, location: 0.0),
+                    .init(color: Color.clear, location: 0.70),
+                    .init(color: contactColor, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+        default:
+            let alpha = min(1.0, pass.primaryOpacity * mult)
+            let c = baseColor.opacity(alpha)
+            return LinearGradient(colors: [c, c], startPoint: .top, endPoint: .bottom)
+        }
     }
 }
 
 /// Theme-aware elevated card container for external plugin views.
-/// Consumes ABI v2 `topLightSheenStrength`, `elevatedSpecularStrength`,
-/// `elevatedBottomShadowStrength`, `specularBorderHex`, and `hairlineBorder`.
+/// Driven strictly by the parametric `surfaceSpec` shadow and stroke stacks.
 public struct PurahExternalElevatedCard<Content: View>: View {
     public let context: PurahExternalContext?
     public let cornerRadius: CGFloat?
@@ -1382,15 +1756,8 @@ public struct PurahExternalElevatedCard<Content: View>: View {
         let radius = cornerRadius ?? CGFloat(theme?.cardRadius ?? 10)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let fill = theme?.cardFill ?? Color.primary.opacity(isDark ? 0.08 : 0.05)
-        let hairline = theme?.hairlineBorder ?? Color.primary.opacity(isDark ? 0.14 : 0.10)
-        let specular = theme?.specularBorder ?? Color.white.opacity(isDark ? 0.14 : 0.65)
         let sheen = theme?.resolvedTopLightSheenStrength ?? 0.35
-        let specStrength = theme?.resolvedElevatedSpecularStrength ?? 0.45
-        let shadowStrength = theme?.resolvedElevatedBottomShadowStrength ?? 0.45
-        let borderW = CGFloat(theme?.borderWidth ?? 0.85)
-        let isNeumorphic = theme?.isNeumorphic ?? false
-        let neuLight = theme?.neumorphicLightShadowColor(isDark: isDark) ?? Color.clear
-        let neuDark = theme?.neumorphicDarkShadowColor(isDark: isDark) ?? Color.clear
+        let spec = theme?.resolvedSurfaceSpec ?? PurahExternalSurfaceSpec()
 
         content()
             .padding(10)
@@ -1415,56 +1782,35 @@ public struct PurahExternalElevatedCard<Content: View>: View {
             .clipShape(shape)
             .overlay(
                 ZStack {
-                    if isNeumorphic {
-                        PurahExternalNeumorphicInnerPillowOverlay(
-                            shape: shape,
-                            isDark: isDark,
-                            lightColor: neuLight,
-                            darkColor: neuDark,
-                            isPressed: false
-                        )
-                    } else {
-                        if specStrength > 0.05 {
-                            shape
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [specular, Color.clear],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.9
-                                )
-                                .padding(0.4)
-                        }
-                        shape.strokeBorder(hairline, lineWidth: borderW)
-                    }
+                    PurahExternalInnerShadowStackOverlay(
+                        shape: shape,
+                        shadows: spec.cardInnerShadows,
+                        theme: theme,
+                        isDark: isDark
+                    )
+                    PurahExternalStrokeStackOverlay(
+                        shape: shape,
+                        strokes: spec.cardStrokes,
+                        theme: theme,
+                        isDark: isDark
+                    )
                 }
                 .allowsHitTesting(false)
             )
             .background {
-                if isNeumorphic {
-                    PurahExternalNeumorphicSeatedShadowBackground(
-                        shape: shape,
-                        baseFill: fill,
-                        isDark: isDark,
-                        lightColor: neuLight,
-                        darkColor: neuDark,
-                        isHovered: false,
-                        isPressed: false
-                    )
-                }
+                PurahExternalSeatedShadowStackBackground(
+                    shape: shape,
+                    baseFill: fill,
+                    shadows: spec.cardOuterShadows,
+                    theme: theme,
+                    isDark: isDark
+                )
             }
-            .shadow(
-                color: isNeumorphic ? .clear : Color.black.opacity((isDark ? 0.28 : 0.09) * shadowStrength),
-                radius: isNeumorphic ? 0 : 2.5,
-                x: 0,
-                y: isNeumorphic ? 0 : 1
-            )
     }
 }
 
 /// Physical recessed/sunken well container for external plugin search fields
-/// and inputs, mirroring `PurahRecessedWell` in the host SDK.
+/// and inputs, driven strictly by parametric `surfaceSpec` tokens.
 public struct PurahExternalRecessedField<Content: View>: View {
     public let context: PurahExternalContext?
     public let cornerRadius: CGFloat?
@@ -1490,7 +1836,12 @@ public struct PurahExternalRecessedField<Content: View>: View {
         let isDark = context?.isDark ?? (colorScheme == .dark)
         let radius = cornerRadius ?? CGFloat(theme?.controlRadius ?? 6)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let spec = theme?.resolvedSurfaceSpec ?? PurahExternalSurfaceSpec()
+        let isTintedSameSurface = spec.recessedFillStyle == "tintedSameSurface"
         let interiorFill: Color = {
+            if isTintedSameSurface {
+                return theme?.cardFill ?? Color.primary.opacity(isDark ? 0.10 : 0.06)
+            }
             if isDark {
                 return theme?.surface0Hex != nil
                     ? Color(hex: theme!.surface0Hex).opacity(0.92)
@@ -1498,13 +1849,7 @@ public struct PurahExternalRecessedField<Content: View>: View {
             }
             return Color(hex: theme?.controlFillHex ?? "#DFE2E6").opacity(0.92)
         }()
-        let recess = theme?.resolvedRecessedInnerShadowStrength ?? 0.45
         let accent = theme?.primaryAccent ?? Color.accentColor
-        let specular = theme?.specularBorder ?? Color.white.opacity(isDark ? 0.16 : 0.72)
-        let hairline = theme?.hairlineBorder ?? Color.primary.opacity(isDark ? 0.16 : 0.14)
-        let isNeumorphic = theme?.isNeumorphic ?? false
-        let neuLight = theme?.neumorphicLightShadowColor(isDark: isDark) ?? Color.clear
-        let neuDark = theme?.neumorphicDarkShadowColor(isDark: isDark) ?? Color.clear
 
         content()
             .padding(.horizontal, 8)
@@ -1512,118 +1857,35 @@ public struct PurahExternalRecessedField<Content: View>: View {
             .background(
                 ZStack {
                     shape.fill(interiorFill)
-                    if !isDark && !isNeumorphic {
+                    if !isDark && !isTintedSameSurface {
                         shape.fill(Color.black.opacity(0.035))
                     }
-                    if isNeumorphic {
-                        VStack(spacing: 0) {
-                            LinearGradient(
-                                colors: [neuDark.opacity(0.85), Color.clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: 3.5)
-                            Spacer(minLength: 0)
-                        }
-                        HStack(spacing: 0) {
-                            LinearGradient(
-                                colors: [neuDark.opacity(0.75), Color.clear],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            .frame(width: 3.5)
-                            Spacer(minLength: 0)
-                        }
-                        VStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            LinearGradient(
-                                colors: [Color.clear, neuLight.opacity(0.82)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: 3.0)
-                        }
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            LinearGradient(
-                                colors: [Color.clear, neuLight.opacity(0.72)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            .frame(width: 3.0)
-                        }
-                    } else if recess > 0.01 {
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.black.opacity((isDark ? 0.50 : 0.24) * recess), location: 0.0),
-                                .init(color: Color.black.opacity((isDark ? 0.18 : 0.09) * recess), location: 0.30),
-                                .init(color: Color.clear, location: 0.65)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .clipShape(shape)
-                    }
+                    PurahExternalInnerShadowStackOverlay(
+                        shape: shape,
+                        shadows: spec.wellInnerShadows,
+                        theme: theme,
+                        isDark: isDark
+                    )
                 }
                 .clipShape(shape)
                 .allowsHitTesting(false)
             )
             .clipShape(shape)
             .overlay(
-                ZStack {
-                    if isNeumorphic {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [neuDark.opacity(0.70), Color.clear, neuLight.opacity(0.85)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 0.8
-                            )
-                            .padding(0.4)
-                    } else if recess > 0.01 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.black.opacity((isDark ? 0.42 : 0.22) * recess),
-                                        Color.clear
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .center
-                                ),
-                                lineWidth: 0.9
-                            )
-                            .padding(0.4)
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.clear, Color.clear, specular.opacity(recess)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.9
-                            )
-                            .padding(0.4)
-                    }
-                    if theme?.borderStyle == "runeAccent" {
-                        shape
-                            .strokeBorder(accent.opacity(isDark ? 0.28 : 0.22), lineWidth: 0.95)
-                            .padding(1.1)
-                    }
-                    shape.strokeBorder(
-                        isFocused ? accent.opacity(0.68) : hairline,
-                        lineWidth: isFocused ? 1.15 : 0.85
-                    )
-                }
-                .allowsHitTesting(false)
+                PurahExternalStrokeStackOverlay(
+                    shape: shape,
+                    strokes: spec.wellStrokes,
+                    theme: theme,
+                    isDark: isDark,
+                    borderColorOverride: isFocused ? accent.opacity(0.68) : nil,
+                    borderWidthBoost: isFocused ? 0.30 : 0.0
+                )
             )
     }
 }
 
-/// Tactile keycap button for external plugins matching host keycap highlights
-/// and press depression.
+/// Tactile keycap button for external plugins matching host keycap shadows,
+/// multi-pass strokes, and parametric press kinematics.
 public struct PurahExternalTactileButton<Label: View>: View {
     public let context: PurahExternalContext?
     public let action: () -> Void
@@ -1662,73 +1924,78 @@ private struct PurahExternalTactileButtonStyle: ButtonStyle {
     let reduceMotion: Bool
 
     func makeBody(configuration: Configuration) -> some View {
+        PurahExternalTactileButtonBody(
+            configuration: configuration,
+            context: context,
+            fallbackIsDark: fallbackIsDark,
+            reduceMotion: reduceMotion
+        )
+    }
+}
+
+private struct PurahExternalTactileButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let context: PurahExternalContext?
+    let fallbackIsDark: Bool
+    let reduceMotion: Bool
+
+    @State private var isHovered = false
+
+    var body: some View {
         let theme = context?.theme
         let isDark = context?.isDark ?? fallbackIsDark
         let radius = CGFloat(theme?.controlRadius ?? 6)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let fill = theme?.controlElevatedFill ?? Color.primary.opacity(isDark ? 0.14 : 0.08)
-        let specular = theme?.specularBorder ?? Color.white.opacity(isDark ? 0.18 : 0.72)
-        let hairline = theme?.hairlineBorder ?? Color.primary.opacity(isDark ? 0.18 : 0.12)
-        let shadowStrength = theme?.resolvedElevatedBottomShadowStrength ?? 0.45
+        let spec = theme?.resolvedSurfaceSpec ?? PurahExternalSurfaceSpec()
+        let kinematics = spec.kinematics
         let isPressed = configuration.isPressed
-        let isNeumorphic = theme?.isNeumorphic ?? false
-        let neuLight = theme?.neumorphicLightShadowColor(isDark: isDark) ?? Color.clear
-        let neuDark = theme?.neumorphicDarkShadowColor(isDark: isDark) ?? Color.clear
+        let activeScale: CGFloat = isPressed ? kinematics.pressScale : (isHovered ? kinematics.hoverScale : 1.0)
+        let activeOffsetX: CGFloat = isPressed ? kinematics.pressOffsetX : 0.0
+        let activeOffsetY: CGFloat = isPressed ? kinematics.pressOffsetY : 0.0
+        let shadowMult: Double = isPressed ? 0.25 : 1.0
+        let radiusScale: CGFloat = isPressed ? 0.45 : (isHovered ? 1.15 : 1.0)
 
         configuration.label
             .background(
-                ZStack {
-                    if isNeumorphic {
-                        PurahExternalNeumorphicSeatedShadowBackground(
-                            shape: shape,
-                            baseFill: fill,
-                            isDark: isDark,
-                            lightColor: neuLight,
-                            darkColor: neuDark,
-                            isHovered: false,
-                            isPressed: isPressed
-                        )
-                    } else {
-                        shape.fill(fill)
-                    }
-                }
+                PurahExternalSeatedShadowStackBackground(
+                    shape: shape,
+                    baseFill: fill,
+                    shadows: spec.buttonOuterShadows,
+                    theme: theme,
+                    isDark: isDark,
+                    opacityMultiplier: shadowMult,
+                    radiusScale: radiusScale
+                )
             )
             .overlay(
                 ZStack {
-                    if isNeumorphic {
-                        PurahExternalNeumorphicInnerPillowOverlay(
-                            shape: shape,
-                            isDark: isDark,
-                            lightColor: neuLight,
-                            darkColor: neuDark,
-                            isPressed: isPressed
-                        )
-                    } else {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [specular.opacity(isPressed ? 0.2 : 1.0), Color.clear],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.9
-                            )
-                            .padding(0.4)
-                        shape.strokeBorder(hairline, lineWidth: 0.85)
-                    }
+                    PurahExternalInnerShadowStackOverlay(
+                        shape: shape,
+                        shadows: spec.cardInnerShadows,
+                        theme: theme,
+                        isDark: isDark,
+                        invertForPressed: isPressed
+                    )
+                    PurahExternalStrokeStackOverlay(
+                        shape: shape,
+                        strokes: spec.buttonStrokes,
+                        theme: theme,
+                        isDark: isDark,
+                        borderWidthBoost: isHovered ? CGFloat(kinematics.hoverBorderBoost * 0.5) : 0.0,
+                        opacityMultiplier: isPressed ? 0.72 : (isHovered ? min(1.35, 1.0 + kinematics.hoverBorderBoost) : 1.0),
+                        invertForPressed: isPressed
+                    )
                 }
                 .allowsHitTesting(false)
             )
-            .shadow(
-                color: isNeumorphic
-                    ? .clear
-                    : Color.black.opacity((isDark ? 0.25 : 0.10) * shadowStrength * (isPressed ? 0.25 : 1.0)),
-                radius: isNeumorphic ? 0 : (isPressed ? 0.5 : 1.5),
-                x: 0,
-                y: isNeumorphic ? 0 : (isPressed ? 0.25 : 1.0)
-            )
-            .scaleEffect(isPressed ? 0.965 : 1.0)
+            .offset(x: activeOffsetX, y: activeOffsetY)
+            .scaleEffect(activeScale)
+            .onHover { hovering in
+                isHovered = hovering
+            }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
     }
 }
 

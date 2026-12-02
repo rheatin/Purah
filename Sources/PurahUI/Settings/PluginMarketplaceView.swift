@@ -304,9 +304,13 @@ public struct PluginMarketplaceView: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                            if isCompiling {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                            }
                             Text("market.theme.import".localized)
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(tokens.hudPrimaryInk)
@@ -324,6 +328,7 @@ public struct PluginMarketplaceView: View {
                     .menuStyle(.button)
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
+                    .disabled(isCompiling)
                     .accessibilityLabel("market.theme.import".localized)
                 } else if let devPkg = activeDevPackageURL {
                     Button {
@@ -687,6 +692,7 @@ public struct PluginMarketplaceView: View {
             isActive: ThemeManager.shared.activeThemePack.id == pack.id,
             isImported: ThemeManager.shared.importedThemePacks.contains { $0.id == pack.id },
             hasOverrides: ThemeManager.shared.hasOverrides(for: pack.id),
+            hasCustomRenderer: ThemeManager.shared.hasCustomRenderer(for: pack),
             confirmingDelete: confirmingDeleteThemeId == pack.id,
             onOpenGeneralThemes: onOpenGeneralThemes,
             onExport: {
@@ -732,13 +738,49 @@ public struct PluginMarketplaceView: View {
     private func importThemeFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [
             UTType(filenameExtension: "purahtheme") ?? .json,
             .json,
+            .folder,
         ]
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        guard exists else { return }
+
+        if isDir.boolValue {
+            let packageSwift = url.appendingPathComponent("Package.swift")
+            if FileManager.default.fileExists(atPath: packageSwift.path) {
+                isCompiling = true
+                feedbackBanner = "market.theme.compilingPackage".localized
+                Task { @MainActor in
+                    defer { isCompiling = false }
+                    do {
+                        let pack = try await ThemeManager.shared.importThemePackage(from: url)
+                        feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+                    } catch {
+                        feedbackBanner = nil
+                        sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+                        showSideloadAlert = true
+                    }
+                }
+                return
+            }
+
+            do {
+                let pack = try ThemeManager.shared.importThemeBundle(from: url)
+                feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+            } catch {
+                sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+                showSideloadAlert = true
+            }
+            return
+        }
+
         do {
             let maxBytes = ThemePackStore.maxThemePackBytes
             if let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
@@ -2272,6 +2314,7 @@ fileprivate struct ThemePackMarketCard: View {
     let isActive: Bool
     let isImported: Bool
     let hasOverrides: Bool
+    let hasCustomRenderer: Bool
     let confirmingDelete: Bool
     let onOpenGeneralThemes: (() -> Void)?
     let onExport: () -> Void
@@ -2323,6 +2366,9 @@ fileprivate struct ThemePackMarketCard: View {
             HStack(spacing: 6) {
                 themeTag(pack.materialPreset.displayLabel, color: tokens.hudSecondaryInk)
                 themeTag(pack.podAccentPolicy.displayLabel, color: tokens.hudSecondaryInk)
+                if hasCustomRenderer {
+                    themeTag("market.theme.customRendererBadge".localized, color: accentInk)
+                }
                 if hasOverrides {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 9.5, weight: .semibold))
