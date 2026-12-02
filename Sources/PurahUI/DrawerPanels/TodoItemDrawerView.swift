@@ -119,6 +119,7 @@ public struct TodoItemDrawerView: View {
                             .background(Capsule(style: .continuous).fill(status.color))
                             .foregroundColor(status.color.highContrastInk)
                             .fixedSize()
+                            .layoutPriority(2)
                     }
                 }
 
@@ -332,5 +333,7 @@ public struct TodoItemDrawerView: View {
             tintColor: podColor,
             onTogglePin: onTogglePin
         )
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
     }
 }

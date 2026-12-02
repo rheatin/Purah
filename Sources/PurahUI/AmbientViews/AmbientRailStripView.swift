@@ -512,6 +512,8 @@ public struct AmbientRailStripView: View {
 
                     pinButton(id: pod.id, isPinned: isPinned, color: color)
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
             }
             .frame(height: 22)
             .zIndex(1)

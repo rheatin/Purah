@@ -658,4 +658,130 @@ struct ThemeTests {
         #expect(theme.resolvedNSAppearance == nil)
         #expect(theme.effectiveColorScheme(fallback: .light) == .light)
     }
+
+    @Test("Sheikah Slate Menlo long event title never compresses nextUpRow Join pill")
+    func testSheikahSlateCalendarNextUpJoinButtonNotCompressed() throws {
+        let theme = ThemeManager.shared
+        let originalPackId = theme.activeThemePackId
+        let originalMono = theme.forceMonochromePods
+        defer {
+            theme.forceMonochromePods = originalMono
+            theme.selectThemePack(id: originalPackId)
+        }
+        theme.forceMonochromePods = false
+        theme.selectThemePack(id: BuiltInThemePacks.sheikahSlate.id)
+
+        let suiteName = TestDefaults.uniqueName("sheikah_calendar_join_pill")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let storage = ScopedPluginStorage(pluginId: "calendar_join_test", defaults: defaults)
+        let state = CalendarPluginState(
+            storage: storage,
+            permissionStatus: { .authorized },
+            eventFetcher: { _ in [] }
+        )
+        state.scope = .next7Days
+        state.isDecomposed = false
+        state.isUsingRealCalendar = true
+
+        let now = Date()
+        let longTitle = "K12p EVT Seasalt POR Reading Review Sync"
+        let meetURL = try #require(URL(string: "https://meet.example.com"))
+        let upcoming = CalendarEventItem(
+            id: "evt-long-next-up",
+            title: longTitle,
+            location: "Studio",
+            calendarTitle: "Work",
+            colorHex: "#5EB0F2",
+            url: meetURL,
+            startTime: now.addingTimeInterval(600),
+            endTime: now.addingTimeInterval(2400)
+        )
+        let later = CalendarEventItem(
+            id: "evt-later",
+            title: "Follow-up Sync",
+            location: "",
+            calendarTitle: "Work",
+            colorHex: "#5EB0F2",
+            startTime: now.addingTimeInterval(5400),
+            endTime: now.addingTimeInterval(7200)
+        )
+        state.events = [upcoming, later]
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        store._calendarEvents = state.events
+
+        let size = CGSize(width: 340, height: 320)
+        let appearance = try #require(NSAppearance(named: .darkAqua))
+        let view = CalendarDrawerView(state: state, store: store)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .background(Color(hex: "#0E1219"))
+            .environment(\.colorScheme, .dark)
+            .fontDesign(PurahSurfaceTokens(themePack: BuiltInThemePacks.sheikahSlate, colorScheme: .dark).fontDesign)
+
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.appearance = appearance
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = appearance
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        hosting.layoutSubtreeIfNeeded()
+        defer { window.orderOut(nil) }
+
+        #expect(hosting.fittingSize.width <= size.width + 0.5)
+
+        let pixelW = Int(size.width)
+        let pixelH = Int(size.height)
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        rep.size = size
+        appearance.performAsCurrentDrawingAppearance {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        }
+
+        // Measure the horizontal span of the solid `#5EB0F2` Join capsule inside the top nextUpRow band (y: 0..<95).
+        // When crushed to `[📹 :]` the capsule was ~24pt wide; uncompressed `[📹 Join]` is >= 44pt wide.
+        let targetBlue = try #require(HexColor.parse("#5EB0F2"))
+        var maxPillWidth = 0
+        for y in 0..<95 {
+            var rowMinX: Int?
+            var rowMaxX: Int?
+            for x in (pixelW / 2)..<pixelW {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let dr = abs(c.redComponent - targetBlue.red)
+                let dg = abs(c.greenComponent - targetBlue.green)
+                let db = abs(c.blueComponent - targetBlue.blue)
+                if dr < 0.14 && dg < 0.14 && db < 0.14 {
+                    rowMinX = min(rowMinX ?? x, x)
+                    rowMaxX = max(rowMaxX ?? x, x)
+                }
+            }
+            if let minX = rowMinX, let maxX = rowMaxX {
+                maxPillWidth = max(maxPillWidth, maxX - minX + 1)
+            }
+        }
+        #expect(maxPillWidth >= 44, "nextUpRow Join capsule was crushed horizontally (width=\(maxPillWidth)pt)")
+    }
 }

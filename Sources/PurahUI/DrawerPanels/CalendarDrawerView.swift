@@ -118,8 +118,10 @@ public struct CalendarDrawerView: View {
                             .strikethrough(isPast, color: .secondary.opacity(0.65))
                             .foregroundColor(isPast ? .secondary.opacity(0.55) : tokens.hudPrimaryInk)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                     .buttonStyle(.plain)
+                    .layoutPriority(1)
                     .help("help.openInAppleCalendar".localized)
                     .accessibilityLabel("help.openInAppleCalendar".localized)
 
@@ -136,6 +138,8 @@ public struct CalendarDrawerView: View {
                         .background(Capsule().fill(calColor))
                         .foregroundColor(calColor.highContrastInk)
                         .shadow(color: calColor.opacity(0.6), radius: 3)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                     } else if isImminent {
                         HStack(spacing: 2.5) {
                             Image(systemName: "clock.fill")
@@ -148,6 +152,8 @@ public struct CalendarDrawerView: View {
                         .background(Capsule().fill(Color.orange))
                         .foregroundColor(Color.slateInk)
                         .shadow(color: Color.orange.opacity(0.45), radius: 3)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                     } else if isPast {
                         HStack(spacing: 2.5) {
                             Image(systemName: "checkmark")
@@ -158,6 +164,8 @@ public struct CalendarDrawerView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(Color.primary.opacity(0.04)))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                     }
 
                     Spacer(minLength: 4)
@@ -172,6 +180,7 @@ public struct CalendarDrawerView: View {
                                     .font(.system(size: 10, weight: .bold))
                                 Text("calendar.action.join".localized)
                                     .font(tokens.bodyFont(size: 10, weight: .bold))
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -194,6 +203,8 @@ public struct CalendarDrawerView: View {
                             .modifier(OptionalGlow(color: podColor, enabled: isOngoing || isAlerting))
                         }
                         .buttonStyle(.tactile)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                         .help(String(format: "help.openLink".localized, url.absoluteString))
                         .accessibilityLabel(String(format: "help.openLink".localized, url.absoluteString))
                     }
@@ -203,6 +214,8 @@ public struct CalendarDrawerView: View {
                     Text(event.timeRangeLabel)
                         .font(palette.fontMono)
                         .foregroundColor(isPast ? .secondary.opacity(0.45) : .gray)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     Text("·")
                         .foregroundColor(.gray)
@@ -213,18 +226,21 @@ public struct CalendarDrawerView: View {
                             .frame(width: 4.5, height: 4.5)
                         Text(event.calendarTitle)
                             .purahBadge(size: 8, weight: .bold)
+                            .lineLimit(1)
                     }
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
                     .background(calColor.opacity(isPast ? 0.08 : 0.16))
                     .foregroundColor(calColor.opacity(isPast ? 0.45 : 1.0))
                     .cornerRadius(3)
+                    .fixedSize(horizontal: true, vertical: false)
 
                     if !event.location.isEmpty && event.location != "Apple Calendar" {
                         Text(event.location)
                             .font(.system(size: 9))
                             .foregroundColor(.gray)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
 
@@ -342,6 +358,7 @@ public struct CalendarDrawerView: View {
                         Text(scopeCase.title)
                             .font(tokens.bodyFont(size: 9, weight: isSelected ? .bold : .medium))
                             .foregroundColor(isSelected ? tokens.hudPrimaryInk : Color.gray)
+                            .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(
@@ -354,6 +371,7 @@ public struct CalendarDrawerView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .padding(.vertical, 2)
@@ -367,6 +385,7 @@ public struct CalendarDrawerView: View {
                             .font(.system(size: 9))
                         Text("calendar.openCalendar".localized)
                             .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
                     }
                     .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.horizontal, 9)
@@ -378,6 +397,7 @@ public struct CalendarDrawerView: View {
                     )
                 }
                 .buttonStyle(.tactile)
+                .fixedSize(horizontal: true, vertical: false)
 
                 Button {
                     state.loadSampleEvents(into: store)
@@ -387,6 +407,7 @@ public struct CalendarDrawerView: View {
                             .font(.system(size: 9))
                         Text("calendar.loadSampleEvents".localized)
                             .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
                     }
                     .foregroundColor(podColor)
                     .padding(.horizontal, 9)
@@ -398,6 +419,7 @@ public struct CalendarDrawerView: View {
                     )
                 }
                 .buttonStyle(.tactile)
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -531,6 +553,8 @@ public struct CalendarDrawerView: View {
                 .foregroundColor(podColor.contrastingSolidInk)
             }
             .buttonStyle(.tactile)
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
             .help(actionTitle)
             .accessibilityLabel(actionTitle)
         }
@@ -655,6 +679,7 @@ public struct CalendarDrawerView: View {
                     .strikethrough(isPast, color: .secondary.opacity(0.65))
                     .foregroundColor(isPast ? .secondary.opacity(0.55) : tokens.hudPrimaryInk)
                     .lineLimit(1)
+                    .truncationMode(.tail)
 
                 HStack(spacing: 6) {
                     Text(event.calendarTitle)
@@ -673,11 +698,13 @@ public struct CalendarDrawerView: View {
                             Text(event.location)
                                 .font(.system(size: 8.5))
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         .foregroundColor(.secondary)
                     }
                 }
             }
+            .layoutPriority(1)
 
             Spacer(minLength: 4)
 
@@ -732,6 +759,7 @@ public struct CalendarDrawerView: View {
                                 .font(.system(size: 7.5, weight: .bold))
                             Text("calendar.action.join".localized)
                                 .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                                .lineLimit(1)
                         }
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 3)
@@ -740,9 +768,12 @@ public struct CalendarDrawerView: View {
                         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.tactile)
-                    .fixedSize()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -870,6 +901,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
                         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.tactile)
+                    .fixedSize(horizontal: true, vertical: false)
                     .help("help.sampleCalendar".localized)
                     .accessibilityLabel("help.sampleCalendar".localized)
                 )
@@ -958,6 +990,8 @@ public struct CalendarAgendaOverviewDrawerView: View {
                         .strikethrough(isPast, color: .secondary.opacity(0.65))
                         .foregroundColor(isPast ? .secondary.opacity(0.55) : tokens.hudPrimaryInk)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
 
                     Spacer(minLength: 4)
 
@@ -974,7 +1008,8 @@ public struct CalendarAgendaOverviewDrawerView: View {
                         .background(Capsule().fill(calColor))
                         .foregroundColor(calColor.highContrastInk)
                         .shadow(color: calColor.opacity(0.55), radius: 3)
-                        .fixedSize()
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                     } else if isImminent {
                         HStack(spacing: 2.5) {
                             Image(systemName: "clock.fill")
@@ -987,7 +1022,8 @@ public struct CalendarAgendaOverviewDrawerView: View {
                         .background(Capsule().fill(Color.orange))
                         .foregroundColor(Color.slateInk)
                         .shadow(color: Color.orange.opacity(0.45), radius: 3)
-                        .fixedSize()
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                     } else if isPast {
                         HStack(spacing: 2.5) {
                             Image(systemName: "checkmark")
@@ -998,7 +1034,8 @@ public struct CalendarAgendaOverviewDrawerView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(Color.primary.opacity(0.04)))
-                        .fixedSize()
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                     }
 
                     if let url = event.url {
@@ -1010,6 +1047,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
                                     .font(.system(size: 7))
                                 Text("calendar.action.join".localized)
                                     .font(.system(size: 8.5, weight: .bold))
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
@@ -1018,7 +1056,8 @@ public struct CalendarAgendaOverviewDrawerView: View {
                             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.tactile)
-                        .fixedSize()
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(2)
                     }
                 }
 
