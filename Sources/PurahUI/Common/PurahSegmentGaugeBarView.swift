@@ -2,165 +2,147 @@
 import SwiftUI
 import PurahCore
 
-/// Renders tactile surface finish over an 8pt edge rail bar according to
-/// the active theme's `PurahThemeRailFinish` without altering hit testing.
+/// Renders tactile surface finish over an edge rail bar strictly from
+/// `tokens.surfaceSpec.railBar` plus any pluggable `PurahSurfaceCustomChromeLayer`
+/// for `.railBar`, with zero style-specific branching and zero hit-testing.
 public struct PurahRailFinishOverlay: View {
-    public let finish: PurahThemeRailFinish
+    public let tokens: PurahSurfaceTokens
     public let barWidth: CGFloat
     public let cornerRadius: CGFloat
     public let tintColor: Color
-
-    @Environment(\.colorScheme) private var colorScheme
+    public let edge: ScreenEdge?
 
     public init(
-        finish: PurahThemeRailFinish,
+        tokens: PurahSurfaceTokens,
         barWidth: CGFloat,
         cornerRadius: CGFloat,
-        tintColor: Color
+        tintColor: Color,
+        edge: ScreenEdge? = nil
     ) {
-        self.finish = finish
+        self.tokens = tokens
         self.barWidth = barWidth
         self.cornerRadius = cornerRadius
         self.tintColor = tintColor
+        self.edge = edge
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let isDark = (colorScheme == .dark)
+        let isDark = tokens.isDark
+        let railSpec = tokens.surfaceSpec.railBar
+        let hasCustomRailChrome = PurahSurfaceChromePolicy.activeChromeMode(tokens: tokens, slot: .railBar) != nil
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .railBar)
+        let skipsStroke = PurahSurfaceChromePolicy.skipsParametricStrokes(tokens: tokens, slot: .railBar)
 
         ZStack {
-            switch finish {
-            case .glassSheath:
-                // Specular refractive glass sheath over luminous inner core
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(isDark ? 0.34 : 0.56), location: 0.0),
-                        .init(color: Color.white.opacity(isDark ? 0.08 : 0.14), location: 0.36),
-                        .init(color: Color.clear, location: 0.65),
-                        .init(color: Color.black.opacity(isDark ? 0.16 : 0.08), location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                shape.strokeBorder(
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .railBar,
+                placement: .underlay,
+                cornerRadius: cornerRadius,
+                edge: edge,
+                accentColor: tintColor,
+                surfaceFillHex: tintColor.toHex()
+            )
+
+            if !replacesAll {
+                // 1. Horizontal cylindrical/bezel light-to-shadow sheen
+                if railSpec.leadingHighlightOpacity > 0.001 || railSpec.trailingShadowOpacity > 0.001 {
+                    let leadAlpha = railSpec.leadingHighlightOpacity * (isDark ? 0.75 : 1.0)
+                    let trailAlpha = railSpec.trailingShadowOpacity * (isDark ? 1.15 : 0.80)
                     LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? 0.42 : 0.72),
-                            Color.white.opacity(isDark ? 0.14 : 0.24)
+                        stops: [
+                            .init(color: Color.white.opacity(min(1.0, leadAlpha)), location: 0.0),
+                            .init(color: Color.white.opacity(min(1.0, leadAlpha * 0.25)), location: 0.34),
+                            .init(color: Color.clear, location: 0.62),
+                            .init(color: Color.black.opacity(min(1.0, trailAlpha)), location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+
+                // 2. Vertical inner pillow highlight & bottom roll-off
+                if railSpec.innerPillowHighlightOpacity > 0.001 {
+                    let pillowAlpha = railSpec.innerPillowHighlightOpacity * (isDark ? 0.65 : 1.0)
+                    let bottomAlpha = railSpec.trailingShadowOpacity * (isDark ? 1.0 : 0.65)
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(min(1.0, pillowAlpha)), location: 0.0),
+                            .init(color: Color.clear, location: 0.16),
+                            .init(color: Color.clear, location: 0.84),
+                            .init(color: Color.black.opacity(min(1.0, bottomAlpha)), location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
-
-            case .machinedMetal:
-                // Chamfered CNC anodized metal bar with brushed gradient + razor top catchlight
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.20), location: 0.0),
-                        .init(color: Color.white.opacity(isDark ? 0.22 : 0.32), location: 0.28),
-                        .init(color: Color.clear, location: 0.62),
-                        .init(color: Color.black.opacity(0.24), location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(0.45), location: 0.0),
-                        .init(color: Color.clear, location: 0.08),
-                        .init(color: Color.black.opacity(0.26), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                shape.strokeBorder(Color.white.opacity(isDark ? 0.18 : 0.34), lineWidth: 0.7)
-
-            case .etchedRunes:
-                // Mineral slate bar with inner luminous conduit & horizontal micro-notches
-                Canvas { context, size in
-                    let midX = size.width * 0.5
-                    var core = Path()
-                    core.move(to: CGPoint(x: midX, y: 4))
-                    core.addLine(to: CGPoint(x: midX, y: max(4, size.height - 4)))
-                    context.stroke(
-                        core,
-                        with: .color(Color.white.opacity(isDark ? 0.38 : 0.50)),
-                        style: StrokeStyle(lineWidth: 0.85, lineCap: .round)
                     )
+                }
 
-                    if size.height >= 24 {
-                        let midY = size.height * 0.5
-                        var tickYs: [CGFloat] = [midY]
-                        var offset: CGFloat = 14
-                        while (midY - offset) >= 6 && (midY + offset) <= (size.height - 6) {
-                            tickYs.append(midY - offset)
-                            tickYs.append(midY + offset)
-                            offset += 14
-                        }
-                        for y in tickYs.sorted() {
-                            var tick = Path()
-                            tick.move(to: CGPoint(x: 1.5, y: y))
-                            tick.addLine(to: CGPoint(x: max(2.5, size.width - 1.5), y: y))
-                            context.stroke(
-                                tick,
-                                with: .color(Color.black.opacity(isDark ? 0.36 : 0.22)),
-                                style: StrokeStyle(lineWidth: 0.7)
+                // 3. Optional parametric center crease and caliper ticks (for JSON-only themes without custom renderer)
+                if !hasCustomRailChrome
+                    && (railSpec.centerCreaseOpacity > 0.001 || (railSpec.tickInterval > 0 && railSpec.tickOpacity > 0.001)) {
+                    Canvas { graphics, size in
+                        if railSpec.centerCreaseOpacity > 0.001 && size.height > 8 {
+                            let midX = size.width * 0.5
+                            var core = Path()
+                            core.move(to: CGPoint(x: midX, y: 4))
+                            core.addLine(to: CGPoint(x: midX, y: max(4, size.height - 4)))
+                            graphics.stroke(
+                                core,
+                                with: .color(Color.white.opacity(railSpec.centerCreaseOpacity)),
+                                style: StrokeStyle(lineWidth: 0.85, lineCap: .round)
                             )
+                        }
+                        if railSpec.tickInterval > 2.0 && railSpec.tickOpacity > 0.001 && size.height >= 24 {
+                            let midY = size.height * 0.5
+                            var tickYs: [CGFloat] = [midY]
+                            var offset = railSpec.tickInterval
+                            while (midY - offset) >= 6 && (midY + offset) <= (size.height - 6) {
+                                tickYs.append(midY - offset)
+                                tickYs.append(midY + offset)
+                                offset += railSpec.tickInterval
+                            }
+                            for y in tickYs.sorted() {
+                                var tick = Path()
+                                tick.move(to: CGPoint(x: 1.5, y: y))
+                                tick.addLine(to: CGPoint(x: max(2.5, size.width - 1.5), y: y))
+                                graphics.stroke(
+                                    tick,
+                                    with: .color(Color.black.opacity(railSpec.tickOpacity)),
+                                    style: StrokeStyle(lineWidth: 0.7)
+                                )
+                            }
                         }
                     }
                 }
-                shape.strokeBorder(tintColor.opacity(0.45), lineWidth: 0.75)
 
-            case .paperBookmark:
-                // Warm matte bookmark ribbon with crisp highlight fold + paper edge shadow
-                LinearGradient(
-                    stops: [
-                        .init(color: Color(hex: "#FFFDF8").opacity(0.42), location: 0.0),
-                        .init(color: Color.clear, location: 0.25),
-                        .init(color: Color(hex: "#524634").opacity(0.18), location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                shape.strokeBorder(Color(hex: "#524634").opacity(0.26), lineWidth: 0.75)
-
-            case .moldedSilicone:
-                // Pillowed 3D rounded elastomer ridge: soft highlight along top/leading,
-                // cylindrical gradient across width, soft dark crease along bottom/trailing.
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(isDark ? 0.22 : 0.48), location: 0.0),
-                        .init(color: Color.white.opacity(isDark ? 0.06 : 0.16), location: 0.30),
-                        .init(color: Color.clear, location: 0.60),
-                        .init(color: Color.black.opacity(isDark ? 0.34 : 0.18), location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(isDark ? 0.24 : 0.50), location: 0.0),
-                        .init(color: Color.clear, location: 0.14),
-                        .init(color: Color.clear, location: 0.84),
-                        .init(color: Color.black.opacity(isDark ? 0.28 : 0.16), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? 0.18 : 0.55),
-                            Color.black.opacity(isDark ? 0.32 : 0.16)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.75
-                )
+                // 4. Parametric specular/contact perimeter rim
+                if !skipsStroke && !hasCustomRailChrome {
+                    let topRimAlpha = min(1.0, max(0.14, railSpec.innerPillowHighlightOpacity * (isDark ? 0.90 : 1.25)))
+                    let bottomRimAlpha = min(1.0, max(0.10, railSpec.trailingShadowOpacity * (isDark ? 1.05 : 0.75)))
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(topRimAlpha),
+                                Color.black.opacity(bottomRimAlpha)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+                }
             }
+
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .railBar,
+                placement: .overlay,
+                cornerRadius: cornerRadius,
+                edge: edge,
+                accentColor: tintColor,
+                surfaceFillHex: tintColor.toHex()
+            )
         }
         .clipShape(shape)
         .allowsHitTesting(false)
@@ -168,9 +150,6 @@ public struct PurahRailFinishOverlay: View {
 }
 
 /// One filled channel of a `PurahSegmentGaugeBarView`.
-///
-/// `ratio` is the fraction of the bar height that the channel fills; it is
-/// clamped on init so callers can pass raw telemetry without sanitising.
 public struct PurahGaugeSegment: Identifiable, Sendable {
     public let id: String
     public var ratio: Double
@@ -187,25 +166,12 @@ public struct PurahGaugeSegment: Identifiable, Sendable {
 
 /// Vertical rail-bar gauge: a rounded track with one or more filled channels
 /// growing from the bottom edge.
-///
-/// One segment reproduces the classic single-metric rail bar (Vitals' composite
-/// bar, a decomposed chip's gauged indicator). Several segments split the bar
-/// into equal-width channels so a single pod can show multiple metrics at a
-/// glance without widening the rail.
-///
-/// An empty `segments` array draws the track alone — useful for chips that keep
-/// a tinted rail without a metric behind it.
 public struct PurahSegmentGaugeBarView: View {
     public var segments: [PurahGaugeSegment]
-    /// Gap between channels. Ignored when there is a single segment.
     public var spacing: CGFloat
     public var barWidth: CGFloat
     public var height: CGFloat
-    /// Unfilled portion of the bar. Pass `tint.opacity(0.25)` for the classic
-    /// look, or a state colour for decomposed chips.
     public var trackColor: Color
-    /// Smallest visible fill so a near-zero metric still reads as "present".
-    /// Pass `0` to draw nothing at all when the ratio is zero.
     public var minimumVisibleFill: CGFloat
 
     public init(
@@ -240,7 +206,7 @@ public struct PurahSegmentGaugeBarView: View {
 
             if segments.isEmpty {
                 PurahRailFinishOverlay(
-                    finish: tokens.railFinish,
+                    tokens: tokens,
                     barWidth: barWidth,
                     cornerRadius: trackRadius,
                     tintColor: dominantColor
@@ -254,7 +220,7 @@ public struct PurahSegmentGaugeBarView: View {
                             .fill(segment.color)
                             .overlay(
                                 PurahRailFinishOverlay(
-                                    finish: tokens.railFinish,
+                                    tokens: tokens,
                                     barWidth: channelWidth,
                                     cornerRadius: channelRadius,
                                     tintColor: segment.color

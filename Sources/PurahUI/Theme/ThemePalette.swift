@@ -161,7 +161,7 @@ public struct ThemePalette: Sendable {
                     darkHex: dark.successAccentHex
                 ),
                 useGlow: light.glowEnabled || dark.glowEnabled,
-                useRuneCorners: pack.borderStyle == .runeAccent,
+                useRuneCorners: pack.resolvedSurfaceSpec().renderer?.rendererId == SheikahRuneSurfaceRenderer.rendererId,
                 cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
                 fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
                     .displayFont(size: 15, weight: .semibold),
@@ -229,7 +229,7 @@ public struct ThemePalette: Sendable {
                 darkHex: dark.successAccentHex
             ),
             useGlow: light.glowEnabled || dark.glowEnabled,
-            useRuneCorners: pack.borderStyle == .runeAccent,
+            useRuneCorners: pack.resolvedSurfaceSpec().renderer?.rendererId == SheikahRuneSurfaceRenderer.rendererId,
             cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
             fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
                 .displayFont(size: 15, weight: .semibold),
@@ -417,6 +417,8 @@ public struct PurahSurfaceTokens: Sendable {
     public let colorScheme: ColorScheme
     public let themePack: PurahThemePack
     public let variant: PurahThemeVariant
+    public let themeId: String
+    public let surfaceSpec: PurahThemeSurfaceSpec
 
     public var isDark: Bool { colorScheme == .dark }
 
@@ -430,6 +432,8 @@ public struct PurahSurfaceTokens: Sendable {
 
     public init(themePack: PurahThemePack, colorScheme: ColorScheme) {
         self.themePack = themePack
+        self.themeId = themePack.id
+        self.surfaceSpec = themePack.resolvedSurfaceSpec()
         let effectiveScheme: ColorScheme
         switch themePack.fixedAppearanceMode {
         case .dark:
@@ -469,13 +473,13 @@ public struct PurahSurfaceTokens: Sendable {
     public var successAccent: Color { Color(hex: variant.successAccentHex) }
 
     public var hudFill: Color {
-        materialPreset == .liquidGlass
+        surfaceSpec.hudPillElevated
             ? (isDark ? Color.black.opacity(0.46) : Color.white.opacity(0.76))
             : surface2.opacity(0.88)
     }
 
     public var hudStrongFill: Color {
-        materialPreset == .liquidGlass
+        surfaceSpec.hudPillElevated
             ? (isDark ? Color.black.opacity(0.64) : Color.white.opacity(0.88))
             : surface3.opacity(0.95)
     }
@@ -496,13 +500,13 @@ public struct PurahSurfaceTokens: Sendable {
     public var glowEnabled: Bool { variant.glowEnabled }
     public var glowStrength: Double { variant.glowStrength }
 
-    // MARK: - Surface Physics Tokens (Schema v2)
+    // MARK: - Surface Physics Tokens (Legacy & Spec Bridge)
     public var physics: PurahThemeSurfacePhysics { themePack.physics }
-    public var backdropMode: PurahThemeBackdropMode { physics.backdropMode }
-    public var topLightSheenStrength: Double { physics.topLightSheenStrength }
+    public var backdropMode: PurahThemeBackdropMode { surfaceSpec.backdropMode }
+    public var topLightSheenStrength: Double { surfaceSpec.topLightSheenStrength }
     public var grainKind: PurahThemeGrainKind { physics.grainKind }
-    public var grainIntensity: Double { physics.grainIntensity }
-    public var grainScale: Double { physics.grainScale }
+    public var grainIntensity: Double { surfaceSpec.texture.intensity }
+    public var grainScale: Double { surfaceSpec.texture.scale }
     public var elevatedSpecularStrength: Double { physics.elevatedSpecularStrength }
     public var elevatedBottomShadowStrength: Double { physics.elevatedBottomShadowStrength }
     public var recessedInnerShadowStrength: Double { physics.recessedInnerShadowStrength }
@@ -522,29 +526,15 @@ public struct PurahSurfaceTokens: Sendable {
     }
 
     public var recessedWellFill: Color {
-        if materialPreset == .liquidGlass {
-            return isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.085)
-        }
-        if isNeumorphic {
+        switch surfaceSpec.recessedFillStyle {
+        case .tintedSameSurface:
             return surface3.opacity(0.96)
+        case .darkenedCutout:
+            if surfaceSpec.backdropMode == .hudGlass {
+                return isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.085)
+            }
+            return isDark ? surface0.opacity(0.92) : surface3.opacity(0.94)
         }
-        return isDark ? surface0.opacity(0.92) : surface3.opacity(0.94)
-    }
-
-    public var isNeumorphic: Bool {
-        borderStyle == .neumorphicExtruded || materialPreset == .neumorphicSoft
-    }
-
-    public var neumorphicLightShadowColor: Color {
-        isDark
-            ? Color.white.opacity(0.065 + 0.055 * elevatedSpecularStrength)
-            : Color.white.opacity(0.75 + 0.20 * elevatedSpecularStrength)
-    }
-
-    public var neumorphicDarkShadowColor: Color {
-        isDark
-            ? Color.black.opacity(0.55 + 0.25 * elevatedBottomShadowStrength)
-            : Color(hex: "#B5BDCB").opacity(0.52 + 0.28 * elevatedBottomShadowStrength)
     }
 
     public var recessedTopShadowColor: Color {

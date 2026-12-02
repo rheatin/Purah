@@ -1,13 +1,55 @@
 import SwiftUI
 import AppKit
+import CoreText
+import PurahCore
 
 public final class PurahFontResolver: @unchecked Sendable {
     public static let shared = PurahFontResolver()
 
+    private static let supportedFontExtensions: Set<String> = ["ttf", "otf", "ttc", "otc"]
+
     private var cache: [String: Bool] = [:]
+    private var registeredFontURLs: Set<URL> = []
     private let lock = NSLock()
 
     private init() {}
+
+    /// Idempotently registers any bundled `.ttf` / `.otf` fonts declared in
+    /// `pack.bundledFonts` for process-wide use via CoreText. Repeated calls for the
+    /// same canonical file URL are $O(1)$ no-ops.
+    @MainActor
+    public static func registerBundledFontsIfNeeded(
+        for pack: PurahThemePack,
+        store: ThemePackStore
+    ) {
+        guard let fontPaths = pack.bundledFonts, !fontPaths.isEmpty else { return }
+        for relativePath in fontPaths {
+            guard let fontURL = store.resolveBundleAssetURL(themeId: pack.id, relativePath: relativePath) else {
+                continue
+            }
+            let ext = fontURL.pathExtension.lowercased()
+            guard supportedFontExtensions.contains(ext) else { continue }
+            shared.registerFontIfNeeded(at: fontURL)
+        }
+    }
+
+    public func registerFontIfNeeded(at url: URL) {
+        let canonical = url.standardizedFileURL
+        lock.lock()
+        if registeredFontURLs.contains(canonical) {
+            lock.unlock()
+            return
+        }
+        registeredFontURLs.insert(canonical)
+        lock.unlock()
+
+        CTFontManagerRegisterFontsForURL(canonical as CFURL, .process, nil)
+
+        // Invalidate availability cache so newly registered families resolve immediately.
+        lock.lock()
+        cache.removeAll()
+        lock.unlock()
+    }
 
     public static func systemDesignAlias(for name: String) -> Font.Design? {
         switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {

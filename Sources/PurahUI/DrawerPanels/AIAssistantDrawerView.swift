@@ -716,10 +716,10 @@ public struct AISlashSuggestionsPopupView: View {
                 shape.fill(tokens.surface1)
                 shape.fill(tokens.cardFill)
                 PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity * 0.55,
-                    scale: tokens.grainScale,
-                    isDark: tokens.isDark
+                    texture: tokens.surfaceSpec.texture,
+                    themeId: tokens.themeId,
+                    isDark: tokens.isDark,
+                    intensityScale: 0.55
                 )
                 .clipShape(shape)
             }
@@ -965,10 +965,10 @@ public struct AISessionHistoryManagerView: View {
                 shape.fill(tokens.surface1)
                 shape.fill(tokens.cardFill)
                 PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity * 0.55,
-                    scale: tokens.grainScale,
-                    isDark: tokens.isDark
+                    texture: tokens.surfaceSpec.texture,
+                    themeId: tokens.themeId,
+                    isDark: tokens.isDark,
+                    intensityScale: 0.55
                 )
                 .clipShape(shape)
             }
@@ -1396,10 +1396,10 @@ struct InDrawerDropdown<Trigger: View>: View {
             shape.fill(tokens.surface1)
             shape.fill(tokens.cardFill)
             PurahMaterialGrainOverlay(
-                grainKind: tokens.grainKind,
-                intensity: tokens.grainIntensity * 0.55,
-                scale: tokens.grainScale,
-                isDark: tokens.isDark
+                texture: tokens.surfaceSpec.texture,
+                themeId: tokens.themeId,
+                isDark: tokens.isDark,
+                intensityScale: 0.55
             )
             .clipShape(shape)
         }
