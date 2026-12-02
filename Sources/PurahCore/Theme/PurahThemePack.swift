@@ -281,6 +281,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     public var geometry: PurahThemeGeometry
     public var typography: PurahThemeTypography
     public var physics: PurahThemeSurfacePhysics
+    public var surfaceSpec: PurahThemeSurfaceSpec?
+    public var bundledFonts: [String]?
     public var customizableSettings: [PurahThemeSettingDescriptor]?
     public var dark: PurahThemeVariant?
     public var light: PurahThemeVariant?
@@ -289,7 +291,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, version, summary
         case materialPreset, borderStyle, typographyStyle, podAccentPolicy, geometry
-        case typography, physics, customizableSettings
+        case typography, physics, surfaceSpec, bundledFonts, customizableSettings
         case dark, light
     }
 
@@ -307,6 +309,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         geometry: PurahThemeGeometry = .init(),
         typography: PurahThemeTypography = .default,
         physics: PurahThemeSurfacePhysics? = nil,
+        surfaceSpec: PurahThemeSurfaceSpec? = nil,
+        bundledFonts: [String]? = nil,
         customizableSettings: [PurahThemeSettingDescriptor]? = nil,
         dark: PurahThemeVariant?,
         light: PurahThemeVariant?,
@@ -325,6 +329,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         self.geometry = geometry
         self.typography = typography
         self.physics = physics ?? PurahThemeSurfacePhysics.defaultPhysics(for: materialPreset)
+        self.surfaceSpec = surfaceSpec
+        self.bundledFonts = bundledFonts
         self.customizableSettings = customizableSettings
         self.dark = dark
         self.light = light
@@ -349,6 +355,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
             typography: try container.decodeIfPresent(PurahThemeTypography.self, forKey: .typography) ?? .default,
             physics: try container.decodeIfPresent(PurahThemeSurfacePhysics.self, forKey: .physics)
                 ?? PurahThemeSurfacePhysics.defaultPhysics(for: decodedMaterialPreset),
+            surfaceSpec: try container.decodeIfPresent(PurahThemeSurfaceSpec.self, forKey: .surfaceSpec),
+            bundledFonts: try container.decodeIfPresent([String].self, forKey: .bundledFonts),
             customizableSettings: try container.decodeIfPresent([PurahThemeSettingDescriptor].self, forKey: .customizableSettings),
             dark: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .dark),
             light: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .light),
@@ -371,9 +379,32 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         try container.encode(geometry, forKey: .geometry)
         try container.encode(typography, forKey: .typography)
         try container.encode(physics, forKey: .physics)
+        try container.encodeIfPresent(surfaceSpec, forKey: .surfaceSpec)
+        try container.encodeIfPresent(bundledFonts, forKey: .bundledFonts)
         try container.encodeIfPresent(customizableSettings, forKey: .customizableSettings)
         try container.encodeIfPresent(dark, forKey: .dark)
         try container.encodeIfPresent(light, forKey: .light)
+    }
+
+    /// Returns the orthogonal `PurahThemeSurfaceSpec` for this theme pack, using any
+    /// explicitly authored `surfaceSpec` or deterministically synthesizing one from legacy
+    /// `(materialPreset, borderStyle, geometry, physics)`, and optionally applying user
+    /// tactility overrides.
+    public func resolvedSurfaceSpec(override: PurahThemeUserOverride? = nil) -> PurahThemeSurfaceSpec {
+        let base = surfaceSpec ?? PurahThemeSurfaceSpec.synthesized(
+            materialPreset: materialPreset,
+            borderStyle: borderStyle,
+            geometry: geometry,
+            physics: physics
+        )
+        guard let override, !override.isEmpty else {
+            return base
+        }
+        return base.applying(
+            override: override,
+            basePhysics: physics,
+            baseBorderWidth: geometry.borderWidth
+        )
     }
 
     public var supportedAppearances: [AppAppearanceMode] {
