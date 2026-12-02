@@ -592,16 +592,37 @@ private struct ClipboardOverviewRow: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                state.toggleFavorite(id: item.id)
-                context.performHaptic(.alignment)
-            } label: {
-                Image(systemName: item.isFavorite ? "star.fill" : "star")
-                    .font(.system(size: 10))
-                    .foregroundColor(item.isFavorite ? tokens.warningAccent : (isHovered ? rowAccent : .secondary.opacity(0.45)))
+            HStack(spacing: 5) {
+                let isPreviewPinned = ClipboardHoverPreviewController.shared.pinnedItemId == item.id
+                Button {
+                    ClipboardHoverPreviewController.shared.togglePin(
+                        item: item,
+                        edge: context.edge,
+                        palette: palette,
+                        drawerWidth: context.drawerWidth,
+                        store: context.store
+                    )
+                    context.performHaptic(.alignment)
+                } label: {
+                    Image(systemName: isPreviewPinned ? "eye.fill" : "eye")
+                        .font(.system(size: 10))
+                        .foregroundColor(isPreviewPinned ? palette.primaryAccent : (isHovered ? .secondary : .clear))
+                }
+                .buttonStyle(.plain)
+                .help(isPreviewPinned ? "Unpin preview" : "Pin interactive preview")
+                .accessibilityLabel(isPreviewPinned ? "Unpin preview" : "Pin interactive preview")
+
+                Button {
+                    state.toggleFavorite(id: item.id)
+                    context.performHaptic(.alignment)
+                } label: {
+                    Image(systemName: item.isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 10))
+                        .foregroundColor(item.isFavorite ? tokens.warningAccent : (isHovered ? rowAccent : .secondary.opacity(0.45)))
+                }
+                .buttonStyle(.plain)
+                .help(item.isFavorite ? "Unstar item" : "Star item")
             }
-            .buttonStyle(.plain)
-            .help(item.isFavorite ? "Unstar item" : "Star item")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -613,7 +634,21 @@ private struct ClipboardOverviewRow: View {
         )
         .contentShape(Rectangle())
         .onHover { hovering in
+            let wasHovered = isHovered
             withAnimation(PurahMotionPolicy.hover) { isHovered = hovering }
+            if hovering {
+                ClipboardHoverPreviewController.shared.show(
+                    item: item,
+                    edge: context.edge,
+                    palette: palette,
+                    drawerWidth: context.drawerWidth
+                )
+            } else if wasHovered {
+                ClipboardHoverPreviewController.shared.hide()
+            }
+        }
+        .onDisappear {
+            ClipboardHoverPreviewController.shared.hide()
         }
         .onTapGesture {
             state.copyItem(item)

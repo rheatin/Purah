@@ -154,6 +154,7 @@ public struct ScriptItemDrawerView: View {
                                 .background(Capsule().fill(borderAccent.opacity(0.16)))
                                 .foregroundColor(borderAccent)
                                 .fixedSize()
+                                .layoutPriority(2)
                         }
 
                         if isRunning {
@@ -250,6 +251,8 @@ public struct ScriptItemDrawerView: View {
             tintColor: podColor,
             onTogglePin: onTogglePin
         )
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
     }
 
     private func badgeText(for type: ScriptCommandType) -> String {

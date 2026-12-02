@@ -80,6 +80,7 @@ public struct PurahHeaderButton: View {
             ) { label }
         }
         .buttonStyle(.tactile)
+        .fixedSize(horizontal: true, vertical: false)
         .onHover { isHovered = $0 }
         .help(helpText)
         .accessibilityLabel(helpText)
@@ -735,5 +736,7 @@ public struct PurahHostHeaderTrailingView: View {
                 }
             }
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
     }
 }

@@ -32,5 +32,7 @@ public struct PurahDrawerHeaderTools: View {
             PurahHeaderButton(systemImage: "gearshape", help: settingsHelp, action: onSettings)
             PurahPinButton(isPinned: isPinned, tintColor: tintColor, showsDisc: false, action: onTogglePin)
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
     }
 }

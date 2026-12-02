@@ -60,8 +60,23 @@ public struct ClipboardHoverApertureView: View {
             }
         }
         .padding(14)
-        .frame(minWidth: 260)
-        .liquidDrawerBackground(shape: apertureShape, accentColor: tokens.primaryAccent)
+        .frame(minWidth: 280, idealWidth: 344, maxWidth: 380)
+        .liquidDrawerBackground(shape: apertureShape, accentColor: tokens.primaryAccent, includesOuterShadow: false)
+        .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private static func estimatedTextPreviewHeight(for text: String) -> CGFloat {
+        let sample = text.count > 4000 ? String(text.prefix(4000)) : text
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let rect = (sample as NSString).boundingRect(
+            with: NSSize(width: 316, height: 10_000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: paragraph]
+        )
+        let padded = ceil(rect.height) + 18
+        return min(max(padded, 56), 220)
     }
 
     @ViewBuilder
@@ -242,6 +257,7 @@ public struct ClipboardHoverApertureView: View {
 
             // A pinned full-text preview is long-form: keep the indicators so a
             // clipped snippet never looks like a complete one.
+            let bodyHeight = Self.estimatedTextPreviewHeight(for: text)
             PurahScrollableBody(indicators: .automatic) {
                 Text(text)
                     .font(.system(size: 11, design: .monospaced))
@@ -249,9 +265,11 @@ public struct ClipboardHoverApertureView: View {
                     .textSelection(.enabled)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundColor(tokens.hudPrimaryInk)
             }
-            .frame(maxWidth: 360, maxHeight: 220)
+            .frame(minWidth: 260, idealWidth: 336, maxWidth: 360)
+            .frame(minHeight: bodyHeight, idealHeight: bodyHeight, maxHeight: 220)
             .background(isDark ? Color.black.opacity(0.20) : Color.black.opacity(0.04))
             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             .overlay(
@@ -342,7 +360,7 @@ private struct FilePreviewThumbnailView: View {
             .resizable()
             .aspectRatio(contentMode: .fit)
             .frame(maxWidth: 240, maxHeight: 180)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .center)
             .padding(8)
             .background(isDark ? Color.black.opacity(0.25) : Color.black.opacity(0.045))
             .cornerRadius(CGFloat(tokens.geometry.cardRadius))
@@ -373,6 +391,7 @@ public final class ClipboardHoverPreviewController {
     @ObservationIgnored private var pendingItemId: String?
     @ObservationIgnored private var showWorkItem: DispatchWorkItem?
     @ObservationIgnored private var hideWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var presentationGeneration: UInt64 = 0
 
     private init() {}
 
@@ -557,15 +576,26 @@ public final class ClipboardHoverPreviewController {
     }
 
     private func presentApertureView(_ view: ClipboardHoverApertureView, edge: MountEdge, drawerWidth: CGFloat, isInteractive: Bool = false) {
+        presentationGeneration &+= 1
         let targetPanel = getOrCreatePanel()
         targetPanel.ignoresMouseEvents = !isInteractive
         let hostingView = NSHostingView(rootView: view)
+        hostingView.sizingOptions = [.intrinsicContentSize]
         hostingView.wantsLayer = true
         targetPanel.contentView = hostingView
+        hostingView.layoutSubtreeIfNeeded()
+
+        let cornerRadius = CGFloat(ThemeManager.shared.activeThemePack.geometry.drawerOuterRadius)
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        hostingView.layer?.cornerRadius = cornerRadius
+        hostingView.layer?.cornerCurve = .continuous
+        hostingView.layer?.masksToBounds = true
 
         let fittingSize = hostingView.fittingSize
-        let width = max(fittingSize.width, 280)
-        let height = max(fittingSize.height, 160)
+        let rawWidth = fittingSize.width.isFinite ? fittingSize.width : 360
+        let rawHeight = fittingSize.height.isFinite ? fittingSize.height : 200
+        let width = min(max(ceil(rawWidth), 280), 400)
+        let height = min(max(ceil(rawHeight), 100), 460)
 
         // Calculate detached sidecar position right adjacent to the drawer
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
@@ -575,23 +605,28 @@ public final class ClipboardHoverPreviewController {
         let x: CGFloat = {
             if edge == .left {
                 // To the right of the drawer
-                return min(visibleRect.minX + drawerWidth + 14.0, visibleRect.maxX - width - 10.0)
+                return min(visibleRect.minX + drawerWidth + 4.0, visibleRect.maxX - width - 4.0)
             } else {
                 // To the left of the drawer
-                return max(visibleRect.maxX - drawerWidth - width - 14.0, visibleRect.minX + 10.0)
+                return max(visibleRect.maxX - drawerWidth - width - 4.0, visibleRect.minX + 4.0)
             }
         }()
 
         // Vertically centered on mouse cursor, clamped safely within visible screen boundaries
         let rawY = mouseLoc.y - (height / 2.0)
-        let y = min(max(rawY, visibleRect.minY + 20.0), visibleRect.maxY - height - 20.0)
+        let y = min(max(rawY, visibleRect.minY + 10.0), visibleRect.maxY - height - 10.0)
 
+        let wasVisible = targetPanel.isVisible
         targetPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
-        targetPanel.alphaValue = 0.0
+        targetPanel.invalidateShadow()
+        if !wasVisible {
+            targetPanel.alphaValue = 0.0
+        }
         targetPanel.orderFrontRegardless()
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
+            context.allowsImplicitAnimation = true
             targetPanel.animator().alphaValue = 1.0
         }
     }
@@ -614,6 +649,7 @@ public final class ClipboardHoverPreviewController {
     }
 
     public func forceHide() {
+        presentationGeneration &+= 1
         pinnedItemId = nil
         boundStore?.activePreviewScreenFrame = nil
         panel?.ignoresMouseEvents = true
@@ -638,12 +674,14 @@ public final class ClipboardHoverPreviewController {
             return
         }
 
+        let gen = presentationGeneration
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.12
+            context.allowsImplicitAnimation = true
             panel.animator().alphaValue = 0.0
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self = self, self.activeItemId == nil else { return }
+                guard let self = self, self.presentationGeneration == gen, self.activeItemId == nil else { return }
                 self.panel?.orderOut(nil)
                 // Immediately drop strong reference to hostingView and image bitmaps to release 100% memory!
                 self.panel?.contentView = nil
@@ -656,17 +694,19 @@ public final class ClipboardHoverPreviewController {
             return existing
         }
         let p = NSPanel(
-            contentRect: .zero,
-            styleMask: [.borderless, .nonactivatingPanel],
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 220),
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         p.level = NSWindow.Level(NSWindow.Level.floating.rawValue + 1)
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = false
+        p.hasShadow = true
         p.ignoresMouseEvents = true // Zero mouse hijacking, clicks pass through or stay with parent
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
 
         self.panel = p
         return p

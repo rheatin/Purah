@@ -35,6 +35,8 @@ public struct CalendarSteppedRowAccessory: View {
             }
             openButton
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
     }
 
     private func joinButton(url: URL) -> some View {
@@ -61,6 +63,8 @@ public struct CalendarSteppedRowAccessory: View {
                 .modifier(OptionalGlow(color: calColor, enabled: event.isOngoing))
         }
         .buttonStyle(.tactile)
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
         .help(String(format: "help.openLink".localized, url.absoluteString))
         .accessibilityLabel(String(format: "help.openLink".localized, url.absoluteString))
     }
@@ -76,6 +80,8 @@ public struct CalendarSteppedRowAccessory: View {
                 .foregroundColor(calColor)
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
         .help("help.openInAppleCalendar".localized)
         .accessibilityLabel("help.openInAppleCalendar".localized)
     }
@@ -152,12 +158,14 @@ public struct CalendarSteppedBodyView: View {
                         .background(calColor.opacity(0.15))
                         .foregroundColor(calColor)
                         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .fixedSize(horizontal: true, vertical: false)
                     }
 
                     Text(event.timeRangeLabel)
                         .font(tokens.monoFont(size: 8.5, weight: .medium))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     if hasLocation {
                         HStack(spacing: 2.5) {

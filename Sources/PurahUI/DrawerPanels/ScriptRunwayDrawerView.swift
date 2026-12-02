@@ -81,6 +81,7 @@ public struct ScriptRunwayDrawerView: View {
                                     .foregroundColor(tokens.dangerAccent)
                                     .lineLimit(1)
                                     .fixedSize()
+                                    .layoutPriority(2)
                             }
                         }
                         .padding(.horizontal, PurahItemRhythm.rowHorizontalInset)
@@ -322,11 +323,14 @@ public struct ScriptRunwayDrawerView: View {
         }
         Text(text)
             .font(.system(size: 6.5, weight: .bold, design: .monospaced))
+            .lineLimit(1)
             .padding(.horizontal, 3.5)
             .padding(.vertical, 1)
             .background(badgeColor.opacity(0.18))
             .foregroundColor(badgeColor)
             .cornerRadius(3)
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
     }
 }
 

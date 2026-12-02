@@ -434,6 +434,8 @@ public struct CalendarPlugin: PurahPodPlugin {
                 rowScale: PurahSteppedCardMetrics.rowScale(cardHeight: context.slotHeight),
                 store: context.store
             )
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
         )
     }
 }
