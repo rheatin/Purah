@@ -883,7 +883,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
     }
 
     private func renderClipboardDrawerHalfBitmaps() async throws -> [(label: String, rep: NSBitmapImageRep)] {
-        let pack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
+        let pack = BuiltInThemePacks.tactileStudio
         let defaults = TestDefaults.make(TestDefaults.uniqueName("acceptance_clipboard_tactile"))
         let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
         defer { cleanup() }
@@ -1054,10 +1054,24 @@ struct ThemeVisualAcceptanceSnapshotTests {
         let theme = ThemeManager.shared
         let originalId = theme.activeThemePackId
         let originalMono = theme.forceMonochromePods
+        let marketFixturePacks = [
+            BuiltInThemePacks.obsidianMono,
+            BuiltInThemePacks.daylightPaper,
+            BuiltInThemePacks.tactileStudio
+        ]
+        var importedFixtureIDs: [String] = []
+        for fixture in marketFixturePacks where theme.packStore.rawPack(for: fixture.id) == nil {
+            let encoded = try JSONEncoder().encode(fixture)
+            _ = try theme.importThemePack(from: encoded)
+            importedFixtureIDs.append(fixture.id)
+        }
         defer {
             theme.resetOverrides(for: "tactile-studio")
             theme.forceMonochromePods = originalMono
             theme.selectThemePack(id: originalId)
+            for id in importedFixtureIDs {
+                try? theme.deleteImportedThemePack(id: id)
+            }
         }
         theme.forceMonochromePods = false
 
@@ -1632,7 +1646,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
     }
 
     private func renderCalendarDrawerBitmaps() async throws -> [(label: String, rep: NSBitmapImageRep)] {
-        let pack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
+        let pack = BuiltInThemePacks.tactileStudio
         let colSize = CGSize(width: 360, height: 484)
         let now = Date()
         var calendarBitmaps: [(String, NSBitmapImageRep)] = []
@@ -1671,7 +1685,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
         size: CGSize,
         to url: URL
     ) async throws -> [(label: String, rep: NSBitmapImageRep)] {
-        let pack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
+        let pack = BuiltInThemePacks.tactileStudio
         let colSize = CGSize(width: 360, height: 484)
         let now = Date()
         var columnImages: [NSImage] = []

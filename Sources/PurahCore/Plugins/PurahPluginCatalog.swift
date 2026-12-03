@@ -23,6 +23,7 @@ public struct PurahThemeCatalogEntry: Identifiable, Codable, Sendable, Equatable
     public let version: String
     public let summary: String
     public let downloadUrl: String?
+    public let sha256: String?
     public let previewSwatches: [String]
     public let supportedAppearances: [String]
     public let podAccentPolicy: PurahPodAccentPolicy
@@ -30,7 +31,7 @@ public struct PurahThemeCatalogEntry: Identifiable, Codable, Sendable, Equatable
     public let website: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, author, version, summary, downloadUrl
+        case id, name, author, version, summary, downloadUrl, sha256
         case previewSwatches, supportedAppearances, podAccentPolicy, tags, website
     }
 
@@ -41,6 +42,7 @@ public struct PurahThemeCatalogEntry: Identifiable, Codable, Sendable, Equatable
         version: String = "1.0.0",
         summary: String = "",
         downloadUrl: String?,
+        sha256: String? = nil,
         previewSwatches: [String],
         supportedAppearances: [String],
         podAccentPolicy: PurahPodAccentPolicy,
@@ -53,6 +55,7 @@ public struct PurahThemeCatalogEntry: Identifiable, Codable, Sendable, Equatable
         self.version = version
         self.summary = summary
         self.downloadUrl = downloadUrl
+        self.sha256 = sha256
         self.previewSwatches = previewSwatches
         self.supportedAppearances = supportedAppearances
         self.podAccentPolicy = podAccentPolicy
@@ -68,6 +71,7 @@ public struct PurahThemeCatalogEntry: Identifiable, Codable, Sendable, Equatable
         version = try container.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0"
         summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
         downloadUrl = try container.decodeIfPresent(String.self, forKey: .downloadUrl)
+        sha256 = try container.decodeIfPresent(String.self, forKey: .sha256)
         previewSwatches = try container.decodeIfPresent([String].self, forKey: .previewSwatches) ?? []
         supportedAppearances = try container.decodeIfPresent([String].self, forKey: .supportedAppearances) ?? []
         podAccentPolicy = try container.decodeIfPresent(PurahPodAccentPolicy.self, forKey: .podAccentPolicy) ?? .perPod
@@ -190,23 +194,29 @@ public struct RemotePluginCatalogProvider: PluginCatalogProviding {
         self.session = session
     }
     public func fetchCatalog() async throws -> Data {
-        var request = URLRequest(url: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Purah-Market/1", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 15.0
+        let candidates = ReleaseMirror.candidates(for: url)
+        var lastError: Error = PluginCatalogError.network("Unable to fetch catalog")
 
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw PluginCatalogError.network(error.localizedDescription)
+        for (index, candidate) in candidates.enumerated() {
+            var request = URLRequest(url: candidate)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Purah-Market/1", forHTTPHeaderField: "User-Agent")
+            request.timeoutInterval = index == 0 ? 8.0 : 15.0
+
+            do {
+                let (data, response) = try await session.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                if status == 200 {
+                    return data
+                }
+                lastError = PluginCatalogError.badStatus(status)
+            } catch {
+                if error is CancellationError { throw error }
+                lastError = PluginCatalogError.network(error.localizedDescription)
+            }
         }
 
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-        guard status == 200 else {
-            throw PluginCatalogError.badStatus(status)
-        }
-        return data
+        throw lastError
     }
 }
 
@@ -260,11 +270,10 @@ public final class PluginCatalogService: Sendable {
 
     public var hasRemoteSource: Bool { provider != nil }
 
-    /// The published catalog endpoint, or `nil` while no catalog repo exists.
-    ///
-    /// Kept here rather than hardcoded at the call site so pointing the
-    /// marketplace at a real index is a one-line change once the repo is up.
-    public static var catalogURL: URL? { nil }
+    /// The published official Purah-Market catalog endpoint.
+    public static var catalogURL: URL? {
+        URL(string: "https://raw.githubusercontent.com/rheatin/Purah-Market/main/catalog.json")
+    }
 
     public var catalogURL: URL? { Self.catalogURL }
 

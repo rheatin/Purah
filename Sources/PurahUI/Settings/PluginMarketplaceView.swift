@@ -1,6 +1,7 @@
 // Sources/PurahUI/Settings/PluginMarketplaceView.swift
 import SwiftUI
 import AppKit
+import CryptoKit
 import UniformTypeIdentifiers
 import PurahCore
 
@@ -835,28 +836,62 @@ public struct PluginMarketplaceView: View {
             return
         }
         let maxBytes = ThemePackStore.maxThemePackBytes
+        let candidates = ReleaseMirror.candidates(for: url)
+        var downloadedData: Data?
+        var lastError: Error = URLError(.badServerResponse)
+
         do {
-            let (bytes, response) = try await URLSession.shared.bytes(from: url)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200...299).contains(httpResponse.statusCode) else {
-                throw URLError(.badServerResponse)
-            }
-            let expectedBytes = httpResponse.expectedContentLength
-            if expectedBytes > Int64(maxBytes) {
-                throw URLError(.dataLengthExceedsMaximum)
-            }
-            var data = Data()
-            if expectedBytes > 0 {
-                data.reserveCapacity(Int(expectedBytes))
-            }
-            for try await byte in bytes {
-                try Task.checkCancellation()
-                data.append(byte)
-                if data.count > maxBytes {
-                    throw URLError(.dataLengthExceedsMaximum)
+            for (index, candidate) in candidates.enumerated() {
+                var request = URLRequest(url: candidate)
+                request.timeoutInterval = index == 0 ? 10.0 : 20.0
+                do {
+                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    guard let httpResponse = response as? HTTPURLResponse,
+                          (200...299).contains(httpResponse.statusCode) else {
+                        lastError = URLError(.badServerResponse)
+                        continue
+                    }
+                    let expectedBytes = httpResponse.expectedContentLength
+                    if expectedBytes > Int64(maxBytes) {
+                        throw URLError(.dataLengthExceedsMaximum)
+                    }
+                    var data = Data()
+                    if expectedBytes > 0 {
+                        data.reserveCapacity(Int(expectedBytes))
+                    }
+                    for try await byte in bytes {
+                        try Task.checkCancellation()
+                        data.append(byte)
+                        if data.count > maxBytes {
+                            throw URLError(.dataLengthExceedsMaximum)
+                        }
+                    }
+                    downloadedData = data
+                    break
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let error as URLError where error.code == .cancelled || error.code == .dataLengthExceedsMaximum {
+                    throw error
+                } catch {
+                    lastError = error
                 }
             }
+
             try Task.checkCancellation()
+            guard let data = downloadedData else {
+                throw lastError
+            }
+            if let expectedDigest = entry.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !expectedDigest.isEmpty {
+                let actualDigest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                guard actualDigest == expectedDigest else {
+                    throw NSError(
+                        domain: "PurahThemeMarket",
+                        code: 1001,
+                        userInfo: [NSLocalizedDescriptionKey: "Downloaded theme SHA-256 digest mismatch."]
+                    )
+                }
+            }
             let pack = try ThemeManager.shared.importThemePack(from: data)
             feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
         } catch is CancellationError {

@@ -337,6 +337,67 @@ struct PluginCatalogTests {
         }
         #expect(failing.remoteThemes.map(\.id) == ["com.example.remote-theme"])
     }
+
+    @Test("Official Purah-Market catalog URL is configured, decodes sha256, and admits migrated official themes")
+    func testPurahMarketCatalogWiringAndMigratedThemes() async throws {
+        let url = try #require(PluginCatalogService.catalogURL)
+        #expect(url.absoluteString == "https://raw.githubusercontent.com/rheatin/Purah-Market/main/catalog.json")
+        #expect(ReleaseMirror.candidates(for: url).count > 1)
+
+        let rawJSON = """
+        {
+          "schemaVersion": 1,
+          "plugins": [],
+          "themes": [
+            {
+              "id": "obsidian-mono",
+              "name": "Obsidian Mono",
+              "downloadUrl": "https://raw.githubusercontent.com/rheatin/Purah-Market/main/themes/obsidian-mono.purahtheme",
+              "sha256": "37687b3c1075e1116c463649f1449b13c54bdcb9bb8d9f415d6a9a03bcb46e83",
+              "previewSwatches": ["#07080B"],
+              "supportedAppearances": ["dark", "light"],
+              "podAccentPolicy": "monochrome",
+              "tags": ["official"]
+            },
+            {
+              "id": "daylight-paper",
+              "name": "Daylight Paper",
+              "downloadUrl": "https://raw.githubusercontent.com/rheatin/Purah-Market/main/themes/daylight-paper.purahtheme",
+              "sha256": "9530914b7f8448eda6dd750ebfc120fb10ec89adb91f26c076c9a7f345406af2",
+              "previewSwatches": ["#FAF7F0"],
+              "supportedAppearances": ["dark", "light"],
+              "podAccentPolicy": "perPod",
+              "tags": ["official"]
+            },
+            {
+              "id": "tactile-studio",
+              "name": "Tactile Studio",
+              "downloadUrl": "https://raw.githubusercontent.com/rheatin/Purah-Market/main/themes/tactile-studio.purahtheme",
+              "sha256": "2e5d71c9c8490c8b7b0964d08ac91948f29f78423f6f19351452d97ce96bd512",
+              "previewSwatches": ["#20242A"],
+              "supportedAppearances": ["dark", "light"],
+              "podAccentPolicy": "perPod",
+              "tags": ["official"]
+            },
+            {
+              "id": "sheikah-slate",
+              "name": "Shadow Sheikah",
+              "downloadUrl": "https://example.com/sheikah.purahtheme",
+              "previewSwatches": [],
+              "supportedAppearances": ["dark", "light"],
+              "podAccentPolicy": "perPod",
+              "tags": []
+            }
+          ]
+        }
+        """
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("purah_market_official"))
+        let service = PluginCatalogService(provider: StubProvider(data: Data(rawJSON.utf8)), userDefaults: defaults)
+        await service.refresh()
+
+        #expect(service.remoteThemes.map(\.id) == ["obsidian-mono", "daylight-paper", "tactile-studio"])
+        #expect(service.remoteThemes.first?.sha256 == "37687b3c1075e1116c463649f1449b13c54bdcb9bb8d9f415d6a9a03bcb46e83")
+    }
 }
 
 private struct StubProvider: PluginCatalogProviding {

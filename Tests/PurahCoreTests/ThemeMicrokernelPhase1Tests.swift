@@ -143,9 +143,9 @@ struct ThemeMicrokernelPhase1Tests {
         manager.resetOverrides(for: BuiltInThemePacks.liquidNative.id)
         #expect(manager.surfaceTokens(for: .dark).variant.drawerFillOpacity == darkBefore.variant.drawerFillOpacity)
 
-        manager.selectThemePack(id: BuiltInThemePacks.obsidianMono.id)
+        manager.selectThemePack(id: BuiltInThemePacks.sheikahSlate.id)
         let darkAfterThemeChange = manager.surfaceTokens(for: .dark)
-        #expect(darkAfterThemeChange.themeId == BuiltInThemePacks.obsidianMono.id)
+        #expect(darkAfterThemeChange.themeId == BuiltInThemePacks.sheikahSlate.id)
         #expect(darkAfterThemeChange.themePack != darkAfterOverride.themePack)
 
         // Verify PurahSurfaceTokens(colorScheme:) delegates directly to ThemeManager.shared without mutating global state.
