@@ -108,6 +108,8 @@ public struct InteractiveMarkdownPreviewView: View {
     public let markdown: String
     public let fontSize: CGFloat
     public let accentColor: Color
+    public let showsScrollToBottomButton: Bool
+    public let autoFollowTail: Bool
     public let onToggleChecklist: (Int) -> Void
     public let onRequestEdit: (() -> Void)?
 
@@ -125,14 +127,19 @@ public struct InteractiveMarkdownPreviewView: View {
         markdown: String,
         fontSize: CGFloat = 11.5,
         accentColor: Color,
+        showsScrollToBottomButton: Bool = true,
+        autoFollowTail: Bool = true,
         onToggleChecklist: @escaping (Int) -> Void,
         onRequestEdit: (() -> Void)? = nil
     ) {
         self.markdown = markdown
         self.fontSize = fontSize
         self.accentColor = accentColor
+        self.showsScrollToBottomButton = showsScrollToBottomButton
+        self.autoFollowTail = autoFollowTail
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
+        self._followsTail = State(initialValue: autoFollowTail)
     }
 
     public init(
@@ -154,14 +161,19 @@ public struct InteractiveMarkdownPreviewView: View {
         content: Binding<String>,
         fontSize: CGFloat = 11.5,
         accentColor: Color = Color(hex: "#A78BFA"),
+        showsScrollToBottomButton: Bool = true,
+        autoFollowTail: Bool = true,
         onToggleChecklist: @escaping (Int) -> Void = { _ in },
         onRequestEdit: (() -> Void)? = nil
     ) {
         self.markdown = content.wrappedValue
         self.fontSize = fontSize
         self.accentColor = accentColor
+        self.showsScrollToBottomButton = showsScrollToBottomButton
+        self.autoFollowTail = autoFollowTail
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
+        self._followsTail = State(initialValue: autoFollowTail)
     }
 
     private enum PreviewBlock: Identifiable {
@@ -243,6 +255,7 @@ public struct InteractiveMarkdownPreviewView: View {
                         isHoveringScrollArea = hovering
                     }
                     .onPreferenceChange(BottomAnchorMaxYPreferenceKey.self) { bottomMaxY in
+                        guard showsScrollToBottomButton || autoFollowTail else { return }
                         guard bottomMaxY > 0 && outerGeo.size.height > 0 else { return }
                         if bottomMaxY > outerGeo.size.height + 24 {
                             withAnimation(PurahMotionPolicy.surfaceSoft) {
@@ -252,16 +265,20 @@ public struct InteractiveMarkdownPreviewView: View {
                             withAnimation(PurahMotionPolicy.surfaceSoft) {
                                 isScrolledUp = false
                             }
-                            followsTail = true
+                            if autoFollowTail {
+                                followsTail = true
+                            }
                         }
                     }
                     .onChange(of: markdown) { _, _ in
-                        if followsTail {
+                        if autoFollowTail && followsTail {
                             scrollProxy.scrollTo("markdownBottomAnchor", anchor: .bottom)
                         }
                     }
                     .onAppear {
-                        if !PurahWorkspaceStore.isTestingEnvironment && scrollMonitor == nil {
+                        if (showsScrollToBottomButton || autoFollowTail),
+                           !PurahWorkspaceStore.isTestingEnvironment,
+                           scrollMonitor == nil {
                             scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
                                 if isHoveringScrollArea && event.scrollingDeltaY > 1.0 {
                                     followsTail = false
@@ -280,7 +297,7 @@ public struct InteractiveMarkdownPreviewView: View {
                         }
                     }
 
-                    if isScrolledUp {
+                    if showsScrollToBottomButton && isScrolledUp {
                         FloatingScrollToBottomButton(accentColor: accentColor) {
                             withAnimation(PurahMotionPolicy.surfaceSoft) {
                                 followsTail = true
@@ -551,6 +568,15 @@ public struct InteractiveMarkdownPreviewView: View {
             if !PurahInlineCodeClassifier.shouldUseCapsule(for: str) {
                 run.swiftUI.underlineStyle = Text.LineStyle(pattern: .solid, color: accentColor.opacity(0.32))
             }
+
+        case .link(let label, let url, let isCode):
+            run = AttributedString(label)
+            run.link = url
+            run.swiftUI.font = isCode
+                ? .system(size: fontSize * 0.90, weight: .medium, design: .monospaced)
+                : .system(size: fontSize, weight: isBold ? .bold : .medium)
+            run.swiftUI.foregroundColor = accentColor
+            run.swiftUI.underlineStyle = Text.LineStyle(pattern: .solid, color: accentColor.opacity(0.55))
         }
         return run
     }
@@ -560,11 +586,14 @@ public struct InteractiveMarkdownPreviewView: View {
         case bold(String)
         case italic(String)
         case code(String)
+        case link(label: String, url: URL, isCode: Bool)
 
         var rawText: String {
             switch self {
             case .plain(let str), .bold(let str), .italic(let str), .code(let str):
                 return str
+            case .link(let label, _, _):
+                return label
             }
         }
     }
@@ -590,6 +619,28 @@ public struct InteractiveMarkdownPreviewView: View {
                 return text.range(of: token, range: contentStart..<text.endIndex)
             }
 
+            if rest.hasPrefix("["),
+               let mid = closeRange(of: "]("),
+               mid.upperBound < text.endIndex,
+               let end = text.range(of: ")", range: mid.upperBound..<text.endIndex) {
+                let rawLabel = String(text[rest.index(after: rest.startIndex)..<mid.lowerBound])
+                let rawURL = String(text[mid.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if !rawLabel.isEmpty,
+                   !rawLabel.contains("["),
+                   !rawLabel.contains("\n"),
+                   let url = URL(string: rawURL),
+                   let scheme = url.scheme?.lowercased(),
+                   ["http", "https", "mailto"].contains(scheme) {
+                    let isCode = rawLabel.count >= 2 && rawLabel.hasPrefix("`") && rawLabel.hasSuffix("`")
+                    let cleanLabel = isCode ? String(rawLabel.dropFirst().dropLast()) : rawLabel
+                    if !cleanLabel.isEmpty {
+                        flush()
+                        segments.append(.link(label: cleanLabel, url: url, isCode: isCode))
+                        index = end.upperBound
+                        continue
+                    }
+                }
+            }
             if rest.hasPrefix("**"),
                let close = closeRange(of: "**") {
                 let inner = String(text[rest.index(rest.startIndex, offsetBy: 2)..<close.lowerBound])

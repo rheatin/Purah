@@ -128,11 +128,15 @@ public struct AppUpdateDialogView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
-                        ScrollView {
-                            UpdateNotesView(markdown: release.releaseNotes)
-                                .padding(10)
-                        }
-                        .frame(height: 150)
+                        InteractiveMarkdownPreviewView(
+                            markdown: release.releaseNotes,
+                            fontSize: 11,
+                            accentColor: tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme),
+                            showsScrollToBottomButton: false,
+                            autoFollowTail: false,
+                            onToggleChecklist: { _ in }
+                        )
+                        .frame(height: 155)
                         .background(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                 .fill(tokens.recessedWellFill)
@@ -265,105 +269,5 @@ public struct AppUpdateDialogView: View {
             // is exactly what left the spinner running when a check leaked.
             await updater.checkForUpdates(force: true)
         }
-    }
-}
-
-/// Release notes rendered with block-level Markdown structure (`#`, `##`, `###`,
-/// bullets, dividers, quotes) plus inline Markdown styling (`**bold**`, `*italic*`,
-/// `` `code` ``, `[links](url)`, `~~strikethrough~~`).
-///
-/// Whole-document `AttributedString(markdown:)` with `.full` collapses blocks
-/// into a single paragraph in SwiftUI `Text`, so blocks are parsed line-by-line
-/// while each line's content is parsed with `.inlineOnlyPreservingWhitespace`.
-internal struct UpdateNotesView: View {
-    let markdown: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(markdown.components(separatedBy: .newlines).enumerated()), id: \.offset) { _, raw in
-                row(for: raw)
-            }
-        }
-        .foregroundColor(.primary.opacity(0.9))
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    internal static func inlineMarkdown(_ text: String) -> AttributedString {
-        guard var parsed = try? AttributedString(
-            markdown: text,
-            options: .init(
-                allowsExtendedAttributes: false,
-                interpretedSyntax: .inlineOnlyPreservingWhitespace,
-                failurePolicy: .returnPartiallyParsedIfPossible
-            )
-        ) else {
-            return AttributedString(text)
-        }
-
-        for run in parsed.runs {
-            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                parsed[run.range].font = .system(size: 10.5, design: .monospaced)
-                parsed[run.range].backgroundColor = Color.primary.opacity(0.08)
-            }
-        }
-        return parsed
-    }
-
-    @ViewBuilder
-    private func row(for raw: String) -> some View {
-        let line = raw.trimmingCharacters(in: .whitespaces)
-        if line.isEmpty {
-            Color.clear.frame(height: 3)
-        } else if line == "---" || line == "***" || line == "___" {
-            Divider()
-                .padding(.vertical, 2)
-        } else if let title = line.droppingPrefix("# ") {
-            Text(Self.inlineMarkdown(title))
-                .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 2)
-        } else if let heading = line.droppingPrefix("## ") {
-            Text(Self.inlineMarkdown(heading))
-                .font(.system(size: 11.5, weight: .bold))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
-        } else if let subheading = line.droppingPrefix("### ") ?? line.droppingPrefix("#### ") {
-            Text(Self.inlineMarkdown(subheading))
-                .font(.system(size: 11, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 3)
-        } else if let quote = line.droppingPrefix("> ") {
-            HStack(alignment: .top, spacing: 6) {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(Color.secondary.opacity(0.45))
-                    .frame(width: 2)
-                Text(Self.inlineMarkdown(quote))
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.leading, 2)
-        } else if let bullet = line.droppingPrefix("* ") ?? line.droppingPrefix("- ") {
-            HStack(alignment: .top, spacing: 6) {
-                Text("•")
-                    .foregroundColor(.secondary)
-                Text(Self.inlineMarkdown(bullet))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.system(size: 11))
-            .lineSpacing(1.5)
-            .padding(.leading, 4)
-        } else {
-            Text(Self.inlineMarkdown(line))
-                .font(.system(size: 11))
-                .lineSpacing(1.5)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-private extension String {
-    func droppingPrefix(_ prefix: String) -> String? {
-        hasPrefix(prefix) ? String(dropFirst(prefix.count)) : nil
     }
 }

@@ -599,23 +599,21 @@ struct AppUpdaterTests {
         #expect(!updater.isPeriodicSchedulerRunning)
     }
 
-    @Test("UpdateNotesView renders inline bold, code, and links without raw markdown markers")
-    func testUpdateNotesInlineMarkdown() {
-        let sample = "**Dual-Track Theme Engine**: Uses `PurahThemeSurfaceSpec` from [Purah-Market](https://github.com/rheatin/Purah-Market)."
-        let rendered = UpdateNotesView.inlineMarkdown(sample)
-        let plain = String(rendered.characters)
+    @Test("Shared InteractiveMarkdownPreviewView parses bold, inline code, and markdown links for release notes")
+    func testSharedMarkdownRendererParsesReleaseNotes() throws {
+        let sample = "**Dual-Track Theme Engine**: Uses `PurahThemeSurfaceSpec` from [`Purah-Market`](https://github.com/rheatin/Purah-Market) and [Docs](https://example.com)."
+        let segments = InteractiveMarkdownPreviewView.splitInlineSegments(sample)
 
-        #expect(!plain.contains("**"))
-        #expect(!plain.contains("`"))
-        #expect(!plain.contains("](https://"))
-        #expect(plain == "Dual-Track Theme Engine: Uses PurahThemeSurfaceSpec from Purah-Market.")
-
-        let hasBold = rendered.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
-        let hasCode = rendered.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true }
-        let hasLink = rendered.runs.contains { $0.link?.absoluteString == "https://github.com/rheatin/Purah-Market" }
-        #expect(hasBold)
-        #expect(hasCode)
-        #expect(hasLink)
+        #expect(segments == [
+            .bold("Dual-Track Theme Engine"),
+            .plain(": Uses "),
+            .code("PurahThemeSurfaceSpec"),
+            .plain(" from "),
+            .link(label: "Purah-Market", url: try #require(URL(string: "https://github.com/rheatin/Purah-Market")), isCode: true),
+            .plain(" and "),
+            .link(label: "Docs", url: try #require(URL(string: "https://example.com")), isCode: false),
+            .plain(".")
+        ])
     }
 }
 
