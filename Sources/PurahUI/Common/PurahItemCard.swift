@@ -42,7 +42,7 @@ public struct PurahItemCardModifier: ViewModifier {
         content
             .background(
                 Group {
-                    if isDark && !reduceTransparency {
+                    if isDark && !reduceTransparency && isHighlighted {
                         shape
                             .stroke(accent.opacity(isActive ? 0.45 : 0.34), lineWidth: 3)
                             .blur(radius: glowRadius)

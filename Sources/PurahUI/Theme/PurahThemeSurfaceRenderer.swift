@@ -85,6 +85,13 @@ public protocol PurahThemeSurfaceRenderer: Sendable {
 }
 
 public extension PurahThemeSurfaceRenderer {
+    func rendersCustomChrome(
+        for slot: PurahThemeSurfaceSlot,
+        placement: PurahSurfaceChromePlacement
+    ) -> Bool {
+        rendersCustomChrome(for: slot)
+    }
+
     func makeSurfaceUnderlay(context: PurahThemeSurfaceRenderContext) -> AnyView? {
         nil
     }
@@ -101,18 +108,30 @@ public final class ThemeRendererRegistry {
     public static let shared = ThemeRendererRegistry()
 
     private var renderers: [String: any PurahThemeSurfaceRenderer] = [:]
+    private var builtInRendererIds: Set<String> = []
 
     public init() {
-        register(SheikahRuneSurfaceRenderer())
+        registerBuiltIn(SheikahRuneSurfaceRenderer())
     }
 
     public func register(_ renderer: any PurahThemeSurfaceRenderer) {
         let trimmed = renderer.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard !isBuiltInRenderer(id: trimmed) else { return }
         renderers[trimmed] = renderer
     }
 
+    private func registerBuiltIn(_ renderer: any PurahThemeSurfaceRenderer) {
+        register(renderer)
+        builtInRendererIds.insert(renderer.id)
+    }
+
+    public func isBuiltInRenderer(id: String) -> Bool {
+        builtInRendererIds.contains(id)
+    }
+
     public func unregister(id: String) {
+        guard !isBuiltInRenderer(id: id) else { return }
         renderers.removeValue(forKey: id)
     }
 
@@ -176,7 +195,7 @@ public struct PurahSurfaceCustomChromeLayer: View {
     public var body: some View {
         if let binding = tokens.surfaceSpec.renderer,
            let renderer = ThemeRendererRegistry.shared.renderer(for: binding.rendererId),
-           renderer.rendersCustomChrome(for: slot) {
+           renderer.rendersCustomChrome(for: slot, placement: placement) {
             GeometryReader { proxy in
                 let size = proxy.size
                 if size.width > 0.5 && size.height > 0.5 {
@@ -196,6 +215,7 @@ public struct PurahSurfaceCustomChromeLayer: View {
                 }
             }
             .allowsHitTesting(false)
+            .id("\(renderer.id):\(slot.rawValue):\(placement)")
         }
     }
 

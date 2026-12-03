@@ -1,5 +1,27 @@
 import Foundation
 
+private enum PurahThemeNumericSanitizer {
+    static func unit(_ value: Double?, fallback: Double) -> Double {
+        guard let value, value.isFinite else { return fallback }
+        return min(max(value, 0), 1)
+    }
+
+    static func strength(_ value: Double?, fallback: Double) -> Double {
+        guard let value, value.isFinite else { return fallback }
+        return min(max(value, 0), 2)
+    }
+
+    static func length(_ value: Double?, fallback: Double) -> Double {
+        guard let value, value.isFinite else { return fallback }
+        return min(max(value, 0), 256)
+    }
+
+    static func dimension(_ value: Double?, fallback: Double) -> Double {
+        guard let value, value.isFinite else { return fallback }
+        return min(max(value, 0), 512)
+    }
+}
+
 public enum PurahThemeMaterialPreset: String, Codable, Sendable, CaseIterable, Equatable {
     case liquidGlass = "liquidGlass"
     case frostedTonal = "frostedTonal"
@@ -67,12 +89,30 @@ public struct PurahThemeGeometry: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            drawerOuterRadius: try container.decodeIfPresent(Double.self, forKey: .drawerOuterRadius) ?? 10,
-            steppedOuterRadius: try container.decodeIfPresent(Double.self, forKey: .steppedOuterRadius) ?? 8,
-            drawerPadding: try container.decodeIfPresent(Double.self, forKey: .drawerPadding) ?? 10,
-            cardRadius: try container.decodeIfPresent(Double.self, forKey: .cardRadius) ?? 8,
-            controlRadius: try container.decodeIfPresent(Double.self, forKey: .controlRadius) ?? 6,
-            borderWidth: try container.decodeIfPresent(Double.self, forKey: .borderWidth) ?? 0.8
+            drawerOuterRadius: PurahThemeNumericSanitizer.dimension(
+                try container.decodeIfPresent(Double.self, forKey: .drawerOuterRadius),
+                fallback: 10
+            ),
+            steppedOuterRadius: PurahThemeNumericSanitizer.dimension(
+                try container.decodeIfPresent(Double.self, forKey: .steppedOuterRadius),
+                fallback: 8
+            ),
+            drawerPadding: PurahThemeNumericSanitizer.dimension(
+                try container.decodeIfPresent(Double.self, forKey: .drawerPadding),
+                fallback: 10
+            ),
+            cardRadius: PurahThemeNumericSanitizer.dimension(
+                try container.decodeIfPresent(Double.self, forKey: .cardRadius),
+                fallback: 8
+            ),
+            controlRadius: PurahThemeNumericSanitizer.dimension(
+                try container.decodeIfPresent(Double.self, forKey: .controlRadius),
+                fallback: 6
+            ),
+            borderWidth: PurahThemeNumericSanitizer.dimension(
+                try container.decodeIfPresent(Double.self, forKey: .borderWidth),
+                fallback: 0.8
+            )
         )
     }
 
@@ -233,17 +273,35 @@ public struct PurahThemeVariant: Codable, Sendable, Equatable {
             surface3Hex: try container.decodeIfPresent(String.self, forKey: .surface3Hex) ?? "#202020",
             surface4Hex: try container.decodeIfPresent(String.self, forKey: .surface4Hex) ?? "#282828",
             drawerFillHex: try container.decodeIfPresent(String.self, forKey: .drawerFillHex) ?? "#141414",
-            drawerFillOpacity: try container.decodeIfPresent(Double.self, forKey: .drawerFillOpacity) ?? 0.78,
+            drawerFillOpacity: PurahThemeNumericSanitizer.unit(
+                try container.decodeIfPresent(Double.self, forKey: .drawerFillOpacity),
+                fallback: 0.78
+            ),
             cardFillHex: try container.decodeIfPresent(String.self, forKey: .cardFillHex) ?? "#1A1A1A",
-            cardFillOpacity: try container.decodeIfPresent(Double.self, forKey: .cardFillOpacity) ?? 0.86,
+            cardFillOpacity: PurahThemeNumericSanitizer.unit(
+                try container.decodeIfPresent(Double.self, forKey: .cardFillOpacity),
+                fallback: 0.86
+            ),
             controlFillHex: try container.decodeIfPresent(String.self, forKey: .controlFillHex) ?? "#202020",
-            controlFillOpacity: try container.decodeIfPresent(Double.self, forKey: .controlFillOpacity) ?? 0.82,
+            controlFillOpacity: PurahThemeNumericSanitizer.unit(
+                try container.decodeIfPresent(Double.self, forKey: .controlFillOpacity),
+                fallback: 0.82
+            ),
             controlElevatedFillHex: try container.decodeIfPresent(String.self, forKey: .controlElevatedFillHex) ?? "#252525",
-            controlElevatedFillOpacity: try container.decodeIfPresent(Double.self, forKey: .controlElevatedFillOpacity) ?? 0.88,
+            controlElevatedFillOpacity: PurahThemeNumericSanitizer.unit(
+                try container.decodeIfPresent(Double.self, forKey: .controlElevatedFillOpacity),
+                fallback: 0.88
+            ),
             hairlineBorderHex: try container.decodeIfPresent(String.self, forKey: .hairlineBorderHex) ?? "#FFFFFF",
-            hairlineBorderOpacity: try container.decodeIfPresent(Double.self, forKey: .hairlineBorderOpacity) ?? 0.16,
+            hairlineBorderOpacity: PurahThemeNumericSanitizer.unit(
+                try container.decodeIfPresent(Double.self, forKey: .hairlineBorderOpacity),
+                fallback: 0.16
+            ),
             specularBorderHex: try container.decodeIfPresent(String.self, forKey: .specularBorderHex) ?? "#FFFFFF",
-            specularBorderOpacity: try container.decodeIfPresent(Double.self, forKey: .specularBorderOpacity) ?? 0.22,
+            specularBorderOpacity: PurahThemeNumericSanitizer.unit(
+                try container.decodeIfPresent(Double.self, forKey: .specularBorderOpacity),
+                fallback: 0.22
+            ),
             primaryInkHex: try container.decodeIfPresent(String.self, forKey: .primaryInkHex) ?? "#FFFFFF",
             secondaryInkHex: try container.decodeIfPresent(String.self, forKey: .secondaryInkHex) ?? "#AAAAAA",
             primaryAccentHex: try container.decodeIfPresent(String.self, forKey: .primaryAccentHex) ?? "#2F6FED",
@@ -251,11 +309,23 @@ public struct PurahThemeVariant: Codable, Sendable, Equatable {
             dangerAccentHex: try container.decodeIfPresent(String.self, forKey: .dangerAccentHex) ?? "#FF3B30",
             successAccentHex: try container.decodeIfPresent(String.self, forKey: .successAccentHex) ?? "#30D158",
             auroraEnabled: try container.decodeIfPresent(Bool.self, forKey: .auroraEnabled) ?? false,
-            auroraStrength: try container.decodeIfPresent(Double.self, forKey: .auroraStrength) ?? 0.2,
+            auroraStrength: PurahThemeNumericSanitizer.strength(
+                try container.decodeIfPresent(Double.self, forKey: .auroraStrength),
+                fallback: 0.2
+            ),
             glowEnabled: try container.decodeIfPresent(Bool.self, forKey: .glowEnabled) ?? false,
-            glowStrength: try container.decodeIfPresent(Double.self, forKey: .glowStrength) ?? 0.2,
-            shadowOpacity: try container.decodeIfPresent(Double.self, forKey: .shadowOpacity) ?? 0.24,
-            shadowRadius: try container.decodeIfPresent(Double.self, forKey: .shadowRadius) ?? 28,
+            glowStrength: PurahThemeNumericSanitizer.strength(
+                try container.decodeIfPresent(Double.self, forKey: .glowStrength),
+                fallback: 0.2
+            ),
+            shadowOpacity: PurahThemeNumericSanitizer.unit(
+                try container.decodeIfPresent(Double.self, forKey: .shadowOpacity),
+                fallback: 0.24
+            ),
+            shadowRadius: PurahThemeNumericSanitizer.length(
+                try container.decodeIfPresent(Double.self, forKey: .shadowRadius),
+                fallback: 28
+            ),
             podPalette: try container.decodeIfPresent([String:String].self, forKey: .podPalette) ?? [:],
             terminal: try container.decodeIfPresent(PurahThemeTerminalPalette.self, forKey: .terminal) ?? PurahThemeTerminalPalette(
                 foregroundHex: "#FFFFFF",
@@ -287,12 +357,14 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     public var dark: PurahThemeVariant?
     public var light: PurahThemeVariant?
     public var isBuiltIn: Bool
+    public var usesSystemSemanticPalette: Bool
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, version, summary
         case materialPreset, borderStyle, typographyStyle, podAccentPolicy, geometry
         case typography, physics, surfaceSpec, bundledFonts, customizableSettings
         case dark, light
+        case usesSystemSemanticPalette
     }
 
     public init(
@@ -314,7 +386,8 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         customizableSettings: [PurahThemeSettingDescriptor]? = nil,
         dark: PurahThemeVariant?,
         light: PurahThemeVariant?,
-        isBuiltIn: Bool = false
+        isBuiltIn: Bool = false,
+        usesSystemSemanticPalette: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -335,6 +408,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         self.dark = dark
         self.light = light
         self.isBuiltIn = isBuiltIn
+        self.usesSystemSemanticPalette = usesSystemSemanticPalette
     }
 
     public init(from decoder: Decoder) throws {
@@ -360,7 +434,11 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
             customizableSettings: try container.decodeIfPresent([PurahThemeSettingDescriptor].self, forKey: .customizableSettings),
             dark: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .dark),
             light: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .light),
-            isBuiltIn: false
+            isBuiltIn: false,
+            usesSystemSemanticPalette: try container.decodeIfPresent(
+                Bool.self,
+                forKey: .usesSystemSemanticPalette
+            ) ?? false
         )
     }
 
@@ -384,6 +462,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         try container.encodeIfPresent(customizableSettings, forKey: .customizableSettings)
         try container.encodeIfPresent(dark, forKey: .dark)
         try container.encodeIfPresent(light, forKey: .light)
+        try container.encode(usesSystemSemanticPalette, forKey: .usesSystemSemanticPalette)
     }
 
     /// Returns the orthogonal `PurahThemeSurfaceSpec` for this theme pack, using any
@@ -391,19 +470,12 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     /// `(materialPreset, borderStyle, geometry, physics)`, and optionally applying user
     /// tactility overrides.
     public func resolvedSurfaceSpec(override: PurahThemeUserOverride? = nil) -> PurahThemeSurfaceSpec {
-        let base = surfaceSpec ?? PurahThemeSurfaceSpec.synthesized(
-            materialPreset: materialPreset,
-            borderStyle: borderStyle,
-            geometry: geometry,
-            physics: physics
-        )
-        guard let override, !override.isEmpty else {
-            return base
-        }
-        return base.applying(
-            override: override,
-            basePhysics: physics,
-            baseBorderWidth: geometry.borderWidth
+        let overriddenPack = override.map { $0.applying(to: self) } ?? self
+        return overriddenPack.surfaceSpec ?? PurahThemeSurfaceSpec.synthesized(
+            materialPreset: overriddenPack.materialPreset,
+            borderStyle: overriddenPack.borderStyle,
+            geometry: overriddenPack.geometry,
+            physics: overriddenPack.physics
         )
     }
 

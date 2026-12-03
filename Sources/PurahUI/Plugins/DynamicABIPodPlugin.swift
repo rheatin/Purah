@@ -4,6 +4,17 @@ import AppKit
 import Foundation
 import PurahCore
 
+@MainActor
+private enum PurahABIJSON {
+    static let encoder = JSONEncoder()
+    static let sortedEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
+    static let decoder = JSONDecoder()
+}
+
 // MARK: - Native AppKit View Bridge for ABI-Independent Dynamic Plugins
 
 private final class PurahFlippedDocumentView: NSView {
@@ -97,7 +108,7 @@ struct HostedPluginNSView: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         var mountedPointer: UnsafeMutableRawPointer?
-        var lastSentJSON: String?
+        var lastSentPayload: PurahABIContextPayload?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -111,7 +122,7 @@ struct HostedPluginNSView: NSViewRepresentable {
             return NSView()
         }
         context.coordinator.mountedPointer = mounted.pointer
-        context.coordinator.lastSentJSON = payload.encodedSortedJSONString()
+        context.coordinator.lastSentPayload = payload
         let view = mounted.view
         if isIntrinsicSized || isSettingsView {
             view.wantsLayer = true
@@ -134,17 +145,23 @@ struct HostedPluginNSView: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         if context.coordinator.mountedPointer == nil, nsView.subviews.isEmpty, let mounted = makeView() {
             context.coordinator.mountedPointer = mounted.pointer
-            context.coordinator.lastSentJSON = payload.encodedSortedJSONString()
             let child = mounted.view
             child.frame = nsView.bounds
-            child.autoresizingMask = [.width, .height]
-            nsView.addSubview(child)
+            if isIntrinsicSized || isSettingsView {
+                child.autoresizingMask = [.width, .height]
+                nsView.addSubview(child)
+            } else {
+                let container = PurahClampedPluginContainerView(hostedView: child)
+                container.frame = nsView.bounds
+                container.autoresizingMask = [.width, .height]
+                nsView.addSubview(container)
+            }
             nsView.needsLayout = true
             return
         }
-        guard let json = payload.encodedSortedJSONString(),
-              context.coordinator.lastSentJSON != json else { return }
-        context.coordinator.lastSentJSON = json
+        guard context.coordinator.lastSentPayload != payload else { return }
+        guard let json = payload.encodedSortedJSONString() else { return }
+        context.coordinator.lastSentPayload = payload
         if let container = nsView as? PurahClampedPluginContainerView {
             container.needsLayout = true
         }
@@ -155,7 +172,7 @@ struct HostedPluginNSView: NSViewRepresentable {
     @MainActor
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.mountedPointer = nil
-        coordinator.lastSentJSON = nil
+        coordinator.lastSentPayload = nil
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
@@ -374,12 +391,16 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
 
     @MainActor
     public static func resolve(
-        pack: PurahThemePack = ThemeManager.shared.activeThemePack,
+        pack: PurahThemePack? = nil,
         isDark: Bool
     ) -> PurahABIThemeTokens {
-        let variant = pack.resolvedVariant(forDark: isDark)
+        let tokens = pack.map {
+            PurahSurfaceTokens(themePack: $0, colorScheme: isDark ? .dark : .light)
+        } ?? ThemeManager.shared.surfaceTokens(for: isDark ? .dark : .light)
+        let pack = tokens.themePack
+        let variant = tokens.variant
         let physics = pack.physics
-        let resolvedSpec = pack.resolvedSurfaceSpec()
+        let resolvedSpec = tokens.surfaceSpec
         return PurahABIThemeTokens(
             themeId: pack.id,
             materialPreset: pack.materialPreset.rawValue,
@@ -425,7 +446,7 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
     }
 }
 
-public struct PurahABIContextPayload: Codable, Sendable {
+public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     public let pluginId: String
     public let edge: String            // "left" or "right"
     public let railWidth: Double
@@ -494,19 +515,20 @@ public struct PurahABIContextPayload: Codable, Sendable {
     }
 
     /// Pre-encoded form for `updateNSView`, which has no `withCString` scope.
+    @MainActor
     public var jsonString: String {
-        guard let data = try? JSONEncoder().encode(self),
+        guard let data = try? PurahABIJSON.encoder.encode(self),
               let json = String(data: data, encoding: .utf8) else { return "{}" }
         return json
     }
 
+    @MainActor
     public func encodedSortedJSONString() -> String? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(self) else { return nil }
+        guard let data = try? PurahABIJSON.sortedEncoder.encode(self) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
+    @MainActor
     public func withJSONCString<R>(_ body: (UnsafePointer<CChar>) -> R) -> R? {
         guard let jsonString = encodedSortedJSONString() else {
             return nil
@@ -660,9 +682,11 @@ public func purahHostActionBridgeDispatcher(
     actionPtr: UnsafePointer<CChar>,
     payloadPtr: UnsafePointer<CChar>?
 ) {
-    let pluginId = String(cString: pluginIdPtr)
-    let action = String(cString: actionPtr)
-    let payload = payloadPtr.map { String(cString: $0) }
+    let pluginId = autoreleasepool { String(cString: pluginIdPtr) }
+    let action = autoreleasepool { String(cString: actionPtr) }
+    let payload = payloadPtr.map { pointer in
+        autoreleasepool { String(cString: pointer) }
+    }
     if Thread.isMainThread {
         MainActor.assumeIsolated {
             DynamicABIHostBridge.live().handleAction(pluginId, action, payload)
@@ -826,7 +850,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         let payload = PurahABIContextPayload.from(context: context)
         guard let json = payload.withJSONCString({ cStr -> String? in
             guard let out = railBarStateFn(cStr) else { return nil }
-            return String(cString: out)
+            return autoreleasepool { String(cString: out) }
         }) ?? nil,
               let state = PurahABIRailBarState.decode(json) else {
             return .solid(color: defaultColor, hasContent: true)
@@ -970,7 +994,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
         guard let json = payload.withJSONCString({ cStr -> String? in
             guard let out = settingsSchemaJSONFn(cStr) else { return nil }
-            return String(cString: out)
+            return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
         return PurahPluginSettingSection.decodeList(json)
     }
@@ -995,7 +1019,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         let payload = PurahABIContextPayload.from(context: context)
         guard let json = payload.withJSONCString({ cStr -> String? in
             guard let out = headerAccessoryJSONFn(cStr) else { return nil }
-            return String(cString: out)
+            return autoreleasepool { String(cString: out) }
         }) ?? nil else { return nil }
         return PurahHeaderAccessoryDescriptor.decode(json)
     }
@@ -1006,7 +1030,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         let payload = PurahABIContextPayload.from(context: context)
         guard let json = payload.withJSONCString({ cStr -> String? in
             guard let out = headerTrailingItemsJSONFn(cStr) else { return nil }
-            return String(cString: out)
+            return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
         return PurahHeaderTrailingItem.decodeList(json)
     }
@@ -1204,7 +1228,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         let payload = PurahABIContextPayload.from(context: context)
         guard let json = payload.withJSONCString({ cStr -> String? in
             guard let out = steppedItemsFn(cStr) else { return nil }
-            return String(cString: out)
+            return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
 
         let items = PurahABISubItem.decodeList(json)
@@ -1308,7 +1332,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         let payload = PurahABIContextPayload.from(context: context)
         let hex = payload.withJSONCString { cStr -> String? in
             guard let out = dynamicBarColorFn(cStr) else { return nil }
-            let value = String(cString: out)
+            let value = autoreleasepool { String(cString: out) }
             return value.isEmpty ? nil : value
         } ?? nil
         return hex.flatMap { Color(hex: $0) }
@@ -1319,7 +1343,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
         let hex = payload.withJSONCString { cStr -> String? in
             guard let out = dynamicAccentColorFn(cStr) else { return nil }
-            let value = String(cString: out)
+            let value = autoreleasepool { String(cString: out) }
             return value.isEmpty ? nil : value
         } ?? nil
         return hex.flatMap { Color(hex: $0) }

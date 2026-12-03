@@ -181,9 +181,16 @@ public final class PurahFontResolver: @unchecked Sendable {
         if let cached = cache[trimmed] {
             return cached
         }
-        let installed = NSFont(name: trimmed, size: 12) != nil
-            || (NSFontManager.shared.availableMembers(ofFontFamily: trimmed)?.isEmpty == false)
+        let installed = Self.matchesFontDescriptor(kCTFontNameAttribute, value: trimmed)
+            || Self.matchesFontDescriptor(kCTFontFamilyNameAttribute, value: trimmed)
         cache[trimmed] = installed
         return installed
+    }
+
+    private static func matchesFontDescriptor(_ key: CFString, value: String) -> Bool {
+        let attributes = [key: value] as CFDictionary
+        let descriptor = CTFontDescriptorCreateWithAttributes(attributes)
+        let matches = CTFontDescriptorCreateMatchingFontDescriptors(descriptor, nil) as? [CTFontDescriptor]
+        return !(matches ?? []).isEmpty
     }
 }

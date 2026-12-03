@@ -100,11 +100,15 @@ public struct PurahRecessedWellModifier: ViewModifier {
                 }
                 .allowsHitTesting(false)
             )
-            .purahOuterShadowStack(
-                spec.wellOuterShadows,
-                tokens: tokens,
-                accent: focusColor
-            )
+            .background {
+                PurahSeatedShadowStackBackground(
+                    shape: shape,
+                    baseFill: tokens.recessedWellFill,
+                    shadows: spec.wellOuterShadows,
+                    tokens: tokens,
+                    accent: focusColor
+                )
+            }
     }
 }
 

@@ -52,6 +52,9 @@ let package = Package(
                 "PurahCore",
                 .product(name: "SwiftTerm", package: "SwiftTerm")
             ],
+            exclude: [
+                "Resources/PurahExternalThemeSDK.swift"
+            ],
             resources: [
                 .copy("Resources")
             ],

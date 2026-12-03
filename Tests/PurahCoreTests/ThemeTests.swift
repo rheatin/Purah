@@ -28,7 +28,6 @@ struct ThemeTests {
         let theme = ThemeManager(defaults: suite)
         #expect(theme.currentStyle == .native)
         #expect(!theme.palette.useGlow)
-        #expect(!theme.palette.useRuneCorners)
         #expect(theme.palette.cornerRadius == CGFloat(BuiltInThemePacks.liquidNative.geometry.drawerOuterRadius))
     }
 

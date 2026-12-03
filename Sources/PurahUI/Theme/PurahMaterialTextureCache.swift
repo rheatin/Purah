@@ -16,12 +16,22 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
         let isDark: Bool
     }
 
+    private struct BundleAssetKey: Hashable {
+        let bundleDirectoryPath: String
+        let relativePath: String
+    }
+
     private let lock = NSLock()
     private var proceduralCache: [ProceduralCacheKey: CGImage] = [:]
-    private var bundledCache: [URL: CGImage] = [:]
+    private let bundledCache = NSCache<NSURL, CGImage>()
+    private var bundledURLResolutionCache: [BundleAssetKey: URL?] = [:]
     private var failedBundledURLs: Set<URL> = []
+    private var bundledURLsByBundleRoot: [String: Set<URL>] = [:]
 
-    private init() {}
+    private init() {
+        bundledCache.countLimit = 32
+        bundledCache.totalCostLimit = 48 * 1024 * 1024
+    }
 
     /// Synthesizes or retrieves a cached 128x128 procedural noise tile for `generator`.
     public func tileImage(for generator: PurahNoiseGeneratorKind, isDark: Bool) -> CGImage? {
@@ -55,7 +65,7 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
     public func bundledImage(at url: URL) -> CGImage? {
         let canonical = url.standardizedFileURL
         lock.lock()
-        if let existing = bundledCache[canonical] {
+        if let existing = bundledCache.object(forKey: canonical as NSURL) {
             lock.unlock()
             return existing
         }
@@ -74,7 +84,11 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
 
         lock.lock()
         if let decoded {
-            bundledCache[canonical] = decoded
+            bundledCache.setObject(
+                decoded,
+                forKey: canonical as NSURL,
+                cost: decoded.bytesPerRow * decoded.height
+            )
         } else {
             failedBundledURLs.insert(canonical)
         }
@@ -94,9 +108,34 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
     ) -> (image: CGImage, isBundledAsset: Bool)? {
         if let relativePath = spec.assetRelativePath, !relativePath.isEmpty {
             let resolvedStore = store ?? ThemeManager.shared.packStore
-            if let assetURL = resolvedStore.resolveBundleAssetURL(themeId: themeId, relativePath: relativePath),
-               let image = bundledImage(at: assetURL) {
-                return (image, true)
+            if let bundleDirectory = resolvedStore.bundleDirectoryURL(for: themeId) {
+                let key = BundleAssetKey(
+                    bundleDirectoryPath: bundleDirectory.resolvingSymlinksInPath().path,
+                    relativePath: relativePath
+                )
+                lock.lock()
+                let cachedURL = bundledURLResolutionCache[key].flatMap { $0 }
+                lock.unlock()
+
+                let assetURL: URL?
+                if let cachedURL {
+                    assetURL = cachedURL
+                } else {
+                    assetURL = ThemePackStore.safeResolveAssetURL(
+                        relativePath: relativePath,
+                        inside: bundleDirectory
+                    )
+                    lock.lock()
+                    bundledURLResolutionCache[key] = assetURL
+                    lock.unlock()
+                }
+
+                if let assetURL, let image = bundledImage(at: assetURL) {
+                    lock.lock()
+                    bundledURLsByBundleRoot[key.bundleDirectoryPath, default: []].insert(assetURL.standardizedFileURL)
+                    lock.unlock()
+                    return (image, true)
+                }
             }
         }
         if let procedural = tileImage(for: spec.generator, isDark: isDark) {
@@ -140,6 +179,43 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
             shouldInterpolate: true,
             intent: .defaultIntent
         )
+    }
+
+    @MainActor
+    public func invalidateBundledAssets(for themeId: String) {
+        guard let bundleDirectory = ThemeManager.shared.packStore.bundleDirectoryURL(for: themeId) else {
+            return
+        }
+        invalidateBundledAssets(for: bundleDirectory)
+    }
+
+    public func invalidateBundledAssets(for bundleDirectory: URL) {
+        let canonicalRoot = bundleDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let rootPath = canonicalRoot.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+
+        lock.lock()
+        let keysToRemove = bundledURLResolutionCache.keys.filter { key in
+            let path = key.bundleDirectoryPath
+            return path == rootPath || path.hasPrefix(rootPrefix)
+        }
+        var urlsToRemove = bundledURLsByBundleRoot.removeValue(forKey: rootPath) ?? []
+        for key in keysToRemove {
+            if let url = bundledURLResolutionCache[key] ?? nil {
+                urlsToRemove.insert(url.standardizedFileURL)
+            }
+            bundledURLResolutionCache.removeValue(forKey: key)
+        }
+        let failedInRoot = failedBundledURLs.filter {
+            $0.path == rootPath || $0.path.hasPrefix(rootPrefix)
+        }
+        urlsToRemove.formUnion(failedInRoot)
+        failedBundledURLs.subtract(failedInRoot)
+        lock.unlock()
+
+        for url in urlsToRemove {
+            bundledCache.removeObject(forKey: url.standardizedFileURL as NSURL)
+        }
     }
 
     /// Horizontal anisotropic brushed hairline striations blended with fine micro-sparkle.
@@ -345,6 +421,7 @@ public struct PurahMaterialGrainOverlay: View {
     public let isDark: Bool
     public let intensityScale: Double
     public let store: ThemePackStore?
+    @Environment(\.displayScale) private var displayScale
 
     public init(
         texture: PurahSurfaceTextureSpec,
@@ -397,7 +474,11 @@ public struct PurahMaterialGrainOverlay: View {
                     2.8
                 case (.multiply, false):
                     1.0
-                case (.softLight, _):
+                case (.softLight, false):
+                    // Soft-light compresses hardest on light matte surfaces; give the
+                    // ceramic grain enough headroom to survive 8-bit display quantization.
+                    6.0
+                case (.softLight, true):
                     1.0
                 case (.screen, false):
                     2.2
@@ -414,7 +495,10 @@ public struct PurahMaterialGrainOverlay: View {
             case .screen: .screen
             }
 
-            Image(decorative: resolved.image, scale: 2.0 / CGFloat(clampedScale))
+            Image(
+                decorative: resolved.image,
+                scale: max(displayScale, 1.0) / CGFloat(clampedScale)
+            )
                 .resizable(resizingMode: .tile)
                 .opacity(opticalAlpha)
                 .blendMode(resolvedBlendMode)

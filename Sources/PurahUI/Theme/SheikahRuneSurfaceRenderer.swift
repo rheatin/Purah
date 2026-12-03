@@ -6,7 +6,7 @@ import PurahCore
 /// bronze-gold corner brackets, glowing cyan rune conduit nodes, mid-edge
 /// telemetry ticks, recessed well rune focus accents, and etched rail bar notches.
 public struct SheikahRuneSurfaceRenderer: PurahThemeSurfaceRenderer {
-    public nonisolated static let rendererId = "purah.sheikah-runes"
+    public nonisolated static let rendererId = PurahThemeRendererBinding.sheikahRuneRendererId
 
     public nonisolated var id: String { Self.rendererId }
 
@@ -19,6 +19,13 @@ public struct SheikahRuneSurfaceRenderer: PurahThemeSurfaceRenderer {
         case .tactileButton:
             return false
         }
+    }
+
+    public func rendersCustomChrome(
+        for slot: PurahThemeSurfaceSlot,
+        placement: PurahSurfaceChromePlacement
+    ) -> Bool {
+        placement == .overlay && rendersCustomChrome(for: slot)
     }
 
     public func makeSurfaceUnderlay(context: PurahThemeSurfaceRenderContext) -> AnyView? {

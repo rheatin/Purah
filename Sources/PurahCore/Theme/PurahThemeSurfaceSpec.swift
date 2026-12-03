@@ -26,6 +26,8 @@ public enum PurahThemeChromeOverrideMode: String, Codable, Sendable, CaseIterabl
 }
 
 public struct PurahThemeRendererBinding: Codable, Sendable, Equatable {
+    public static let sheikahRuneRendererId = "purah.sheikah-runes"
+
     public var rendererId: String
     public var chromeModes: [String: PurahThemeChromeOverrideMode]
     public var params: [String: String]
@@ -794,7 +796,7 @@ public struct PurahThemeSurfaceSpec: Codable, Sendable, Equatable {
 
         let renderer: PurahThemeRendererBinding? = borderStyle == .runeAccent
             ? PurahThemeRendererBinding(
-                rendererId: "purah.sheikah-runes",
+                rendererId: PurahThemeRendererBinding.sheikahRuneRendererId,
                 chromeModes: [
                     PurahThemeSurfaceSlot.drawerContainer.rawValue: .augment,
                     PurahThemeSurfaceSlot.recessedWell.rawValue: .augment,

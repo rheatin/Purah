@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 import Foundation
+import CryptoKit
 import PurahCore
 
 // MARK: - Theme C-ABI Vocabulary
@@ -46,6 +47,7 @@ public enum ThemeDynamicLoadError: LocalizedError, Sendable {
     case missingEntrySymbol(String)
     case incompatibleABI(found: String, expected: String)
     case invalidRendererId(String)
+    case cannotShadowBuiltInRenderer
     case compilationFailed(String)
     case missingThemePackManifest(String)
     case restartRequired(String)
@@ -64,6 +66,8 @@ public enum ThemeDynamicLoadError: LocalizedError, Sendable {
             return "Theme renderer targets ABI \(found), but this version of Purah requires ABI \(expected)."
         case .invalidRendererId(let id):
             return "Theme renderer identifier '\(id)' is invalid."
+        case .cannotShadowBuiltInRenderer:
+            return "An external theme renderer cannot use a built-in renderer identifier."
         case .compilationFailed(let log):
             return "Theme Swift Package compilation failed:\n\(log)"
         case .missingThemePackManifest(let detail):
@@ -83,6 +87,9 @@ public extension PurahThemeSurfaceRenderContext {
         var copy = self
         copy.width = Self.quantizeHalfPoint(width)
         copy.height = Self.quantizeHalfPoint(height)
+        copy.cornerRadius = Self.quantizeHalfPoint(cornerRadius)
+        copy.borderWidth = Self.sanitizeNonNegative(borderWidth)
+        copy.glowStrength = Self.sanitizeNonNegative(glowStrength)
         return copy
     }
 
@@ -97,6 +104,12 @@ public extension PurahThemeSurfaceRenderContext {
         guard value.isFinite, value > 0 else { return 0 }
         return (value * 2.0).rounded() / 2.0
     }
+
+    private static func sanitizeNonNegative(_ value: Double) -> Double {
+        guard value.isFinite, value > 0 else { return 0 }
+        return value
+    }
+
 }
 
 // MARK: - Click-Through Host Container
@@ -110,7 +123,7 @@ public extension PurahThemeSurfaceRenderContext {
 ///    `noIntrinsicMetric` so hosted SwiftUI/AppKit views cannot trigger layout
 ///    feedback loops.
 public final class PassThroughThemeHostContainerView: NSView {
-    public let hostedView: NSView
+    public private(set) var hostedView: NSView
 
     public init(hostedView: NSView) {
         self.hostedView = hostedView
@@ -148,6 +161,22 @@ public final class PassThroughThemeHostContainerView: NSView {
             hostedView.frame = bounds
         }
     }
+
+    public func replaceHostedView(_ newView: NSView) {
+        hostedView.removeFromSuperview()
+        hostedView = newView
+        hostedView.translatesAutoresizingMaskIntoConstraints = true
+        hostedView.autoresizingMask = [.width, .height]
+        hostedView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        hostedView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        hostedView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        hostedView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        hostedView.frame = bounds
+        addSubview(hostedView)
+        if hostedView.frame != bounds {
+            hostedView.frame = bounds
+        }
+    }
 }
 
 // MARK: - NSViewRepresentable Bridge with Quantized Diff Gate
@@ -159,11 +188,14 @@ internal struct HostedThemeSurfaceNSView: NSViewRepresentable {
     let renderContext: PurahThemeSurfaceRenderContext
     let createFn: CreateViewFunc
     let updateFn: UpdateViewFunc?
+    let rendererId: String
 
     @MainActor
     final class Coordinator {
         var mountedPointer: UnsafeMutableRawPointer?
         var lastSentContext: PurahThemeSurfaceRenderContext?
+        var lastRendererId: String?
+        var lastCommittedContext: PurahThemeSurfaceRenderContext?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -174,6 +206,8 @@ internal struct HostedThemeSurfaceNSView: NSViewRepresentable {
     func makeNSView(context: Context) -> PassThroughThemeHostContainerView {
         let quantized = renderContext.quantizedForABI()
         context.coordinator.lastSentContext = quantized
+        context.coordinator.lastCommittedContext = quantized
+        context.coordinator.lastRendererId = rendererId
         guard let json = quantized.encodedSortedJSONString() else {
             return PassThroughThemeHostContainerView(hostedView: NSView())
         }
@@ -189,18 +223,35 @@ internal struct HostedThemeSurfaceNSView: NSViewRepresentable {
     @MainActor
     func updateNSView(_ nsView: PassThroughThemeHostContainerView, context: Context) {
         let quantized = renderContext.quantizedForABI()
-        // Zero-redundant-update gate: skip JSON encoding & C-ABI call completely
-        // unless quantized geometry or visual state actually changed.
-        guard context.coordinator.lastSentContext != quantized else {
+        let contextChanged = context.coordinator.lastSentContext != quantized
+            && context.coordinator.lastCommittedContext != quantized
+        let needsRebuild = context.coordinator.mountedPointer == nil
+            || context.coordinator.lastRendererId != rendererId
+            || (updateFn == nil && contextChanged)
+        if needsRebuild {
+            context.coordinator.mountedPointer = nil
+            context.coordinator.lastSentContext = quantized
+            context.coordinator.lastCommittedContext = quantized
+            context.coordinator.lastRendererId = rendererId
+            guard let json = quantized.encodedSortedJSONString(),
+                  let rawPtr = json.withCString({ createFn($0) }) else {
+                return
+            }
+            context.coordinator.mountedPointer = rawPtr
+            let hosted = Unmanaged<NSView>.fromOpaque(rawPtr).takeRetainedValue()
+            nsView.replaceHostedView(hosted)
             return
         }
-        context.coordinator.lastSentContext = quantized
+        // Zero-redundant-update gate: skip JSON encoding & C-ABI call completely
+        // unless quantized geometry or visual state actually changed.
+        guard contextChanged else { return }
         guard let updateFn, let pointer = context.coordinator.mountedPointer else {
             return
         }
         guard let json = quantized.encodedSortedJSONString() else {
             return
         }
+        context.coordinator.lastCommittedContext = quantized
         json.withCString { updateFn(pointer, $0) }
     }
 
@@ -208,6 +259,8 @@ internal struct HostedThemeSurfaceNSView: NSViewRepresentable {
     static func dismantleNSView(_ nsView: PassThroughThemeHostContainerView, coordinator: Coordinator) {
         coordinator.mountedPointer = nil
         coordinator.lastSentContext = nil
+        coordinator.lastCommittedContext = nil
+        coordinator.lastRendererId = nil
     }
 
     func sizeThatFits(
@@ -264,6 +317,18 @@ public final class DynamicABISurfaceRenderer: PurahThemeSurfaceRenderer {
         (combinedSlotsMask & PurahThemeABI.slotBit(for: slot)) != 0
     }
 
+    public func rendersCustomChrome(
+        for slot: PurahThemeSurfaceSlot,
+        placement: PurahSurfaceChromePlacement
+    ) -> Bool {
+        switch placement {
+        case .underlay:
+            rendersCustomChrome(for: slot) && underlaySlotsMask != 0
+        case .overlay:
+            rendersCustomChrome(for: slot) && overlaySlotsMask != 0
+        }
+    }
+
     public func makeSurfaceUnderlay(context: PurahThemeSurfaceRenderContext) -> AnyView? {
         guard (underlaySlotsMask & PurahThemeABI.slotBit(for: context.slot)) != 0,
               let createUnderlayFn else {
@@ -273,8 +338,10 @@ public final class DynamicABISurfaceRenderer: PurahThemeSurfaceRenderer {
             HostedThemeSurfaceNSView(
                 renderContext: context,
                 createFn: createUnderlayFn,
-                updateFn: updateViewFn
+                updateFn: updateViewFn,
+                rendererId: id
             )
+            .id(id)
         )
     }
 
@@ -287,8 +354,10 @@ public final class DynamicABISurfaceRenderer: PurahThemeSurfaceRenderer {
             HostedThemeSurfaceNSView(
                 renderContext: context,
                 createFn: createOverlayFn,
-                updateFn: updateViewFn
+                updateFn: updateViewFn,
+                rendererId: id
             )
+            .id(id)
         )
     }
 }
@@ -303,8 +372,7 @@ public final class ThemeDynamicLoader {
     private var loadedRenderersById: [String: DynamicABISurfaceRenderer] = [:]
     private var loadedPathsByRendererId: [String: String] = [:]
     private var rendererIdByBundlePath: [String: String] = [:]
-    /// Images mapped via `dlopen` are deliberately kept resident for process lifetime.
-    private var residentCanonicalPaths: Set<String> = []
+    private var loadedRendererSHAsById: [String: String] = [:]
 
     public init() {}
 
@@ -337,25 +405,29 @@ public final class ThemeDynamicLoader {
             throw ThemeDynamicLoadError.fileNotFound(path)
         }
         let canonical = canonicalPath(for: dylibURL)
+        let staged = try stageDylib(at: dylibURL)
 
-        // Idempotent fast-path: if this canonical bundle path is already active in this
-        // process (either directly or via JIT association), return the live renderer.
+        // Idempotent fast-path: only reuse an already-resident renderer when the binary
+        // currently at this bundle path hashes to the exact bytes we loaded. A changed
+        // binary at the same path must force a restart instead of silently reusing the
+        // stale Mach-O image.
         if let existingId = rendererIdByBundlePath[canonical],
-           let activeRenderer = loadedRenderersById[existingId] {
-            return activeRenderer
+           let existingHash = loadedRendererSHAsById[existingId] {
+            if existingHash == staged.sha256,
+               let activeRenderer = loadedRenderersById[existingId] {
+                return activeRenderer
+            }
+            if existingHash != staged.sha256 {
+                throw ThemeDynamicLoadError.restartRequired(existingId)
+            }
         }
 
-        if residentCanonicalPaths.contains(canonical) {
-            throw ThemeDynamicLoadError.restartRequired(canonical)
-        }
+        try verifySignature(of: staged.url)
 
-        try verifySignature(of: dylibURL)
-
-        guard let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
+        guard let handle = dlopen(staged.url.path, RTLD_NOW | RTLD_LOCAL) else {
             let errorMsg = dlerror().map { String(cString: $0) } ?? "Unknown dlopen error"
             throw ThemeDynamicLoadError.dlopenFailed(errorMsg)
         }
-        residentCanonicalPaths.insert(canonical)
 
         try verifyABIVersion(handle: handle)
 
@@ -370,6 +442,15 @@ public final class ThemeDynamicLoader {
         let rendererId = String(cString: idPtr).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rendererId.isEmpty else {
             throw ThemeDynamicLoadError.invalidRendererId(rendererId)
+        }
+        guard !ThemeRendererRegistry.shared.isBuiltInRenderer(id: rendererId) else {
+            throw ThemeDynamicLoadError.cannotShadowBuiltInRenderer
+        }
+        if let existingRenderer = loadedRenderersById[rendererId] {
+            if loadedRendererSHAsById[rendererId] == staged.sha256 {
+                return existingRenderer
+            }
+            throw ThemeDynamicLoadError.restartRequired(rendererId)
         }
 
         let packJSON: String? = dlsym(handle, PurahThemeABI.themePackJSONSymbol).flatMap { sym in
@@ -423,9 +504,52 @@ public final class ThemeDynamicLoader {
 
         loadedHandles[rendererId] = handle
         loadedRenderersById[rendererId] = renderer
-        loadedPathsByRendererId[rendererId] = canonical
+        loadedPathsByRendererId[rendererId] = staged.url.path
+        loadedRendererSHAsById[rendererId] = staged.sha256
         rendererIdByBundlePath[canonical] = rendererId
         return renderer
+    }
+
+    private struct StagedDylib {
+        let url: URL
+        let sha256: String
+    }
+
+    private func stageDylib(at sourceURL: URL) throws -> StagedDylib {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-theme-dylibs", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let incomingURL = directory.appendingPathComponent("incoming-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: incomingURL) }
+        try FileManager.default.copyItem(at: sourceURL, to: incomingURL)
+
+        let digest = try Self.sha256(of: incomingURL)
+        let hexDigest = digest.map { String(format: "%02x", $0) }.joined()
+        let stagedURL = directory.appendingPathComponent("\(hexDigest).dylib", isDirectory: false)
+
+        if !FileManager.default.fileExists(atPath: stagedURL.path) {
+            do {
+                try FileManager.default.moveItem(at: incomingURL, to: stagedURL)
+            } catch {
+                guard FileManager.default.fileExists(atPath: stagedURL.path) else { throw error }
+            }
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o444],
+                ofItemAtPath: stagedURL.path
+            )
+        }
+        return StagedDylib(url: stagedURL, sha256: hexDigest)
+    }
+
+    private static func sha256(of url: URL) throws -> SHA256Digest {
+        let fileHandle = try FileHandle(forReadingFrom: url)
+        defer { try? fileHandle.close() }
+        var digest = SHA256()
+        while let chunk = try fileHandle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            digest.update(data: chunk)
+        }
+        return digest.finalize()
     }
 
     @discardableResult
@@ -503,6 +627,10 @@ public final class ThemeJITCompiler {
         return URL(fileURLWithPath: "/usr/bin/xcrun")
     }
 
+    nonisolated private static func swiftInvocationArguments(_ arguments: [String]) -> [String] {
+        FileManager.default.isExecutableFile(atPath: "/usr/bin/swift") ? arguments : ["swift"] + arguments
+    }
+
     nonisolated private static func runProcessOffMainThread(
         executableURL: URL,
         arguments: [String],
@@ -567,30 +695,57 @@ public final class ThemeJITCompiler {
         let resumeGuard = ContinuationGuard()
         let fileHandle = pipe.fileHandleForReading
 
+        final class ProcessBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var process: Process?
+
+            func set(_ newProcess: Process) {
+                lock.lock()
+                process = newProcess
+                lock.unlock()
+            }
+
+            func terminate() {
+                lock.lock()
+                process?.terminate()
+                lock.unlock()
+            }
+        }
+
+        let processBox = ProcessBox()
+
         fileHandle.readabilityHandler = { handle in
             buffer.append(handle.availableData)
         }
 
-        return try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { proc in
-                fileHandle.readabilityHandler = nil
-                let remaining = fileHandle.readDataToEndOfFile()
-                try? fileHandle.close()
-                let outputString = buffer.finalize(remaining: remaining)
-                resumeGuard.resumeOnce {
-                    continuation.resume(returning: (proc.terminationStatus, outputString))
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { proc in
+                    fileHandle.readabilityHandler = nil
+                    let remaining = fileHandle.readDataToEndOfFile()
+                    try? fileHandle.close()
+                    let outputString = buffer.finalize(remaining: remaining)
+                    resumeGuard.resumeOnce {
+                        continuation.resume(returning: (proc.terminationStatus, outputString))
+                    }
                 }
-            }
 
-            do {
-                try process.run()
-            } catch {
-                fileHandle.readabilityHandler = nil
-                try? fileHandle.close()
-                resumeGuard.resumeOnce {
-                    continuation.resume(throwing: error)
+                do {
+                    try process.run()
+                    processBox.set(process)
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 10 * 60) {
+                        processBox.terminate()
+                    }
+                } catch {
+                    fileHandle.readabilityHandler = nil
+                    try? fileHandle.close()
+                    resumeGuard.resumeOnce {
+                        continuation.resume(throwing: error)
+                    }
                 }
             }
+        } onCancel: {
+            processBox.terminate()
         }
     }
 
@@ -614,9 +769,10 @@ public final class ThemeJITCompiler {
 
         let buildResult = try await Self.runProcessOffMainThread(
             executableURL: Self.swiftExecutableURL(),
-            arguments: buildArgs,
+            arguments: Self.swiftInvocationArguments(buildArgs),
             currentDirectoryURL: packageDir
         )
+        try Task.checkCancellation()
 
         guard buildResult.status == 0 else {
             lastCompilationError = buildResult.output
@@ -625,9 +781,10 @@ public final class ThemeJITCompiler {
 
         let binPathResult = try await Self.runProcessOffMainThread(
             executableURL: Self.swiftExecutableURL(),
-            arguments: binPathArgs,
+            arguments: Self.swiftInvocationArguments(binPathArgs),
             currentDirectoryURL: packageDir
         )
+        try Task.checkCancellation()
         let binPath = binPathResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !binPath.isEmpty, FileManager.default.fileExists(atPath: binPath) else {
             throw ThemeDynamicLoadError.fileNotFound("Could not resolve binary output directory for package at \(packageDir.path)")
@@ -663,7 +820,9 @@ public final class ThemeJITCompiler {
                 configuration: configuration,
                 disableSandbox: disableSandbox
             )
+            try Task.checkCancellation()
             let renderer = try loader.loadRenderer(from: builtDylibURL)
+            try Task.checkCancellation()
 
             let rawPackData: Data
             if let embedded = renderer.embeddedThemePackJSON, !embedded.isEmpty {
@@ -714,6 +873,7 @@ public final class ThemeJITCompiler {
                     )
                 }
             }
+            try Task.checkCancellation()
 
             let installedPack = try packStore.importThemeBundle(from: stagingDir)
             if let persistedDylib = packStore.resolveBundleAssetURL(

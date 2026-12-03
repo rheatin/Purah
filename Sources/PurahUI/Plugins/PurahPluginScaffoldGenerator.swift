@@ -223,13 +223,13 @@ public enum PurahPluginScaffoldGenerator {
         @MainActor
         @_cdecl("purahPluginABIVersion")
         public func purahPluginABIVersion() -> UnsafePointer<CChar> {
-            return ("1" as NSString).utf8String!
+            return PurahCStringPool.internStatic("1")
         }
 
         @MainActor
         @_cdecl("purahPluginManifestJSON")
         public func purahPluginManifestJSON() -> UnsafePointer<CChar> {
-            return (manifestJSON as NSString).utf8String!
+            return PurahCStringPool.internStatic(manifestJSON)
         }
 
         @MainActor

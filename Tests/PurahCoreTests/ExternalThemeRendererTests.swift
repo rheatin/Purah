@@ -7,7 +7,7 @@ import AppKit
 @testable import PurahUI
 
 @MainActor
-private enum QuantizedUpdateProbe {
+enum QuantizedUpdateProbe {
     static var createCount = 0
     static var updateCount = 0
     static var lastReceivedJSON: String?
@@ -23,7 +23,7 @@ private struct UnsafeRawPointerSendableBox: @unchecked Sendable {
     let value: UnsafeMutableRawPointer?
 }
 
-private let probeCreateOverlay: @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer? = { cStr in
+let probeCreateOverlay: @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer? = { cStr in
     let json = String(cString: cStr)
     return MainActor.assumeIsolated {
         QuantizedUpdateProbe.createCount += 1

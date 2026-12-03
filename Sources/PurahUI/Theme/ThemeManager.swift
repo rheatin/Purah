@@ -14,6 +14,11 @@ public final class ThemeManager {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored public let packStore: ThemePackStore
+    @ObservationIgnored private var tokenCache: (
+        revision: UInt64,
+        dark: PurahSurfaceTokens,
+        light: PurahSurfaceTokens
+    )?
 
     public var currentStyle: AppThemeStyle = .native {
         didSet {
@@ -116,6 +121,17 @@ public final class ThemeManager {
         packStore.resolvedPack(for: id)
     }
 
+    public func surfaceTokens(for colorScheme: ColorScheme) -> PurahSurfaceTokens {
+        let revision = packStore.stateRevision
+        if let cached = tokenCache, cached.revision == revision {
+            return colorScheme == .dark ? cached.dark : cached.light
+        }
+        let dark = PurahSurfaceTokens(themePack: activeThemePack, colorScheme: .dark)
+        let light = PurahSurfaceTokens(themePack: activeThemePack, colorScheme: .light)
+        tokenCache = (revision, dark, light)
+        return colorScheme == .dark ? dark : light
+    }
+
     public func overrideValue(
         for key: PurahThemeSettingKey,
         themeId: String? = nil,
@@ -174,13 +190,45 @@ public final class ThemeManager {
         loader: ThemeDynamicLoader = .shared,
         registry: ThemeRendererRegistry = .shared
     ) throws -> PurahThemePack {
+        let existingThemeIds = Set(packStore.importedPacks.map(\.id))
+        let canonicalSource = bundleURL.resolvingSymlinksInPath().standardizedFileURL
         let pack = try packStore.importThemeBundle(from: bundleURL)
+        let installedBundleURL = packStore.bundleDirectoryURL(for: pack.id)
+        let canonicalDestination = installedBundleURL?
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let shouldRollbackOnFailure = !existingThemeIds.contains(pack.id)
+            && canonicalSource != canonicalDestination
         PurahFontResolver.registerBundledFontsIfNeeded(for: pack, store: packStore)
         if let dylibURL = packStore.resolveBundleAssetURL(
             themeId: pack.id,
             relativePath: PurahThemeABI.bundleRendererFilename
         ) {
-            try loader.loadAndRegisterRenderer(from: dylibURL, registry: registry)
+            do {
+                try loader.loadAndRegisterRenderer(from: dylibURL, registry: registry)
+            } catch let error as ThemeDynamicLoadError {
+                if let installedBundleURL {
+                    PurahMaterialTextureCache.shared.invalidateBundledAssets(for: installedBundleURL)
+                }
+                if case .restartRequired = error {
+                    throw error
+                }
+                if shouldRollbackOnFailure {
+                    try? packStore.deleteImportedThemePack(id: pack.id)
+                }
+                throw error
+            } catch {
+                if let installedBundleURL {
+                    PurahMaterialTextureCache.shared.invalidateBundledAssets(for: installedBundleURL)
+                }
+                if shouldRollbackOnFailure {
+                    try? packStore.deleteImportedThemePack(id: pack.id)
+                }
+                throw error
+            }
+        }
+        if let installedBundleURL {
+            PurahMaterialTextureCache.shared.invalidateBundledAssets(for: installedBundleURL)
         }
         if activeThemePackId == pack.id {
             refreshThemeDependentViews()
@@ -258,6 +306,7 @@ public final class ThemeManager {
             themeId: id,
             relativePath: PurahThemeABI.bundleRendererFilename
         )
+        let existingBundleURL = packStore.bundleDirectoryURL(for: id)
         var candidateRendererIds = Set<String>()
         if let boundId = existingPack?.surfaceSpec?.renderer?.rendererId, !boundId.isEmpty {
             candidateRendererIds.insert(boundId)
@@ -273,11 +322,14 @@ public final class ThemeManager {
             packStore.allPacks.compactMap { $0.resolvedSurfaceSpec().renderer?.rendererId }
         )
         for rendererId in candidateRendererIds {
-            guard rendererId != SheikahRuneSurfaceRenderer.rendererId,
+            guard !registry.isBuiltInRenderer(id: rendererId),
                   !remainingRendererIds.contains(rendererId) else {
                 continue
             }
             loader.unloadRenderer(id: rendererId, registry: registry)
+        }
+        if let existingBundleURL {
+            PurahMaterialTextureCache.shared.invalidateBundledAssets(for: existingBundleURL)
         }
 
         if activeThemePackId == id {

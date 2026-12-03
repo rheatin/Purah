@@ -10,6 +10,20 @@ public struct TactileButtonStyle: ButtonStyle {
     }
 }
 
+private extension View {
+    @ViewBuilder
+    func tactileOnHover(
+        if enabled: Bool,
+        action: @escaping (Bool) -> Void
+    ) -> some View {
+        if enabled {
+            onHover(perform: action)
+        } else {
+            self
+        }
+    }
+}
+
 private struct TactileButtonBody: View {
     let configuration: ButtonStyle.Configuration
     @Environment(\.colorScheme) private var colorScheme
@@ -18,6 +32,7 @@ private struct TactileButtonBody: View {
     var body: some View {
         let kinematics = PurahSurfaceTokens(colorScheme: colorScheme).surfaceSpec.kinematics
         let isPressed = configuration.isPressed
+        let hoverEnabled = kinematics.hoverScale != 1.0
         let scale: CGFloat = isPressed ? kinematics.pressScale : (isHovered ? kinematics.hoverScale : 1.0)
 
         configuration.label
@@ -28,9 +43,9 @@ private struct TactileButtonBody: View {
             )
             .brightness(isPressed ? -0.04 : 0.0)
             .opacity(isPressed ? 0.92 : 1.0)
-            .onHover { isHovered = $0 }
+            .tactileOnHover(if: hoverEnabled) { isHovered = $0 }
             .animation(PurahMotionPolicy.press, value: isPressed)
-            .animation(PurahMotionPolicy.hover, value: isHovered)
+            .animation(hoverEnabled ? PurahMotionPolicy.hover : nil, value: isHovered)
     }
 }
 
@@ -92,6 +107,7 @@ private struct TactileKeycapButtonBody: View {
         let shadowOffsetScale: CGFloat = isPressed ? 0.35 : 1.0
         let scale: CGFloat = isPressed ? kinematics.pressScale : (isHovered ? kinematics.hoverScale : 1.0)
         let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .tactileButton)
+        let hoverEnabled = kinematics.hoverScale != 1.0 || kinematics.hoverBorderBoost != 0
 
         configuration.label
             .background(
@@ -173,9 +189,9 @@ private struct TactileKeycapButtonBody: View {
                 y: isPressed ? kinematics.pressOffsetY : 0.0
             )
             .scaleEffect(scale)
-            .onHover { isHovered = $0 }
+            .tactileOnHover(if: hoverEnabled) { isHovered = $0 }
             .animation(PurahMotionPolicy.press, value: isPressed)
-            .animation(PurahMotionPolicy.hover, value: isHovered)
+            .animation(hoverEnabled ? PurahMotionPolicy.hover : nil, value: isHovered)
     }
 }
 

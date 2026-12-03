@@ -81,12 +81,14 @@ public final class ThemePackStore: Sendable {
     public private(set) var overridesByThemeId: [String: PurahThemeUserOverride] = [:]
     public var activeThemePackId: String
     public var forceMonochromePods: Bool
+    public private(set) var stateRevision: UInt64 = 0
 
     @ObservationIgnored public let themesDirectory: URL
     @ObservationIgnored private let userDefaults: UserDefaults
     @ObservationIgnored private var cachedSortedPacks: [PurahThemePack]?
     @ObservationIgnored private var bundleDirectoriesByThemeId: [String: URL] = [:]
     @ObservationIgnored private var itemURLsByThemeId: [String: URL] = [:]
+    @ObservationIgnored private var resolvedPacks: [String: PurahThemePack] = [:]
 
     public init(
         themesDirectory: URL,
@@ -222,11 +224,19 @@ public final class ThemePackStore: Sendable {
     }
 
     public func resolvedPack(for id: String) -> PurahThemePack {
-        let base = rawPack(for: id) ?? BuiltInThemePacks.liquidNative
-        guard let override = overridesByThemeId[base.id], !override.isEmpty else {
-            return base
+        _ = stateRevision
+        if let cached = resolvedPacks[id] {
+            return cached
         }
-        return override.applying(to: base)
+        let base = rawPack(for: id) ?? BuiltInThemePacks.liquidNative
+        let resolved: PurahThemePack
+        if let override = overridesByThemeId[base.id], !override.isEmpty {
+            resolved = override.applying(to: base)
+        } else {
+            resolved = base
+        }
+        resolvedPacks[id] = resolved
+        return resolved
     }
 
     public var activeThemePack: PurahThemePack {
@@ -260,11 +270,13 @@ public final class ThemePackStore: Sendable {
             overridesByThemeId[themeId] = entry
         }
         persistOverrides()
+        bumpStateRevision()
     }
 
     public func resetOverrides(for themeId: String) {
         guard overridesByThemeId.removeValue(forKey: themeId) != nil else { return }
         persistOverrides()
+        bumpStateRevision()
     }
 
     private static func loadOverrides(from defaults: UserDefaults) -> [String: PurahThemeUserOverride] {
@@ -284,6 +296,11 @@ public final class ThemePackStore: Sendable {
         if let data = try? JSONEncoder().encode(nonEmpty) {
             userDefaults.set(data, forKey: Self.themePackOverridesKey)
         }
+    }
+
+    private func bumpStateRevision() {
+        stateRevision &+= 1
+        resolvedPacks.removeAll()
     }
 
     public var effectivePodAccentPolicy: PurahPodAccentPolicy {
@@ -320,6 +337,7 @@ public final class ThemePackStore: Sendable {
         itemURLsByThemeId[pack.id] = fileURL
         importedPacks.removeAll { $0.id == pack.id }
         importedPacks.append(pack)
+        bumpStateRevision()
         return pack
     }
 
@@ -368,9 +386,7 @@ public final class ThemePackStore: Sendable {
                existingURL.resolvingSymlinksInPath().standardizedFileURL != canonicalDestination {
                 try? FileManager.default.removeItem(at: existingURL)
             }
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                try FileManager.default.removeItem(at: destinationURL)
-            }
+            try? FileManager.default.removeItem(at: destinationURL)
             try FileManager.default.copyItem(at: canonicalSource, to: destinationURL)
         }
 
@@ -379,6 +395,7 @@ public final class ThemePackStore: Sendable {
         itemURLsByThemeId[pack.id] = destinationURL
         importedPacks.removeAll { $0.id == pack.id }
         importedPacks.append(pack)
+        bumpStateRevision()
         return pack
     }
 
@@ -415,9 +432,11 @@ public final class ThemePackStore: Sendable {
         if activeThemePackId == id {
             setActiveThemePack(id: Self.liquidNativeId)
         }
+        bumpStateRevision()
     }
 
     public func reloadImportedThemes() {
+        defer { bumpStateRevision() }
         let entries: [URL]
         do {
             entries = try FileManager.default.contentsOfDirectory(
@@ -481,6 +500,16 @@ public final class ThemePackStore: Sendable {
 
     private func loadDirectoryBundle(at bundleURL: URL) -> PurahThemePack? {
         let canonicalBundle = bundleURL.resolvingSymlinksInPath().standardizedFileURL
+        let canonicalThemesDirectory = themesDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let rootPath = canonicalThemesDirectory.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard canonicalBundle.path == rootPath || canonicalBundle.path.hasPrefix(rootPrefix) else {
+            DiagnosticLogger.shared.warn(
+                "Theme",
+                "Rejected theme bundle outside canonical directory: \(canonicalBundle.lastPathComponent)"
+            )
+            return nil
+        }
         do {
             try validateBundleDirectory(canonicalBundle, rejectEscapingSymlinks: false)
         } catch {
@@ -552,6 +581,7 @@ public final class ThemePackStore: Sendable {
         forceMonochromePods = userDefaults.bool(forKey: Self.forceMonochromePodsKey)
         overridesByThemeId = Self.loadOverrides(from: userDefaults)
         normalizeActiveThemePackIdIfNeeded()
+        bumpStateRevision()
     }
 
     private func normalizeActiveThemePackIdIfNeeded() {
@@ -561,14 +591,20 @@ public final class ThemePackStore: Sendable {
     }
 
     public func setActiveThemePack(id: String) {
-        guard allPacks.contains(where: { $0.id == id }) else { return }
+        guard allPacks.contains(where: { $0.id == id }),
+              activeThemePackId != id || userDefaults.string(forKey: Self.activeThemePackIdKey) != id else {
+            return
+        }
         activeThemePackId = id
         userDefaults.set(id, forKey: Self.activeThemePackIdKey)
+        bumpStateRevision()
     }
 
     public func setForceMonochromePods(_ enabled: Bool) {
+        guard forceMonochromePods != enabled else { return }
         forceMonochromePods = enabled
         userDefaults.set(enabled, forKey: Self.forceMonochromePodsKey)
+        bumpStateRevision()
     }
 
     public func resolvedPodHex(

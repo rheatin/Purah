@@ -100,13 +100,20 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
     public let shape: UnevenRoundedRectangle
     public let accentColor: Color
     public let includesOuterShadow: Bool
+    public let edge: ScreenEdge?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    public init(shape: UnevenRoundedRectangle, accentColor: Color, includesOuterShadow: Bool = true) {
+    public init(
+        shape: UnevenRoundedRectangle,
+        accentColor: Color,
+        includesOuterShadow: Bool = true,
+        edge: ScreenEdge? = nil
+    ) {
         self.shape = shape
         self.accentColor = accentColor
         self.includesOuterShadow = includesOuterShadow
+        self.edge = edge
     }
 
     private var inferredEdge: ScreenEdge? {
@@ -128,29 +135,36 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
     @ViewBuilder
     public func body(content: Content) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let resolvedEdge = edge ?? inferredEdge
         let card = content
             .background(
-                auroraBackground(tokens: tokens)
+                auroraBackground(tokens: tokens, edge: resolvedEdge)
             )
             .clipShape(shape)
             .contentShape(shape)
             .overlay(
-                rimOverlay(for: tokens)
+                rimOverlay(for: tokens, edge: resolvedEdge)
             )
 
         if includesOuterShadow {
-            card.purahOuterShadowStack(
-                tokens.surfaceSpec.drawerOuterShadows,
-                tokens: tokens,
-                accent: accentColor
-            )
+            let silhouetteFill = Color(hex: tokens.variant.drawerFillHex)
+                .opacity(tokens.variant.drawerFillOpacity)
+            card.background {
+                PurahSeatedShadowStackBackground(
+                    shape: shape,
+                    baseFill: silhouetteFill,
+                    shadows: tokens.surfaceSpec.drawerOuterShadows,
+                    tokens: tokens,
+                    accent: accentColor
+                )
+            }
         } else {
             card
         }
     }
 
     @ViewBuilder
-    private func auroraBackground(tokens: PurahSurfaceTokens) -> some View {
+    private func auroraBackground(tokens: PurahSurfaceTokens, edge: ScreenEdge?) -> some View {
         let isDark = tokens.isDark
         let secondary = accentColor.harmonicSecondary()
         let variant = tokens.variant
@@ -219,7 +233,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                 slot: .drawerContainer,
                 placement: .underlay,
                 cornerRadius: inferredCornerRadius,
-                edge: inferredEdge,
+                edge: edge,
                 accentColor: accentColor,
                 surfaceFillHex: variant.drawerFillHex,
                 glowStrengthOverride: reduceTransparency ? 0.0 : nil
@@ -228,7 +242,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
     }
 
     @ViewBuilder
-    private func rimOverlay(for tokens: PurahSurfaceTokens) -> some View {
+    private func rimOverlay(for tokens: PurahSurfaceTokens, edge: ScreenEdge?) -> some View {
         ZStack {
             if reduceTransparency {
                 shape.strokeBorder(
@@ -250,7 +264,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                 slot: .drawerContainer,
                 placement: .overlay,
                 cornerRadius: inferredCornerRadius,
-                edge: inferredEdge,
+                edge: edge,
                 accentColor: tokens.primaryAccent,
                 surfaceFillHex: tokens.variant.drawerFillHex,
                 glowStrengthOverride: reduceTransparency ? 0.0 : nil
@@ -416,12 +430,14 @@ public extension View {
     func liquidDrawerBackground(
         shape: UnevenRoundedRectangle,
         accentColor: Color,
-        includesOuterShadow: Bool = true
+        includesOuterShadow: Bool = true,
+        edge: ScreenEdge? = nil
     ) -> some View {
         modifier(LiquidDrawerBackgroundModifier(
             shape: shape,
             accentColor: accentColor,
-            includesOuterShadow: includesOuterShadow
+            includesOuterShadow: includesOuterShadow,
+            edge: edge
         ))
     }
 

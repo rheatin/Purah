@@ -3,6 +3,48 @@ import SwiftUI
 import AppKit
 import Foundation
 
+// MARK: - C-ABI String Lifetime Pool
+
+/// Keeps ABI strings alive until either the process exits (stable metadata) or
+/// the host has consumed one of the next 64 dynamic JSON responses.
+public enum PurahCStringPool {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static let emptyCString: UnsafePointer<CChar> = {
+        let ptr = UnsafeMutablePointer<CChar>.allocate(capacity: 1)
+        ptr.initialize(to: 0)
+        return UnsafePointer(ptr)
+    }()
+    nonisolated(unsafe) private static var interned: [String: UnsafeMutablePointer<CChar>] = [:]
+    nonisolated(unsafe) private static var transient: [UnsafeMutablePointer<CChar>?] = Array(repeating: nil, count: 64)
+    nonisolated(unsafe) private static var nextTransientIndex = 0
+
+    public static func internStatic(_ string: String) -> UnsafePointer<CChar> {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = interned[string] {
+            return UnsafePointer(existing)
+        }
+        guard let stored = strdup(string) else {
+            return emptyCString
+        }
+        interned[string] = stored
+        return UnsafePointer(stored)
+    }
+
+    public static func publishTransient(_ string: String) -> UnsafePointer<CChar>? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let stored = strdup(string) else { return nil }
+        let index = nextTransientIndex
+        nextTransientIndex = (index + 1) % transient.count
+        if let previous = transient[index] {
+            free(previous)
+        }
+        transient[index] = stored
+        return UnsafePointer(stored)
+    }
+}
+
 // MARK: - Context Payload
 
 public struct PurahExternalShadowLayerSpec: Codable, Equatable, Sendable {
@@ -609,7 +651,7 @@ public struct PurahExternalRailBarState: Codable, Sendable, Equatable {
     public func toCString() -> UnsafePointer<CChar>? {
         guard let data = try? JSONEncoder().encode(self),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json as NSString).utf8String
+        return PurahCStringPool.publishTransient(json)
     }
 }
 
@@ -665,7 +707,7 @@ public struct PurahExternalSubItem: Codable, Sendable, Equatable {
     public static func encodeListToCString(_ items: [PurahExternalSubItem]) -> UnsafePointer<CChar>? {
         guard let data = try? JSONEncoder().encode(items),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json as NSString).utf8String
+        return PurahCStringPool.publishTransient(json)
     }
 }
 
@@ -695,7 +737,7 @@ public struct PurahExternalDecomposedPolicy: Codable, Sendable, Equatable {
     public func toCString() -> UnsafePointer<CChar>? {
         guard let data = try? JSONEncoder().encode(self),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json as NSString).utf8String
+        return PurahCStringPool.publishTransient(json)
     }
 }
 
@@ -873,7 +915,7 @@ public struct PurahExternalSettingSection: Identifiable, Codable, Sendable, Equa
     public static func encodeListToCString(_ sections: [PurahExternalSettingSection]) -> UnsafePointer<CChar>? {
         guard let data = try? JSONEncoder().encode(sections),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json as NSString).utf8String
+        return PurahCStringPool.publishTransient(json)
     }
 }
 
@@ -1326,7 +1368,7 @@ public struct PurahExternalHeaderAccessory: Codable, Sendable, Equatable {
     public func toCString() -> UnsafePointer<CChar>? {
         guard let data = try? JSONEncoder().encode(self),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json as NSString).utf8String
+        return PurahCStringPool.publishTransient(json)
     }
 }
 
@@ -1403,7 +1445,7 @@ public struct PurahExternalHeaderTrailingItem: Identifiable, Codable, Sendable, 
     public static func encodeListToCString(_ items: [PurahExternalHeaderTrailingItem]) -> UnsafePointer<CChar>? {
         guard let data = try? JSONEncoder().encode(items),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json as NSString).utf8String
+        return PurahCStringPool.publishTransient(json)
     }
 }
 

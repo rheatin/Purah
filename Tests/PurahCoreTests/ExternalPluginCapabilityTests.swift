@@ -345,13 +345,13 @@ struct ExternalPluginCapabilityTests {
         rootView.layoutSubtreeIfNeeded()
         #expect(HostedUpdateProbe.calls.count == 1)
 
-        // Dismantle clears the mounted pointer and cached JSON so nothing can dangle.
+        // Dismantle clears the mounted pointer and cached payload so nothing can dangle.
         let coordinator = HostedPluginNSView.Coordinator()
         coordinator.mountedPointer = sentinel
-        coordinator.lastSentJSON = "{}"
+        coordinator.lastSentPayload = updatedPayload
         HostedPluginNSView.dismantleNSView(NSView(), coordinator: coordinator)
         #expect(coordinator.mountedPointer == nil)
-        #expect(coordinator.lastSentJSON == nil)
+        #expect(coordinator.lastSentPayload == nil)
     }
 
     // MARK: - Hover-only alert acknowledgment

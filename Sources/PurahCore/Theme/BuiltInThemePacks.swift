@@ -192,7 +192,8 @@ public enum BuiltInThemePacks {
             shadowOpacity: 0.18, shadowRadius: 24, podPalette: [:],
             terminal: defaultLightTerminal
         ),
-        isBuiltIn: true
+        isBuiltIn: true,
+        usesSystemSemanticPalette: true
     )
 
     public static let obsidianMono = PurahThemePack(
