@@ -509,7 +509,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
             let trimmedRange = NSRange(location: lineRange.location, length: trimmedLength)
             let textWithoutNewline = nsString.substring(with: trimmedRange)
             let trimmedLeading = textWithoutNewline.drop(while: { $0.isWhitespace })
-            let leadingSpaces = textWithoutNewline.count - trimmedLeading.count
+            let leadingSpaces = textWithoutNewline.utf16.count - trimmedLeading.utf16.count
             let trimmedText = textWithoutNewline.trimmingCharacters(in: .whitespaces)
 
             lines.append(ParsedLineInfo(
@@ -1137,7 +1137,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
                     // Highlight pipe '|' characters and separators in row
                     let rowNSString = rowString as NSString
-                    for cIndex in 0..<rowString.count {
+                    for cIndex in 0..<rowNSString.length {
                         let char = rowNSString.character(at: cIndex)
                         let charRange = NSRange(location: rowRange.location + cIndex, length: 1)
                         if char == 0x7C { // '|'
@@ -1204,7 +1204,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
         nsString.enumerateSubstrings(in: fullRange, options: .byLines) { substring, substringRange, _, _ in
             guard let line = substring else { return }
             let trimmedLeading = line.drop(while: { $0.isWhitespace })
-            let leadingWhitespaceCount = line.count - trimmedLeading.count
+            let leadingWhitespaceCount = line.utf16.count - trimmedLeading.utf16.count
             let trimmedString = String(trimmedLeading)
             lines.append(ParsedLine(lineString: line, range: substringRange, trimmed: trimmedString, leadingSpaces: leadingWhitespaceCount))
         }

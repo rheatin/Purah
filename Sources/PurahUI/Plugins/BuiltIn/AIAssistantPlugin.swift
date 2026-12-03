@@ -41,6 +41,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     public func activity(store: PurahWorkspaceStore) -> PurahPodActivity {
         state.isStreaming ? .working : .idle
     }
+    public var usesActivitySweepForRunningChips: Bool { true }
 
     // MARK: - Views
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {

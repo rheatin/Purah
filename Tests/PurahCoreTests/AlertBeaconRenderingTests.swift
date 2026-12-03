@@ -89,16 +89,26 @@ struct AlertBeaconRenderingTests {
         let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
         let store = PurahWorkspaceStore(userDefaults: defaults)
         disableLiveSystemAlertPods(in: store)
-        let podId = try #require(store.pods.first(where: \.isEnabled)?.id)
+        if !store.pods.contains(where: { $0.edge == .right && $0.isEnabled }),
+           let idx = store.pods.firstIndex(where: \.isEnabled) {
+            store.pods[idx].edge = .right
+            store.invalidateLayoutCache()
+        }
+        let podId = try #require(store.pods.first(where: { $0.edge == .right && $0.isEnabled })?.id)
         let window = AmbientRailWindow(edge: .right, screen: screen, store: store)
+        let leftWindow = AmbientRailWindow(edge: .left, screen: screen, store: store)
+        defer { leftWindow.close() }
         defer { window.close() }
 
         #expect(window.frame.width == AmbientRailWindow.compactCanvasWidth)
+        #expect(leftWindow.frame.width == AmbientRailWindow.compactCanvasWidth)
         let screenEdge = window.frame.maxX
 
         store.setPluginAlert(id: podId, isAlerting: true)
         await waitUntil { window.frame.width == AmbientRailWindow.alertCanvasWidth }
         #expect(window.frame.width == AmbientRailWindow.alertCanvasWidth)
+        #expect(leftWindow.frame.width == AmbientRailWindow.compactCanvasWidth,
+                "An alert on the right rail must not widen the left rail")
         #expect(window.frame.maxX == screenEdge)
         #expect(window.ignoresMouseEvents)
 

@@ -59,9 +59,11 @@ public final class ScreenEdgeCoordinator {
     private var isDismissingEdge: [MountEdge: Bool] = [:]
     private var collapseTasks: [MountEdge: Task<Void, Never>] = [:]
     nonisolated(unsafe) private var screenChangeObserver: (any NSObjectProtocol)?
+    private var cachedScreens: [NSScreen] = []
 
     public init(store: PurahWorkspaceStore) {
         self.store = store
+        self.cachedScreens = NSScreen.screens
         setupScreenNotifications()
         rebuildWindows()
         observeOnboardingCallout()
@@ -81,13 +83,17 @@ public final class ScreenEdgeCoordinator {
         ) { [weak self] _ in
             Task { @MainActor in
                 EdgeMouseMonitor.updateCachedScreenEdges()
+                self?.cachedScreens = NSScreen.screens
                 self?.rebuildWindows()
             }
         }
     }
 
     public func targetScreen(for point: NSPoint? = nil) -> NSScreen? {
-        let all = NSScreen.screens
+        if cachedScreens.isEmpty {
+            cachedScreens = NSScreen.screens
+        }
+        let all = cachedScreens
         guard !all.isEmpty else { return nil }
 
         switch store.displayTargetMode {
@@ -139,7 +145,10 @@ public final class ScreenEdgeCoordinator {
             if isSculptingRails {
                 leftRailWindow?.setExpanded(true)
                 leftRailWindow?.setInteractive(true)
-            } else if !store.hasPinnedItem(on: .left) && store.activePod?.edge != .left {
+            } else if store.hasPinnedItem(on: .left) || store.activePod?.edge == .left {
+                leftRailWindow?.setExpanded(true)
+                leftRailWindow?.setInteractive(true)
+            } else {
                 leftRailWindow?.setExpanded(false)
                 leftRailWindow?.setInteractive(false)
             }
@@ -159,7 +168,10 @@ public final class ScreenEdgeCoordinator {
             if isSculptingRails {
                 rightRailWindow?.setExpanded(true)
                 rightRailWindow?.setInteractive(true)
-            } else if !store.hasPinnedItem(on: .right) && store.activePod?.edge != .right {
+            } else if store.hasPinnedItem(on: .right) || store.activePod?.edge == .right {
+                rightRailWindow?.setExpanded(true)
+                rightRailWindow?.setInteractive(true)
+            } else {
                 rightRailWindow?.setExpanded(false)
                 rightRailWindow?.setInteractive(false)
             }

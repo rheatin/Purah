@@ -641,10 +641,10 @@ public struct CalendarDrawerView: View {
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundColor(isPast ? .secondary.opacity(0.45) : tokens.hudPrimaryInk)
                 } else {
-                    Text(event.startTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()))
+                    Text(event.startTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(isPast ? .secondary.opacity(0.45) : tokens.hudPrimaryInk)
-                    Text(event.endTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()))
+                    Text(event.endTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
                         .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                         .foregroundColor(isPast ? .secondary.opacity(0.35) : .secondary)
                 }

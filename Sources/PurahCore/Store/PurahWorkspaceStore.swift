@@ -140,7 +140,9 @@ public enum OnboardingTarget: Equatable, Sendable {
 @Observable
 @MainActor
 public final class PurahWorkspaceStore {
-    public var pods: [SlotPod] = []
+    public var pods: [SlotPod] = [] {
+        didSet { invalidateLayoutCache() }
+    }
     public var activeDrawerPodId: String? = nil {
         didSet {
             // A held profile switch waits for exactly this: the drawer closing.
@@ -161,7 +163,9 @@ public final class PurahWorkspaceStore {
     public var isDrawerPinned: Bool = false
     public var pinnedDrawerItemIds: Set<String> = []
     public var isDraggingFromDrawer: Bool = false
-    public var isDynamicBreathingEnabled: Bool = true
+    public var isDynamicBreathingEnabled: Bool = true {
+        didSet { invalidateLayoutCache() }
+    }
     @ObservationIgnored
     public var onToast: ((String, String?) -> Void)? = nil
     @ObservationIgnored
@@ -172,7 +176,9 @@ public final class PurahWorkspaceStore {
     public var isOnboardingGuideActive: Bool = false
     public var onboardingStep: OnboardingGuideStep = .feelTheEdge
     public var onboardingActiveGrammarSubstep: String = "positionResize"
-    public var isRehearsingBreathingInSculptor: Bool = false
+    public var isRehearsingBreathingInSculptor: Bool = false {
+        didSet { invalidateLayoutCache() }
+    }
     @ObservationIgnored private var onboardingRehearsalTask: Task<Void, Never>? = nil
     @ObservationIgnored private var userPodsSnapshotBeforeRehearsal: [SlotPod]? = nil
     @ObservationIgnored private var userDynamicFlagBeforeRehearsal: Bool? = nil
@@ -245,14 +251,20 @@ public final class PurahWorkspaceStore {
         onWindowsRebuildNeeded?()
     }
 
-    public var leftRailPage: Int = 0
-    public var rightRailPage: Int = 0
+    public var leftRailPage: Int = 0 {
+        didSet { invalidateLayoutCache() }
+    }
+    public var rightRailPage: Int = 0 {
+        didSet { invalidateLayoutCache() }
+    }
     public var isLeftTopPortalRevealed: Bool = false
     public var isLeftBottomPortalRevealed: Bool = false
     public var isRightTopPortalRevealed: Bool = false
     public var isRightBottomPortalRevealed: Bool = false
     public var isRailsFrozen: Bool = false
-    public var isLiveRailEditingMode: Bool = false
+    public var isLiveRailEditingMode: Bool = false {
+        didSet { invalidateLayoutCache() }
+    }
     public var externalDraggedPodId: String? = nil
     public var externalDragScreenLocation: CGPoint? = nil
     public var externalDragTargetEdge: MountEdge? = nil
@@ -413,8 +425,11 @@ public final class PurahWorkspaceStore {
 
     public func unmountPod(id: String) {
         guard let idx = pods.firstIndex(where: { $0.id == id }) else { return }
+        if pods[idx].majorGroupId != nil {
+            splitPodFromMajorGroup(id: id)
+        }
+        guard let idx = pods.firstIndex(where: { $0.id == id }) else { return }
         pods[idx].isEnabled = false
-        pods[idx].majorGroupId = nil
         if activeDrawerPodId == id {
             dismissActiveDrawer()
         }
@@ -469,6 +484,11 @@ public final class PurahWorkspaceStore {
         guard let idx = pods.firstIndex(where: { $0.id == id }) else { return }
         let clamped = max(0, pageIndex)
         let edge = pods[idx].edge
+        if pods[idx].pageIndex != clamped {
+            splitPodFromMajorGroup(id: id)
+            userDefaults.set(true, forKey: "purah.didSeedMajorGroups.\(edge.rawValue)")
+        }
+        guard let idx = pods.firstIndex(where: { $0.id == id }) else { return }
         pods[idx].pageIndex = clamped
         if isOnboardingGuideActive && clamped >= 1 {
             onboardingDidCreatePage = true
@@ -518,7 +538,11 @@ public final class PurahWorkspaceStore {
 
     public func canMergePodWithNext(id: String) -> Bool {
         guard let currentPod = pods.first(where: { $0.id == id && $0.isEnabled }) else { return false }
-        let edgePods = pods.filter { $0.edge == currentPod.edge && $0.isEnabled }
+        let edgePods = pods.filter {
+            $0.edge == currentPod.edge
+                && $0.isEnabled
+                && max(0, $0.pageIndex) == max(0, currentPod.pageIndex)
+        }
             .sorted { $0.range.start < $1.range.start }
         guard let idx = edgePods.firstIndex(where: { $0.id == id }),
               idx < edgePods.count - 1 else { return false }
@@ -541,7 +565,11 @@ public final class PurahWorkspaceStore {
         guard canMergePodWithNext(id: id),
               let currentPod = pods.first(where: { $0.id == id && $0.isEnabled }) else { return }
         let edge = currentPod.edge
-        let edgePods = pods.filter { $0.edge == edge && $0.isEnabled }
+        let edgePods = pods.filter {
+            $0.edge == edge
+                && $0.isEnabled
+                && max(0, $0.pageIndex) == max(0, currentPod.pageIndex)
+        }
             .sorted { $0.range.start < $1.range.start }
         guard let edgeIdx = edgePods.firstIndex(where: { $0.id == id }),
               edgeIdx < edgePods.count - 1 else { return }
@@ -680,6 +708,7 @@ public final class PurahWorkspaceStore {
               let dstIdx = pods.firstIndex(where: { $0.id == targetPodId && $0.isEnabled }) else { return }
         let edge = pods[dstIdx].edge
         guard pods[srcIdx].edge == edge else { return }
+        guard max(0, pods[srcIdx].pageIndex) == max(0, pods[dstIdx].pageIndex) else { return }
 
         let oldSrcGroup = pods[srcIdx].majorGroupId
         let targetGroupId = pods[dstIdx].majorGroupId ?? "major_\(edge.rawValue)_\(UUID().uuidString.prefix(4))"
@@ -862,30 +891,28 @@ public final class PurahWorkspaceStore {
         for i in pods.indices where pods[i].edge == edge {
             pods[i].majorGroupId = nil
         }
-        let enabledIndices = pods.indices.filter { pods[$0].edge == edge && pods[$0].isEnabled }
-            .sorted { pods[$0].range.start < pods[$1].range.start }
-        guard enabledIndices.count >= 2 else {
-            invalidateLayoutCache()
-            savePersistentState()
-            onWindowsRebuildNeeded?()
-            return
-        }
-
+        let pages = Dictionary(grouping: pods.indices.filter { pods[$0].edge == edge && pods[$0].isEnabled },
+                               by: { max(0, pods[$0].pageIndex) })
         var groupCounter = 0
-        var i = 0
-        while i + 1 < enabledIndices.count {
-            let gid = "major_\(edge.rawValue)_\(groupCounter)"
-            if enabledIndices.count - i == 3 {
-                pods[enabledIndices[i]].majorGroupId = gid
-                pods[enabledIndices[i + 1]].majorGroupId = gid
-                pods[enabledIndices[i + 2]].majorGroupId = gid
-                i += 3
-            } else {
-                pods[enabledIndices[i]].majorGroupId = gid
-                pods[enabledIndices[i + 1]].majorGroupId = gid
-                i += 2
+        for pageIndex in pages.keys.sorted() {
+            let rawIndices = pages[pageIndex] ?? []
+            let enabledIndices = rawIndices.sorted { pods[$0].range.start < pods[$1].range.start }
+            guard enabledIndices.count >= 2 else { continue }
+            var i = 0
+            while i + 1 < enabledIndices.count {
+                let gid = "major_\(edge.rawValue)_\(pageIndex)_\(groupCounter)"
+                if enabledIndices.count - i == 3 {
+                    pods[enabledIndices[i]].majorGroupId = gid
+                    pods[enabledIndices[i + 1]].majorGroupId = gid
+                    pods[enabledIndices[i + 2]].majorGroupId = gid
+                    i += 3
+                } else {
+                    pods[enabledIndices[i]].majorGroupId = gid
+                    pods[enabledIndices[i + 1]].majorGroupId = gid
+                    i += 2
+                }
+                groupCounter += 1
             }
-            groupCounter += 1
         }
         invalidateLayoutCache()
         savePersistentState()
@@ -903,9 +930,17 @@ public final class PurahWorkspaceStore {
     }
 
     public func stackAllPodsIntoSingleMajorGroup(for edge: MountEdge) {
-        let groupId = "major_\(edge.rawValue)_all"
-        for i in pods.indices where pods[i].edge == edge {
-            pods[i].majorGroupId = pods[i].isEnabled ? groupId : nil
+        let pages = Dictionary(grouping: pods.indices.filter { pods[$0].edge == edge },
+                               by: { max(0, pods[$0].pageIndex) })
+        for (pageIndex, indices) in pages {
+            // Page 0 keeps the historical `major_<edge>_all` id; later pages
+            // get a page-suffixed id so a stack can never span pages.
+            let groupId = pageIndex == 0
+                ? "major_\(edge.rawValue)_all"
+                : "major_\(edge.rawValue)_all_\(pageIndex)"
+            for i in indices {
+                pods[i].majorGroupId = pods[i].isEnabled ? groupId : nil
+            }
         }
         userDefaults.set(true, forKey: "purah.didSeedMajorGroups.\(edge.rawValue)")
         invalidateLayoutCache()
@@ -1207,6 +1242,10 @@ public final class PurahWorkspaceStore {
     public var acknowledgedAlertIds: Set<String> = []
     public var notifiedToastEventIds: Set<String> = []
     public var announcedAlertIds: Set<String> = []
+    /// The live vitals breach list is cached because it feeds `isPodAlerting`
+    /// from every rail render. Assigning only on an actual change keeps a 1Hz
+    /// monitor tick from invalidating every view that reads the store.
+    public private(set) var liveVitalsBreaches: [(id: String, message: String)] = []
 
     /// A daily window during which no attention is demanded.
     ///
@@ -1706,6 +1745,10 @@ public final class PurahWorkspaceStore {
         return pods.contains { $0.isEnabled && isPodAlerting(podId: $0.id) }
     }
 
+    public func isAnyRailAlerting(on edge: MountEdge) -> Bool {
+        pods.contains { $0.isEnabled && $0.edge == edge && isPodAlerting(podId: $0.id) }
+    }
+
     public func acknowledgeAllAlerts(forPodId podId: String) {
         var acknowledgedIDs: Set<String> = []
         if podId == "calendar" {
@@ -1844,6 +1887,7 @@ public final class PurahWorkspaceStore {
     /// or the condition ending clears the receipt so a later re-entry alerts
     /// again.
     public func evaluateAlertDeliveries(now: Date = Date()) {
+        refreshLiveVitalsBreaches()
         if isAlertAcknowledged(id: "vitals")
             || acknowledgedAlertIds.contains(where: { $0.hasPrefix("vitals-") }) {
             clearExpiredAcknowledgment()
@@ -1932,11 +1976,36 @@ public final class PurahWorkspaceStore {
     /// the raw set: an acknowledged breach is exactly the one whose end has to
     /// be observed so its receipt can be dropped.
     private func vitalsRawBreaches() -> [(id: String, message: String)] {
-        let enabled = Set(_vitalsEnabledMetrics)
+        if let metrics = _vitalsMetricsOverride {
+            return computeVitalsBreaches(
+                metrics: metrics,
+                enabled: Set(_vitalsEnabledMetrics),
+                thresholds: _vitalsThresholds
+            )
+        }
+        return liveVitalsBreaches
+    }
+
+    private func refreshLiveVitalsBreaches() {
+        let metrics = _vitalsMetricsOverride ?? HardwareVitalsService.shared.metrics
+        let breaches = computeVitalsBreaches(
+            metrics: metrics,
+            enabled: Set(_vitalsEnabledMetrics),
+            thresholds: _vitalsThresholds
+        )
+        guard !liveVitalsBreaches.elementsEqual(breaches, by: { $0.id == $1.id && $0.message == $1.message }) else {
+            return
+        }
+        liveVitalsBreaches = breaches
+    }
+
+    private func computeVitalsBreaches(
+        metrics: HardwareVitalsInfo,
+        enabled: Set<VitalsMetricType>,
+        thresholds: VitalsColorThresholds
+    ) -> [(id: String, message: String)] {
         guard !enabled.isEmpty else { return [] }
 
-        let metrics = _vitalsMetricsOverride ?? HardwareVitalsService.shared.metrics
-        let thresholds = _vitalsThresholds
         var breaches: [(id: String, message: String)] = []
 
         func add(_ id: String, _ message: String) {
@@ -2041,6 +2110,34 @@ public final class PurahWorkspaceStore {
     // Internal revision tracker for observation propagation of decoupled plugin storage
     private var _pluginStorageRevision: Int = 0
 
+    /// Every plugin-storage write bumps the observation revision; layout
+    /// settings (chip caps, vitals decomposition, overflow strategy…) also
+    /// change the resolved pagination/layout, so the caches must not survive
+    /// the write. Keeping both in one helper means a new setting can never
+    /// drift into "updates the view but serves a stale layout".
+    private func bumpPluginStorageRevision() {
+        _pluginStorageRevision &+= 1
+        invalidateLayoutCache()
+    }
+    @ObservationIgnored private var _cachedVitalsDecomposed: Bool?
+    @ObservationIgnored private var _cachedVitalsEnabledMetrics: [VitalsMetricType]?
+    @ObservationIgnored private var _cachedVitalsThresholds: VitalsColorThresholds?
+    @ObservationIgnored private var _cachedScriptsEnabledActionIds: [String]?
+    @ObservationIgnored private var _cachedAIRolePresets: [AIRolePreset]?
+
+    func primePluginSettingCaches() {
+        _cachedVitalsDecomposed = nil
+        _cachedVitalsEnabledMetrics = nil
+        _cachedVitalsThresholds = nil
+        _cachedScriptsEnabledActionIds = nil
+        _cachedAIRolePresets = nil
+        _ = _isVitalsDecomposed
+        _ = _vitalsEnabledMetrics
+        _ = _vitalsThresholds
+        _ = _scriptsEnabledActionIds
+        _ = _aiRolePresets
+    }
+
     // Real-time synchronization flags and scopes
     public var isUsingRealCalendar: Bool = false
     public var isUsingRealReminders: Bool = false
@@ -2052,7 +2149,7 @@ public final class PurahWorkspaceStore {
             return storage.codable(forKey: "scope", as: CalendarTimeScope.self) ?? .today
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "calendar", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "scope")
         }
@@ -2065,7 +2162,7 @@ public final class PurahWorkspaceStore {
             return storage.codable(forKey: "scope", as: RemindersScope.self) ?? .allIncomplete
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "todo", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "scope")
         }
@@ -2079,7 +2176,7 @@ public final class PurahWorkspaceStore {
             return val > 0 ? val : 4
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "calendar", defaults: userDefaults)
             storage.set(max(newValue, 1), forKey: "maxRailEvents")
         }
@@ -2093,7 +2190,7 @@ public final class PurahWorkspaceStore {
             return val > 0 ? val : 6
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "todo", defaults: userDefaults)
             storage.set(max(newValue, 1), forKey: "maxRailTodos")
         }
@@ -2107,7 +2204,7 @@ public final class PurahWorkspaceStore {
             return val > 0 ? val : 4
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "clipboard", defaults: userDefaults)
             storage.set(max(newValue, 1), forKey: "maxRailItems")
         }
@@ -2121,7 +2218,7 @@ public final class PurahWorkspaceStore {
             return val > 0 ? min(max(val, 2), 8) : 4
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "ai", defaults: userDefaults)
             storage.set(min(max(newValue, 2), 8), forKey: "maxRailRoles")
         }
@@ -2140,7 +2237,7 @@ public final class PurahWorkspaceStore {
             return true
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "music", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "isWaveformAnimationEnabled")
         }
@@ -2153,7 +2250,7 @@ public final class PurahWorkspaceStore {
             return storage.codable(forKey: "overflowStrategy", as: CalendarOverflowStrategy.self) ?? .smartFold
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "calendar", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "overflowStrategy")
         }
@@ -2166,7 +2263,7 @@ public final class PurahWorkspaceStore {
             return storage.codable(forKey: "alertLeadTime", as: CalendarAlertLeadTime.self) ?? .fifteenMinutes
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "calendar", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "alertLeadTime")
         }
@@ -2499,17 +2596,16 @@ public final class PurahWorkspaceStore {
         let enabledPods = pods.filter { $0.edge == edge && $0.isEnabled }
         guard !enabledPods.isEmpty else { return [] }
 
-        let signature = enabledPods.map { "\($0.id):\($0.range.start):\($0.range.length):\($0.pageIndex):\($0.majorGroupId ?? ""):\(minimumDrawerHeight(for: $0.id))" }.joined(separator: "|")
         let isSculpting = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
-        let now = ProcessInfo.processInfo.systemUptime
+        let key = PaginationCacheKey(
+            revision: layoutRevision,
+            height: (totalHeight * 2.0).rounded() / 2.0,
+            isDynamicBreathingEnabled: isDynamicBreathingEnabled,
+            isSculptingRails: isSculpting
+        )
 
         if let cached = cachedPaginatedPods[edge],
-           abs(cached.height - totalHeight) < 0.5,
-           cached.podsCount == enabledPods.count,
-           cached.enabledSignature == signature,
-           cached.isDynamicBreathingEnabled == isDynamicBreathingEnabled,
-           cached.isSculptingRails == isSculpting,
-           (now - cached.timestamp) < 0.05 {
+           cached.key == key {
             return cached.pages
         }
 
@@ -2581,34 +2677,30 @@ public final class PurahWorkspaceStore {
         }
 
         cachedPaginatedPods[edge] = PaginationCacheEntry(
-            height: totalHeight,
-            podsCount: enabledPods.count,
-            enabledSignature: signature,
-            isDynamicBreathingEnabled: isDynamicBreathingEnabled,
-            isSculptingRails: isSculpting,
-            pages: pages,
-            timestamp: now
+            key: key,
+            pages: pages
         )
         return pages
     }
 
-    private struct PaginationCacheEntry {
+    private struct PaginationCacheKey: Hashable {
+        let revision: UInt64
         let height: Double
-        let podsCount: Int
-        let enabledSignature: String
         let isDynamicBreathingEnabled: Bool
         let isSculptingRails: Bool
+    }
+
+    private struct PaginationCacheEntry {
+        let key: PaginationCacheKey
         let pages: [[SlotPod]]
-        let timestamp: Double
     }
 
     @ObservationIgnored
     private var cachedPaginatedPods: [MountEdge: PaginationCacheEntry] = [:]
 
-    private struct LayoutCacheEntry {
+    private struct LayoutCacheKey: Hashable {
+        let revision: UInt64
         let height: Double
-        let podsCount: Int
-        let enabledSignature: String
         let isDynamicBreathingEnabled: Bool
         /// Sculpting changes the top inset and every minimum floor, so a layout
         /// computed for one sub-mode must never be served for the other. The
@@ -2620,14 +2712,24 @@ public final class PurahWorkspaceStore {
         let activeItemId: String?
         let pinnedIds: Set<String>
         let page: Int
-        let items: [ResolvedPodLayoutItem]
-        let timestamp: Double
     }
+
+    private struct LayoutCacheEntry {
+        let key: LayoutCacheKey
+        let items: [ResolvedPodLayoutItem]
+    }
+
+    /// Monotonic revision for layout-affecting state. Package-visible so the
+    /// hosting view can use it as an O(1) cache key instead of re-solving the
+    /// pagination/layout on every cursor move.
+    @ObservationIgnored
+    package private(set) var layoutRevision: UInt64 = 0
 
     @ObservationIgnored
     private var cachedResolvedLayouts: [MountEdge: LayoutCacheEntry] = [:]
 
     public func invalidateLayoutCache() {
+        layoutRevision &+= 1
         cachedResolvedLayouts.removeAll()
         cachedPaginatedPods.removeAll()
     }
@@ -2697,32 +2799,26 @@ public final class PurahWorkspaceStore {
 
     public func resolvedPhysicalLayout(for edge: MountEdge, totalHeight: Double) -> [ResolvedPodLayoutItem] {
         lastKnownTotalHeight[edge] = totalHeight
-        // Same clock as `paginatedPods`: a wall-clock jump (time zone change,
-        // NTP correction) would otherwise leave the cache looking stale for
-        // hours or fresh forever.
-        let now = ProcessInfo.processInfo.systemUptime
         let allEdgePods = pods.filter { $0.edge == edge && $0.isEnabled }
             .sorted { $0.range.start < $1.range.start }
         guard !allEdgePods.isEmpty else { return [] }
 
-        let signature = allEdgePods.map {
-            "\($0.id):\($0.range.start):\($0.range.length):\($0.pageIndex):\($0.majorGroupId ?? ""):\($0.preferredExpandedHeight ?? 0)"
-        }.joined(separator: "|")
         let curPage = currentRailPage(for: edge)
         let isSculptingRails = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
+        let key = LayoutCacheKey(
+            revision: layoutRevision,
+            height: (totalHeight * 2.0).rounded() / 2.0,
+            isDynamicBreathingEnabled: isDynamicBreathingEnabled,
+            isSculptingRails: isSculptingRails,
+            hoveredPodId: hoveredPodId,
+            activePodId: activeDrawerPodId,
+            activeItemId: activeDrawerItemId,
+            pinnedIds: pinnedDrawerItemIds,
+            page: curPage
+        )
 
         if let cached = cachedResolvedLayouts[edge],
-           abs(cached.height - totalHeight) < 0.5,
-           cached.podsCount == allEdgePods.count,
-           cached.enabledSignature == signature,
-           cached.isDynamicBreathingEnabled == isDynamicBreathingEnabled,
-           cached.isSculptingRails == isSculptingRails,
-           cached.hoveredPodId == hoveredPodId,
-           cached.activePodId == activeDrawerPodId,
-           cached.activeItemId == activeDrawerItemId,
-           cached.pinnedIds == pinnedDrawerItemIds,
-           cached.page == curPage,
-           (now - cached.timestamp) < 0.05 {
+           cached.key == key {
             return cached.items
         }
 
@@ -3206,20 +3302,7 @@ public final class PurahWorkspaceStore {
             }
         }
 
-        cachedResolvedLayouts[edge] = LayoutCacheEntry(
-            height: totalHeight,
-            podsCount: allEdgePods.count,
-            enabledSignature: signature,
-            isDynamicBreathingEnabled: isDynamicBreathingEnabled,
-            isSculptingRails: isSculptingRails,
-            hoveredPodId: hoveredPodId,
-            activePodId: activeDrawerPodId,
-            activeItemId: activeDrawerItemId,
-            pinnedIds: pinnedDrawerItemIds,
-            page: curPage,
-            items: result,
-            timestamp: now
-        )
+        cachedResolvedLayouts[edge] = LayoutCacheEntry(key: key, items: result)
         return result
     }
 
@@ -3355,17 +3438,22 @@ public final class PurahWorkspaceStore {
     package var _isVitalsDecomposed: Bool {
         get {
             _ = _pluginStorageRevision
+            if let cached = _cachedVitalsDecomposed { return cached }
             let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
+            let resolved: Bool
             if storage.string(forKey: "isDecomposed") != nil {
-                return storage.bool(forKey: "isDecomposed")
+                resolved = storage.bool(forKey: "isDecomposed")
+            } else if userDefaults.object(forKey: "purah.vitals.isDecomposed") != nil {
+                resolved = userDefaults.bool(forKey: "purah.vitals.isDecomposed")
+            } else {
+                resolved = false
             }
-            if userDefaults.object(forKey: "purah.vitals.isDecomposed") != nil {
-                return userDefaults.bool(forKey: "purah.vitals.isDecomposed")
-            }
-            return false
+            _cachedVitalsDecomposed = resolved
+            return resolved
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
+            _cachedVitalsDecomposed = newValue
             let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
             storage.set(newValue, forKey: "isDecomposed")
         }
@@ -3373,39 +3461,51 @@ public final class PurahWorkspaceStore {
     package var _vitalsEnabledMetrics: [VitalsMetricType] {
         get {
             _ = _pluginStorageRevision
+            if let cached = _cachedVitalsEnabledMetrics { return cached }
             let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
+            let resolved: [VitalsMetricType]
             if let metrics = storage.codable(forKey: "enabledMetrics", as: [VitalsMetricType].self) {
-                return metrics
-            }
-            if let arr = userDefaults.stringArray(forKey: "purah.vitals.enabledMetrics") {
+                resolved = metrics
+            } else if let arr = userDefaults.stringArray(forKey: "purah.vitals.enabledMetrics") {
                 let parsed = arr.compactMap { VitalsMetricType(rawValue: $0) }
-                if !parsed.isEmpty { return parsed }
+                resolved = parsed.isEmpty ? [.cpu, .ram, .gpu] : parsed
+            } else {
+                resolved = [.cpu, .ram, .gpu]
             }
-            return [.cpu, .ram, .gpu]
+            _cachedVitalsEnabledMetrics = resolved
+            return resolved
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
+            _cachedVitalsEnabledMetrics = newValue
             let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "enabledMetrics")
+            refreshLiveVitalsBreaches()
         }
     }
     package var _vitalsThresholds: VitalsColorThresholds {
         get {
             _ = _pluginStorageRevision
+            if let cached = _cachedVitalsThresholds { return cached }
             let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
+            let resolved: VitalsColorThresholds
             if let thresh = storage.codable(forKey: "thresholds", as: VitalsColorThresholds.self) {
-                return thresh
-            }
-            if let data = userDefaults.data(forKey: "purah.vitals.thresholds"),
+                resolved = thresh
+            } else if let data = userDefaults.data(forKey: "purah.vitals.thresholds"),
                let decoded = try? JSONDecoder().decode(VitalsColorThresholds.self, from: data) {
-                return decoded
+                resolved = decoded
+            } else {
+                resolved = VitalsColorThresholds()
             }
-            return VitalsColorThresholds()
+            _cachedVitalsThresholds = resolved
+            return resolved
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
+            _cachedVitalsThresholds = newValue
             let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "thresholds")
+            refreshLiveVitalsBreaches()
         }
     }
 
@@ -3426,7 +3526,7 @@ public final class PurahWorkspaceStore {
             return true
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "scripts", defaults: userDefaults)
             storage.set(newValue, forKey: "isDecomposed")
         }
@@ -3434,14 +3534,20 @@ public final class PurahWorkspaceStore {
     package var _scriptsEnabledActionIds: [String] {
         get {
             _ = _pluginStorageRevision
+            if let cached = _cachedScriptsEnabledActionIds { return cached }
             let storage = ScopedPluginStorage(pluginId: "scripts", defaults: userDefaults)
+            let resolved: [String]
             if let ids = storage.codable(forKey: "enabledActionIds", as: [String].self) {
-                return ids
+                resolved = ids
+            } else {
+                resolved = userDefaults.stringArray(forKey: "purah.scripts.enabledActionIds") ?? []
             }
-            return userDefaults.stringArray(forKey: "purah.scripts.enabledActionIds") ?? []
+            _cachedScriptsEnabledActionIds = resolved
+            return resolved
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
+            _cachedScriptsEnabledActionIds = newValue
             let storage = ScopedPluginStorage(pluginId: "scripts", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "enabledActionIds")
         }
@@ -3459,7 +3565,7 @@ public final class PurahWorkspaceStore {
             return false
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "ai", defaults: userDefaults)
             storage.set(newValue, forKey: "isDecomposed")
         }
@@ -3467,18 +3573,23 @@ public final class PurahWorkspaceStore {
     public var _aiRolePresets: [AIRolePreset] {
         get {
             _ = _pluginStorageRevision
+            if let cached = _cachedAIRolePresets { return cached }
             let storage = ScopedPluginStorage(pluginId: "ai", defaults: userDefaults)
+            let resolved: [AIRolePreset]
             if let presets = storage.codable(forKey: "rolePresets", as: [AIRolePreset].self) {
-                return presets
-            }
-            if let data = userDefaults.data(forKey: "purah.ai.rolePresets"),
+                resolved = presets
+            } else if let data = userDefaults.data(forKey: "purah.ai.rolePresets"),
                let decoded = try? JSONDecoder().decode([AIRolePreset].self, from: data) {
-                return decoded
+                resolved = decoded
+            } else {
+                resolved = AIRolePreset.defaultPresets
             }
-            return AIRolePreset.defaultPresets
+            _cachedAIRolePresets = resolved
+            return resolved
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
+            _cachedAIRolePresets = newValue
             let storage = ScopedPluginStorage(pluginId: "ai", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "rolePresets")
             let enabledActionTypes = newValue.filter(\.isEnabled).compactMap { AIQuickActionType(rawValue: $0.id) }
@@ -3499,7 +3610,7 @@ public final class PurahWorkspaceStore {
             return [.ask, .translate, .polish, .explainCode]
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "ai", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "enabledActions")
             var currentPresets = self._aiRolePresets
@@ -3508,6 +3619,7 @@ public final class PurahWorkspaceStore {
                     currentPresets[i].isEnabled = newValue.contains(action)
                 }
             }
+            _cachedAIRolePresets = currentPresets
             storage.setCodable(currentPresets, forKey: "rolePresets")
         }
     }
@@ -3518,7 +3630,7 @@ public final class PurahWorkspaceStore {
             return storage.string(forKey: "fontFamily") ?? "Auto (Nerd Font)"
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "terminal", defaults: userDefaults)
             storage.set(newValue, forKey: "fontFamily")
         }
@@ -3531,7 +3643,7 @@ public final class PurahWorkspaceStore {
             return size > 0 ? size : 11.5
         }
         set {
-            _pluginStorageRevision &+= 1
+            bumpPluginStorageRevision()
             let storage = ScopedPluginStorage(pluginId: "terminal", defaults: userDefaults)
             storage.set(newValue, forKey: "fontSize")
         }
@@ -4105,7 +4217,11 @@ public final class PurahWorkspaceStore {
 
     public func hasGapAbove(id: String) -> Bool {
         guard let currentPod = pods.first(where: { $0.id == id && $0.isEnabled }) else { return false }
-        let railPods = pods.filter { $0.edge == currentPod.edge && $0.isEnabled }
+        let railPods = pods.filter {
+            $0.edge == currentPod.edge
+                && $0.isEnabled
+                && max(0, $0.pageIndex) == max(0, currentPod.pageIndex)
+        }
             .sorted { $0.range.start < $1.range.start }
         guard let currentIndex = railPods.firstIndex(where: { $0.id == id }), currentIndex > 0 else { return false }
         let prev = railPods[currentIndex - 1]
@@ -4117,7 +4233,11 @@ public final class PurahWorkspaceStore {
     public func snapPod(id: String, to target: SnapTarget) {
         guard let currentPod = pods.first(where: { $0.id == id && $0.isEnabled }) else { return }
         let edge = currentPod.edge
-        let railPods = pods.filter { $0.edge == edge && $0.isEnabled }
+        let railPods = pods.filter {
+            $0.edge == edge
+                && $0.isEnabled
+                && max(0, $0.pageIndex) == max(0, currentPod.pageIndex)
+        }
             .sorted { $0.range.start < $1.range.start }
 
         guard let currentIndex = railPods.firstIndex(where: { $0.id == id }) else { return }
@@ -4427,9 +4547,12 @@ public final class PurahWorkspaceStore {
 
     public func flipPodEdge(id: String) {
         guard let idx = pods.firstIndex(where: { $0.id == id }) else { return }
+        if pods[idx].majorGroupId != nil {
+            splitPodFromMajorGroup(id: id)
+        }
+        guard let idx = pods.firstIndex(where: { $0.id == id }) else { return }
         let newEdge: MountEdge = (pods[idx].edge == .left) ? .right : .left
         pods[idx].edge = newEdge
-        pods[idx].majorGroupId = nil
         normalizePageRanges(for: .left)
         normalizePageRanges(for: .right)
         invalidateLayoutCache()

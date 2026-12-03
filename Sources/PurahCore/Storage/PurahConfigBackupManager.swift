@@ -138,6 +138,9 @@ public enum PurahConfigBackupManager {
             if !includeSecrets && PurahSecretKeys.isSecret(key) {
                 continue
             }
+            if !includeSecrets && key.lowercased().contains("mcpServers".lowercased()) {
+                continue
+            }
             if let configVal = convertToConfigValue(rawValue) {
                 settings[key] = configVal
             }

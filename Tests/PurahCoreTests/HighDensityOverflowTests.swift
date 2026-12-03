@@ -1251,4 +1251,93 @@ struct HighDensityOverflowTests {
             }
         }
     }
+
+    private func makeTwoPodLeftRailStore() -> (store: PurahWorkspaceStore, firstId: String, secondId: String) {
+        let store = makeNinePodsLeftRailStore(breathingEnabled: true)
+        for idx in store.pods.indices {
+            store.pods[idx].pageIndex = 0
+            store.pods[idx].majorGroupId = nil
+        }
+        store.setRailPage(0, for: .left)
+        store.normalizePageRanges(for: .left)
+
+        let sorted = store.pods
+            .filter { $0.edge == .left && $0.isEnabled }
+            .sorted { $0.range.start < $1.range.start }
+        let first = sorted[0].id
+        let second = sorted[1].id
+        for idx in store.pods.indices where store.pods[idx].id != first && store.pods[idx].id != second {
+            store.pods[idx].isEnabled = false
+        }
+        store.invalidateLayoutCache()
+        return (store, first, second)
+    }
+
+    @Test("setPodPage detaches a stacked last pod from its two-pod group and dissolves the group")
+    func testSetPodPageDetachesStackedLastPod() throws {
+        let (store, firstId, secondId) = makeTwoPodLeftRailStore()
+        store.mergePodWithNext(id: firstId)
+
+        let groupId = try #require(store.pods.first(where: { $0.id == secondId })?.majorGroupId)
+        #expect(store.pods.first(where: { $0.id == firstId })?.majorGroupId == groupId)
+
+        store.setPodPage(id: secondId, pageIndex: 1)
+
+        let first = try #require(store.pods.first(where: { $0.id == firstId }))
+        let second = try #require(store.pods.first(where: { $0.id == secondId }))
+        #expect(first.majorGroupId == nil, "Surviving peer must not retain an orphan majorGroupId")
+        #expect(second.majorGroupId == nil, "Moved pod must be detached before its page changes")
+        #expect(second.pageIndex == 1)
+    }
+
+    @Test("Unmounting one pod of a two-pod stack leaves the surviving peer standalone")
+    func testUnmountingStackedPodLeavesSurvivingPeerStandalone() throws {
+        let (store, firstId, secondId) = makeTwoPodLeftRailStore()
+        store.mergePodWithNext(id: firstId)
+        #expect(store.pods.first(where: { $0.id == firstId })?.majorGroupId != nil)
+
+        store.unmountPod(id: secondId)
+
+        let first = try #require(store.pods.first(where: { $0.id == firstId }))
+        let second = try #require(store.pods.first(where: { $0.id == secondId }))
+        #expect(first.majorGroupId == nil)
+        #expect(second.majorGroupId == nil)
+        #expect(second.isEnabled == false)
+    }
+
+    @Test("Flip splits a stack and merge/add operations never cross pages")
+    func testFlipSplitsStackAndCrossPageScoping() throws {
+        let (store, firstId, secondId) = makeTwoPodLeftRailStore()
+        store.mergePodWithNext(id: firstId)
+
+        store.flipPodEdge(id: secondId)
+        let firstAfterFlip = try #require(store.pods.first(where: { $0.id == firstId }))
+        let secondAfterFlip = try #require(store.pods.first(where: { $0.id == secondId }))
+        #expect(firstAfterFlip.majorGroupId == nil)
+        #expect(secondAfterFlip.majorGroupId == nil)
+        #expect(secondAfterFlip.edge == .right)
+
+        // Rebuild the stack on the left, then move the second pod to page 1.
+        store.flipPodEdge(id: secondId)
+        store.setPodPage(id: firstId, pageIndex: 0)
+        store.setPodPage(id: secondId, pageIndex: 0)
+        store.mergePodWithNext(id: firstId)
+        #expect(store.pods.first(where: { $0.id == firstId })?.majorGroupId != nil)
+
+        store.setPodPage(id: secondId, pageIndex: 1)
+        #expect(store.pods.first(where: { $0.id == firstId })?.majorGroupId == nil)
+        #expect(store.pods.first(where: { $0.id == secondId })?.majorGroupId == nil)
+
+        #expect(store.canMergePodWithNext(id: firstId) == false, "No page-0 successor should be used from page 1")
+        store.mergePodWithNext(id: firstId)
+        #expect(store.pods.first(where: { $0.id == firstId })?.majorGroupId == nil)
+
+        store.addPodToMajorGroup(podId: secondId, targetPodId: firstId)
+        #expect(store.pods.first(where: { $0.id == firstId })?.majorGroupId == nil)
+        #expect(store.pods.first(where: { $0.id == secondId })?.majorGroupId == nil)
+
+        store.autoStackMajorPods(for: .left)
+        #expect(store.pods.first(where: { $0.id == firstId })?.majorGroupId == nil)
+        #expect(store.pods.first(where: { $0.id == secondId })?.majorGroupId == nil)
+    }
 }

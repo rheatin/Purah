@@ -46,7 +46,7 @@ public final class SystemAudioLiveMonitor: @unchecked Sendable {
         }
         set {
             os_unfair_lock_lock(lock)
-            _latencyOffsetMs = newValue
+            _latencyOffsetMs = newValue.isFinite ? min(max(newValue, 0.0), 31 * 10.6) : 0.0
             os_unfair_lock_unlock(lock)
         }
     }

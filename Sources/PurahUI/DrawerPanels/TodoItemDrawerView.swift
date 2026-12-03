@@ -298,7 +298,7 @@ public struct TodoItemDrawerView: View {
                     .month(.twoDigits)
                     .day(.twoDigits)
                     .hour()
-                    .minute()
+                    .minute(.twoDigits)
             )
         }
         return due.formatted(
@@ -307,7 +307,7 @@ public struct TodoItemDrawerView: View {
                 .month(.twoDigits)
                 .day(.twoDigits)
                 .hour()
-                .minute()
+                .minute(.twoDigits)
         )
     }
 

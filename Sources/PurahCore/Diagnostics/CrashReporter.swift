@@ -1,5 +1,6 @@
 // Sources/PurahCore/Diagnostics/CrashReporter.swift
 import Foundation
+import Darwin
 
 /// Catches the crashes macOS does not give an app a chance to log.
 ///
@@ -15,6 +16,12 @@ import Foundation
 public enum CrashReporter {
 
     private static let installed = Locked(false)
+    nonisolated(unsafe) private static var signalLogPath: UnsafeMutablePointer<CChar>?
+    nonisolated(unsafe) private static var signalLogHeader: UnsafeMutablePointer<CChar>?
+    nonisolated(unsafe) private static var signalLogFooter: UnsafeMutablePointer<CChar>?
+    nonisolated(unsafe) private static var signalLogBuffer: UnsafeMutablePointer<CChar>?
+    /// Allocated once in `install()`; the signal handler must not allocate.
+    private static let signalLogBufferCapacity = 1024
     private static let crashLogURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -51,6 +58,27 @@ public enum CrashReporter {
             )
         }
 
+        let logDirectory = crashLogURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true)
+        if signalLogPath == nil {
+            signalLogPath = strdup(crashLogURL.path)
+        }
+        if signalLogHeader == nil {
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+            signalLogHeader = strdup(
+                "────────────────────────────────────────\n" +
+                "v\(version) (build \(build))\n" +
+                "Fatal signal: "
+            )
+        }
+        if signalLogFooter == nil {
+            signalLogFooter = strdup("\n\nFull backtrace: see ~/Library/Logs/DiagnosticReports/Purah*.ips\n\n")
+        }
+        if signalLogBuffer == nil {
+            signalLogBuffer = UnsafeMutablePointer<CChar>.allocate(capacity: signalLogBufferCapacity)
+        }
+
         // `sig` not `signal`: the loop variable would shadow the C `signal()`
         // function this line has to call.
         for sig in [SIGABRT, SIGILL, SIGSEGV, SIGFPE, SIGBUS, SIGTRAP] {
@@ -62,17 +90,57 @@ public enum CrashReporter {
             // macOS crash log in ~/Library/Logs/DiagnosticReports has the full
             // stack, and `record` points the reader at it.
             signal(sig, { caught in
-                CrashReporter.record(
-                    kind: "Fatal signal",
-                    detail: "signal \(caught)",
-                    stack: "Full backtrace: see ~/Library/Logs/DiagnosticReports/Purah*.ips"
-                )
+                CrashReporter.writeSignalEntry(caught)
                 // Restore default handling so the system still writes its own
                 // crash report; without this the app would appear to hang.
                 signal(caught, SIG_DFL)
                 raise(caught)
             })
         }
+    }
+
+    /// Strictly async-signal-safe: no Swift String, formatter, FileManager,
+    /// allocation, or Foundation call may run after a fatal signal. The path,
+    /// header/footer, and output buffer are prepared in `install()`; this only
+    /// opens, writes into the shared buffer, and closes.
+    private static func writeSignalEntry(_ caught: Int32) {
+        guard let path = signalLogPath,
+              let header = signalLogHeader,
+              let footer = signalLogFooter,
+              let buffer = signalLogBuffer else { return }
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+        guard fd >= 0 else { return }
+
+        let capacity = signalLogBufferCapacity
+        var length = 0
+        var index = 0
+        while header[index] != 0 && length < capacity - 1 {
+            buffer[length] = header[index]
+            length += 1
+            index += 1
+        }
+
+        // Any positive signal number, not just a fixed two digits.
+        let value = Int64(max(caught, 0))
+        var divisor: Int64 = 1
+        while value / divisor >= 10 {
+            divisor *= 10
+        }
+        while divisor > 0 && length < capacity - 1 {
+            buffer[length] = CChar(48 + ((value / divisor) % 10))
+            length += 1
+            divisor /= 10
+        }
+
+        index = 0
+        while footer[index] != 0 && length < capacity - 1 {
+            buffer[length] = footer[index]
+            length += 1
+            index += 1
+        }
+
+        _ = write(fd, buffer, length)
+        close(fd)
     }
 
     /// Appends one entry. Best-effort: if the disk write fails there is nothing

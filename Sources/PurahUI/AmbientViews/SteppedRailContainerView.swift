@@ -704,7 +704,7 @@ public struct SteppedRailContainerView: View {
             ))
 
             if subItem.state == .running {
-                if pod.id == "ai" {
+                if plugin.usesActivitySweepForRunningChips {
                     PurahActivitySweepView(isAnimated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
                         .frame(width: barW, height: itemH)
                         .allowsHitTesting(false)

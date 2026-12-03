@@ -152,7 +152,13 @@ public final class PurahDiskRepository<Item: PurahStorableItem>: Sendable {
 
     public func clearAll(keepFavorites: Bool = true, onRemoveAssociatedFiles: ((Item) -> Void)? = nil) {
         let toRemove = keepFavorites ? items.filter { !$0.isFavorite } : items
-        let fileRemover = effectiveRemoveAssociatedFiles(custom: onRemoveAssociatedFiles)
+        let retainedPaths = keepFavorites
+            ? Set(items.filter(\.isFavorite).flatMap(\.assetPaths))
+            : []
+        let fileRemover = effectiveRemoveAssociatedFiles(
+            custom: onRemoveAssociatedFiles,
+            retainedPaths: retainedPaths
+        )
         for item in toRemove {
             fileRemover(item)
         }
@@ -173,7 +179,14 @@ public final class PurahDiskRepository<Item: PurahStorableItem>: Sendable {
         let period = retention ?? self.retentionPeriod
         guard period != .never else { return 0 }
 
-        let fileRemover = effectiveRemoveAssociatedFiles(custom: onRemoveAssociatedFiles)
+        let retainedPaths = Set(
+            items.filter { $0.isFavorite || !period.isExpired(timestamp: $0.timestamp, now: now) }
+                .flatMap(\.assetPaths)
+        )
+        let fileRemover = effectiveRemoveAssociatedFiles(
+            custom: onRemoveAssociatedFiles,
+            retainedPaths: retainedPaths
+        )
         var removedCount = 0
         var kept: [Item] = []
 
@@ -285,7 +298,8 @@ public final class PurahDiskRepository<Item: PurahStorableItem>: Sendable {
     }
 
     private func effectiveRemoveAssociatedFiles(
-        custom: ((Item) -> Void)?
+        custom: ((Item) -> Void)?,
+        retainedPaths: Set<String> = []
     ) -> ((Item) -> Void) {
         if let custom {
             return custom
@@ -295,10 +309,17 @@ public final class PurahDiskRepository<Item: PurahStorableItem>: Sendable {
         }
         return { [storage] item in
             for path in item.assetPaths {
-                let normalizedPath = URL(fileURLWithPath: path).standardized.path
-                let pluginDirPath = storage.rootDirectory.standardized.path
-                if normalizedPath.hasPrefix(pluginDirPath) {
-                    try? FileManager.default.removeItem(atPath: normalizedPath)
+                guard !retainedPaths.contains(path) else { continue }
+                let candidate = URL(fileURLWithPath: path)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                    .path
+                let root = storage.rootDirectory
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                    .path
+                if candidate.hasPrefix(root + "/") {
+                    try? FileManager.default.removeItem(atPath: candidate)
                 }
             }
         }

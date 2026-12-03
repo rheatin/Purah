@@ -69,42 +69,50 @@ public final class SingleInstanceGuard: @unchecked Sendable {
         let lockResult = flock(fd, LOCK_EX | LOCK_NB)
         if lockResult != 0 {
             // Lock is held by another descriptor
-            var isAlivePurahApp = false
-            if let content = try? String(contentsOf: lockFileURL, encoding: .utf8),
-               let existingPid = pid_t(content.trimmingCharacters(in: .whitespacesAndNewlines)),
-               existingPid != currentPID,
-               kill(existingPid, 0) == 0,
-               let existingApp = NSRunningApplication(processIdentifier: existingPid),
-               !existingApp.isTerminated {
-                existingApp.activate()
-                isAlivePurahApp = true
-            }
+            let recordedPID = (try? String(contentsOf: lockFileURL, encoding: .utf8))
+                .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
-            if isAlivePurahApp {
+            if let existingPID = recordedPID, existingPID != currentPID {
+                let killResult = kill(existingPID, 0)
+                let killErrno = errno
+                let isProvablyDead = existingPID > 0 && killResult != 0 && killErrno == ESRCH
+
+                if !isProvablyDead {
+                    // Alive (or we cannot prove it dead). Activate it when it is
+                    // a genuine Purah instance, but never unlink its lock: an
+                    // alive process still maps the inode, and removing the name
+                    // would let a second instance create a fresh inode and run
+                    // alongside it.
+                    if killResult == 0,
+                       let existingApp = NSRunningApplication(processIdentifier: existingPID),
+                       !existingApp.isTerminated {
+                        existingApp.activate()
+                    }
+                    close(fd)
+                    return false
+                }
+
+                // Stale / Orphaned Lock Recovery:
+                // The recorded PID is provably dead (ESRCH). An orphaned child
+                // process can inherit the descriptor across fork/exec and keep
+                // the old inode locked, so the name has to be detached and a
+                // fresh inode created.
+                unlink(lockFileURL.path)
                 close(fd)
+
+                let freshFd = openLockFile(at: lockFileURL.path)
+                guard freshFd >= 0 else { return true }
+                if flock(freshFd, LOCK_EX | LOCK_NB) == 0 {
+                    recordLockAndPID(fd: freshFd, pid: currentPID)
+                    return true
+                }
+                close(freshFd)
                 return false
             }
 
-            // Stale / Orphaned Lock Recovery:
-            // The PID is dead, unreadable, or not a genuine running Purah application.
-            // An orphaned child process inherited the file descriptor across fork/exec and is holding the old inode.
-            // Detach the old inode by unlinking the file, then create and lock a brand new file.
+            // Unreadable or invalid PID: cannot prove it dead, so keep the lock.
             close(fd)
-            unlink(lockFileURL.path)
-
-            let newFd = openLockFile(at: lockFileURL.path)
-            guard newFd >= 0 else {
-                return false
-            }
-
-            let newLockResult = flock(newFd, LOCK_EX | LOCK_NB)
-            guard newLockResult == 0 else {
-                close(newFd)
-                return false
-            }
-
-            recordLockAndPID(fd: newFd, pid: currentPID)
-            return true
+            return false
         }
 
         // Lock successfully acquired: retain file descriptor and record PID
