@@ -169,12 +169,12 @@ struct ThemeTests {
         let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_manager_persist"))
         let packStore = makePackStore(defaults: defaults, name: "persist")
         let first = ThemeManager(defaults: defaults, packStore: packStore)
-        first.selectThemePack(id: "obsidian-mono")
+        first.selectThemePack(id: "sheikah-slate")
 
         let restoredStore = ThemePackStore(themesDirectory: packStore.themesDirectory, defaults: defaults)
         let second = ThemeManager(defaults: defaults, packStore: restoredStore)
-        #expect(second.activeThemePack.id == "obsidian-mono")
-        #expect(PurahSurfaceTokens(themePack: second.activeThemePack, colorScheme: .light).materialPreset == .frostedTonal)
+        #expect(second.activeThemePack.id == "sheikah-slate")
+        #expect(PurahSurfaceTokens(themePack: second.activeThemePack, colorScheme: .light).materialPreset == .slateNeon)
     }
 
     @Test("AppAppearanceMode persists across ThemeManager instances and resolves NSAppearance")

@@ -131,11 +131,11 @@ struct ThemePackTests {
     @Test("Built-in theme packs are distinct and contain valid palettes")
     func testBuiltInPacks() {
         let packs = BuiltInThemePacks.all
-        #expect(packs.map(\.id) == ["liquid-native", "obsidian-mono", "sheikah-slate", "daylight-paper", "tactile-studio"])
-        #expect(Set(packs.map(\.materialPreset)).count == 5)
-        #expect(Set(packs.map(\.borderStyle)).count == 5)
-        #expect(Set(packs.map(\.typographyStyle)).count == 4)
-        #expect(Set(packs.map(\.podAccentPolicy)).count == 2)
+        #expect(packs.map(\.id) == ["liquid-native", "sheikah-slate"])
+        #expect(Set(packs.map(\.materialPreset)).count == 2)
+        #expect(Set(packs.map(\.borderStyle)).count == 2)
+        #expect(Set(packs.map(\.typographyStyle)).count == 2)
+        #expect(Set(packs.map(\.podAccentPolicy)).count == 1)
         for pack in packs {
             #expect(pack.isBuiltIn)
             #expect(pack.dark != nil)
@@ -153,7 +153,8 @@ struct ThemePackTests {
                 #expect(variant.terminal.normalizedANSI16(fallback: BuiltInThemePacks.defaultDarkTerminal).count == 16)
             }
         }
-        #expect(BuiltInThemePacks.builtIn(id: "obsidian-mono")?.id == "obsidian-mono")
+        #expect(BuiltInThemePacks.builtIn(id: "sheikah-slate")?.id == "sheikah-slate")
+        #expect(BuiltInThemePacks.builtIn(id: "obsidian-mono") == nil)
         #expect(BuiltInThemePacks.builtIn(id: "missing") == nil)
     }
 
@@ -261,7 +262,7 @@ struct ThemePackTests {
         let goodURL = store.themesDirectory.appendingPathComponent("com.example.good.purahtheme")
         try JSONEncoder().encode(good).write(to: goodURL)
         try Data("{bad".utf8).write(to: store.themesDirectory.appendingPathComponent("bad.purahtheme"))
-        let shadow = try JSONEncoder().encode(pack(id: "obsidian-mono", dark: variant(), light: variant()))
+        let shadow = try JSONEncoder().encode(pack(id: "sheikah-slate", dark: variant(), light: variant()))
         try shadow.write(to: store.themesDirectory.appendingPathComponent("shadow.purahtheme"))
         store.reloadImportedThemes()
         #expect(store.importedPacks.map(\.id) == ["com.example.good"])
@@ -383,13 +384,13 @@ struct ThemePackTests {
         #expect(store.activeThemePackId == ThemePackStore.liquidNativeId)
         #expect(defaults.bool(forKey: ThemePackStore.forceMonochromePodsKey) == false)
 
-        store.setActiveThemePack(id: "obsidian-mono")
+        store.setActiveThemePack(id: "sheikah-slate")
         store.setForceMonochromePods(true)
-        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == "obsidian-mono")
+        #expect(defaults.string(forKey: ThemePackStore.activeThemePackIdKey) == "sheikah-slate")
         #expect(defaults.bool(forKey: ThemePackStore.forceMonochromePodsKey) == true)
 
         let restored = ThemePackStore(themesDirectory: store.themesDirectory, defaults: defaults)
-        #expect(restored.activeThemePackId == "obsidian-mono")
+        #expect(restored.activeThemePackId == "sheikah-slate")
         #expect(restored.forceMonochromePods == true)
     }
 
@@ -446,8 +447,8 @@ struct ThemePackTests {
         )
         #expect(roundTrip == clamped)
 
-        // Built-in themes carry distinct rail finishes and surface physics
-        let railFinishes = Set(BuiltInThemePacks.all.map(\.physics.railFinish))
+        // Built-in + market reference themes carry distinct rail finishes and surface physics
+        let railFinishes = Set(BuiltInThemePacks.allReferencePacksForTests.map(\.physics.railFinish))
         #expect(railFinishes.count == 5)
         #expect(BuiltInThemePacks.liquidNative.physics.backdropMode == .hudGlass)
         #expect(BuiltInThemePacks.obsidianMono.physics.backdropMode == .opaqueMatte)
@@ -474,6 +475,8 @@ struct ThemePackTests {
     func testUserTactilityOverrides() throws {
         let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_overrides"))
         let store = try makeThemeStore(directoryName: "overrides", defaults: defaults)
+        // Import Obsidian Mono as a Purah-Market theme pack to verify overrides on market themes too
+        _ = try store.importThemePack(from: JSONEncoder().encode(BuiltInThemePacks.obsidianMono))
         store.setActiveThemePack(id: "obsidian-mono")
 
         let baseGrain = BuiltInThemePacks.obsidianMono.physics.grainIntensity
