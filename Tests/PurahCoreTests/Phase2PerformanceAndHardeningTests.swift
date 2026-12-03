@@ -498,7 +498,7 @@ struct Phase2PerformanceAndHardeningTests {
         #expect(smooth.isFlipped == true, "SmoothProgressLayerNSView must stay flipped so top-down coordinates match SwiftUI")
         smooth.apply(
             accentColor: .pink,
-            progress: 0.4,
+            progress: 0.2,
             duration: track.durationSeconds,
             playbackRate: track.playbackRate,
             isPlaying: true,
@@ -506,6 +506,20 @@ struct Phase2PerformanceAndHardeningTests {
             width: 8.0,
             height: 80.0
         )
+        let earlyPlayheadY = smooth.playheadOriginY
+        smooth.apply(
+            accentColor: .pink,
+            progress: 0.8,
+            duration: track.durationSeconds,
+            playbackRate: track.playbackRate,
+            isPlaying: true,
+            reduceMotion: true,
+            width: 8.0,
+            height: 80.0
+        )
+        let latePlayheadY = smooth.playheadOriginY
+        #expect(latePlayheadY < earlyPlayheadY, "Smooth progress must grow strictly from bottom toward top")
+        #expect(abs(smooth.fillLayerBoundsHeight - 80.0) < 0.01, "Repeated apply() must never distort transformed layer bounds")
         #expect(smooth.hitTest(NSPoint(x: 4, y: 40)) == nil)
         smooth.stop()
     }

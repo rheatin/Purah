@@ -216,6 +216,9 @@ final class SmoothProgressLayerNSView: NSView {
 
     override var isFlipped: Bool { true }
 
+    var playheadOriginY: CGFloat { playheadLayer.frame.origin.y }
+    var fillLayerBoundsHeight: CGFloat { fillLayer.bounds.height }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -224,8 +227,9 @@ final class SmoothProgressLayerNSView: NSView {
         layer?.addSublayer(trackLayer)
         layer?.addSublayer(fillLayer)
         layer?.addSublayer(playheadLayer)
-        fillLayer.anchorPoint = CGPoint(x: 0, y: 0)
-        fillLayer.position = .zero
+        // With `isFlipped == true` (y = 0 at TOP, y = height at BOTTOM),
+        // anchor the fill at the bottom edge so progress grows strictly UPWARD.
+        fillLayer.anchorPoint = CGPoint(x: 0.5, y: 1.0)
     }
 
     required init?(coder: NSCoder) {
@@ -257,22 +261,31 @@ final class SmoothProgressLayerNSView: NSView {
         trackLayer.cornerRadius = width / 2
         trackLayer.backgroundColor = NSColor(accentColor).withAlphaComponent(0.15).cgColor
 
-        fillLayer.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        // Never assign `.frame` on a layer with a non-identity transform; use bounds + position.
+        fillLayer.removeAnimation(forKey: "progress")
+        playheadLayer.removeAnimation(forKey: "playhead")
+
+        fillLayer.transform = CATransform3DIdentity
+        fillLayer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        fillLayer.position = CGPoint(x: width / 2, y: height)
         fillLayer.cornerRadius = width / 2
-        fillLayer.colors = [accent, accent.copy(alpha: 0.85) ?? accent]
+        fillLayer.colors = [accent.copy(alpha: 0.85) ?? accent, accent]
         fillLayer.startPoint = CGPoint(x: 0.5, y: 0)
         fillLayer.endPoint = CGPoint(x: 0.5, y: 1)
 
         let startScale = max(current, 0.001)
         fillLayer.transform = CATransform3DMakeScale(1, startScale, 1)
 
-        let playheadY = current * height
-        playheadLayer.frame = CGRect(x: 0, y: max(playheadY - 1.25, 0), width: width, height: 2.5)
+        // Bottom-to-top playhead: progress 0 -> y = height (bottom), progress 1 -> y = 0 (top).
+        let playheadY = (1.0 - current) * height
+        playheadLayer.frame = CGRect(
+            x: 0,
+            y: min(max(playheadY - 1.25, 0), max(height - 2.5, 0)),
+            width: width,
+            height: 2.5
+        )
         playheadLayer.cornerRadius = 1.25
         playheadLayer.backgroundColor = NSColor.white.cgColor
-
-        fillLayer.removeAnimation(forKey: "progress")
-        playheadLayer.removeAnimation(forKey: "playhead")
 
         if isPlaying && !reduceMotion {
             let rate = playbackRate > 0 ? playbackRate : 1.0
@@ -289,7 +302,7 @@ final class SmoothProgressLayerNSView: NSView {
 
                 let playheadAnimation = CABasicAnimation(keyPath: "position.y")
                 playheadAnimation.fromValue = playheadY
-                playheadAnimation.toValue = height
+                playheadAnimation.toValue = 1.25
                 playheadAnimation.duration = remainingSeconds
                 playheadAnimation.timingFunction = CAMediaTimingFunction(name: .linear)
                 playheadLayer.add(playheadAnimation, forKey: "playhead")
@@ -555,11 +568,17 @@ final class WaveMeterLayerNSView: NSView {
     private func renderFrame(at time: TimeInterval, forceStatic: Bool) {
         guard width > 0, height > 0 else { return }
         let current = forceStatic ? progress : liveProgress(at: time)
-        let playheadY = CGFloat(current) * height
+        // Bottom-to-top playhead matches the bottom-up VU tower and all rail gauges.
+        let playheadY = CGFloat(1.0 - current) * height
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        playheadLayer.frame = CGRect(x: 0, y: max(playheadY - 1, 0), width: width, height: 2)
+        playheadLayer.frame = CGRect(
+            x: 0,
+            y: min(max(playheadY - 1, 0), max(height - 2, 0)),
+            width: width,
+            height: 2
+        )
 
         let dt: TimeInterval
         if lastRenderTime > 0 && time > lastRenderTime {
