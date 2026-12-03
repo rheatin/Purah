@@ -296,8 +296,8 @@ public final class SystemClipboardSyncService {
             let removed = history.remove(at: idx)
             saveToDisk()
             if case .image(let path, let thumbPath, _, _, _) = removed.type {
-                try? FileManager.default.removeItem(atPath: path)
-                try? FileManager.default.removeItem(atPath: thumbPath)
+                removeManagedAssetIfSafe(path)
+                removeManagedAssetIfSafe(thumbPath)
             }
         }
     }
@@ -307,8 +307,8 @@ public final class SystemClipboardSyncService {
         let itemsToDelete = keepFavorites ? history.filter { !$0.isFavorite } : history
         for item in itemsToDelete {
             if case .image(let path, let thumbPath, _, _, _) = item.type {
-                try? FileManager.default.removeItem(atPath: path)
-                try? FileManager.default.removeItem(atPath: thumbPath)
+                removeManagedAssetIfSafe(path)
+                removeManagedAssetIfSafe(thumbPath)
             }
         }
         history = keepFavorites ? history.filter(\.isFavorite) : []
@@ -367,8 +367,8 @@ public final class SystemClipboardSyncService {
             } else if period.isExpired(timestamp: item.timestamp, now: now) {
                 removedCount += 1
                 if case .image(let path, let thumbPath, _, _, _) = item.type {
-                    try? FileManager.default.removeItem(atPath: path)
-                    try? FileManager.default.removeItem(atPath: thumbPath)
+                    removeManagedAssetIfSafe(path)
+                    removeManagedAssetIfSafe(thumbPath)
                 }
             } else {
                 kept.append(item)
@@ -466,9 +466,25 @@ public final class SystemClipboardSyncService {
     private func removeAssets(of item: ClipboardItem) -> Int64 {
         guard case .image(let path, let thumbPath, _, _, _) = item.type else { return 0 }
         let freed = assetBytes(of: item)
-        try? FileManager.default.removeItem(atPath: path)
-        try? FileManager.default.removeItem(atPath: thumbPath)
+        removeManagedAssetIfSafe(path)
+        removeManagedAssetIfSafe(thumbPath)
         return freed
+    }
+
+    private func removeManagedAssetIfSafe(_ path: String) {
+        let root = storageDirectory
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        let candidate = URL(fileURLWithPath: path)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        guard candidate.hasPrefix(root + "/") else { return }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDirectory),
+              !isDirectory.boolValue else { return }
+        try? FileManager.default.removeItem(atPath: candidate)
     }
 
     // MARK: - Internal Processors

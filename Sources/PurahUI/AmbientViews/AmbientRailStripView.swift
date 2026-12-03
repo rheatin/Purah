@@ -41,127 +41,30 @@ public struct AmbientRailStripView: View {
                 ZStack(alignment: edge == .left ? .topLeading : .topTrailing) {
                 // Top & Bottom Hover Portals when multiple pages exist (avoiding 20pt macOS Hot Corners)
                 if pageCount > 1 {
-                    let alertingPages = store.alertingPageIndices(for: edge, totalHeight: Double(totalHeight))
-                    let offPageAlert = store.firstOffPageAlertingPod(for: edge, totalHeight: Double(totalHeight))
-                    let offPageAlertColor = offPageAlert.map { palette.podColor(for: $0.pod.id, store: store) }
-                    let offPageAlertStyle: PluginAlertStyle = {
-                        guard let offPageAlert,
-                              let plugin = PluginRegistry.shared.plugin(for: offPageAlert.pod.id) else {
-                            return .subtleGlow
-                        }
-                        return store.resolvedAlertStyle(
-                            declared: plugin.alertStyle(store: store),
-                            podId: offPageAlert.pod.id
-                        )
-                    }()
-                    let isTopPortalAlerting = offPageAlertStyle != .off
-                        && (offPageAlert.map { $0.pageIndex < currentPage } ?? false)
-                    let isBottomPortalAlerting = offPageAlertStyle != .off
-                        && (offPageAlert.map { $0.pageIndex > currentPage } ?? false)
-
-                    RailPagePortalView(
+                    RailPagePortalOverlay(
                         edge: edge,
-                        direction: .previous,
+                        store: store,
+                        palette: palette,
                         currentPage: currentPage,
                         pageCount: pageCount,
                         barWidth: barW,
-                        accentColor: palette.primaryAccent,
-                        isRevealed: store.isPagePortalRevealed(for: edge, isTop: true) || isTopPortalAlerting,
-                        isAlerting: isTopPortalAlerting,
-                        alertingPageIndices: alertingPages,
-                        alertColor: offPageAlertColor,
-                        alertStyle: offPageAlertStyle
-                    ) {
-                        store.dismissActiveDrawer()
-                        withAnimation(PurahMotionPolicy.pageFlip) {
-                            store.cycleRailPage(for: edge, delta: -1)
-                            store.triggerControlHaptic(.alignment)
-                        }
-                    }
-                    .offset(y: 22.0)
-                    .zIndex(200)
-
-                    RailPagePortalView(
-                        edge: edge,
-                        direction: .next,
-                        currentPage: currentPage,
-                        pageCount: pageCount,
-                        barWidth: barW,
-                        accentColor: palette.primaryAccent,
-                        isRevealed: store.isPagePortalRevealed(for: edge, isTop: false) || isBottomPortalAlerting,
-                        isAlerting: isBottomPortalAlerting,
-                        alertingPageIndices: alertingPages,
-                        alertColor: offPageAlertColor,
-                        alertStyle: offPageAlertStyle
-                    ) {
-                        store.dismissActiveDrawer()
-                        withAnimation(PurahMotionPolicy.pageFlip) {
-                            store.cycleRailPage(for: edge, delta: 1)
-                            store.triggerControlHaptic(.alignment)
-                        }
-                    }
-                    .offset(y: max(totalHeight - 42.0, 52.0))
-                    .zIndex(200)
+                        totalHeight: totalHeight
+                    )
                 }
 
                 let isBreathing = store.isBreathingActive(for: edge, totalHeight: Double(totalHeight))
 
                 // Active slot pods mounted with strict non-overlapping physical positions
                 ForEach(layoutItems) { item in
-                    let pod = item.pod
-                    let spanH = CGFloat(item.spanH)
-                    let startY = CGFloat(item.startY)
-                    let drawerStartY = CGFloat(item.drawerStartY)
-                    let drawerSpanH = CGFloat(item.drawerSpanH)
-                    let isSharedMajorSubBar = item.isSharedMajorSubBar
-                    let shouldShowDrawer = store.shouldRenderDrawer(for: item, in: layoutItems)
-                    let isThisPodActive = shouldShowDrawer || (store.hoveredPodId == pod.id || store.activePod?.id == pod.id || store.isItemPinned(id: pod.id) || store.capabilityProvider(for: pod.id)?.hasPinnedChild(store: store) == true)
-                    let activeBarW: CGFloat = (isBreathing && isThisPodActive) ? (barW + 2.5) : barW
-
-                    let isPinned = store.isItemPinned(id: pod.id)
-                    let isActive = shouldShowDrawer
-                    let context = makeContext(for: pod, totalHeight: spanH, isActive: isActive, isPinned: isPinned, railWidth: activeBarW)
-
-                    VStack(alignment: edge == .left ? .leading : .trailing, spacing: 0) {
-                        if let plugin = PluginRegistry.shared.plugin(for: pod.id) {
-                            if !isSharedMajorSubBar && plugin.supportedDrawerModes.contains(.stepped) && store.isPodDecomposed(pod.id) && !plugin.steppedItems(context: context).isEmpty {
-                                SteppedRailContainerView(
-                                    plugin: plugin,
-                                    pod: pod,
-                                    context: context,
-                                    totalHeight: spanH,
-                                    edge: edge,
-                                    store: store,
-                                    startY: startY,
-                                    screenHeight: totalHeight
-                                )
-                            } else {
-                                renderPluginPod(
-                                    plugin: plugin,
-                                    pod: pod,
-                                    barHeight: spanH,
-                                    drawerHeight: drawerSpanH,
-                                    drawerOffsetY: drawerStartY - startY,
-                                    shouldShowDrawer: shouldShowDrawer,
-                                    railWidth: activeBarW,
-                                    isThisPodActive: isThisPodActive
-                                )
-                            }
-                        } else {
-                            genericRailBar(pod: pod, totalHeight: spanH, railWidth: activeBarW, isThisPodActive: isThisPodActive)
-                        }
-                    }
-                    .frame(height: spanH, alignment: .top)
-                    .opacity(isBreathing && store.activePod != nil && !isThisPodActive ? 0.65 : 1.0)
-                    // Measured inside the same render transform as the pod:
-                    // an anchor attached after `.offset` sees the unoffset slot
-                    // (y = 0) and frames the top of the rail.
-                    .offset(y: startY)
-                    .zIndex(shouldShowDrawer ? 120 : (isThisPodActive ? 100 : 1))
-                    .animation(PurahMotionPolicy.railReflow, value: spanH)
-                    .animation(PurahMotionPolicy.railReflow, value: startY)
-                    .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isThisPodActive)
-                    .frame(width: geo.size.width, alignment: edge == .left ? .topLeading : .topTrailing)
+                    PluginRailPodSlotView(
+                        edge: edge,
+                        store: store,
+                        item: item,
+                        layoutItems: layoutItems,
+                        totalHeight: totalHeight,
+                        isBreathing: isBreathing,
+                        slotWidth: geo.size.width
+                    )
                 }
 
                 if showsOnboardingEdgeBand {
@@ -582,6 +485,456 @@ public struct AmbientRailStripView: View {
     }
 }
 
+/// One physical rail slot. Keeping every store-backed pod lookup here means a
+/// plugin state change (the 1Hz Vitals tick included) re-renders its own pod
+/// instead of the whole rail container.
+private struct PluginRailPodSlotView: View {
+    let edge: MountEdge
+    let store: PurahWorkspaceStore
+    let item: ResolvedPodLayoutItem
+    let layoutItems: [ResolvedPodLayoutItem]
+    let totalHeight: CGFloat
+    let isBreathing: Bool
+    let slotWidth: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette {
+        ThemeManager.shared.palette
+    }
+
+    private var barW: CGFloat {
+        if store.isOnboardingGuideActive && store.onboardingStep == .feelTheEdge {
+            return max(CGFloat(store.railBarWidth), 7.0)
+        }
+        return CGFloat(store.railBarWidth)
+    }
+
+    var body: some View {
+        let pod = item.pod
+        let spanH = CGFloat(item.spanH)
+        let startY = CGFloat(item.startY)
+        let drawerStartY = CGFloat(item.drawerStartY)
+        let drawerSpanH = CGFloat(item.drawerSpanH)
+        let isSharedMajorSubBar = item.isSharedMajorSubBar
+        let shouldShowDrawer = store.shouldRenderDrawer(for: item, in: layoutItems)
+        let isThisPodActive = shouldShowDrawer
+            || store.hoveredPodId == pod.id
+            || store.activePod?.id == pod.id
+            || store.isItemPinned(id: pod.id)
+            || store.capabilityProvider(for: pod.id)?.hasPinnedChild(store: store) == true
+        let activeBarW: CGFloat = (isBreathing && isThisPodActive) ? (barW + 2.5) : barW
+        let isPinned = store.isItemPinned(id: pod.id)
+        let isActive = shouldShowDrawer
+        let context = makeContext(
+            for: pod,
+            totalHeight: spanH,
+            isActive: isActive,
+            isPinned: isPinned,
+            railWidth: activeBarW
+        )
+
+        VStack(alignment: edge == .left ? .leading : .trailing, spacing: 0) {
+            if let plugin = PluginRegistry.shared.plugin(for: pod.id) {
+                if !isSharedMajorSubBar
+                    && plugin.supportedDrawerModes.contains(.stepped)
+                    && store.isPodDecomposed(pod.id)
+                    && !plugin.steppedItems(context: context).isEmpty {
+                    SteppedRailContainerView(
+                        plugin: plugin,
+                        pod: pod,
+                        context: context,
+                        totalHeight: spanH,
+                        edge: edge,
+                        store: store,
+                        startY: startY,
+                        screenHeight: totalHeight
+                    )
+                } else {
+                    renderPluginPod(
+                        plugin: plugin,
+                        pod: pod,
+                        barHeight: spanH,
+                        drawerHeight: drawerSpanH,
+                        drawerOffsetY: drawerStartY - startY,
+                        shouldShowDrawer: shouldShowDrawer,
+                        railWidth: activeBarW,
+                        isThisPodActive: isThisPodActive
+                    )
+                }
+            } else {
+                genericRailBar(pod: pod, totalHeight: spanH, railWidth: activeBarW, isThisPodActive: isThisPodActive)
+            }
+        }
+        .frame(height: spanH, alignment: .top)
+        .opacity(isBreathing && store.activePod != nil && !isThisPodActive ? 0.65 : 1.0)
+        .offset(y: startY)
+        .zIndex(shouldShowDrawer ? 120 : (isThisPodActive ? 100 : 1))
+        .animation(PurahMotionPolicy.railReflow, value: spanH)
+        .animation(PurahMotionPolicy.railReflow, value: startY)
+        .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isThisPodActive)
+        .frame(width: slotWidth, alignment: edge == .left ? .topLeading : .topTrailing)
+    }
+
+    private func makeContext(
+        for pod: SlotPod,
+        totalHeight: CGFloat,
+        isActive: Bool,
+        isPinned: Bool,
+        railWidth: CGFloat
+    ) -> PurahPluginContext {
+        let color = palette.podColor(for: pod.id, store: store)
+        let slotH = max(totalHeight, 36.0)
+        let alertStyle = PluginRegistry.shared.plugin(for: pod.id).map {
+            store.resolvedAlertStyle(declared: $0.alertStyle(store: store), podId: pod.id)
+        } ?? .subtleGlow
+
+        return PurahPluginContext(
+            pod: pod,
+            edge: edge,
+            railWidth: railWidth,
+            slotHeight: slotH,
+            drawerWidth: store.effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id),
+            isExpanded: isActive,
+            isPinned: isPinned,
+            accentColor: color,
+            palette: palette,
+            store: store,
+            requestExpand: {
+                store.activateDrawer(podId: pod.id)
+            },
+            requestDismiss: {
+                withAnimation(PurahMotionPolicy.drawerExit) {
+                    if store.activeDrawerItemId == pod.id {
+                        store.activeDrawerItemId = nil
+                    }
+                    if store.activeDrawerPodId == pod.id {
+                        store.activeDrawerPodId = nil
+                    }
+                    if store.hoveredPodId == pod.id {
+                        store.hoveredPodId = nil
+                    }
+                    store.onDismissPreviewPanel?()
+                    store.activePreviewScreenFrame = nil
+                    store.activeDropdownScreenFrame = nil
+                    store.invalidateLayoutCache()
+                }
+            },
+            togglePin: {
+                withAnimation(PurahMotionPolicy.buttonPop) {
+                    store.togglePinItem(id: pod.id)
+                }
+            },
+            alertStyle: alertStyle
+        )
+    }
+
+    private var drawerShape: UnevenRoundedRectangle {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        return PurahDrawerShape.composite(
+            edge: edge,
+            radius: CGFloat(tokens.geometry.drawerOuterRadius)
+        )
+    }
+
+    private var drawerTransition: AnyTransition {
+        let edgeDirection: Edge = (edge == .right) ? .trailing : .leading
+        return .asymmetric(
+            insertion: .move(edge: edgeDirection),
+            removal: .move(edge: edgeDirection)
+        )
+    }
+
+    private func isPluginPodAlerting(
+        plugin: any PurahPodPlugin,
+        pod: SlotPod,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard store.isAlertChannelEnabled(.railEffect, forPodId: pod.id) else { return false }
+        guard plugin.activity(store: store) != .working else { return false }
+        if store.isPodAlerting(podId: pod.id) {
+            return true
+        }
+        let items = plugin.steppedItems(context: context)
+        if items.contains(where: { $0.state == .alerting && !store.isAlertAcknowledged(id: $0.id) }) {
+            return true
+        }
+        return false
+    }
+
+    private func acknowledgePluginPodAlerts(
+        plugin: any PurahPodPlugin,
+        pod: SlotPod,
+        context: PurahPluginContext
+    ) {
+        store.acknowledgeAllAlerts(forPodId: pod.id)
+        for sub in plugin.steppedItems(context: context) where sub.state == .alerting {
+            context.acknowledgeAlert(sub.id)
+        }
+        plugin.acknowledgeAllAlerts(context: context)
+    }
+
+    @ViewBuilder
+    private func renderPluginPod(
+        plugin: any PurahPodPlugin,
+        pod: SlotPod,
+        barHeight: CGFloat,
+        drawerHeight: CGFloat,
+        drawerOffsetY: CGFloat,
+        shouldShowDrawer: Bool,
+        railWidth: CGFloat,
+        isThisPodActive: Bool
+    ) -> some View {
+        let isPinned = store.isItemPinned(id: pod.id)
+        let isActive = shouldShowDrawer
+        let barSlotH = max(barHeight, 22.0)
+        let drawerSlotH = max(drawerHeight, 36.0)
+        let resolvedAlertStyle = store.resolvedAlertStyle(
+            declared: plugin.alertStyle(store: store),
+            podId: pod.id
+        )
+        let color = plugin.dynamicBarColor(context: PurahPluginContext(
+            pod: pod, edge: edge, railWidth: railWidth, slotHeight: barSlotH,
+            drawerWidth: store.effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id), isExpanded: isActive,
+            isPinned: isPinned, accentColor: palette.podColor(for: pod.id, store: store),
+            palette: palette, store: store, requestExpand: {}, requestDismiss: {}, togglePin: {},
+            alertStyle: resolvedAlertStyle
+        )) ?? palette.podColor(for: pod.id, store: store)
+
+        let barContext = PurahPluginContext(
+            pod: pod,
+            edge: edge,
+            railWidth: railWidth,
+            slotHeight: barSlotH,
+            drawerWidth: store.effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id),
+            isExpanded: isActive,
+            isPinned: isPinned,
+            accentColor: color,
+            palette: palette,
+            store: store,
+            requestExpand: {
+                store.activateDrawer(podId: pod.id)
+            },
+            requestDismiss: {
+                withAnimation(PurahMotionPolicy.drawerExit) {
+                    if store.activeDrawerItemId == pod.id {
+                        store.activeDrawerItemId = nil
+                    }
+                    if store.activeDrawerPodId == pod.id {
+                        store.activeDrawerPodId = nil
+                    }
+                    if store.hoveredPodId == pod.id {
+                        store.hoveredPodId = nil
+                    }
+                    store.onDismissPreviewPanel?()
+                    store.activePreviewScreenFrame = nil
+                    store.activeDropdownScreenFrame = nil
+                    store.invalidateLayoutCache()
+                }
+            },
+            togglePin: {
+                withAnimation(PurahMotionPolicy.buttonPop) {
+                    store.togglePinItem(id: pod.id)
+                }
+            },
+            alertStyle: resolvedAlertStyle
+        )
+
+        let drawerContext = PurahPluginContext(
+            pod: pod,
+            edge: edge,
+            railWidth: railWidth,
+            slotHeight: drawerSlotH,
+            drawerWidth: store.effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id),
+            isExpanded: isActive,
+            isPinned: isPinned,
+            accentColor: color,
+            palette: palette,
+            store: store,
+            requestExpand: barContext.requestExpand,
+            requestDismiss: barContext.requestDismiss,
+            togglePin: barContext.togglePin,
+            alertStyle: resolvedAlertStyle
+        )
+
+        let isPodAlerting = isPluginPodAlerting(plugin: plugin, pod: pod, context: barContext)
+        let podActivity = plugin.activity(store: store)
+
+        ZStack(alignment: edge == .right ? .topTrailing : .topLeading) {
+            PurahHostRailBarView(
+                descriptor: plugin.railBarDescriptor(context: barContext),
+                context: barContext
+            )
+                .frame(width: railWidth, height: barSlotH)
+                .dynamicActivitySweep(
+                    isWorking: podActivity == .working,
+                    baseWidth: railWidth
+                )
+                .dynamicAttentionBeacon(
+                    isAlerting: isPodAlerting,
+                    edge: edge,
+                    baseWidth: railWidth,
+                    color: color,
+                    alertStyle: resolvedAlertStyle,
+                    haloLimit: PurahRailCanvas.haloLimit(baseWidth: railWidth)
+                )
+                .shadow(color: isThisPodActive ? color.opacity(0.6) : .clear, radius: isThisPodActive ? 6 : 0)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(pod.name)
+                .accessibilityValue(isThisPodActive ? "Expanded" : "Collapsed")
+                .accessibilityHint("Open \(pod.name) drawer")
+                .accessibilityAddTraits(isThisPodActive ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction {
+                    plugin.onRailBarTap(subItemId: nil, context: barContext)
+                }
+                .onTapGesture {
+                    plugin.onRailBarTap(subItemId: nil, context: barContext)
+                }
+                .modifier(PurahDropIngestionModifier(types: plugin.supportedDropTypes) { providers in
+                    plugin.onDrop(providers: providers, context: drawerContext)
+                })
+
+            if isActive {
+                pluginDrawerCard(plugin: plugin, pod: pod, context: drawerContext, totalHeight: drawerSlotH)
+                    .offset(y: drawerOffsetY)
+                    .transition(drawerTransition)
+                    .onAppear {
+                        acknowledgePluginPodAlerts(plugin: plugin, pod: pod, context: barContext)
+                    }
+            }
+        }
+        .frame(
+            maxWidth: .infinity,
+            minHeight: barSlotH,
+            maxHeight: barSlotH,
+            alignment: edge == .right ? .topTrailing : .topLeading
+        )
+    }
+
+    @ViewBuilder
+    private func pluginDrawerCard(
+        plugin: any PurahPodPlugin,
+        pod: SlotPod,
+        context: PurahPluginContext,
+        totalHeight: CGFloat
+    ) -> some View {
+        let color = context.accentColor
+        let inkColor = color.adaptiveInk(for: colorScheme)
+        let isPinned = context.isPinned
+        let padV = min(
+            CGFloat(PurahSurfaceTokens(colorScheme: colorScheme).geometry.drawerPadding),
+            max(6, totalHeight * 0.12)
+        )
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: plugin.manifest.systemIcon)
+                    .foregroundColor(inkColor)
+                    .font(.caption)
+                Text(plugin.manifest.displayName)
+                    .font(PurahSurfaceTokens(colorScheme: colorScheme).displayFont(size: 11, weight: .bold))
+                    .tracking(PurahSurfaceTokens(colorScheme: colorScheme).titleTracking)
+                    .foregroundColor(PurahSurfaceTokens(colorScheme: colorScheme).hudPrimaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+
+                if let accessory = plugin.makeHeaderAccessoryView(context: context) {
+                    accessory
+                }
+
+                Spacer(minLength: 4)
+
+                PurahHeaderGroup(showsSurface: true) {
+                    if let trailing = plugin.makeHeaderTrailingView(context: context) {
+                        trailing
+                        PurahHeaderDivider()
+                    }
+
+                    PurahHeaderButton(
+                        systemImage: "gearshape",
+                        help: String(format: "help.openSettingsNamed".localized, plugin.manifest.displayName)
+                    ) {
+                        store.openPluginSettings(id: pod.id)
+                    }
+
+                    pinButton(id: pod.id, isPinned: isPinned, color: color)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
+            }
+            .frame(height: 22)
+            .zIndex(1)
+
+            plugin.makeDrawerView(context: context)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+        }
+        .padding(.leading, edge == .left ? 12 : 14)
+        .padding(.trailing, edge == .left ? 14 : 12)
+        .padding(.vertical, padV)
+        .frame(
+            width: store.effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id),
+            height: totalHeight,
+            alignment: edge == .left ? .topLeading : .topTrailing
+        )
+        .clipped()
+        .liquidDrawerBackground(shape: drawerShape, accentColor: color)
+        .contextMenu {
+            ForEach(plugin.contextMenuActions(subItemId: nil, context: context)) { menuAction in
+                Button(role: menuAction.isDestructive ? .destructive : nil) {
+                    menuAction.action()
+                } label: {
+                    if let icon = menuAction.systemImage {
+                        Label(menuAction.title, systemImage: icon)
+                    } else {
+                        Text(menuAction.title)
+                    }
+                }
+            }
+            if !plugin.contextMenuActions(subItemId: nil, context: context).isEmpty {
+                Divider()
+            }
+            Button {
+                store.openPluginSettings(id: pod.id)
+            } label: {
+                Label("Configure \(plugin.manifest.displayName)...", systemImage: "gearshape")
+            }
+            Button {
+                store.togglePinItem(id: pod.id)
+            } label: {
+                Label(isPinned ? "Unpin Drawer" : "Pin Drawer", systemImage: isPinned ? "pin.slash" : "pin")
+            }
+            Divider()
+            Button(role: .destructive) {
+                store.togglePodEnabled(id: pod.id)
+            } label: {
+                Label("Unmount from Rail", systemImage: "xmark.circle")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func genericRailBar(
+        pod: SlotPod,
+        totalHeight: CGFloat,
+        railWidth: CGFloat,
+        isThisPodActive: Bool
+    ) -> some View {
+        let color = palette.podColor(for: pod.id, store: store)
+        RoundedRectangle(cornerRadius: 3.5)
+            .fill(color.opacity(0.5))
+            .frame(width: railWidth, height: totalHeight)
+            .shadow(color: isThisPodActive ? color.opacity(0.6) : .clear, radius: isThisPodActive ? 6 : 0)
+    }
+
+    private func pinButton(id: String, isPinned: Bool, color: Color) -> some View {
+        PurahPinButton(isPinned: isPinned, tintColor: color, showsDisc: false) {
+            store.togglePinItem(id: id)
+        }
+    }
+}
+
 public enum RailPagePortalDirection: Sendable {
     case previous
     case next
@@ -794,5 +1147,85 @@ private struct AmbientRailWindowReader: NSViewRepresentable {
 
     func updateNSView(_ nsView: AmbientRailWindowTrackingView, context: Context) {
         nsView.onWindowChange = onChange
+    }
+}
+
+/// Owns the page-portal buttons for `AmbientRailStripView`.
+///
+/// The off-page alert colour resolves through `palette.podColor(for:store:)`,
+/// which asks every plugin for its live accent (`HardwareVitalsPlugin` reads
+/// telemetry once a second). Keeping that read in a dedicated child view means
+/// the 1Hz vitals tick invalidates only the portals, never the rail body.
+private struct RailPagePortalOverlay: View {
+    let edge: MountEdge
+    let store: PurahWorkspaceStore
+    let palette: ThemePalette
+    let currentPage: Int
+    let pageCount: Int
+    let barWidth: CGFloat
+    let totalHeight: CGFloat
+
+    var body: some View {
+        let alertingPages = store.alertingPageIndices(for: edge, totalHeight: Double(totalHeight))
+        let offPageAlert = store.firstOffPageAlertingPod(for: edge, totalHeight: Double(totalHeight))
+        let offPageAlertColor = offPageAlert.map { palette.podColor(for: $0.pod.id, store: store) }
+        let offPageAlertStyle: PluginAlertStyle = {
+            guard let offPageAlert,
+                  let plugin = PluginRegistry.shared.plugin(for: offPageAlert.pod.id) else {
+                return .subtleGlow
+            }
+            return store.resolvedAlertStyle(
+                declared: plugin.alertStyle(store: store),
+                podId: offPageAlert.pod.id
+            )
+        }()
+        let isTopPortalAlerting = offPageAlertStyle != .off
+            && (offPageAlert.map { $0.pageIndex < currentPage } ?? false)
+        let isBottomPortalAlerting = offPageAlertStyle != .off
+            && (offPageAlert.map { $0.pageIndex > currentPage } ?? false)
+
+        RailPagePortalView(
+            edge: edge,
+            direction: .previous,
+            currentPage: currentPage,
+            pageCount: pageCount,
+            barWidth: barWidth,
+            accentColor: palette.primaryAccent,
+            isRevealed: store.isPagePortalRevealed(for: edge, isTop: true) || isTopPortalAlerting,
+            isAlerting: isTopPortalAlerting,
+            alertingPageIndices: alertingPages,
+            alertColor: offPageAlertColor,
+            alertStyle: offPageAlertStyle
+        ) {
+            store.dismissActiveDrawer()
+            withAnimation(PurahMotionPolicy.pageFlip) {
+                store.cycleRailPage(for: edge, delta: -1)
+                store.triggerControlHaptic(.alignment)
+            }
+        }
+        .offset(y: 22.0)
+        .zIndex(200)
+
+        RailPagePortalView(
+            edge: edge,
+            direction: .next,
+            currentPage: currentPage,
+            pageCount: pageCount,
+            barWidth: barWidth,
+            accentColor: palette.primaryAccent,
+            isRevealed: store.isPagePortalRevealed(for: edge, isTop: false) || isBottomPortalAlerting,
+            isAlerting: isBottomPortalAlerting,
+            alertingPageIndices: alertingPages,
+            alertColor: offPageAlertColor,
+            alertStyle: offPageAlertStyle
+        ) {
+            store.dismissActiveDrawer()
+            withAnimation(PurahMotionPolicy.pageFlip) {
+                store.cycleRailPage(for: edge, delta: 1)
+                store.triggerControlHaptic(.alignment)
+            }
+        }
+        .offset(y: max(totalHeight - 42.0, 52.0))
+        .zIndex(200)
     }
 }

@@ -85,6 +85,9 @@ public enum RailSpatialEngine {
             case .truncate, .compactScale:
                 return Array(allItems.prefix(maxAllowedItems))
             case .smartFold:
+                guard maxAllowedItems > 1 else {
+                    return Array(allItems.prefix(1))
+                }
                 if allItems.last?.id.contains("more_") == true {
                     return Array(allItems.prefix(maxAllowedItems))
                 }
@@ -224,6 +227,36 @@ public enum RailSpatialEngine {
             return .emptySpaceBelowChips
         }
 
+        // The smart-fold chip's id is provider-specific: Calendar emits
+        // "calendar_more_events" (not the synthesized "calendar_more_items"),
+        // so resolve the id the provider actually owns instead of assuming
+        // the default naming scheme.
+        let moreItemsID: String = {
+            let candidateIds = [store.activeDrawerItemId].compactMap { $0 }
+                + store.pinnedDrawerItemIds
+            if let id = candidateIds.first(where: {
+                PurahPluginSubItem.isMoreItemsID($0) && provider.ownsSubItemId($0, store: store)
+            }) {
+                return id
+            }
+            if layout.count > 0,
+               let id = provider.subItemId(at: layout.count - 1, store: store),
+               PurahPluginSubItem.isMoreItemsID(id),
+               provider.ownsSubItemId(id, store: store) {
+                return id
+            }
+            return PurahPluginSubItem.moreItemsID(forPod: item.pod.id)
+        }()
+        // Calendar pre-folds its own "+N" chip, so `rawCount` already equals
+        // `maxAllowed`; requiring `rawCount > maxAllowed` would never enter
+        // the merged-overview branch. Active/pinned ownership is the signal
+        // that this pod is in its merged overview state.
+        if policy.overflowStrategy == .smartFold,
+           layout.maxAllowed >= 2,
+           store.activeDrawerItemId == moreItemsID || store.isItemPinned(id: moreItemsID) {
+            return .subItem(moreItemsID)
+        }
+
         let itemPitch = layout.itemHeight + layout.spacing
         let rawIdx = Int(max(podY, 0.0) / itemPitch)
         guard rawIdx >= 0 && rawIdx < layout.count else {
@@ -237,7 +270,7 @@ public enum RailSpatialEngine {
             && rawIdx == layout.count - 1
         )
         let subItemId = isSmartFoldSlot
-            ? PurahPluginSubItem.moreItemsID(forPod: item.pod.id)
+            ? moreItemsID
             : (provider.subItemId(at: rawIdx, store: store) ?? item.pod.id)
         return .subItem(subItemId)
     }

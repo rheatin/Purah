@@ -218,14 +218,14 @@ extension PurahWorkspaceStore {
             self.isDynamicBreathingEnabled = true
         }
 
-        if defaults.object(forKey: "purah.hotkey.keyCode") != nil {
-            let code = UInt32(defaults.integer(forKey: "purah.hotkey.keyCode"))
-            let mods = UInt32(defaults.integer(forKey: "purah.hotkey.modifiers"))
+        if defaults.object(forKey: "purah.hotkey.keyCode") != nil,
+           let code = UInt32(exactly: defaults.integer(forKey: "purah.hotkey.keyCode")),
+           let mods = UInt32(exactly: defaults.integer(forKey: "purah.hotkey.modifiers")) {
             self.hotKeyShortcut = HotKeyShortcut(keyCode: code, modifiers: mods)
         }
-        if defaults.object(forKey: "purah.sculptorHotkey.keyCode") != nil {
-            let code = UInt32(defaults.integer(forKey: "purah.sculptorHotkey.keyCode"))
-            let mods = UInt32(defaults.integer(forKey: "purah.sculptorHotkey.modifiers"))
+        if defaults.object(forKey: "purah.sculptorHotkey.keyCode") != nil,
+           let code = UInt32(exactly: defaults.integer(forKey: "purah.sculptorHotkey.keyCode")),
+           let mods = UInt32(exactly: defaults.integer(forKey: "purah.sculptorHotkey.modifiers")) {
             self.sculptorHotKeyShortcut = HotKeyShortcut(keyCode: code, modifiers: mods)
         }
 
@@ -387,6 +387,8 @@ extension PurahWorkspaceStore {
         if defaults.object(forKey: "purah.isControlHapticEnabled") != nil {
             self.isControlHapticEnabled = defaults.bool(forKey: "purah.isControlHapticEnabled")
         }
+
+        primePluginSettingCaches()
 
         if didRepairPods {
             savePersistentState()

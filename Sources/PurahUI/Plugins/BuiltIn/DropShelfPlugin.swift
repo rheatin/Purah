@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 public struct DropShelfPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "shelf",
-        displayName: "Drop Shelf",
+        displayName: "Shelf",
         systemIcon: "tray.and.arrow.down.fill",
         author: "Project Purah",
         version: "0.1.0",

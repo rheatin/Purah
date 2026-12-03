@@ -437,11 +437,11 @@ extension LocalizationTables {
         "zone.quickFlick": "速滑区 (75% ~ 100%)",
 
         // Pods
-        "pod.calendar": "日历日程",
-        "pod.todo": "快捷待办",
-        "pod.music": "律动音乐",
-        "pod.shelf": "拖拽暂存架",
-        "pod.notes": "即时便签",
+        "pod.calendar": "日历",
+        "pod.todo": "待办",
+        "pod.music": "音乐",
+        "pod.shelf": "暂存",
+        "pod.notes": "便签",
 
         // Presets
 
@@ -891,6 +891,7 @@ extension LocalizationTables {
         "vitals.dangerValue": "危险：%@",
         "music.effectScheme": "动态效果方案",
         "music.beatAlignment": "节拍对齐",
+        "music.dynamicWave.powerNotice": "动态波形在播放时会持续采集系统音频（CoreAudio）并以 60–120 Hz 实时渲染（WindowServer），会增加一定 CPU 与电池消耗。如需极致省电，可切换为「流畅进度」或「极简」。",
         "music.outputSpeakers": "Mac 扬声器（0ms）",
         "music.outputAirPods": "AirPods / 蓝牙（+150ms）",
         "music.rhythmAnimation": "动态节奏动画",

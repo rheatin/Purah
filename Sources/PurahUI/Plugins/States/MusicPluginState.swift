@@ -101,6 +101,10 @@ public final class MusicPluginState: Sendable {
         storage.setCodable(dynamicSubStyle, forKey: "dynamicSubStyle")
         storage.set(rhythmOffsetMs, forKey: "rhythmOffsetMs")
         storage.setCodable(isWaveformAnimationEnabled, forKey: "isWaveformAnimationEnabled")
+        syncService.setLiveAudioTapDesired(
+            railStyle == .dynamicWaveform && isWaveformAnimationEnabled,
+            isPlaying: boundStore?._musicTrack.isPlaying ?? isPlaying
+        )
         if !track.title.isEmpty && !track.isSamplePlaceholder {
             storage.setCodable(track, forKey: "lastTrack")
         } else {
@@ -189,6 +193,10 @@ public final class MusicPluginState: Sendable {
             store._musicTrack = self.track
         }
         self.isWaveformAnimationEnabled = store.isMusicWaveformAnimationEnabled
+        syncService.setLiveAudioTapDesired(
+            railStyle == .dynamicWaveform && isWaveformAnimationEnabled,
+            isPlaying: store._musicTrack.isPlaying
+        )
 
         // A single observer set: `SystemMusicSyncService` already watches Apple
         // Music, Spotify and MediaRemote. This state used to add its own

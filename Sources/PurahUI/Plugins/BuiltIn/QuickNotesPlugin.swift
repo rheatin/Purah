@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 public struct QuickNotesPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "notes",
-        displayName: "Quick Notes",
+        displayName: "Notes",
         systemIcon: "note.text",
         author: "Project Purah",
         version: "0.1.0",

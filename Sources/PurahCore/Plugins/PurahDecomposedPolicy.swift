@@ -90,6 +90,24 @@ public struct PurahDecomposedPolicy: Sendable, Codable, Equatable {
     /// Strategy applied when active items exceed maxRailItems.
     public var overflowStrategy: DecomposedOverflowStrategy
 
+    private enum CodingKeys: String, CodingKey {
+        case maxRailItems, minChipHeight, maxChipHeight, spacing, overflowStrategy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            maxRailItems: try container.decodeIfPresent(Int.self, forKey: .maxRailItems) ?? 4,
+            minChipHeight: try container.decodeIfPresent(CGFloat.self, forKey: .minChipHeight) ?? 36.0,
+            maxChipHeight: try container.decodeIfPresent(CGFloat.self, forKey: .maxChipHeight) ?? 185.0,
+            spacing: try container.decodeIfPresent(CGFloat.self, forKey: .spacing) ?? 2.5,
+            overflowStrategy: try container.decodeIfPresent(
+                DecomposedOverflowStrategy.self,
+                forKey: .overflowStrategy
+            ) ?? .smartFold
+        )
+    }
+
     public init(
         maxRailItems: Int = 4,
         minChipHeight: CGFloat = 36.0,
@@ -98,18 +116,33 @@ public struct PurahDecomposedPolicy: Sendable, Codable, Equatable {
         overflowStrategy: DecomposedOverflowStrategy = .smartFold
     ) {
         self.maxRailItems = max(maxRailItems, 1)
-        self.minChipHeight = max(minChipHeight, 20.0)
-        self.maxChipHeight = max(maxChipHeight, minChipHeight)
-        self.spacing = spacing
+        self.minChipHeight = minChipHeight.isFinite ? max(minChipHeight, 20.0) : 20.0
+        self.maxChipHeight = maxChipHeight.isFinite
+            ? max(maxChipHeight, self.minChipHeight)
+            : self.minChipHeight
+        self.spacing = spacing.isFinite ? max(spacing, 0.0) : 0.0
         self.overflowStrategy = overflowStrategy
+    }
+
+    private var safeMinChipHeight: CGFloat {
+        minChipHeight.isFinite ? max(minChipHeight, 20.0) : 20.0
+    }
+
+    private var safeMaxChipHeight: CGFloat {
+        let maxHeight = maxChipHeight.isFinite ? maxChipHeight : safeMinChipHeight
+        return max(maxHeight, safeMinChipHeight)
+    }
+
+    private var safeSpacing: CGFloat {
+        spacing.isFinite ? max(spacing, 0.0) : 0.0
     }
 
     /// Canonical ergonomic minimum height formula for decomposed pods on the rail.
     /// Guarantees that sub-items are never compressed below minChipHeight.
     public func calculateMinimumHeight(activeCount: Int) -> CGFloat {
         let count = max(min(activeCount, maxRailItems), 1)
-        let totalSpacing = CGFloat(count - 1) * spacing
-        return CGFloat(count) * minChipHeight + totalSpacing
+        let totalSpacing = CGFloat(count - 1) * safeSpacing
+        return CGFloat(count) * safeMinChipHeight + totalSpacing
     }
 
     /// Canonical layout resolution for decomposed chips on the bezel rail.
@@ -118,14 +151,30 @@ public struct PurahDecomposedPolicy: Sendable, Codable, Equatable {
         rawCount: Int,
         isDynamicAccordion: Bool
     ) -> DecomposedSubItemLayout {
+        let safeSpan = spanHeight.isFinite ? max(spanHeight, 0.0) : 0.0
+        let minChip = safeMinChipHeight
+        let spacing = safeSpacing
+        let denominator = minChip + spacing
+        let capacity: CGFloat = denominator > 0 && denominator.isFinite
+            ? (safeSpan + spacing) / denominator
+            : 0.0
+        // Clamp the floating-point capacity before converting to Int: a huge
+        // finite spanHeight would otherwise overflow `Int(capacity)` and trap.
+        let safeLimit = max(min(maxRailItems, 1_000_000), 1)
+        let clampedCapacity = capacity.isFinite
+            ? min(max(capacity, 0.0), CGFloat(safeLimit))
+            : 0.0
         let maxAllowed = isDynamicAccordion
-            ? max(maxRailItems, 1)
-            : max(min(Int((spanHeight + spacing) / (minChipHeight + spacing)), maxRailItems), 1)
+            ? safeLimit
+            : max(Int(clampedCapacity), 1)
         let count = min(rawCount, maxAllowed)
         let safeCount = max(count, 1)
         let totalSpacing = spacing * CGFloat(safeCount - 1)
-        let effectiveMinChipH: CGFloat = isDynamicAccordion ? 6.0 : minChipHeight
-        let itemH = min(max((spanHeight - totalSpacing) / CGFloat(safeCount), effectiveMinChipH), maxChipHeight)
+        let effectiveMinChipH: CGFloat = isDynamicAccordion ? 6.0 : minChip
+        let itemH = min(
+            max((safeSpan - totalSpacing) / CGFloat(safeCount), effectiveMinChipH),
+            safeMaxChipHeight
+        )
         let actualSpan = CGFloat(count) * itemH + spacing * CGFloat(max(count - 1, 0))
         return DecomposedSubItemLayout(
             count: count,

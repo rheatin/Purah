@@ -6,6 +6,66 @@ import CoreGraphics
 import PurahCore
 import PurahUI
 
+private final class EdgeMouseMonitorTeardown: @unchecked Sendable {
+    let tap: CFMachPort?
+    let source: CFRunLoopSource?
+    let globalMonitor: Any?
+    let localMonitor: Any?
+    let keyDownMonitor: Any?
+    let globalKeyDownMonitor: Any?
+    let observers: [any NSObjectProtocol]
+    let tasks: [Task<Void, Never>?]
+
+    init(
+        tap: CFMachPort?,
+        source: CFRunLoopSource?,
+        globalMonitor: Any?,
+        localMonitor: Any?,
+        keyDownMonitor: Any?,
+        globalKeyDownMonitor: Any?,
+        observers: [any NSObjectProtocol],
+        tasks: [Task<Void, Never>?]
+    ) {
+        self.tap = tap
+        self.source = source
+        self.globalMonitor = globalMonitor
+        self.localMonitor = localMonitor
+        self.keyDownMonitor = keyDownMonitor
+        self.globalKeyDownMonitor = globalKeyDownMonitor
+        self.observers = observers
+        self.tasks = tasks
+    }
+
+    @MainActor
+    func perform() {
+        for task in tasks {
+            task?.cancel()
+        }
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            if let source {
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            }
+            CFMachPortInvalidate(tap)
+        }
+        if let globalMonitor {
+            NSEvent.removeMonitor(globalMonitor)
+        }
+        if let localMonitor {
+            NSEvent.removeMonitor(localMonitor)
+        }
+        if let keyDownMonitor {
+            NSEvent.removeMonitor(keyDownMonitor)
+        }
+        if let globalKeyDownMonitor {
+            NSEvent.removeMonitor(globalKeyDownMonitor)
+        }
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+}
+
 @MainActor
 public final class EdgeMouseMonitor {
     private let store: PurahWorkspaceStore
@@ -13,14 +73,14 @@ public final class EdgeMouseMonitor {
     private var velocityTracker = VelocityTracker()
     nonisolated(unsafe) internal var pushAccumulator = PushForceAccumulator()
     private let flingDetector = FlingIntentDetector()
-    private var globalMonitor: Any?
-    private var localMonitor: Any?
-    private var keyDownMonitor: Any?
-    private var globalKeyDownMonitor: Any?
-    private var menuTrackingObservers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var globalMonitor: Any?
+    nonisolated(unsafe) private var localMonitor: Any?
+    nonisolated(unsafe) private var keyDownMonitor: Any?
+    nonisolated(unsafe) private var globalKeyDownMonitor: Any?
+    nonisolated(unsafe) private var menuTrackingObservers: [NSObjectProtocol] = []
     private var isMenuTracking = false
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    nonisolated(unsafe) private var eventTap: CFMachPort?
+    nonisolated(unsafe) private var runLoopSource: CFRunLoopSource?
     /// `tapCreate` fails without Input Monitoring, and it was retried on
     /// every mouse move. Wait between attempts once it has failed.
     private var eventTapRetryAfter: Date = .distantPast
@@ -506,28 +566,33 @@ public final class EdgeMouseMonitor {
     }
 
     deinit {
-        MainActor.assumeIsolated {
-            if let tap = eventTap {
-                CGEvent.tapEnable(tap: tap, enable: false)
-                if let source = runLoopSource {
-                    CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        let teardown = EdgeMouseMonitorTeardown(
+            tap: eventTap,
+            source: runLoopSource,
+            globalMonitor: globalMonitor,
+            localMonitor: localMonitor,
+            keyDownMonitor: keyDownMonitor,
+            globalKeyDownMonitor: globalKeyDownMonitor,
+            observers: menuTrackingObservers,
+            tasks: [
+                leftExitGraceTask,
+                rightExitGraceTask,
+                initialDwellTask,
+                dwellTelemetryTask,
+                portalHoverTask,
+                drawerDragWatchTask
+            ]
+        )
+
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                teardown.perform()
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    teardown.perform()
                 }
-                CFMachPortInvalidate(tap)
-            }
-            if let monitor = globalMonitor {
-                NSEvent.removeMonitor(monitor)
-            }
-            if let monitor = localMonitor {
-                NSEvent.removeMonitor(monitor)
-            }
-            if let monitor = keyDownMonitor {
-                NSEvent.removeMonitor(monitor)
-            }
-            if let monitor = globalKeyDownMonitor {
-                NSEvent.removeMonitor(monitor)
-            }
-            for observer in menuTrackingObservers {
-                NotificationCenter.default.removeObserver(observer)
             }
         }
     }
@@ -777,16 +842,38 @@ public final class EdgeMouseMonitor {
         let nearEdge: MountEdge? = isInVerticalBounds
             ? ((point.x <= visibleRect.minX + 70.0) ? .left : ((point.x >= visibleRect.maxX - 70.0) ? .right : nil))
             : nil
-        if let nearEdge, store.paginatedPods(for: nearEdge, totalHeight: Double(visibleRect.height)).count > 1 {
+        var portalEdge: MountEdge?
+        var isNearTop = false
+        var isNearBottom = false
+        if let nearEdge {
             let winY = visibleRect.maxY - point.y
-            let isNearTop = (winY >= 0 && winY <= 110.0)
-            let isNearBottom = (winY >= (visibleRect.height - 110.0) && winY <= visibleRect.height)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                store.updatePagePortalProximity(edge: nearEdge, isNearTop: isNearTop, isNearBottom: isNearBottom)
+            isNearTop = (winY >= 0 && winY <= 110.0)
+            isNearBottom = (winY >= (visibleRect.height - 110.0) && winY <= visibleRect.height)
+            if (isNearTop || isNearBottom)
+                && store.paginatedPods(for: nearEdge, totalHeight: Double(visibleRect.height)).count > 1 {
+                portalEdge = nearEdge
             }
-        } else {
-            withAnimation(.spring(response: 0.20, dampingFraction: 0.90)) {
-                store.updatePagePortalProximity(edge: nil, isNearTop: false, isNearBottom: false)
+        }
+
+        let currentPortalState = (
+            store.isLeftTopPortalRevealed,
+            store.isLeftBottomPortalRevealed,
+            store.isRightTopPortalRevealed,
+            store.isRightBottomPortalRevealed
+        )
+        let targetPortalState = (
+            portalEdge == .left && isNearTop,
+            portalEdge == .left && isNearBottom,
+            portalEdge == .right && isNearTop,
+            portalEdge == .right && isNearBottom
+        )
+        if currentPortalState != targetPortalState {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                store.updatePagePortalProximity(
+                    edge: portalEdge,
+                    isNearTop: isNearTop,
+                    isNearBottom: isNearBottom
+                )
             }
         }
 

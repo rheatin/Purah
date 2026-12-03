@@ -46,7 +46,7 @@ public struct MusicRailBarContainerView: View {
 public struct MusicPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "music",
-        displayName: "Dynamic Audio",
+        displayName: "Music",
         systemIcon: "music.note",
         author: "Project Purah",
         version: "0.1.0",
@@ -293,12 +293,36 @@ public struct MusicPluginSettingsView: View {
                                 .foregroundColor(.secondary)
                         }
 
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "bolt.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(Color(hex: "#FF9F0A"))
+                                .padding(.top, 1)
+                            Text("music.dynamicWave.powerNotice".localized)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(hex: "#FF9F0A").opacity(0.08))
+                        .cornerRadius(7)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(Color(hex: "#FF9F0A").opacity(0.24), lineWidth: 0.8)
+                        )
+
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Text("music.beatAlignment".localized)
                                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                                 Spacer()
-                                Text(state.rhythmOffsetMs <= 0 ? "0 ms (Direct)" : String(format: "+%.0f ms", state.rhythmOffsetMs))
+                                let autoMs = Int(round(SystemAudioLiveMonitor.shared.autoHardwareLatencyMs))
+                                Text(
+                                    autoMs > 0
+                                        ? (state.rhythmOffsetMs <= 0 ? "Auto \(autoMs)ms" : String(format: "Auto %dms + %.0fms", autoMs, state.rhythmOffsetMs))
+                                        : (state.rhythmOffsetMs <= 0 ? "0 ms (Auto)" : String(format: "+%.0f ms", state.rhythmOffsetMs))
+                                )
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     .foregroundColor(palette.primaryAccent)
                             }

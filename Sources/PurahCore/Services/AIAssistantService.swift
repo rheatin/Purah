@@ -2269,10 +2269,20 @@ public final class AIAssistantService {
 
     public nonisolated static func isPathPermitted(_ path: String, allowedPaths: Set<String>?) -> Bool {
         guard let allowedPaths else { return true }
-        if allowedPaths.contains(path) { return true }
+        let target = URL(fileURLWithPath: path)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
         for allowed in allowedPaths {
-            let prefix = allowed.hasSuffix("/") ? allowed : allowed + "/"
-            if path.hasPrefix(prefix) { return true }
+            // An empty/whitespace root would canonicalize to the working
+            // directory and silently authorize everything under it.
+            let trimmed = allowed.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let root = URL(fileURLWithPath: trimmed)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+            if target == root || target.hasPrefix(root + "/") { return true }
         }
         return false
     }

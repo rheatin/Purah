@@ -133,7 +133,7 @@ struct PluginCatalogTests {
         ])
 
         let vitals = market.availableCatalog.first { $0.id == "vitals" }
-        #expect(vitals?.displayName == "Hardware Vitals",
+        #expect(vitals?.displayName == "Vitals",
                 "A remote entry must not replace a built-in plugin's identity")
         #expect(market.availableCatalog.contains { $0.id == "com.example.new" })
         #expect(market.availableCatalog.count == builtInCount + 1)

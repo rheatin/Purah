@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 public struct TodoPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "todo",
-        displayName: "Reminders & Todos",
+        displayName: "Todos",
         systemIcon: "checklist",
         author: "Project Purah",
         version: "0.1.0",

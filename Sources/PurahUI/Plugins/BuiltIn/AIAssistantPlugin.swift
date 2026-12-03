@@ -12,7 +12,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         }
         return PurahPluginManifest(
             id: "ai",
-            displayName: "AI Assistant",
+            displayName: "AI",
             systemIcon: "sparkles",
             author: "Project Purah",
             version: "0.1.0",
@@ -41,6 +41,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     public func activity(store: PurahWorkspaceStore) -> PurahPodActivity {
         state.isStreaming ? .working : .idle
     }
+    public var usesActivitySweepForRunningChips: Bool { true }
 
     // MARK: - Views
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {

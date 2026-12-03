@@ -111,6 +111,7 @@ public struct PurahHostRailBarView: View {
                 samples: samples,
                 isPlaying: isPlaying,
                 isAnimated: isAnimated,
+                accentColor: context.accentColor,
                 height: barH,
                 barWidth: barW
             )
@@ -194,6 +195,10 @@ public protocol PurahPodPlugin: PurahPodCapabilityProvider, Identifiable, Sendab
 
     // 9. Adaptive Telemetry Color
     var usesAdaptiveTelemetryColor: Bool { get }
+
+    /// Whether running stepped chips should use the host activity sweep
+    /// instead of the generic activity dot.
+    var usesActivitySweepForRunningChips: Bool { get }
 
     // 10. Alert Management
     func acknowledgeAllAlerts(context: PurahPluginContext)
@@ -292,6 +297,7 @@ public extension PurahPodPlugin {
 
 
     var usesAdaptiveTelemetryColor: Bool { false }
+    var usesActivitySweepForRunningChips: Bool { false }
     func acknowledgeAllAlerts(context: PurahPluginContext) {}
 
     func dynamicBarColor(context: PurahPluginContext) -> Color? { nil }

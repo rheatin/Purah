@@ -342,7 +342,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     public static let builtInCatalog: [PurahPluginManifest] = [
         PurahPluginManifest(
             id: "vitals",
-            displayName: "Hardware Vitals",
+            displayName: "Vitals",
             systemIcon: "waveform.path.ecg",
             author: "Project Purah",
             version: "0.1.0",
@@ -361,7 +361,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         ),
         PurahPluginManifest(
             id: "scripts",
-            displayName: "Script Runway",
+            displayName: "Scripts",
             systemIcon: "terminal.fill",
             author: "Project Purah",
             version: "0.1.0",
@@ -397,7 +397,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         ),
         PurahPluginManifest(
             id: "notes",
-            displayName: "Quick Notes",
+            displayName: "Notes",
             systemIcon: "note.text",
             author: "Project Purah",
             version: "0.1.0",
@@ -414,7 +414,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         ),
         PurahPluginManifest(
             id: "shelf",
-            displayName: "Drop Shelf",
+            displayName: "Shelf",
             systemIcon: "tray.and.arrow.down.fill",
             author: "Project Purah",
             version: "0.1.0",
@@ -431,7 +431,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         ),
         PurahPluginManifest(
             id: "music",
-            displayName: "Dynamic Audio",
+            displayName: "Music",
             systemIcon: "music.note",
             author: "Project Purah",
             version: "0.1.0",
@@ -448,7 +448,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         ),
         PurahPluginManifest(
             id: "calendar",
-            displayName: "Calendar Timeline",
+            displayName: "Calendar",
             systemIcon: "calendar",
             author: "Project Purah",
             version: "0.1.0",
@@ -467,7 +467,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         ),
         PurahPluginManifest(
             id: "todo",
-            displayName: "Reminders & Todos",
+            displayName: "Todos",
             systemIcon: "checklist",
             author: "Project Purah",
             version: "0.1.0",
@@ -501,7 +501,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         ),
         PurahPluginManifest(
             id: "ai",
-            displayName: "AI Assistant",
+            displayName: "AI",
             systemIcon: "sparkles",
             author: "Project Purah",
             version: "0.1.0",

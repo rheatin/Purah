@@ -424,7 +424,7 @@ struct AIAssistantPluginTests {
     @Test("PurahPluginManifest built-in catalog contains AI Assistant with correct metadata")
     func testAIManifestInCatalog() throws {
         let manifest = try #require(PurahPluginManifest.builtInCatalog.first { $0.id == "ai" })
-        #expect(manifest.displayName == "AI Assistant")
+        #expect(manifest.displayName == "AI")
         #expect(manifest.systemIcon == "sparkles")
         #expect(manifest.defaultEdge == .right)
         #expect(manifest.preferredZone == .goldenAction)

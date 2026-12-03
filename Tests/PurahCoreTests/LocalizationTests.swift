@@ -172,7 +172,8 @@ struct LocalizationTests {
             // +3: Theme IA section title, Switch in General link, and Installed badge.
             // +1: general.appearance.lockedByTheme for single-mode theme lock.
             // +2: market.theme.compilingPackage and market.theme.customRendererBadge for Track 2 theme packages.
-            .traditionalChinese: 1130
+            // +1: music.dynamicWave.powerNotice explaining CoreAudio + WindowServer resource usage.
+            .traditionalChinese: 1131
         ]
 
         for (language, expected) in pinnedCoverage {

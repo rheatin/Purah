@@ -36,7 +36,7 @@ public final class AmbientRailWindow: NSPanel {
         let visibleRect = screen.visibleFrame
         let initialWidth = PurahRailCanvas.width(
             isExpanded: false,
-            isAlerting: store.isAnyRailAlerting
+            isAlerting: store.isAnyRailAlerting(on: edge)
         )
         let x = (edge == .left) ? visibleRect.minX : (visibleRect.maxX - initialWidth)
         let frame = NSRect(x: x, y: visibleRect.minY, width: initialWidth, height: visibleRect.height)
@@ -75,7 +75,7 @@ public final class AmbientRailWindow: NSPanel {
         let visibleRect = targetScreen.visibleFrame
         let targetWidth = PurahRailCanvas.width(
             isExpanded: isExpanded,
-            isAlerting: store.isAnyRailAlerting
+            isAlerting: store.isAnyRailAlerting(on: edge)
         )
         let x = (edge == .left) ? visibleRect.minX : (visibleRect.maxX - targetWidth)
         let newFrame = NSRect(x: x, y: visibleRect.minY, width: targetWidth, height: visibleRect.height)
@@ -93,7 +93,7 @@ public final class AmbientRailWindow: NSPanel {
     /// applying the new canvas width. The window stays click-through throughout.
     private func armAlertCanvasObservation() {
         withObservationTracking {
-            _ = store.isAnyRailAlerting
+            _ = store.isAnyRailAlerting(on: edge)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }

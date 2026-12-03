@@ -31,7 +31,7 @@ public enum LaTeXMathRenderer {
     /// Converts one math body — what sits between the delimiters.
     public static func convert(_ source: String) -> String {
         var index = 0
-        return scan(Array(source), &index)
+        return scan(Array(source), &index, depth: 0)
             .trimmingCharacters(in: .whitespaces)
             .replacingOccurrences(of: "  ", with: " ")
     }
@@ -89,7 +89,13 @@ public enum LaTeXMathRenderer {
 
     // MARK: - Conversion
 
-    private static func scan(_ chars: [Character], _ index: inout Int) -> String {
+    private static func scan(_ chars: [Character], _ index: inout Int, depth: Int) -> String {
+        guard depth < 128 else {
+            // Do not leave the index parked on the same character: the caller's
+            // `while` loop would re-read it forever once the guard trips.
+            index = chars.count
+            return ""
+        }
         var out = ""
         while index < chars.count {
             let char = chars[index]
@@ -98,13 +104,13 @@ public enum LaTeXMathRenderer {
                 return out                   // end of the current group
             case "{":
                 index += 1
-                out += scan(chars, &index)
+                out += scan(chars, &index, depth: depth + 1)
                 if index < chars.count { index += 1 }   // consume "}"
             case "\\":
-                out += command(chars, &index)
+                out += command(chars, &index, depth: depth + 1)
             case "^", "_":
                 index += 1
-                let group = readGroup(chars, &index)
+                let group = readGroup(chars, &index, depth: depth + 1)
                 let mapped = char == "^" ? asSuperscript(group) : asSubscript(group)
                 let fallback = char == "^" ? "^(\(group))" : "_(\(group))"
                 out += mapped ?? fallback
@@ -116,7 +122,11 @@ public enum LaTeXMathRenderer {
         return out
     }
 
-    private static func command(_ chars: [Character], _ index: inout Int) -> String {
+    private static func command(_ chars: [Character], _ index: inout Int, depth: Int) -> String {
+        guard depth < 128 else {
+            index = chars.count
+            return ""
+        }
         index += 1                                   // consume "\"
         guard index < chars.count else { return "" }
 
@@ -134,8 +144,8 @@ public enum LaTeXMathRenderer {
 
         switch name {
         case "frac", "dfrac", "tfrac":
-            let numerator = readGroup(chars, &index)
-            let denominator = readGroup(chars, &index)
+            let numerator = readGroup(chars, &index, depth: depth + 1)
+            let denominator = readGroup(chars, &index, depth: depth + 1)
             return "\(parenthesized(numerator))/\(parenthesized(denominator))"
         case "sqrt":
             var root = ""
@@ -149,7 +159,7 @@ public enum LaTeXMathRenderer {
                 if index < chars.count { index += 1 }
                 root = asSuperscript(order) ?? ""
             }
-            let radicand = readGroup(chars, &index)
+            let radicand = readGroup(chars, &index, depth: depth + 1)
             let body = radicand.contains(where: { "+-= " .contains($0) }) ? "(\(radicand))" : radicand
             return "\(root.isEmpty ? "" : root)√\(body)"
         case "text", "mbox", "operatorname":
@@ -168,7 +178,7 @@ public enum LaTeXMathRenderer {
             }
             return text
         case "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "mathbb", "mathcal":
-            return readGroup(chars, &index)
+            return readGroup(chars, &index, depth: depth + 1)
         case "hat", "bar", "vec", "dot", "ddot", "tilde":
             let accent: Character = switch name {
             case "hat": "\u{0302}"
@@ -178,11 +188,11 @@ public enum LaTeXMathRenderer {
             case "ddot": "\u{0308}"
             default: "\u{0303}"
             }
-            let base = readGroup(chars, &index)
+            let base = readGroup(chars, &index, depth: depth + 1)
             guard let first = base.first else { return "" }
             return String(first) + String(accent) + String(base.dropFirst())
         case "overline":
-            return readGroup(chars, &index)
+            return readGroup(chars, &index, depth: depth + 1)
         case "left", "right":
             return ""
         case "quad": return "  "
@@ -198,16 +208,20 @@ public enum LaTeXMathRenderer {
 
     /// One `{…}` group, or a single character when the braces are missing
     /// (`x^2`). The result is already converted.
-    private static func readGroup(_ chars: [Character], _ index: inout Int) -> String {
+    private static func readGroup(_ chars: [Character], _ index: inout Int, depth: Int) -> String {
+        guard depth < 128 else {
+            index = chars.count
+            return ""
+        }
         guard index < chars.count else { return "" }
         if chars[index] == "{" {
             index += 1
-            let inner = scan(chars, &index)
+            let inner = scan(chars, &index, depth: depth + 1)
             if index < chars.count { index += 1 }        // consume "}"
             return inner
         }
         if chars[index] == "\\" {
-            return command(chars, &index)
+            return command(chars, &index, depth: depth + 1)
         }
         let single = String(chars[index])
         index += 1

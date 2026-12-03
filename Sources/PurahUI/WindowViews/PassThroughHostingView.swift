@@ -10,12 +10,15 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
 
     // High-performance geometry snapshot cache to eliminate redundant layout solvers on hitTest
     private struct GeometrySnapshotCache {
+        var layoutRevision: UInt64 = 0
         var boundsSize: CGSize = .zero
         var hoveredPodId: String? = nil
         var activeDrawerItemId: String? = nil
         var activeDrawerPodId: String? = nil
         var pinnedItemIds: Set<String> = []
         var isDynamicBreathingEnabled: Bool = true
+        var pageCount: Int = 0
+        var isBreathingActive: Bool = false
         var currentRailPage: Int = 0
         var activeDropdownScreenFrame: CGRect? = nil
         var cachedCardFrames: [CGRect] = []
@@ -71,21 +74,35 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         let isBreathing = store.isDynamicBreathingEnabled
         let page = store.currentRailPage(for: edge)
         let dropdownScreenFrame = store.activeDropdownScreenFrame
+        let totalH = Double(bounds.height)
+        let revision = store.layoutRevision
+
+        // Geometry inputs that drive pagination/layout. When they are
+        // unchanged, pageCount and isBreathingActive are pure functions of
+        // this key, so cursor moves can reuse the cached values instead of
+        // re-running the pagination solver.
+        let geometryChanged = cache.layoutRevision != revision
+            || cache.boundsSize != bounds.size
+            || cache.isDynamicBreathingEnabled != isBreathing
+            || cache.currentRailPage != page
+        let interactionChanged = cache.hoveredPodId != hoveredId
+            || cache.activeDrawerItemId != activeItemId
+            || cache.activeDrawerPodId != activePodId
+            || cache.pinnedItemIds != pinned
+            || cache.activeDropdownScreenFrame != dropdownScreenFrame
 
         // If bounds and active/pinned state are unchanged, throttle layout re-evaluation to 35ms (approx 30Hz)
-        if cache.boundsSize == bounds.size,
-           cache.hoveredPodId == hoveredId,
-           cache.activeDrawerItemId == activeItemId,
-           cache.activeDrawerPodId == activePodId,
-           cache.pinnedItemIds == pinned,
-           cache.isDynamicBreathingEnabled == isBreathing,
-           cache.currentRailPage == page,
-           cache.activeDropdownScreenFrame == dropdownScreenFrame,
-           (now - cache.timestamp) < 0.035 {
+        if !geometryChanged, !interactionChanged, (now - cache.timestamp) < 0.035 {
             return
         }
 
-        let totalH = Double(bounds.height)
+        let pageCount = geometryChanged
+            ? store.paginatedPods(for: edge, totalHeight: totalH).count
+            : cache.pageCount
+        let airIsBreathing = geometryChanged
+            ? store.isBreathingActive(for: edge, totalHeight: totalH)
+            : cache.isBreathingActive
+
         let windowW = Double(bounds.width)
         let frames = store.activeDrawerCardFrames(for: edge, totalHeight: totalH, windowWidth: windowW)
         let layout = store.resolvedPhysicalLayout(for: edge, totalHeight: totalH)
@@ -94,12 +111,15 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         }
 
         cache = GeometrySnapshotCache(
+            layoutRevision: revision,
             boundsSize: bounds.size,
             hoveredPodId: hoveredId,
             activeDrawerItemId: activeItemId,
             activeDrawerPodId: activePodId,
             pinnedItemIds: pinned,
             isDynamicBreathingEnabled: isBreathing,
+            pageCount: pageCount,
+            isBreathingActive: airIsBreathing,
             currentRailPage: page,
             activeDropdownScreenFrame: dropdownScreenFrame,
             cachedCardFrames: frames,
@@ -259,6 +279,8 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             return nil
         }
 
+        updateCacheIfNeeded()
+
         let barW: CGFloat = max(CGFloat(store.railBarWidth), 4.0)
         let totalH = Double(bounds.height)
         let currentWindowY = totalH - Double(point.y)
@@ -268,7 +290,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             bounds: bounds,
             edge: edge,
             railBarWidth: barW,
-            pageCount: store.paginatedPods(for: edge, totalHeight: totalH).count
+            pageCount: cache.pageCount
         ) {
             return super.hitTest(point)
         }
@@ -276,13 +298,9 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         let isOnRail = (edge == .right) ? (point.x >= bounds.maxX - barW) : (point.x <= bounds.minX + barW)
         if isOnRail {
             // Only capture if physically over an actual pod on the rail (not in empty margins or corners!)
-            updateCacheIfNeeded()
-            // Hoisted out of the per-item closure: `isBreathingActive` solves
-            // the whole rail's layout, and `hitTest` runs on every mouse move.
-            let railIsBreathing = store.isBreathingActive(for: edge, totalHeight: totalH)
             let isOverPod = cache.cachedLayoutItems.contains(where: { item in
                 let topY = item.startY
-                let actualSpan = RailSpatialEngine.occupiedSpan(for: item, store: store, isBreathing: railIsBreathing)
+                let actualSpan = RailSpatialEngine.occupiedSpan(for: item, store: store, isBreathing: cache.isBreathingActive)
                 return currentWindowY >= topY && currentWindowY <= topY + actualSpan
             })
             if isOverPod {

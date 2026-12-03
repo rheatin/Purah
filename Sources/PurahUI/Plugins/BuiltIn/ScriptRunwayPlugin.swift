@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 public struct ScriptRunwayPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "scripts",
-        displayName: "Script Runway",
+        displayName: "Scripts",
         systemIcon: "terminal.fill",
         author: "Project Purah",
         version: "0.1.0",
