@@ -4,7 +4,7 @@ The order below is not "what would be fun to build". It is the order in which
 things stop a stranger from using Purah, then stop them from trusting it, then
 stop them from keeping it.
 
-Last reviewed: 2026-11-15 (v0.7.26)
+Last reviewed: 2026-12-03 (post-v0.8.4)
 
 ---
 
@@ -12,13 +12,14 @@ Last reviewed: 2026-11-15 (v0.7.26)
 
 | Area | State |
 |---|---|
-| Features | 10 built-in plugins; the feature set is deeper than most tools in this space |
-| Quality | 1,250+ tests in 140+ suites, strict concurrency, source-level guards for tooltips, header anatomy, and motion tokens, and a pixel-level render test for the header tint |
+| Features | 10 built-in plugins (`Vitals`, `Notes`, `Music`, `Shelf`, `Scripts`, `Calendar`, `Todos`, `Terminal`, `Clipboard`, `AI`) and 4 built-in themes (`Liquid Native`, `Sheikah Slate`, `Daylight Paper`, `Tactile Studio`) |
+| Quality | 1,428 tests in 156 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, and motion tokens, and 2x Retina theme visual acceptance tests |
 | Distribution | Self-signed, on a self-hosted Homebrew tap. Grants survive updates and `brew` installs cleanly; **a DMG download from the website still hits Gatekeeper** |
-| Ecosystem | Complete zero-dependency C-ABI plugin SDK (`Examples/PurahExamplePlugin`) with host-owned rail bars, stepped cards, declarative headers, and 3-layer declarative settings, plus bilingual developer guides (`docs/PLUGIN_DEVELOPMENT_GUIDE.md` & `docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md`). However, the marketplace has no published catalog (`PluginCatalogService.catalogURL` is `nil`) and nothing downloads a plugin: the only install path is Developer Mode (`Dev: Load Package...`) |
-| Trust | Permission matrix, risk classification, checksums, signature verification, and a per-permission review sheet before a catalog install. **A sideloaded package still mounts without one** — its manifest does not exist until it has been compiled |
-| Resources | ~33–46 MB physical footprint idle (Music.app running adds ~8–13 MB), ~53 MB worst case after touring every pod with the process tab open. The old "~156 MB" figure was `ps` RSS, which counts shared read-only framework pages — `__TEXT` alone is 564 MB resident inside the 2.9 GB dyld shared cache. ~1.1–1.2% idle CPU; the Vitals drawer used to add ~6.3% while it was open, it now adds ~1.7–1.9% (v0.7.15) |
-| Diagnostics | A local crash reporter (`crash-log.txt`, never uploaded), launch-health and update-install markers, and an exportable diagnostic log. No telemetry and no remote reporting |
+| Ecosystem | Complete zero-dependency C-ABI plugin & theme SDKs (`Examples/PurahExamplePlugin`, `PurahExternalThemeSDK.swift`) plus bilingual developer guides. `PluginCatalogService.catalogURL` is live at [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`, with `ReleaseMirror` failover and `SHA-256` verification), hosting **Obsidian Mono** as the official example theme. Third-party plugins install from local Swift packages, prebuilt `.dylib`s, Git URLs, or one-click scaffold templates |
+| Trust | Permission matrix, risk classification, checksums, SHA-256 dylib staging before `dlopen`, AI workspace traversal & backup secret redaction, and per-permission install-time review (`SecurityConfirmationSheet`) for all sideloaded packages, `.dylib`s, and Git installs |
+| Localization | `en`, `zh-Hans`, and `zh-Hant` are 100% complete and locked in sync by `LocalizationTests`; incomplete partial locales have been removed |
+| Resources | ~33–46 MB physical footprint idle (`phys_footprint`), ~1.1–1.2% idle CPU. Phase 1 & Phase 2 runtime optimizations eliminated `TimelineView` from the Music visualizer (now pure Core Animation + ProMotion `CADisplayLink` with power-gated audio tap), added O(1) revision-keyed `PurahSurfaceTokens` caching, isolated 1Hz Vitals/Music observation from rail/window shells, and added revision-keyed layout caching |
+| Diagnostics | An async-signal-safe local crash reporter (`crash-log.txt`, never uploaded), launch-health and update-install markers, and an exportable diagnostic log. No telemetry and no remote reporting |
 
 ---
 
@@ -69,12 +70,13 @@ Last reviewed: 2026-11-15 (v0.7.26)
       (executing `git pull --ff-only` if a `.git` directory exists and recompiling
       in place). Added "Install from Git URL..." with automated cloning into
       `~/Library/Application Support/Purah/InstalledPlugins/` and review.
-- [x] **1.3 Marketplace: fill it or hide it** — completed: when no remote
-      catalog endpoint is configured (`catalogURL == nil`), `PluginMarketplaceView`
-      presents a clear, honest callout explaining that the 10 core modules below
-      are built-in, while custom plugins can be loaded from local packages,
-      `.dylib`s, or Git URLs. Promoted first-class actions in the marketplace
-      header for "Load Package / .dylib...", "Install from Git URL...", and
+- [x] **1.3 Marketplace catalog & install flows** — completed:
+      `PluginCatalogService.catalogURL` now points to the live
+      [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market)
+      registry (`catalog.json`) with `ReleaseMirror` failover and `SHA-256`
+      digest verification (hosting **Obsidian Mono** as the official example
+      theme). `PluginMarketplaceView` also promotes first-class actions for
+      "Load Package / .dylib...", "Install from Git URL...", and
       "Create Plugin Template...".
 - [x] **1.4 Plugin scaffold** — completed: `PurahPluginScaffoldGenerator`
       generates a buildable, loadable Swift 6 dynamic library package targeting
@@ -84,18 +86,18 @@ Last reviewed: 2026-11-15 (v0.7.26)
 
 ## Phase 2 — Making it worth keeping
 
-- [ ] **2.1 Energy and memory budget** — measure an idle baseline, fail CI when
-      it regresses, then hunt the resident timers and always-mounted views.
-      The tagline is "ultra-lightweight"; the footprint has to be earned or the
-      tagline has to change. **Measure `phys_footprint`, never `ps` RSS** —
-      RSS counts shared framework pages and made the old figure 3× too high
-      (156 MB vs 46 MB for the same process). A drawer that adds 6% while it
-      is open is the same problem in miniature — v0.7.15 fixed the one case
-      that was measured, not the class.
-- [ ] **2.2 Localization** — zh-Hant is complete; es carries 169 keys and
-      ja/ko/fr/de 151 each, so they fall back to English for most of the app.
-      Either finish them or drop them from the language picker. Shipping a
-      half-translated language is worse than shipping two good ones.
+- [ ] **2.1 Energy and memory budget (CI regression gate)** — Phase 1 & Phase 2
+      hardening removed `TimelineView` from the Music visualizer, added O(1)
+      surface-token and layout-revision caching, isolated 1Hz Vitals/Music
+      observation from rail/window shells, and power-gated the CoreAudio live
+      tap. Remaining work: measure an automated idle `phys_footprint` & CPU
+      baseline and fail CI when it regresses. **Measure `phys_footprint`, never
+      `ps` RSS** — RSS counts shared framework pages and made the old figure
+      3× too high (156 MB vs 46 MB for the same process).
+- [x] **2.2 Localization** — completed: incomplete partial locales (`es`, `ja`,
+      `ko`, `fr`, `de`) were dropped so Purah ships only 100% complete
+      languages (`en`, `zh-Hans`, `zh-Hant`), enforced in CI by
+      `LocalizationTests`.
 - [ ] **2.3 Defaults for strangers** — the shipped default layout is the
       author's taste. A first run should be legible before it is personal.
 
@@ -113,6 +115,5 @@ Named here so they stop resurfacing:
 
 - iOS, iPadOS or Windows companions
 - Cloud sync — the JSON export/import in Configuration Backup covers it
-- A theme marketplace
 - A plugin sandbox: the cost outweighs the benefit. Permission declaration plus
   install-time consent is the trade this product can afford.

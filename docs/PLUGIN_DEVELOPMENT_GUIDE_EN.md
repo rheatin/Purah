@@ -1,7 +1,7 @@
 # Project Purah — Official Plugin Development Guide
 
 Welcome to plugin development for **Project Purah (macOS Magnetic Edge Rails & Ambient Ergonomic Kernel)**!
-Purah features a modular, decoupled, and strictly type-safe plugin architecture that allows developers—and autonomous AI coding agents working in completely separate repositories with **zero access to Purah's host source code**—to build edge rail widgets and drawer cards with native physical tactility, automatic adaptation across all 5 built-in themes (plus future custom themes), 120 FPS fluid animations, and strict sandbox isolation.
+Purah features a modular, decoupled, and strictly type-safe plugin architecture that allows developers—and autonomous AI coding agents working in completely separate repositories with **zero access to Purah's host source code**—to build edge rail widgets and drawer cards with native physical tactility, automatic adaptation across all built-in, Purah-Market, and custom themes, 120 FPS fluid animations, and strict sandbox isolation.
 
 ---
 
@@ -155,22 +155,22 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
 
 ---
 
-## 3. ABI v2 Tactile Surfaces & Automatic Multi-Theme Adaptation (Essential)
+## 3. ABI v3 Tactile Surfaces & Automatic Multi-Theme Adaptation (Essential)
 
-Purah ships **5 built-in theme packs** and supports user-imported **`.purahtheme.json`** custom packs:
+Purah ships **4 built-in theme packs** (with **Obsidian Mono** hosted on [`Purah-Market`](https://github.com/rheatin/Purah-Market) as the official example theme) and supports user-imported **`.purahtheme` / `.purahtheme/`** custom packs:
 
-| Theme ID (`themeId`) | Material Preset (`materialPreset`) | Border Style (`borderStyle`) | Surface Physics Character |
-| :--- | :--- | :--- | :--- |
-| `liquid-native` (Liquid Native) | `liquidGlass` | `refractiveDoubleRim` | Refractive double-highlight glass rim, translucent `hudGlass` backdrop |
-| `obsidian-mono` (Obsidian Mono) | `frostedTonal` | `razorHairline` | CNC anodized metal grain, razor-sharp diamond chamfer (`anodizedMetal`) |
-| `sheikah-slate` (Sheikah Slate) | `slateNeon` | `runeAccent` | Etched stone slate grain, glowing cyan rune conduit inset (`etchedSlate`) |
-| `daylight-paper` (Daylight Paper) | `mattePaper` | `bevelTactile` | Warm cotton paper letterpress bevel, paper bookmark rail finish (`cottonPaper`) |
-| `tactile-studio` (Tactile Studio) | `neumorphicSoft` | `neumorphicExtruded` | Zero-clip neumorphic dual-sided shadows, inner pillow cushion (`ceramicMatte`) |
+| Theme ID (`themeId`) | Source | Material Preset (`materialPreset`) | Border Style (`borderStyle`) | Surface Physics Character |
+| :--- | :--- | :--- | :--- | :--- |
+| `liquid-native` (Liquid Native) | Built-in | `liquidGlass` | `refractiveDoubleRim` | Refractive double-highlight glass rim, translucent `hudGlass` backdrop |
+| `sheikah-slate` (Sheikah Slate) | Built-in | `slateNeon` | `runeAccent` | Etched stone slate grain, glowing cyan rune conduit inset (`etchedSlate`) |
+| `daylight-paper` (Daylight Paper) | Built-in | `mattePaper` | `bevelTactile` | Warm cotton paper letterpress bevel, paper bookmark rail finish (`cottonPaper`) |
+| `tactile-studio` (Tactile Studio) | Built-in | `neumorphicSoft` | `neumorphicExtruded` | Zero-clip neumorphic dual-sided shadows, inner pillow cushion (`ceramicMatte`) |
+| `obsidian-mono` (Obsidian Mono) | Purah-Market Example | `frostedTonal` | `razorHairline` | CNC anodized metal grain, razor-sharp diamond chamfer (`anodizedMetal`) |
 
 ### Zero Theme-Branch Rule
 **NEVER write `if themeId == "sheikah-slate"` or hardcode per-theme colors/materials.**
 1. The host already owns the **drawer backdrop (`.liquidDrawerBackground`)**, **8pt rail bar**, and **header chrome**.
-2. Inside your drawer body, express spatial elevation (**`+Z` raised**, **`-Z` recessed**, **`Keycap` button**) exclusively using the three SDK primitives in `PurahExternalPluginSDK.swift` and read semantic tokens from `context.theme` (`PurahExternalThemeTokens`). Your plugin will **automatically adapt to all 5 built-in themes AND any future `.purahtheme.json` pack** with zero extra code.
+2. Inside your drawer body, express spatial elevation (**`+Z` raised**, **`-Z` recessed**, **`Keycap` button**) exclusively using the three SDK primitives in `PurahExternalPluginSDK.swift` and read semantic tokens from `context.theme` (`PurahExternalThemeTokens`). Your plugin will **automatically adapt to all built-in themes, Purah-Market themes, AND any future `.purahtheme` / `.purahtheme/` pack** with zero extra code.
 
 ### 3.1 The Three Tactile SDK Primitives
 
@@ -180,7 +180,7 @@ Purah ships **5 built-in theme packs** and supports user-imported **`.purahtheme
        // Card content (automatically receives 10pt padding)
    }
    ```
-   - Automatically renders top light sheen (`topLightSheenStrength`), specular rim (`specularBorder`), bottom elevation shadow (`elevatedBottomShadowStrength`), and in `Tactile Studio` switches to zero-clip neumorphic inner-pillow cushioning + seated dual shadows. Pass `cornerRadius: nil` to follow `theme?.cardRadius` automatically.
+   - Driven purely by ABI v3 parametric `theme?.resolvedSurfaceSpec`: automatically renders top light sheen (`topLightSheenStrength` / `sheenSpecularCrispness`), multi-layer outer shadows (`PurahExternalSeatedShadowStackBackground`), inner shadows (`PurahExternalInnerShadowStackOverlay`), and multi-pass strokes (`PurahExternalStrokeStackOverlay`) with zero per-theme branching. Pass `cornerRadius: nil` to follow `theme?.cardRadius` automatically.
 
 2. **Sunken Input / Search Well (`-Z`) — `PurahExternalRecessedField`**
    ```swift
@@ -196,7 +196,7 @@ Purah ships **5 built-in theme packs** and supports user-imported **`.purahtheme
        }
    }
    ```
-   - Automatically renders top inner shadow crease (`recessedInnerShadowStrength`), bottom specular lip, focus ring (`primaryAccent`), Sheikah cyan conduit inset (`borderStyle == "runeAccent"`), or deep neumorphic deboss.
+   - Driven purely by `resolvedSurfaceSpec`: renders `recessedFillStyle` (`darkenedCutout` / `tintedSameSurface`), `wellInnerShadows`, `wellStrokes`, and focus ring (`primaryAccent`) automatically for every theme.
 
 3. **Tactile Keycap Button (`Keycap`) — `PurahExternalTactileButton`**
    ```swift
@@ -209,11 +209,11 @@ Purah ships **5 built-in theme packs** and supports user-imported **`.purahtheme
            .foregroundColor(accentColor)
    }
    ```
-   - Automatically uses `theme?.controlElevatedFill`, `theme?.controlRadius`, `0.965` press depression, specular dim, neumorphic pressed inner bevel, and `accessibilityReduceMotion` compliance.
+   - Automatically uses `theme?.controlElevatedFill`, `theme?.controlRadius`, and `resolvedSurfaceSpec.kinematics` (press scale/offset, hover border boost, button shadow/stroke stacks), while respecting `accessibilityReduceMotion`.
 
 ### 3.2 Exact `PurahExternalThemeTokens` & `PurahExternalContext` Signatures
 
-These definitions match `PurahExternalPluginSDK.swift` verbatim:
+These definitions match `PurahExternalPluginSDK.swift` verbatim (ABI v3, backward-compatible with v1/v2 hosts):
 
 ```swift
 public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
@@ -260,11 +260,11 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     public let specularBorderOpacity: Double?
     public let controlElevatedFillHex: String?
     public let controlElevatedFillOpacity: Double?
+    // Additive ABI v3 orthogonal parametric surface spec
+    public let surfaceSpec: PurahExternalSurfaceSpec?
 
     // Built-in convenience accessors in PurahExternalPluginSDK.swift:
-    public var isNeumorphic: Bool
-    public func neumorphicLightShadowColor(isDark: Bool) -> Color
-    public func neumorphicDarkShadowColor(isDark: Bool) -> Color
+    public var resolvedSurfaceSpec: PurahExternalSurfaceSpec
     public var cardFill: Color
     public var controlFill: Color
     public var controlElevatedFill: Color
@@ -399,7 +399,7 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | Optional | `(requestId, answer, error)` return leg for `PurahHostBridge.shared.askAI` |
 
 > ⚠️ **Pointer & ARC Memory Safety**:
-> 1. For functions returning `UnsafePointer<CChar>` or `UnsafePointer<CChar>?`, always use `.toCString()`, `.encodeListToCString(...)`, or `(string as NSString).utf8String` (autoreleased buffer). **Never** return a pointer from inside a local `String.withCString` closure!
+> 1. For static C-strings (ABI version, manifest JSON, fixed color hexes), always use Swift 6 thread-safe `PurahCStringPool.internStatic(_:)`. For dynamic JSON responses, use `.toCString()` or `.encodeListToCString(...)` (backed by `PurahCStringPool.publishTransient(_:)`, a 64-slot ring buffer). **Never** return a dangling pointer from `String.withCString`, and avoid relying on `(string as NSString).utf8String` autorelease pools!
 > 2. In `purahUpdateContext`, always unwrap `viewPtr` with `Unmanaged<NSView>.fromOpaque(viewPtr).takeUnretainedValue()` — **never** `takeRetainedValue()`.
 
 ### 4.2 JSON Wire Schemas & SDK Models
@@ -582,7 +582,7 @@ final class ZenCounterState {
     func startSession(_ session: ZenSession) { activeSessionTitle = session.title }
 }
 
-// MARK: - 3. Composite Drawer Content View (Zero Theme Branches, Adapts to All 5+ Themes)
+// MARK: - 3. Composite Drawer Content View (Zero Theme Branches, Adapts to All Built-in & Market Themes)
 struct ZenDrawerView: View {
     @Bindable private var state = ZenCounterState.shared
     let session: ZenViewSession
@@ -704,19 +704,19 @@ private let manifestJSON = """
     "isCommunity": true,
     "minimumDrawerHeight": 140.0,
     "preferredDrawerHeight": 320.0,
-    "defaultDecomposed": true,
+    "defaultDecomposed": false,
     "pollingInterval": 5.0
 }
 """
 
 @_cdecl("purahPluginABIVersion")
 public func purahPluginABIVersion() -> UnsafePointer<CChar> {
-    return ("1" as NSString).utf8String!
+    return PurahCStringPool.internStatic("1")
 }
 
 @_cdecl("purahPluginManifestJSON")
 public func purahPluginManifestJSON() -> UnsafePointer<CChar> {
-    return (manifestJSON as NSString).utf8String!
+    return PurahCStringPool.internStatic(manifestJSON)
 }
 
 @MainActor
@@ -808,5 +808,5 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 10. **[ ] Zero Theme Branches & Live `purahUpdateContext`**: Uses an `@Observable` `PluginViewSession` + `NSMapTable.weakToStrongObjects()` updated in `purahUpdateContext` with zero `if themeId == ...` branches, re-rendering live on theme switches.
 11. **[ ] Stepped & Overview Compliance (if stepped)**: Follows Default Composite Principle (`defaultDecomposed` omitted/`false` unless intended); `purahCreateSteppedDrawerContentWithContext` never repeats chip icon/title/badge; `purahCreateOverviewDrawerContentWithContext` excludes `context.visibleSubItemIds` and draws no second header.
 12. **[ ] Declared Permissions & AI Usage**: Any checked `grantedPermissions` capability is declared in `permissions`; any `askAI` call has `"usesAI": true` in the manifest and exports `purahHandleAIResponse`.
-13. **[ ] C-String & ARC Pointer Safety**: Returned C-strings use `.toCString()`, `.encodeListToCString(...)`, or `(str as NSString).utf8String` (never dangling `withCString` pointers); `purahUpdateContext` uses `takeUnretainedValue()`.
+13. **[ ] C-String & ARC Pointer Safety**: Static C-strings use `PurahCStringPool.internStatic(...)` and dynamic payloads use `.toCString()` / `.encodeListToCString(...)` (`PurahCStringPool.publishTransient`, never dangling `withCString` pointers); `purahUpdateContext` uses `takeUnretainedValue()`.
 14. **[ ] Scoped Persistence & Host Polling**: All `UserDefaults` keys are prefixed with `purah.plugin.<pluginId>.` (files under `context.storageDirectoryPath`); periodic work uses manifest `pollingInterval` + `purahOnPollingTick` with zero private `Timer`s.

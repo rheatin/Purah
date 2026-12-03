@@ -14,6 +14,12 @@ We chose declarative, non-executable **Theme Packs** (single-file versioned `.pu
 
 ## Consequences
 
-- **Market catalog compatibility**: Remote `catalog.json` adds a sibling top-level `"themes"` array alongside `"plugins"` (retaining `schemaVersion: 1`), so older Purah clients safely ignore `"themes"` and plugin-only catalogs decode with `themes = []`. Built-in Theme Pack IDs (`liquid-native`, `obsidian-mono`, `sheikah-slate`, `daylight-paper`) cannot be shadowed by remote entries.
+- **Market catalog compatibility**: Remote `catalog.json` adds a sibling top-level `"themes"` array alongside `"plugins"` (retaining `schemaVersion: 1`), so older Purah clients safely ignore `"themes"` and plugin-only catalogs decode with `themes = []`. Built-in Theme Pack IDs (`liquid-native`, `sheikah-slate`, `daylight-paper`, `tactile-studio`) cannot be shadowed by remote entries.
 - **Host-owned layout invariants**: Themes cannot alter physical rail geometry, 2D hit-testing boxes (`AmbientRailWindow`), or interaction timing, guaranteeing zero regression to Purah's click-through and ergonomic guarantees.
-- **Required internal cleanup**: To make imported themes transform drawers end-to-end rather than only the outer shell, Purah's 9 built-in drawers (212 hardcoded `cornerRadius` literals, 75 `Color(hex:)`) and Settings' 3 competing card styles must converge onto the single Theme Pack token contract.
+- **Internal token convergence (completed)**: All built-in drawers and Settings views now resolve surfaces, corners, borders, and typography through the O(1) revision-keyed `PurahSurfaceTokens` contract.
+
+## Amendment — Dual-Track Theme Microkernel & Live Purah-Market
+
+- **Track 1 (Default)**: Declarative `.purahtheme` JSON and asset bundles remain the zero-code fast path.
+- **Track 2 (Opt-in C-ABI Surface Renderers)**: Themes that require procedural surface overlays (such as built-in `purah.sheikah-runes` or third-party Swift Theme Packages) may bind a capability-declared C-ABI renderer (`PurahExternalThemeSDK.swift`). External dylibs are staged by SHA-256 (`copy → hash → move`) prior to `dlopen`, and renderer views are strictly click-through (`hitTest == nil`).
+- **Live Registry**: `PluginCatalogService.catalogURL` now targets [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`) with `ReleaseMirror` failover and `SHA-256` verification, hosting `obsidian-mono` as the official example theme.
