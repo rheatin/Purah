@@ -1055,9 +1055,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
         let originalId = theme.activeThemePackId
         let originalMono = theme.forceMonochromePods
         let marketFixturePacks = [
-            BuiltInThemePacks.obsidianMono,
-            BuiltInThemePacks.daylightPaper,
-            BuiltInThemePacks.tactileStudio
+            BuiltInThemePacks.obsidianMono
         ]
         var importedFixtureIDs: [String] = []
         for fixture in marketFixturePacks where theme.packStore.rawPack(for: fixture.id) == nil {

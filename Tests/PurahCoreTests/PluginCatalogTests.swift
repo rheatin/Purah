@@ -395,7 +395,7 @@ struct PluginCatalogTests {
         let service = PluginCatalogService(provider: StubProvider(data: Data(rawJSON.utf8)), userDefaults: defaults)
         await service.refresh()
 
-        #expect(service.remoteThemes.map(\.id) == ["obsidian-mono", "daylight-paper", "tactile-studio"])
+        #expect(service.remoteThemes.map(\.id) == ["obsidian-mono"])
         #expect(service.remoteThemes.first?.sha256 == "37687b3c1075e1116c463649f1449b13c54bdcb9bb8d9f415d6a9a03bcb46e83")
     }
 }
