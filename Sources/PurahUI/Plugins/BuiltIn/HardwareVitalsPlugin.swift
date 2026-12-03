@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 public struct HardwareVitalsPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "vitals",
-        displayName: "Hardware Vitals",
+        displayName: "Vitals",
         systemIcon: "waveform.path.ecg",
         author: "Project Purah",
         version: "0.1.0",

@@ -46,7 +46,7 @@ public struct MusicRailBarContainerView: View {
 public struct MusicPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "music",
-        displayName: "Dynamic Audio",
+        displayName: "Music",
         systemIcon: "music.note",
         author: "Project Purah",
         version: "0.1.0",

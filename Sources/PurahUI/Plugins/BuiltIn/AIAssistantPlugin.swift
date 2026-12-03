@@ -12,7 +12,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         }
         return PurahPluginManifest(
             id: "ai",
-            displayName: "AI Assistant",
+            displayName: "AI",
             systemIcon: "sparkles",
             author: "Project Purah",
             version: "0.1.0",

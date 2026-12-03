@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 public struct CalendarPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
         id: "calendar",
-        displayName: "Calendar Timeline",
+        displayName: "Calendar",
         systemIcon: "calendar",
         author: "Project Purah",
         version: "0.1.0",

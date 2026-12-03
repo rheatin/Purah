@@ -437,11 +437,11 @@ extension LocalizationTables {
         "zone.quickFlick": "速滑区 (75% ~ 100%)",
 
         // Pods
-        "pod.calendar": "日历日程",
-        "pod.todo": "快捷待办",
-        "pod.music": "律动音乐",
-        "pod.shelf": "拖拽暂存架",
-        "pod.notes": "即时便签",
+        "pod.calendar": "日历",
+        "pod.todo": "待办",
+        "pod.music": "音乐",
+        "pod.shelf": "暂存",
+        "pod.notes": "便签",
 
         // Presets
 

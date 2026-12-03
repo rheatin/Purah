@@ -437,11 +437,11 @@ extension LocalizationTables {
         "zone.quickFlick": "Quick Flick Zone (75% ~ 100%)",
 
         // Pods
-        "pod.calendar": "Calendar Timeline",
-        "pod.todo": "Quick Todos",
-        "pod.music": "Music Waves",
-        "pod.shelf": "Drop Shelf",
-        "pod.notes": "Quick Scratchpad",
+        "pod.calendar": "Calendar",
+        "pod.todo": "Todos",
+        "pod.music": "Music",
+        "pod.shelf": "Shelf",
+        "pod.notes": "Notes",
 
         // Presets
 
