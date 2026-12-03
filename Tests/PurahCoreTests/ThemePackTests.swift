@@ -549,4 +549,377 @@ struct ThemePackTests {
         #expect(standard.data(forKey: ThemePackStore.themePackOverridesKey) == preOverridesData)
         #expect(standard.string(forKey: ThemePackStore.activeThemePackIdKey) == preActiveId)
     }
+
+    // MARK: - Phase 1 & 2: Orthogonal Surface Spec & Bundle Support
+
+    @Test("All 5 built-in themes explicitly define orthogonal surfaceSpec without style leakage")
+    func testBuiltInExplicitSurfaceSpecs() throws {
+        for pack in BuiltInThemePacks.all {
+            #expect(pack.surfaceSpec != nil, "Built-in theme \(pack.id) must explicitly define surfaceSpec")
+            let roundTripped = try JSONDecoder().decode(
+                PurahThemeSurfaceSpec.self,
+                from: JSONEncoder().encode(pack.resolvedSurfaceSpec())
+            )
+            #expect(roundTripped == pack.resolvedSurfaceSpec())
+        }
+
+        let liquid = BuiltInThemePacks.liquidNative.resolvedSurfaceSpec()
+        #expect(liquid.backdropMode == .hudGlass)
+        #expect(liquid.hudPillElevated)
+        #expect(liquid.recessedFillStyle == .darkenedCutout)
+        #expect(liquid.texture.generator == .none)
+        #expect(liquid.drawerStrokes.contains { $0.gradientMode == .topDownSpecular && $0.inset > 0 })
+        #expect(liquid.renderer == nil)
+
+        let obsidian = BuiltInThemePacks.obsidianMono.resolvedSurfaceSpec()
+        #expect(obsidian.backdropMode == .opaqueMatte)
+        #expect(!obsidian.hudPillElevated)
+        #expect(obsidian.texture.generator == .anisotropicLinear)
+        #expect(obsidian.texture.intensity > 0.5)
+        #expect(obsidian.renderer == nil)
+
+        let sheikah = BuiltInThemePacks.sheikahSlate.resolvedSurfaceSpec()
+        #expect(sheikah.texture.generator == .cellularEtch)
+        #expect(sheikah.railBar.tickInterval > 0)
+        #expect(sheikah.railBar.centerCreaseOpacity > 0)
+        #expect(sheikah.renderer?.rendererId == "purah.sheikah-runes")
+        #expect(sheikah.renderer?.chromeMode(for: .drawerContainer) == .augment)
+        #expect(sheikah.renderer?.chromeMode(for: .railBar) == .augment)
+        #expect(sheikah.wellStrokes.contains { $0.colorRole == .accent })
+
+        let paper = BuiltInThemePacks.daylightPaper.resolvedSurfaceSpec()
+        #expect(paper.texture.generator == .organicFiber)
+        #expect(paper.texture.blendMode == .multiply)
+        #expect(paper.renderer == nil)
+
+        let studio = BuiltInThemePacks.tactileStudio.resolvedSurfaceSpec()
+        #expect(studio.recessedFillStyle == .tintedSameSurface)
+        #expect(studio.texture.generator == .uniformGaussian)
+        #expect(studio.cardOuterShadows.count == 2)
+        #expect(studio.cardOuterShadows.contains { $0.colorRole == .specularLight && $0.x < 0 && $0.y < 0 })
+        #expect(studio.cardOuterShadows.contains { $0.colorRole == .ambientDark && $0.x > 0 && $0.y > 0 })
+        #expect(studio.wellInnerShadows.count == 2)
+        #expect(studio.cardStrokes.contains { $0.gradientMode == .diagonalPillow })
+        #expect(studio.drawerStrokes.contains { $0.gradientMode == .diagonalPillow })
+        #expect(studio.railBar.innerPillowHighlightOpacity > 0.3)
+    }
+
+    @Test("Legacy v1/v2 packs without surfaceSpec deterministically synthesize PurahThemeSurfaceSpec")
+    func testLegacySurfaceSpecSynthesisAndTolerantDecoding() throws {
+        // Legacy liquidGlass v1 pack
+        let v1Glass = PurahThemePack(
+            schemaVersion: 1,
+            id: "legacy-glass",
+            name: "Legacy Glass",
+            materialPreset: .liquidGlass,
+            borderStyle: .refractiveDoubleRim,
+            typographyStyle: .rounded,
+            podAccentPolicy: .perPod,
+            dark: variant(),
+            light: nil
+        )
+        #expect(v1Glass.surfaceSpec == nil)
+        let glassSpec = v1Glass.resolvedSurfaceSpec()
+        #expect(glassSpec.backdropMode == .hudGlass)
+        #expect(glassSpec.hudPillElevated)
+        #expect(glassSpec.recessedFillStyle == .darkenedCutout)
+
+        // Legacy neumorphicSoft v2 pack
+        let v2Pillow = PurahThemePack(
+            schemaVersion: 2,
+            id: "legacy-pillow",
+            name: "Legacy Pillow",
+            materialPreset: .neumorphicSoft,
+            borderStyle: .neumorphicExtruded,
+            typographyStyle: .rounded,
+            podAccentPolicy: .perPod,
+            dark: variant(),
+            light: nil
+        )
+        let pillowSpec = v2Pillow.resolvedSurfaceSpec()
+        #expect(pillowSpec.recessedFillStyle == .tintedSameSurface)
+        #expect(pillowSpec.cardOuterShadows.count == 2)
+        #expect(pillowSpec.wellInnerShadows.count == 2)
+        #expect(pillowSpec.cardStrokes.first?.gradientMode == .diagonalPillow)
+
+        // Legacy runeAccent v2 pack automatically binds purah.sheikah-runes
+        let v2Rune = PurahThemePack(
+            schemaVersion: 2,
+            id: "legacy-rune",
+            name: "Legacy Rune",
+            materialPreset: .slateNeon,
+            borderStyle: .runeAccent,
+            typographyStyle: .monospaced,
+            podAccentPolicy: .perPod,
+            dark: variant(),
+            light: nil
+        )
+        let runeSpec = v2Rune.resolvedSurfaceSpec()
+        #expect(runeSpec.renderer?.rendererId == "purah.sheikah-runes")
+        #expect(runeSpec.texture.generator == .cellularEtch)
+
+        // Tolerant decoding of unknown enum cases inside surfaceSpec
+        let futureSpecJSON = """
+        {
+          "backdropMode": "holoDeck",
+          "recessedFillStyle": "quantumCutout",
+          "texture": {"generator": "perlin4D", "blendMode": "hyperBurn", "intensity": 1.8, "scale": 9.0},
+          "drawerOuterShadows": [{"colorRole": "unknownRole", "opacity": 2.0, "radius": -5, "x": 1, "y": 2}],
+          "drawerStrokes": [{"colorRole": "unknownStroke", "gradientMode": "hyperGrad", "width": 1.5, "dashPattern": [4, -1, 2]}],
+          "renderer": {"rendererId": "com.example.custom", "chromeModes": {"drawerContainer": "replaceStroke", "railBar": "unknownMode"}, "params": {"ink": "rough"}}
+        }
+        """
+        let decodedSpec = try JSONDecoder().decode(PurahThemeSurfaceSpec.self, from: Data(futureSpecJSON.utf8))
+        #expect(decodedSpec.backdropMode == .hudGlass)
+        #expect(decodedSpec.recessedFillStyle == .darkenedCutout)
+        #expect(decodedSpec.texture.generator == .none)
+        #expect(decodedSpec.texture.blendMode == .overlay)
+        #expect(decodedSpec.texture.intensity == 1.0)
+        #expect(decodedSpec.texture.scale == 2.0)
+        #expect(decodedSpec.drawerOuterShadows.first?.colorRole == .ambientDark)
+        #expect(decodedSpec.drawerOuterShadows.first?.opacity == 1.0)
+        #expect(decodedSpec.drawerOuterShadows.first?.radius == 0)
+        #expect(decodedSpec.drawerStrokes.first?.colorRole == .border)
+        #expect(decodedSpec.drawerStrokes.first?.gradientMode == .uniform)
+        #expect(decodedSpec.drawerStrokes.first?.dashPattern == [4, 2])
+        #expect(decodedSpec.renderer?.chromeMode(for: .drawerContainer) == .replaceStroke)
+        #expect(decodedSpec.renderer?.chromeMode(for: .railBar) == .augment)
+    }
+
+    @Test("User overrides scale PurahThemeSurfaceSpec consistently across direct and store-applied paths")
+    func testSurfaceSpecOverrideScaling() {
+        let base = BuiltInThemePacks.liquidNative
+        let override = PurahThemeUserOverride(values: [
+            .grainIntensity: 0.45,
+            .topLightSheenStrength: 0.88,
+            .elevatedSpecularStrength: 0.36,
+            .recessedInnerShadowStrength: 0.84,
+            .borderWidth: 1.6
+        ])
+
+        let directSpec = base.resolvedSurfaceSpec(override: override)
+        let appliedPack = override.applying(to: base)
+        let appliedSpec = appliedPack.resolvedSurfaceSpec()
+
+        #expect(directSpec == appliedSpec)
+        #expect(directSpec.texture.intensity == 0.45)
+        // Liquid Native starts with generator == .none; raising grainIntensity activates anisotropicLinear
+        #expect(directSpec.texture.generator == .anisotropicLinear)
+        #expect(directSpec.topLightSheenStrength == 0.88)
+
+        // Elevated specular scaled from 0.72 -> 0.36 (0.5x)
+        let baseCardSpec = base.resolvedSurfaceSpec().cardStrokes.first { $0.gradientMode == .topDownSpecular }!
+        let scaledCardSpec = directSpec.cardStrokes.first { $0.gradientMode == .topDownSpecular }!
+        #expect(abs(scaledCardSpec.primaryOpacity - (baseCardSpec.primaryOpacity * 0.5)) < 0.001)
+
+        // Recessed shadow scaled from 0.42 -> 0.84 (2.0x)
+        let baseWellShadow = base.resolvedSurfaceSpec().wellInnerShadows[0].opacity
+        let scaledWellShadow = directSpec.wellInnerShadows[0].opacity
+        #expect(abs(scaledWellShadow - min(1.0, baseWellShadow * 2.0)) < 0.001)
+
+        // Border width scaled from 0.8 -> 1.6 (2.0x)
+        let scaledDrawerBorder = directSpec.drawerStrokes.first { $0.colorRole == .border }!
+        #expect(abs(scaledDrawerBorder.width - 1.6) < 0.001)
+
+        // Zeroing specular suppresses specular opacity cleanly
+        let zeroSpec = BuiltInThemePacks.tactileStudio.resolvedSurfaceSpec(
+            override: PurahThemeUserOverride(values: [.elevatedSpecularStrength: 0.0])
+        )
+        let pillowSpecularShadow = zeroSpec.cardOuterShadows.first { $0.colorRole == .specularLight }!
+        #expect(pillowSpecularShadow.opacity == 0.0)
+    }
+
+    @Test("ThemePackStore loads .purahtheme directory bundles, resolves assets safely, and rejects traversal/symlinks")
+    func testDirectoryBundleLoadingAndSecurity() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_bundles"))
+        let rootDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("PurahThemeTests", isDirectory: true)
+            .appendingPathComponent(TestDefaults.uniqueName("bundles"), isDirectory: true)
+        try? FileManager.default.removeItem(at: rootDir)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let themesDir = rootDir.appendingPathComponent("Themes", isDirectory: true)
+        try FileManager.default.createDirectory(at: themesDir, withIntermediateDirectories: true)
+
+        // External secret file outside the bundle to test symlink & traversal escapes
+        let outsideSecret = rootDir.appendingPathComponent("secret.txt")
+        try Data("top-secret".utf8).write(to: outsideSecret)
+
+        // 1. Flat .purahtheme JSON file
+        let flatPack = pack(id: "com.example.flat", name: "Flat Theme", dark: variant(), light: nil)
+        try JSONEncoder().encode(flatPack).write(to: themesDir.appendingPathComponent("flat.purahtheme"))
+
+        // 2. Directory .purahtheme/ bundle with theme.json, textures/, fonts/, and an escaping symlink
+        let bundleDir = themesDir.appendingPathComponent("custom-studio.purahtheme", isDirectory: true)
+        let texturesDir = bundleDir.appendingPathComponent("textures", isDirectory: true)
+        let fontsDir = bundleDir.appendingPathComponent("fonts", isDirectory: true)
+        try FileManager.default.createDirectory(at: texturesDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fontsDir, withIntermediateDirectories: true)
+
+        let textureFile = texturesDir.appendingPathComponent("grain.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: textureFile)
+        let fontFile = fontsDir.appendingPathComponent("Custom.otf")
+        try Data("fake-font".utf8).write(to: fontFile)
+
+        // Escaping file symlink and escaping directory symlink inside bundle
+        let escapingFileLink = texturesDir.appendingPathComponent("escape.png")
+        try FileManager.default.createSymbolicLink(at: escapingFileLink, withDestinationURL: outsideSecret)
+        let escapingDirLink = bundleDir.appendingPathComponent("escapeDir")
+        try FileManager.default.createSymbolicLink(at: escapingDirLink, withDestinationURL: rootDir)
+
+        var bundleSpec = PurahThemeSurfaceSpec.synthesized(
+            materialPreset: .mattePaper,
+            borderStyle: .bevelTactile,
+            geometry: PurahThemeGeometry(),
+            physics: .defaultPhysics(for: .mattePaper)
+        )
+        bundleSpec.texture.assetRelativePath = "textures/grain.png"
+
+        let bundlePack = PurahThemePack(
+            schemaVersion: 2,
+            id: "com.example.bundled",
+            name: "Bundled Theme",
+            materialPreset: .mattePaper,
+            borderStyle: .bevelTactile,
+            typographyStyle: .serif,
+            podAccentPolicy: .perPod,
+            surfaceSpec: bundleSpec,
+            bundledFonts: ["fonts/Custom.otf"],
+            dark: variant(),
+            light: variant(surface: "#FAF7F0")
+        )
+        try JSONEncoder().encode(bundlePack).write(to: bundleDir.appendingPathComponent("theme.json"))
+
+        // Use the isolated convenience initializer (directoryURL:userDefaults:)
+        let store = ThemePackStore(directoryURL: themesDir, userDefaults: defaults)
+        #expect(Set(store.importedPacks.map(\.id)) == ["com.example.flat", "com.example.bundled"])
+
+        // Flat file has no bundle directory; directory bundle has canonical URL
+        #expect(store.bundleDirectoryURL(for: "com.example.flat") == nil)
+        #expect(store.bundleDirectoryURL(for: ThemePackStore.liquidNativeId) == nil)
+        #expect(store.bundleDirectoryURL(for: "com.example.bundled") != nil)
+
+        // Valid relative bundle assets resolve cleanly
+        let resolvedTexture = store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures/grain.png")
+        #expect(resolvedTexture == textureFile.resolvingSymlinksInPath().standardizedFileURL)
+        let resolvedFont = store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "fonts/Custom.otf")
+        #expect(resolvedFont == fontFile.resolvingSymlinksInPath().standardizedFileURL)
+
+        // Security checks: absolute paths, .. traversal, backslashes, NUL, directories, and escaping symlinks MUST return nil
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "/etc/passwd") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: outsideSecret.path) == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "~/secret.txt") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "../secret.txt") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures/../../secret.txt") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "./textures/grain.png") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures//grain.png") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures\\grain.png") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures/grain.png\0") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures/missing.png") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "textures/escape.png") == nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.bundled", relativePath: "escapeDir/secret.txt") == nil)
+
+        // Importing a bundle containing an escaping symlink is rejected
+        #expect(throws: ThemePackStoreError.unsafeBundlePath) {
+            try store.importThemeBundle(from: bundleDir)
+        }
+
+        // Manifest validation rejects unsafe paths in assetRelativePath / bundledFonts and invalid customHex
+        var badPathSpec = bundleSpec
+        badPathSpec.texture.assetRelativePath = "../secret.txt"
+        let badPathPack = PurahThemePack(
+            id: "com.example.badpath",
+            name: "Bad Path",
+            materialPreset: .mattePaper,
+            borderStyle: .bevelTactile,
+            typographyStyle: .sans,
+            podAccentPolicy: .perPod,
+            surfaceSpec: badPathSpec,
+            dark: variant(),
+            light: nil
+        )
+        #expect(throws: ThemePackStoreError.unsafeBundlePath) {
+            try store.importThemePack(from: JSONEncoder().encode(badPathPack))
+        }
+
+        var badHexSpec = PurahThemeSurfaceSpec()
+        badHexSpec.drawerStrokes = [PurahStrokePassSpec(colorRole: .customHex, customHex: "not-a-hex")]
+        let badHexPack = PurahThemePack(
+            id: "com.example.badhex",
+            name: "Bad Hex",
+            materialPreset: .mattePaper,
+            borderStyle: .bevelTactile,
+            typographyStyle: .sans,
+            podAccentPolicy: .perPod,
+            surfaceSpec: badHexSpec,
+            dark: variant(),
+            light: nil
+        )
+        #expect(throws: ThemePackStoreError.invalidHexColor) {
+            try store.importThemePack(from: JSONEncoder().encode(badHexPack))
+        }
+
+        // Deleting a directory bundle removes it from disk and clears bundleDirectoryURL
+        try store.deleteImportedThemePack(id: "com.example.bundled")
+        #expect(!FileManager.default.fileExists(atPath: bundleDir.path))
+        #expect(store.bundleDirectoryURL(for: "com.example.bundled") == nil)
+    }
+
+    @Test("ThemePackStore imports clean directory bundles and rejects oversized bundles")
+    func testDirectoryBundleImportAndSizeCap() throws {
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_bundle_import"))
+        let rootDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("PurahThemeTests", isDirectory: true)
+            .appendingPathComponent(TestDefaults.uniqueName("bundle-import"), isDirectory: true)
+        try? FileManager.default.removeItem(at: rootDir)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let themesDir = rootDir.appendingPathComponent("Themes", isDirectory: true)
+        let sourceBundle = rootDir.appendingPathComponent("staging.purahtheme", isDirectory: true)
+        let texturesDir = sourceBundle.appendingPathComponent("textures", isDirectory: true)
+        try FileManager.default.createDirectory(at: texturesDir, withIntermediateDirectories: true)
+        try Data("paper-tile".utf8).write(to: texturesDir.appendingPathComponent("tile.png"))
+
+        let cleanPack = PurahThemePack(
+            id: "com.example.clean-bundle",
+            name: "Clean Bundle",
+            materialPreset: .mattePaper,
+            borderStyle: .bevelTactile,
+            typographyStyle: .serif,
+            podAccentPolicy: .perPod,
+            surfaceSpec: PurahThemeSurfaceSpec(
+                backdropMode: .opaqueMatte,
+                texture: PurahSurfaceTextureSpec(generator: .organicFiber, assetRelativePath: "textures/tile.png", intensity: 0.4, scale: 1.0, blendMode: .multiply)
+            ),
+            dark: variant(),
+            light: nil
+        )
+        try JSONEncoder().encode(cleanPack).write(to: sourceBundle.appendingPathComponent("theme.json"))
+
+        let store = ThemePackStore(directoryURL: themesDir, userDefaults: defaults)
+        let imported = try store.importThemeBundle(from: sourceBundle)
+        #expect(imported.id == "com.example.clean-bundle")
+        #expect(store.bundleDirectoryURL(for: "com.example.clean-bundle") != nil)
+        #expect(store.resolveBundleAssetURL(themeId: "com.example.clean-bundle", relativePath: "textures/tile.png") != nil)
+
+        // Oversized bundle (> maxThemeBundleBytes) is rejected on import and skipped on reload
+        let hugeBundle = rootDir.appendingPathComponent("huge.purahtheme", isDirectory: true)
+        try FileManager.default.createDirectory(at: hugeBundle, withIntermediateDirectories: true)
+        let hugePack = pack(id: "com.example.huge", name: "Huge", dark: variant(), light: nil)
+        try JSONEncoder().encode(hugePack).write(to: hugeBundle.appendingPathComponent("theme.json"))
+        let bigBlob = Data(repeating: 0x41, count: ThemePackStore.maxThemeBundleBytes + 1024)
+        try bigBlob.write(to: hugeBundle.appendingPathComponent("blob.bin"))
+
+        #expect(throws: ThemePackStoreError.bundleTooLarge) {
+            try store.importThemeBundle(from: hugeBundle)
+        }
+
+        let hugeInThemes = themesDir.appendingPathComponent("huge-direct.purahtheme", isDirectory: true)
+        try FileManager.default.copyItem(at: hugeBundle, to: hugeInThemes)
+        store.reloadImportedThemes()
+        #expect(!store.importedPacks.contains { $0.id == "com.example.huge" })
+    }
 }

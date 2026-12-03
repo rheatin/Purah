@@ -196,6 +196,18 @@ if [ -f "docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md" ]; then
 fi
 echo -e "   └── Bundled PluginSDK: PurahExternalPluginSDK.swift + docs"
 
+# Bundle ThemeSDK (SDK source + developer guides) for external theme authors & agents
+THEME_SDK_DEST="${RESOURCES_DIR}/ThemeSDK"
+mkdir -p "$THEME_SDK_DEST"
+cp -p "Sources/PurahUI/Resources/PurahExternalThemeSDK.swift" "${THEME_SDK_DEST}/PurahExternalThemeSDK.swift"
+if [ -f "docs/THEME_DEVELOPMENT_GUIDE.md" ]; then
+    cp -p "docs/THEME_DEVELOPMENT_GUIDE.md" "${THEME_SDK_DEST}/THEME_DEVELOPMENT_GUIDE.md"
+fi
+if [ -f "docs/THEME_DEVELOPMENT_GUIDE_EN.md" ]; then
+    cp -p "docs/THEME_DEVELOPMENT_GUIDE_EN.md" "${THEME_SDK_DEST}/THEME_DEVELOPMENT_GUIDE_EN.md"
+fi
+echo -e "   └── Bundled ThemeSDK: PurahExternalThemeSDK.swift + docs"
+
 # 4. Code signing
 #
 # Hardened runtime is required for notarization. Ad-hoc (`-`) builds keep it off

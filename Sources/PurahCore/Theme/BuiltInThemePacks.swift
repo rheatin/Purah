@@ -45,6 +45,125 @@ public enum BuiltInThemePacks {
         typographyStyle: .rounded,
         podAccentPolicy: .perPod,
         physics: .defaultPhysics(for: .liquidGlass),
+        surfaceSpec: PurahThemeSurfaceSpec(
+            backdropMode: .hudGlass,
+            topLightSheenStrength: 0.42,
+            sheenSpecularCrispness: 0.42,
+            recessedFillStyle: .darkenedCutout,
+            hudPillElevated: true,
+            texture: .none,
+            drawerOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.36, radius: 28, x: 0, y: 5),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.22, radius: 3, x: 0, y: 1)
+            ],
+            drawerStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.95,
+                    inset: 0.75,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.08
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 0.8,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 1.0,
+                    secondaryOpacity: 1.0
+                )
+            ],
+            cardOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.20, radius: 2.5, x: 0, y: 1.2)
+            ],
+            cardInnerShadows: [],
+            cardStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.9,
+                    inset: 0.5,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .primaryInk,
+                    width: 0.85,
+                    inset: 0.0,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.28
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 0.8,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.72
+                )
+            ],
+            wellOuterShadows: [],
+            wellInnerShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.24, radius: 3.0, x: 0, y: 1.5)
+            ],
+            wellStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.42
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 0.8,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.85,
+                    secondaryOpacity: 0.85
+                )
+            ],
+            buttonOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.20, radius: 1.6, x: 0, y: 1.0)
+            ],
+            buttonStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.95,
+                    inset: 0.4,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 0.8,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.72
+                )
+            ],
+            kinematics: PurahPressKinematicsSpec(
+                hoverScale: 1.0,
+                pressScale: 0.965,
+                pressOffsetX: 0.0,
+                pressOffsetY: 0.6,
+                hoverBorderBoost: 0.35
+            ),
+            railBar: PurahRailBarFinishSpec(
+                leadingHighlightOpacity: 0.45,
+                trailingShadowOpacity: 0.14,
+                centerCreaseOpacity: 0.0,
+                tickInterval: 0,
+                tickOpacity: 0.0,
+                innerPillowHighlightOpacity: 0.38
+            ),
+            renderer: nil
+        ),
         dark: PurahThemeVariant(
             surface0Hex: "#131920", surface1Hex: "#1A222B", surface2Hex: "#222C36", surface3Hex: "#2A3541", surface4Hex: "#323E4C",
             drawerFillHex: "#151A23", drawerFillOpacity: 0.78,
@@ -73,7 +192,8 @@ public enum BuiltInThemePacks {
             shadowOpacity: 0.18, shadowRadius: 24, podPalette: [:],
             terminal: defaultLightTerminal
         ),
-        isBuiltIn: true
+        isBuiltIn: true,
+        usesSystemSemanticPalette: true
     )
 
     public static let obsidianMono = PurahThemePack(
@@ -99,6 +219,139 @@ public enum BuiltInThemePacks {
             elevatedBottomShadowStrength: 0.82,
             recessedInnerShadowStrength: 0.90,
             railFinish: .machinedMetal
+        ),
+        surfaceSpec: PurahThemeSurfaceSpec(
+            backdropMode: .opaqueMatte,
+            topLightSheenStrength: 0.72,
+            sheenSpecularCrispness: 0.86,
+            recessedFillStyle: .darkenedCutout,
+            hudPillElevated: false,
+            texture: PurahSurfaceTextureSpec(
+                generator: .anisotropicLinear,
+                assetRelativePath: nil,
+                intensity: 0.62,
+                scale: 1.0,
+                blendMode: .overlay
+            ),
+            drawerOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.32, radius: 16, x: 0, y: 5),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.42, radius: 3, x: 0, y: 1)
+            ],
+            drawerStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 1.0,
+                    inset: 0.5,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.92,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .primaryInk,
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.55
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 1.0,
+                    secondaryOpacity: 1.0
+                )
+            ],
+            cardOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.38, radius: 2.5, x: 0, y: 1.2)
+            ],
+            cardInnerShadows: [],
+            cardStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 1.0,
+                    inset: 0.5,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.92,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .primaryInk,
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.52
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 1.0,
+                    secondaryOpacity: 1.0
+                )
+            ],
+            wellOuterShadows: [],
+            wellInnerShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.48, radius: 3.5, x: 0, y: 1.8)
+            ],
+            wellStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.65
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.90,
+                    secondaryOpacity: 0.90
+                )
+            ],
+            buttonOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.38, radius: 1.6, x: 0, y: 1.0)
+            ],
+            buttonStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.95,
+                    inset: 0.4,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.92,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.85,
+                    secondaryOpacity: 0.85
+                )
+            ],
+            kinematics: PurahPressKinematicsSpec(
+                hoverScale: 1.0,
+                pressScale: 0.965,
+                pressOffsetX: 0.0,
+                pressOffsetY: 0.6,
+                hoverBorderBoost: 0.30
+            ),
+            railBar: PurahRailBarFinishSpec(
+                leadingHighlightOpacity: 0.28,
+                trailingShadowOpacity: 0.24,
+                centerCreaseOpacity: 0.0,
+                tickInterval: 0,
+                tickOpacity: 0.0,
+                innerPillowHighlightOpacity: 0.26
+            ),
+            renderer: nil
         ),
         dark: PurahThemeVariant(
             surface0Hex: "#07080B", surface1Hex: "#0F1115", surface2Hex: "#181C23", surface3Hex: "#20252E", surface4Hex: "#29303B",
@@ -160,6 +413,155 @@ public enum BuiltInThemePacks {
             elevatedBottomShadowStrength: 0.78,
             recessedInnerShadowStrength: 0.88,
             railFinish: .etchedRunes
+        ),
+        surfaceSpec: PurahThemeSurfaceSpec(
+            backdropMode: .opaqueMatte,
+            topLightSheenStrength: 0.54,
+            sheenSpecularCrispness: 0.58,
+            recessedFillStyle: .darkenedCutout,
+            hudPillElevated: false,
+            texture: PurahSurfaceTextureSpec(
+                generator: .cellularEtch,
+                assetRelativePath: nil,
+                intensity: 0.68,
+                scale: 1.0,
+                blendMode: .overlay
+            ),
+            drawerOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.42, radius: 32, x: 0, y: 5),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.36, radius: 3, x: 0, y: 1)
+            ],
+            drawerStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.9,
+                    inset: 0.5,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.78,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .primaryInk,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.46
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.2,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 1.0,
+                    secondaryOpacity: 1.0
+                )
+            ],
+            cardOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.34, radius: 2.5, x: 0, y: 1.2)
+            ],
+            cardInnerShadows: [],
+            cardStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.95,
+                    inset: 0.5,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.78,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .primaryInk,
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.44
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.2,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 1.0,
+                    secondaryOpacity: 1.0
+                )
+            ],
+            wellOuterShadows: [],
+            wellInnerShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.46, radius: 3.5, x: 0, y: 1.6)
+            ],
+            wellStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .accent,
+                    width: 0.95,
+                    inset: 1.1,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.28,
+                    secondaryOpacity: 0.28
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.58
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.2,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.90,
+                    secondaryOpacity: 0.90
+                )
+            ],
+            buttonOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.34, radius: 1.6, x: 0, y: 1.0)
+            ],
+            buttonStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.95,
+                    inset: 0.4,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.78,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.85,
+                    secondaryOpacity: 0.85
+                )
+            ],
+            kinematics: PurahPressKinematicsSpec(
+                hoverScale: 1.0,
+                pressScale: 0.965,
+                pressOffsetX: 0.0,
+                pressOffsetY: 0.6,
+                hoverBorderBoost: 0.42
+            ),
+            railBar: PurahRailBarFinishSpec(
+                leadingHighlightOpacity: 0.16,
+                trailingShadowOpacity: 0.16,
+                centerCreaseOpacity: 0.44,
+                tickInterval: 14,
+                tickOpacity: 0.32,
+                innerPillowHighlightOpacity: 0.12
+            ),
+            renderer: PurahThemeRendererBinding(
+                rendererId: "purah.sheikah-runes",
+                chromeModes: [
+                    PurahThemeSurfaceSlot.drawerContainer.rawValue: .augment,
+                    PurahThemeSurfaceSlot.recessedWell.rawValue: .augment,
+                    PurahThemeSurfaceSlot.railBar.rawValue: .augment
+                ],
+                params: [:]
+            )
         ),
         dark: PurahThemeVariant(
             surface0Hex: "#07090E", surface1Hex: "#0D1118", surface2Hex: "#141A24", surface3Hex: "#1B2331", surface4Hex: "#232E40",
@@ -232,6 +634,139 @@ public enum BuiltInThemePacks {
             recessedInnerShadowStrength: 0.72,
             railFinish: .paperBookmark
         ),
+        surfaceSpec: PurahThemeSurfaceSpec(
+            backdropMode: .opaqueMatte,
+            topLightSheenStrength: 0.56,
+            sheenSpecularCrispness: 0.35,
+            recessedFillStyle: .darkenedCutout,
+            hudPillElevated: false,
+            texture: PurahSurfaceTextureSpec(
+                generator: .organicFiber,
+                assetRelativePath: nil,
+                intensity: 0.65,
+                scale: 1.0,
+                blendMode: .multiply
+            ),
+            drawerOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.24, radius: 20, x: 0, y: 6),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.28, radius: 3, x: 0, y: 1)
+            ],
+            drawerStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 1.0,
+                    inset: 0.6,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.80,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .primaryInk,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.38
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 1.0,
+                    secondaryOpacity: 1.0
+                )
+            ],
+            cardOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.24, radius: 3.0, x: 0, y: 1.2)
+            ],
+            cardInnerShadows: [],
+            cardStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.95,
+                    inset: 0.5,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.80,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .primaryInk,
+                    width: 1.0,
+                    inset: -0.35,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.36
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.72
+                )
+            ],
+            wellOuterShadows: [],
+            wellInnerShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.34, radius: 3.0, x: 0, y: 1.5)
+            ],
+            wellStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 1.0,
+                    inset: 0.4,
+                    gradientMode: .topBottomContact,
+                    primaryOpacity: 0.0,
+                    secondaryOpacity: 0.56
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.88,
+                    secondaryOpacity: 0.88
+                )
+            ],
+            buttonOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.24, radius: 1.6, x: 0, y: 1.0)
+            ],
+            buttonStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.95,
+                    inset: 0.4,
+                    gradientMode: .topDownSpecular,
+                    primaryOpacity: 0.80,
+                    secondaryOpacity: 0.0
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 1.0,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.75,
+                    secondaryOpacity: 0.75
+                )
+            ],
+            kinematics: PurahPressKinematicsSpec(
+                hoverScale: 1.0,
+                pressScale: 0.965,
+                pressOffsetX: 0.0,
+                pressOffsetY: 0.6,
+                hoverBorderBoost: 0.28
+            ),
+            railBar: PurahRailBarFinishSpec(
+                leadingHighlightOpacity: 0.42,
+                trailingShadowOpacity: 0.18,
+                centerCreaseOpacity: 0.0,
+                tickInterval: 0,
+                tickOpacity: 0.0,
+                innerPillowHighlightOpacity: 0.08
+            ),
+            renderer: nil
+        ),
         dark: PurahThemeVariant(
             surface0Hex: "#181614", surface1Hex: "#1F1C18", surface2Hex: "#23201D", surface3Hex: "#2B2723", surface4Hex: "#332E28",
             drawerFillHex: "#1B1916", drawerFillOpacity: 0.98,
@@ -293,6 +828,105 @@ public enum BuiltInThemePacks {
         geometry: .init(drawerOuterRadius: 14, steppedOuterRadius: 10, drawerPadding: 12, cardRadius: 10, controlRadius: 8, borderWidth: 0.6),
         typography: .init(displayFontFamily: nil, bodyFontFamily: nil, monoFontFamily: "SF Mono", cjkFontFamily: nil, titleTracking: -0.1, labelTracking: 0.6, uppercaseSectionLabels: true),
         physics: .defaultPhysics(for: .neumorphicSoft),
+        surfaceSpec: PurahThemeSurfaceSpec(
+            backdropMode: .opaqueMatte,
+            topLightSheenStrength: 0.50,
+            sheenSpecularCrispness: 0.30,
+            recessedFillStyle: .tintedSameSurface,
+            hudPillElevated: false,
+            texture: PurahSurfaceTextureSpec(
+                generator: .uniformGaussian,
+                assetRelativePath: nil,
+                intensity: 0.36,
+                scale: 1.0,
+                blendMode: .softLight
+            ),
+            drawerOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.34, radius: 22, x: 0, y: 5),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.28, radius: 3, x: 0, y: 1)
+            ],
+            drawerStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.65,
+                    inset: 0.0,
+                    gradientMode: .diagonalPillow,
+                    primaryOpacity: 0.82,
+                    secondaryOpacity: 0.62
+                )
+            ],
+            cardOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .specularLight, opacity: 0.48, radius: 1.5, x: -0.9, y: -0.9),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.46, radius: 1.8, x: 1.1, y: 1.4)
+            ],
+            cardInnerShadows: [
+                PurahShadowLayerSpec(colorRole: .specularLight, opacity: 0.62, radius: 7.0, x: 1.0, y: 1.0),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.45, radius: 7.0, x: -1.0, y: -1.0)
+            ],
+            cardStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.6,
+                    inset: 0.0,
+                    gradientMode: .diagonalPillow,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.55
+                )
+            ],
+            wellOuterShadows: [],
+            wellInnerShadows: [
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.68, radius: 3.5, x: 1.5, y: 1.5),
+                PurahShadowLayerSpec(colorRole: .specularLight, opacity: 0.66, radius: 3.0, x: -1.2, y: -1.2)
+            ],
+            wellStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.8,
+                    inset: 0.4,
+                    gradientMode: .diagonalPillow,
+                    primaryOpacity: 0.55,
+                    secondaryOpacity: 0.72
+                ),
+                PurahStrokePassSpec(
+                    colorRole: .border,
+                    width: 0.6,
+                    inset: 0.0,
+                    gradientMode: .uniform,
+                    primaryOpacity: 0.75,
+                    secondaryOpacity: 0.75
+                )
+            ],
+            buttonOuterShadows: [
+                PurahShadowLayerSpec(colorRole: .specularLight, opacity: 0.48, radius: 1.5, x: -0.9, y: -0.9),
+                PurahShadowLayerSpec(colorRole: .ambientDark, opacity: 0.46, radius: 1.8, x: 1.1, y: 1.4)
+            ],
+            buttonStrokes: [
+                PurahStrokePassSpec(
+                    colorRole: .specularWhite,
+                    width: 0.6,
+                    inset: 0.0,
+                    gradientMode: .diagonalPillow,
+                    primaryOpacity: 0.72,
+                    secondaryOpacity: 0.55
+                )
+            ],
+            kinematics: PurahPressKinematicsSpec(
+                hoverScale: 1.0,
+                pressScale: 0.965,
+                pressOffsetX: 0.0,
+                pressOffsetY: 0.6,
+                hoverBorderBoost: 0.25
+            ),
+            railBar: PurahRailBarFinishSpec(
+                leadingHighlightOpacity: 0.36,
+                trailingShadowOpacity: 0.28,
+                centerCreaseOpacity: 0.0,
+                tickInterval: 0,
+                tickOpacity: 0.0,
+                innerPillowHighlightOpacity: 0.40
+            ),
+            renderer: nil
+        ),
         dark: PurahThemeVariant(
             surface0Hex: "#181B20", surface1Hex: "#20242A", surface2Hex: "#272C34", surface3Hex: "#171A1F", surface4Hex: "#2D333C",
             drawerFillHex: "#20242A", drawerFillOpacity: 0.99,

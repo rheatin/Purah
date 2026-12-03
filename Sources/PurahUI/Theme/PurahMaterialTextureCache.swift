@@ -1,61 +1,166 @@
 // Sources/PurahUI/Theme/PurahMaterialTextureCache.swift
 import SwiftUI
 import CoreGraphics
+import ImageIO
 import PurahCore
 
 /// Deterministically synthesizes seamless, tileable 128x128 physical surface grain
-/// bitmaps in memory (0% per-frame CPU cost, < 256 KB RAM total, zero binary assets).
+/// bitmaps in memory keyed by `PurahNoiseGeneratorKind`, and decodes/caches custom
+/// bundled texture images from `.purahtheme/` directories via ImageIO.
 public final class PurahMaterialTextureCache: @unchecked Sendable {
     public static let shared = PurahMaterialTextureCache()
     public static let tileDimension: Int = 128
 
-    private struct CacheKey: Hashable {
-        let kind: PurahThemeGrainKind
+    private struct ProceduralCacheKey: Hashable {
+        let generator: PurahNoiseGeneratorKind
         let isDark: Bool
     }
 
+    private struct BundleAssetKey: Hashable {
+        let bundleDirectoryPath: String
+        let relativePath: String
+    }
+
     private let lock = NSLock()
-    private var cache: [CacheKey: CGImage] = [:]
+    private var proceduralCache: [ProceduralCacheKey: CGImage] = [:]
+    private let bundledCache = NSCache<NSURL, CGImage>()
+    private var bundledURLResolutionCache: [BundleAssetKey: URL?] = [:]
+    private var failedBundledURLs: Set<URL> = []
+    private var bundledURLsByBundleRoot: [String: Set<URL>] = [:]
 
-    private init() {}
+    private init() {
+        bundledCache.countLimit = 32
+        bundledCache.totalCostLimit = 48 * 1024 * 1024
+    }
 
-    public func tileImage(for kind: PurahThemeGrainKind, isDark: Bool) -> CGImage? {
-        guard kind != .none else { return nil }
-        let key = CacheKey(kind: kind, isDark: isDark)
+    /// Synthesizes or retrieves a cached 128x128 procedural noise tile for `generator`.
+    public func tileImage(for generator: PurahNoiseGeneratorKind, isDark: Bool) -> CGImage? {
+        guard generator != .none else { return nil }
+        let key = ProceduralCacheKey(generator: generator, isDark: isDark)
 
         lock.lock()
-        if let existing = cache[key] {
+        if let existing = proceduralCache[key] {
             lock.unlock()
             return existing
         }
         lock.unlock()
 
-        let image = Self.generateTile(kind: kind, isDark: isDark)
+        let image = Self.generateTile(generator: generator, isDark: isDark)
 
         lock.lock()
-        cache[key] = image
+        if let image {
+            proceduralCache[key] = image
+        }
         lock.unlock()
 
         return image
     }
 
+    /// Legacy convenience overload bridging `PurahThemeGrainKind` to `PurahNoiseGeneratorKind`.
+    public func tileImage(for kind: PurahThemeGrainKind, isDark: Bool) -> CGImage? {
+        tileImage(for: PurahNoiseGeneratorKind.fromLegacyGrainKind(kind), isDark: isDark)
+    }
+
+    /// Decodes a bundled texture image from disk once via `CGImageSourceCreateWithURL` and caches it in memory.
+    public func bundledImage(at url: URL) -> CGImage? {
+        let canonical = url.standardizedFileURL
+        lock.lock()
+        if let existing = bundledCache.object(forKey: canonical as NSURL) {
+            lock.unlock()
+            return existing
+        }
+        if failedBundledURLs.contains(canonical) {
+            lock.unlock()
+            return nil
+        }
+        lock.unlock()
+
+        let decoded: CGImage?
+        if let source = CGImageSourceCreateWithURL(canonical as CFURL, nil) {
+            decoded = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        } else {
+            decoded = nil
+        }
+
+        lock.lock()
+        if let decoded {
+            bundledCache.setObject(
+                decoded,
+                forKey: canonical as NSURL,
+                cost: decoded.bytesPerRow * decoded.height
+            )
+        } else {
+            failedBundledURLs.insert(canonical)
+        }
+        lock.unlock()
+
+        return decoded
+    }
+
+    /// Resolves either a theme bundle's custom texture asset (`texture.assetRelativePath`)
+    /// or its procedural noise tile (`texture.generator`).
+    @MainActor
+    public func textureImage(
+        for spec: PurahSurfaceTextureSpec,
+        themeId: String,
+        isDark: Bool,
+        store: ThemePackStore? = nil
+    ) -> (image: CGImage, isBundledAsset: Bool)? {
+        if let relativePath = spec.assetRelativePath, !relativePath.isEmpty {
+            let resolvedStore = store ?? ThemeManager.shared.packStore
+            if let bundleDirectory = resolvedStore.bundleDirectoryURL(for: themeId) {
+                let key = BundleAssetKey(
+                    bundleDirectoryPath: bundleDirectory.resolvingSymlinksInPath().path,
+                    relativePath: relativePath
+                )
+                lock.lock()
+                let cachedURL = bundledURLResolutionCache[key].flatMap { $0 }
+                lock.unlock()
+
+                let assetURL: URL?
+                if let cachedURL {
+                    assetURL = cachedURL
+                } else {
+                    assetURL = ThemePackStore.safeResolveAssetURL(
+                        relativePath: relativePath,
+                        inside: bundleDirectory
+                    )
+                    lock.lock()
+                    bundledURLResolutionCache[key] = assetURL
+                    lock.unlock()
+                }
+
+                if let assetURL, let image = bundledImage(at: assetURL) {
+                    lock.lock()
+                    bundledURLsByBundleRoot[key.bundleDirectoryPath, default: []].insert(assetURL.standardizedFileURL)
+                    lock.unlock()
+                    return (image, true)
+                }
+            }
+        }
+        if let procedural = tileImage(for: spec.generator, isDark: isDark) {
+            return (procedural, false)
+        }
+        return nil
+    }
+
     // MARK: - Deterministic Seamless Generator
 
-    private static func generateTile(kind: PurahThemeGrainKind, isDark: Bool) -> CGImage? {
+    private static func generateTile(generator: PurahNoiseGeneratorKind, isDark: Bool) -> CGImage? {
         let size = tileDimension
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
 
-        switch kind {
+        switch generator {
         case .none:
             return nil
-        case .anodizedMetal:
-            fillAnodizedMetal(&pixels, size: size, isDark: isDark)
-        case .cottonPaper:
-            fillCottonPaper(&pixels, size: size, isDark: isDark)
-        case .etchedSlate:
-            fillEtchedSlate(&pixels, size: size, isDark: isDark)
-        case .ceramicMatte:
-            fillCeramicMatte(&pixels, size: size, isDark: isDark)
+        case .anisotropicLinear:
+            fillAnisotropicLinear(&pixels, size: size, isDark: isDark)
+        case .organicFiber:
+            fillOrganicFiber(&pixels, size: size, isDark: isDark)
+        case .cellularEtch:
+            fillCellularEtch(&pixels, size: size, isDark: isDark)
+        case .uniformGaussian:
+            fillUniformGaussian(&pixels, size: size, isDark: isDark)
         }
 
         let bytesPerRow = size * 4
@@ -76,8 +181,45 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
         )
     }
 
-    /// Authentic horizontal CNC brushed hairline striations blended with subtle bead-blast sparkle.
-    private static func fillAnodizedMetal(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
+    @MainActor
+    public func invalidateBundledAssets(for themeId: String) {
+        guard let bundleDirectory = ThemeManager.shared.packStore.bundleDirectoryURL(for: themeId) else {
+            return
+        }
+        invalidateBundledAssets(for: bundleDirectory)
+    }
+
+    public func invalidateBundledAssets(for bundleDirectory: URL) {
+        let canonicalRoot = bundleDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let rootPath = canonicalRoot.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+
+        lock.lock()
+        let keysToRemove = bundledURLResolutionCache.keys.filter { key in
+            let path = key.bundleDirectoryPath
+            return path == rootPath || path.hasPrefix(rootPrefix)
+        }
+        var urlsToRemove = bundledURLsByBundleRoot.removeValue(forKey: rootPath) ?? []
+        for key in keysToRemove {
+            if let url = bundledURLResolutionCache[key] ?? nil {
+                urlsToRemove.insert(url.standardizedFileURL)
+            }
+            bundledURLResolutionCache.removeValue(forKey: key)
+        }
+        let failedInRoot = failedBundledURLs.filter {
+            $0.path == rootPath || $0.path.hasPrefix(rootPrefix)
+        }
+        urlsToRemove.formUnion(failedInRoot)
+        failedBundledURLs.subtract(failedInRoot)
+        lock.unlock()
+
+        for url in urlsToRemove {
+            bundledCache.removeObject(forKey: url.standardizedFileURL as NSURL)
+        }
+    }
+
+    /// Horizontal anisotropic brushed hairline striations blended with fine micro-sparkle.
+    private static func fillAnisotropicLinear(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
         let twoPiOverSize = (.pi * 2.0) / Double(size)
         for y in 0..<size {
             let rowA = hash01(x: 17, y: y, seed: 101) - 0.5
@@ -104,15 +246,15 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
         }
     }
 
-    /// Warm organic multi-scale cotton paper fiber + subtle tooth.
-    private static func fillCottonPaper(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
+    /// Warm organic multi-scale woven fiber + subtle tooth.
+    private static func fillOrganicFiber(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
         for y in 0..<size {
             for x in 0..<size {
                 let fine = hash01(x: x, y: y, seed: 37) - 0.5
                 let mid = smoothPeriodicValue(x: x, y: y, size: size, freq: 8, seed: 53) - 0.5
                 let broad = smoothPeriodicValue(x: x, y: y, size: size, freq: 3, seed: 71) - 0.5
 
-                // Interwoven paper fiber ridges along +/-45 deg wrap cleanly mod `size`
+                // Interwoven fiber ridges along +/-45 deg wrap cleanly mod `size`
                 let diagA = sin(Double((x + y) % size) * .pi * 2.0 / 32.0 + mid * 2.2)
                 let diagB = cos(Double((x - y + size * 2) % size) * .pi * 2.0 / 24.0 + broad * 1.9)
                 let fiber = (diagA * diagB) * 0.24
@@ -139,8 +281,8 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
         }
     }
 
-    /// Organic volcanic basalt stone strata + large-scale 128x128 Sheikah concentric constellation ring & cardinal rune ticks.
-    private static func fillEtchedSlate(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
+    /// Cellular mineral strata + etched geometric concentric rings and cardinal ticks.
+    private static func fillCellularEtch(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
         let half = Double(size) * 0.5
         for y in 0..<size {
             for x in 0..<size {
@@ -148,7 +290,6 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
                 let midStone = smoothPeriodicValue(x: x, y: y, size: size, freq: 10, seed: 97) - 0.5
                 let broadStrata = smoothPeriodicValue(x: x, y: y, size: size, freq: 4, seed: 83) - 0.5
 
-                // Multi-octave diagonal volcanic basalt fracture veins wrapping seamlessly across tile
                 let diagCoord = Double((x + y * 2) % size) / Double(size)
                 let strataWave = sin(diagCoord * .pi * 2.0 * 5.0 + broadStrata * 3.6 + midStone * 1.4)
                 let isVein = abs(strataWave + midStone * 0.35) < 0.095
@@ -157,7 +298,6 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
                     signal += (isDark ? 0.32 : -0.34)
                 }
 
-                // Large-scale 128x128 concentric constellation ring & cardinal/diagonal rune ticks
                 let dx = Double(x) - half
                 let dy = Double(y) - half
                 let radius = hypot(dx, dy)
@@ -179,7 +319,6 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
                 let alpha: UInt8
 
                 if onCardinalNode || onInnerRing {
-                    // Subtle faint cyan engraving on inner ring & constellation nodes
                     if isDark {
                         r = 28; g = 225; b = 205
                         alpha = onCardinalNode ? 225 : 155
@@ -188,7 +327,6 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
                         alpha = onCardinalNode ? 210 : 140
                     }
                 } else if onOuterRing || onCardinalTick || onDiagonalTick {
-                    // Warm ancient bronze-gold stone engraving
                     if isDark {
                         r = 217; g = 169; b = 78
                         alpha = 185
@@ -214,8 +352,8 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
         }
     }
 
-    /// Velvety fine-pebble matte elastomer/ceramic surface.
-    private static func fillCeramicMatte(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
+    /// Fine uniform isotropic pebble grain.
+    private static func fillUniformGaussian(_ pixels: inout [UInt8], size: Int, isDark: Bool) {
         for y in 0..<size {
             for x in 0..<size {
                 let fine = hash01(x: x, y: y, seed: 173) - 0.5
@@ -252,18 +390,6 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
         return Double(n & 0xFFFF) / 65535.0
     }
 
-    private static func periodicNeighborAverage(x: Int, y: Int, size: Int, seed: Int) -> Double {
-        let xm = (x - 1 + size) % size
-        let xp = (x + 1) % size
-        let ym = (y - 1 + size) % size
-        let yp = (y + 1) % size
-        let sum = hash01(x: xm, y: y, seed: seed)
-            + hash01(x: xp, y: y, seed: seed)
-            + hash01(x: x, y: ym, seed: seed)
-            + hash01(x: x, y: yp, seed: seed)
-        return sum * 0.25
-    }
-
     private static func smoothPeriodicValue(x: Int, y: Int, size: Int, freq: Int, seed: Int) -> Double {
         let fx = Double(x) * Double(freq) / Double(size)
         let fy = Double(y) * Double(freq) / Double(size)
@@ -290,44 +416,92 @@ public final class PurahMaterialTextureCache: @unchecked Sendable {
 // MARK: - SwiftUI Surface Grain & Lighting Overlays
 
 public struct PurahMaterialGrainOverlay: View {
-    public let grainKind: PurahThemeGrainKind
-    public let intensity: Double
-    public let scale: Double
+    public let texture: PurahSurfaceTextureSpec
+    public let themeId: String
     public let isDark: Bool
+    public let intensityScale: Double
+    public let store: ThemePackStore?
+    @Environment(\.displayScale) private var displayScale
 
     public init(
-        grainKind: PurahThemeGrainKind,
-        intensity: Double,
-        scale: Double = 1.0,
-        isDark: Bool
+        texture: PurahSurfaceTextureSpec,
+        themeId: String,
+        isDark: Bool,
+        intensityScale: Double = 1.0,
+        store: ThemePackStore? = nil
     ) {
-        self.grainKind = grainKind
-        self.intensity = intensity
-        self.scale = scale
+        self.texture = texture
+        self.themeId = themeId
         self.isDark = isDark
+        self.intensityScale = intensityScale
+        self.store = store
     }
 
     public var body: some View {
-        let clampedIntensity = min(max(intensity, 0.0), 1.0)
-        let clampedScale = min(max(scale, 0.5), 2.0)
-        if grainKind != .none,
-           clampedIntensity > 0.001,
-           let cgImage = PurahMaterialTextureCache.shared.tileImage(for: grainKind, isDark: isDark) {
-            let opticalAlpha: Double = switch grainKind {
-            case .none: 0.0
-            case .anodizedMetal:
-                0.036 + clampedIntensity * (isDark ? 0.088 : 0.098)
-            case .cottonPaper:
-                0.022 + clampedIntensity * (isDark ? 0.056 : 0.070)
-            case .etchedSlate:
-                0.020 + clampedIntensity * (isDark ? 0.062 : 0.058)
-            case .ceramicMatte:
-                0.012 + clampedIntensity * (isDark ? 0.028 : 0.026)
+        let clampedIntensity = min(max(texture.intensity * intensityScale, 0.0), 1.0)
+        let clampedScale = min(max(texture.scale, 0.5), 2.0)
+        if clampedIntensity > 0.001,
+           let resolved = PurahMaterialTextureCache.shared.textureImage(
+               for: texture,
+               themeId: themeId,
+               isDark: isDark,
+               store: store
+           ) {
+            let opticalAlpha: Double = {
+                if resolved.isBundledAsset {
+                    return clampedIntensity
+                }
+                let baseAlpha: Double = switch texture.generator {
+                case .none:
+                    0.0
+                case .anisotropicLinear:
+                    0.036 + clampedIntensity * (isDark ? 0.088 : 0.098)
+                case .organicFiber:
+                    0.022 + clampedIntensity * (isDark ? 0.056 : 0.070)
+                case .cellularEtch:
+                    0.020 + clampedIntensity * (isDark ? 0.062 : 0.058)
+                case .uniformGaussian:
+                    0.012 + clampedIntensity * (isDark ? 0.028 : 0.026)
+                }
+                // Compensate for contrast compression of non-normal compositing blend modes
+                // on extreme dark/light matte surfaces so procedural grain stays optically faithful.
+                let blendGain: Double = switch (texture.blendMode, isDark) {
+                case (.overlay, false):
+                    texture.generator == .anisotropicLinear ? 3.4 : 2.1
+                case (.overlay, true):
+                    texture.generator == .anisotropicLinear ? 2.1 : 1.35
+                case (.multiply, true):
+                    2.8
+                case (.multiply, false):
+                    1.0
+                case (.softLight, false):
+                    // Soft-light compresses hardest on light matte surfaces; give the
+                    // ceramic grain enough headroom to survive 8-bit display quantization.
+                    6.0
+                case (.softLight, true):
+                    1.0
+                case (.screen, false):
+                    2.2
+                case (.screen, true):
+                    1.2
+                }
+                return min(1.0, baseAlpha * blendGain)
+            }()
+
+            let resolvedBlendMode: BlendMode = switch texture.blendMode {
+            case .overlay: .overlay
+            case .softLight: .softLight
+            case .multiply: .multiply
+            case .screen: .screen
             }
-            Image(decorative: cgImage, scale: 2.0 / CGFloat(clampedScale))
+
+            Image(
+                decorative: resolved.image,
+                scale: max(displayScale, 1.0) / CGFloat(clampedScale)
+            )
                 .resizable(resizingMode: .tile)
                 .opacity(opticalAlpha)
-                .blendMode(grainKind == .cottonPaper && !isDark ? .multiply : .normal)
+                .blendMode(resolvedBlendMode)
                 .allowsHitTesting(false)
         }
     }
@@ -337,22 +511,23 @@ public struct PurahTopLightSheenOverlay: View {
     public let strength: Double
     public let isDark: Bool
     public let backdropMode: PurahThemeBackdropMode
-    public let grainKind: PurahThemeGrainKind
+    public let crispness: Double
 
     public init(
         strength: Double,
         isDark: Bool,
         backdropMode: PurahThemeBackdropMode,
-        grainKind: PurahThemeGrainKind = .none
+        crispness: Double = 0.42
     ) {
         self.strength = strength
         self.isDark = isDark
         self.backdropMode = backdropMode
-        self.grainKind = grainKind
+        self.crispness = crispness
     }
 
     public var body: some View {
         let s = min(max(strength, 0.0), 1.0)
+        let clampedCrispness = min(max(crispness, 0.0), 1.0)
         if s > 0.001 {
             let topHighlightOpacity: Double = {
                 switch (backdropMode, isDark) {
@@ -365,14 +540,12 @@ public struct PurahTopLightSheenOverlay: View {
                 }
             }()
             let bottomShadowOpacity: Double = isDark ? (0.14 * s) : (0.045 * s)
-            let topColor: Color = backdropMode == .opaqueMatte && !isDark && grainKind != .anodizedMetal
-                ? Color(hex: "#FFFDF8")
-                : Color.white
-            let bottomColor: Color = backdropMode == .opaqueMatte && !isDark && grainKind != .anodizedMetal
-                ? Color(hex: "#8E8068")
-                : Color.black
+            let isCrispSpecular = clampedCrispness >= 0.72
+            let useWarmMatteTint = backdropMode == .opaqueMatte && !isDark && !isCrispSpecular
+            let topColor: Color = useWarmMatteTint ? Color(hex: "#FFFDF8") : Color.white
+            let bottomColor: Color = useWarmMatteTint ? Color(hex: "#8E8068") : Color.black
 
-            if grainKind == .anodizedMetal {
+            if isCrispSpecular {
                 LinearGradient(
                     stops: [
                         .init(color: topColor.opacity(topHighlightOpacity * 0.55), location: 0.0),

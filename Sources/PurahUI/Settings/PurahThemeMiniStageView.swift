@@ -4,11 +4,10 @@ import PurahCore
 
 /// Miniature (~58pt) live tactile preview stage for a `PurahThemePack`.
 ///
-/// Renders the pack's real material grain, top ambient light sheen, edge/rim
-/// treatment, a `-Z` sunken search well on the left, and a `+Z` raised tactile
-/// keycap pill on the right. When `pack.id == ThemeManager.shared.activeThemePack.id`,
-/// reads `ThemeManager.shared.activeThemePack` directly so live tactility slider
-/// overrides reflect in real time.
+/// Renders the pack's real surface specification (`tokens.surfaceSpec`), material
+/// grain/bundled texture, top ambient light sheen, parametric shadows & strokes,
+/// custom surface chrome (`PurahSurfaceCustomChromeLayer`), a `-Z` sunken search
+/// well on the left, and a `+Z` raised tactile keycap pill on the right.
 public struct PurahThemeMiniStageView: View {
     public let pack: PurahThemePack
 
@@ -34,6 +33,7 @@ public struct PurahThemeMiniStageView: View {
     public var body: some View {
         let resolvedPack = effectivePack
         let tokens = PurahSurfaceTokens(themePack: resolvedPack, colorScheme: colorScheme)
+        let spec = tokens.surfaceSpec
         let isDark = tokens.isDark
         let stageRadius = CGFloat(min(max(tokens.geometry.drawerOuterRadius, 5), 12))
         let stageShape = RoundedRectangle(cornerRadius: stageRadius, style: .continuous)
@@ -73,38 +73,32 @@ public struct PurahThemeMiniStageView: View {
         .padding(8)
         .frame(height: 58)
         .frame(maxWidth: .infinity)
-        .background(stageBackdrop(tokens: tokens))
+        .background(stageBackdrop(tokens: tokens, stageRadius: stageRadius))
         .clipShape(stageShape)
-        .overlay(stageRimOverlay(tokens: tokens, shape: stageShape))
+        .overlay(stageRimOverlay(tokens: tokens, shape: stageShape, stageRadius: stageRadius))
         .background {
-            if tokens.isNeumorphic && !reduceTransparency {
-                PurahNeumorphicSeatedShadowBackground(
+            if !reduceTransparency && !spec.cardOuterShadows.isEmpty {
+                PurahSeatedShadowStackBackground(
                     shape: stageShape,
                     baseFill: Color(hex: tokens.variant.drawerFillHex),
-                    isDark: isDark,
-                    lightColor: tokens.neumorphicLightShadowColor,
-                    darkColor: tokens.neumorphicDarkShadowColor,
-                    isHovered: false,
-                    isPressed: false
+                    shadows: spec.cardOuterShadows,
+                    tokens: tokens,
+                    accent: tokens.primaryAccent,
+                    opacityMultiplier: 0.72,
+                    radiusScale: 0.85
                 )
             }
         }
-        .shadow(
-            color: tokens.isNeumorphic
-                ? .clear
-                : tokens.elevatedBottomContactShadow.opacity(0.65),
-            radius: tokens.isNeumorphic ? 0 : 2,
-            x: 0,
-            y: tokens.isNeumorphic ? 0 : 1
-        )
     }
 
     @ViewBuilder
     private func miniKeycapPill(tokens: PurahSurfaceTokens) -> some View {
         let isDark = tokens.isDark
+        let spec = tokens.surfaceSpec
         let radius = CGFloat(tokens.geometry.controlRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .tactileButton)
 
         HStack(spacing: 5) {
             Circle()
@@ -128,90 +122,79 @@ public struct PurahThemeMiniStageView: View {
         .frame(maxHeight: .infinity)
         .background(
             ZStack {
-                if tokens.isNeumorphic {
-                    PurahNeumorphicSeatedShadowBackground(
-                        shape: shape,
-                        baseFill: tokens.controlElevatedFill,
+                PurahSeatedShadowStackBackground(
+                    shape: shape,
+                    baseFill: tokens.controlElevatedFill,
+                    shadows: reduceTransparency ? [] : spec.buttonOuterShadows,
+                    tokens: tokens,
+                    accent: tokens.primaryAccent
+                )
+                if !replacesAll {
+                    PurahTopLightSheenOverlay(
+                        strength: spec.topLightSheenStrength * 0.68,
                         isDark: isDark,
-                        lightColor: tokens.neumorphicLightShadowColor,
-                        darkColor: tokens.neumorphicDarkShadowColor,
-                        isHovered: false,
-                        isPressed: false
+                        backdropMode: spec.backdropMode,
+                        crispness: spec.sheenSpecularCrispness
                     )
-                } else {
-                    shape.fill(tokens.controlElevatedFill)
+                    .clipShape(shape)
                 }
-                PurahTopLightSheenOverlay(
-                    strength: tokens.topLightSheenStrength * 0.68,
-                    isDark: isDark,
-                    backdropMode: tokens.backdropMode,
-                    grainKind: tokens.grainKind
+                PurahSurfaceCustomChromeLayer(
+                    tokens: tokens,
+                    slot: .tactileButton,
+                    placement: .underlay,
+                    cornerRadius: radius,
+                    accentColor: tokens.primaryAccent,
+                    surfaceFillHex: tokens.variant.controlElevatedFillHex
                 )
                 .clipShape(shape)
             }
         )
         .overlay(
             ZStack {
-                if tokens.isNeumorphic {
-                    PurahNeumorphicInnerPillowOverlay(
+                if !replacesAll {
+                    PurahInnerShadowStackOverlay(
                         shape: shape,
-                        isDark: isDark,
-                        lightColor: tokens.neumorphicLightShadowColor,
-                        darkColor: tokens.neumorphicDarkShadowColor,
-                        isPressed: false
-                    )
-                } else {
-                    if tokens.elevatedSpecularStrength > 0.05 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        tokens.elevatedTopCatchlight,
-                                        tokens.elevatedTopCatchlight.opacity(0.16),
-                                        Color.clear
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.95
-                            )
-                            .padding(0.4)
-                    }
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.85 : 0.65),
-                        lineWidth: 0.9
-                    )
-                    .padding(0.3)
-                    shape.strokeBorder(
-                        tokens.cardBorder,
-                        lineWidth: min(1.0, max(0.75, tokens.geometry.borderWidth))
+                        shadows: spec.cardInnerShadows,
+                        tokens: tokens,
+                        accent: tokens.primaryAccent
                     )
                 }
+
+                PurahStrokeStackOverlay(
+                    shape: shape,
+                    strokes: spec.buttonStrokes,
+                    slot: .tactileButton,
+                    tokens: tokens,
+                    accent: tokens.primaryAccent
+                )
+
+                PurahSurfaceCustomChromeLayer(
+                    tokens: tokens,
+                    slot: .tactileButton,
+                    placement: .overlay,
+                    cornerRadius: radius,
+                    accentColor: tokens.primaryAccent,
+                    surfaceFillHex: tokens.variant.controlElevatedFillHex
+                )
+                .clipShape(shape)
             }
             .allowsHitTesting(false)
-        )
-        .shadow(
-            color: tokens.isNeumorphic
-                ? .clear
-                : tokens.elevatedBottomContactShadow,
-            radius: tokens.isNeumorphic ? 0 : 1.8,
-            x: 0,
-            y: tokens.isNeumorphic ? 0 : 1.1
         )
     }
 
     @ViewBuilder
-    private func stageBackdrop(tokens: PurahSurfaceTokens) -> some View {
+    private func stageBackdrop(tokens: PurahSurfaceTokens, stageRadius: CGFloat) -> some View {
         let isDark = tokens.isDark
         let variant = tokens.variant
+        let spec = tokens.surfaceSpec
         let secondary = tokens.primaryAccent.harmonicSecondary()
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .drawerContainer)
 
         ZStack {
             if reduceTransparency {
                 Rectangle().fill(tokens.surface0)
             } else {
-                switch tokens.backdropMode {
+                switch spec.backdropMode {
                 case .hudGlass:
                     // Simulate frosted glass refraction cleanly inside opaque settings cards
                     LinearGradient(
@@ -241,7 +224,7 @@ public struct PurahThemeMiniStageView: View {
                         .allowsHitTesting(false)
                 }
 
-                if variant.auroraEnabled {
+                if variant.auroraEnabled && !replacesAll {
                     LinearGradient(
                         stops: [
                             .init(color: tokens.primaryAccent.opacity(isDark ? 0.16 : 0.08), location: 0.0),
@@ -255,218 +238,79 @@ public struct PurahThemeMiniStageView: View {
                     .allowsHitTesting(false)
                 }
 
-                PurahTopLightSheenOverlay(
-                    strength: tokens.topLightSheenStrength,
-                    isDark: isDark,
-                    backdropMode: tokens.backdropMode,
-                    grainKind: tokens.grainKind
-                )
+                if !replacesAll {
+                    PurahTopLightSheenOverlay(
+                        strength: spec.topLightSheenStrength,
+                        isDark: isDark,
+                        backdropMode: spec.backdropMode,
+                        crispness: spec.sheenSpecularCrispness
+                    )
 
-                PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity,
-                    scale: tokens.grainScale,
-                    isDark: isDark
-                )
+                    PurahMaterialGrainOverlay(
+                        texture: spec.texture,
+                        themeId: tokens.themeId,
+                        isDark: isDark,
+                        store: ThemeManager.shared.packStore
+                    )
+                }
             }
+
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .drawerContainer,
+                placement: .underlay,
+                cornerRadius: stageRadius,
+                accentColor: tokens.primaryAccent,
+                surfaceFillHex: variant.drawerFillHex,
+                glowStrengthOverride: reduceTransparency ? 0.0 : nil
+            )
         }
     }
 
     @ViewBuilder
-    private func stageRimOverlay(tokens: PurahSurfaceTokens, shape: RoundedRectangle) -> some View {
-        let width = tokens.geometry.borderWidth
-        let isDark = tokens.isDark
-        let topSpecular = tokens.elevatedTopCatchlight
+    private func stageRimOverlay(
+        tokens: PurahSurfaceTokens,
+        shape: RoundedRectangle,
+        stageRadius: CGFloat
+    ) -> some View {
+        let spec = tokens.surfaceSpec
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .drawerContainer)
 
-        if reduceTransparency {
-            ZStack {
-                shape.strokeBorder(tokens.hairlineBorder, lineWidth: width)
-                if tokens.borderStyle == .runeAccent {
-                    MiniRuneCornerOverlay(
-                        specularColor: Color(hex: tokens.variant.specularBorderHex)
-                            .opacity(tokens.variant.specularBorderOpacity),
-                        accentColor: tokens.primaryAccent
+        ZStack {
+            if reduceTransparency {
+                shape.strokeBorder(
+                    tokens.hairlineBorder,
+                    lineWidth: CGFloat(tokens.geometry.borderWidth)
+                )
+            } else {
+                if !replacesAll {
+                    PurahInnerShadowStackOverlay(
+                        shape: shape,
+                        shadows: spec.cardInnerShadows,
+                        tokens: tokens,
+                        accent: tokens.primaryAccent
                     )
-                    .clipShape(shape)
                 }
-            }
-            .allowsHitTesting(false)
-        } else if tokens.borderStyle == .refractiveDoubleRim {
-            ZStack {
-                shape
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                topSpecular,
-                                topSpecular.opacity(0.28),
-                                topSpecular.opacity(0.08)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: isDark ? 0.9 : 1.05
-                    )
-                    .padding(0.75)
 
-                shape.strokeBorder(tokens.hairlineBorder, lineWidth: width)
+                PurahStrokeStackOverlay(
+                    shape: shape,
+                    strokes: spec.drawerStrokes,
+                    slot: .drawerContainer,
+                    tokens: tokens,
+                    accent: tokens.primaryAccent
+                )
             }
-            .allowsHitTesting(false)
-        } else if tokens.isNeumorphic {
-            PurahNeumorphicInnerPillowOverlay(
-                shape: shape,
-                isDark: isDark,
-                lightColor: tokens.neumorphicLightShadowColor,
-                darkColor: tokens.neumorphicDarkShadowColor,
-                isPressed: false
+
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .drawerContainer,
+                placement: .overlay,
+                cornerRadius: stageRadius,
+                accentColor: tokens.primaryAccent,
+                surfaceFillHex: tokens.variant.drawerFillHex,
+                glowStrengthOverride: reduceTransparency ? 0.0 : nil
             )
-        } else {
-            ZStack {
-                if tokens.borderStyle == .bevelTactile {
-                    shape
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    topSpecular,
-                                    topSpecular.opacity(isDark ? 0.14 : 0.35),
-                                    Color.clear
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1.0
-                        )
-                        .padding(0.6)
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.85 : 0.65),
-                        lineWidth: 1.0
-                    )
-                } else if tokens.borderStyle == .razorHairline {
-                    if tokens.elevatedSpecularStrength > 0.05 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: topSpecular, location: 0.0),
-                                        .init(color: topSpecular.opacity(0.22), location: 0.16),
-                                        .init(color: Color.clear, location: 0.36)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1.0
-                            )
-                            .padding(0.5)
-                    }
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.92 : 0.72),
-                        lineWidth: 1.0
-                    )
-                    .padding(0.4)
-                } else if tokens.borderStyle == .runeAccent {
-                    if tokens.elevatedSpecularStrength > 0.05 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: topSpecular, location: 0.0),
-                                        .init(color: Color.clear, location: 0.35)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.9
-                            )
-                            .padding(0.5)
-                    }
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.85 : 0.62),
-                        lineWidth: 1.0
-                    )
-                }
-
-                shape.strokeBorder(tokens.hairlineBorder, lineWidth: width)
-
-                if tokens.borderStyle == .runeAccent {
-                    MiniRuneCornerOverlay(
-                        specularColor: Color(hex: tokens.variant.specularBorderHex)
-                            .opacity(tokens.variant.specularBorderOpacity),
-                        accentColor: tokens.primaryAccent
-                    )
-                    .clipShape(shape)
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
-}
-
-private struct MiniRuneCornerOverlay: View {
-    let specularColor: Color
-    let accentColor: Color
-
-    var body: some View {
-        Canvas { context, size in
-            let length: CGFloat = 6.5
-            let inset: CGFloat = 3.5
-            let chamfer: CGFloat = 2.0
-            let left = inset
-            let right = size.width - inset
-            let top = inset
-            let bottom = size.height - inset
-
-            var corners: [Path] = []
-            var p = Path()
-            p.move(to: CGPoint(x: left, y: top + length))
-            p.addLine(to: CGPoint(x: left, y: top + chamfer))
-            p.addLine(to: CGPoint(x: left + chamfer, y: top))
-            p.addLine(to: CGPoint(x: left + length, y: top))
-            corners.append(p)
-
-            p = Path()
-            p.move(to: CGPoint(x: right - length, y: top))
-            p.addLine(to: CGPoint(x: right - chamfer, y: top))
-            p.addLine(to: CGPoint(x: right, y: top + chamfer))
-            p.addLine(to: CGPoint(x: right, y: top + length))
-            corners.append(p)
-
-            p = Path()
-            p.move(to: CGPoint(x: right, y: bottom - length))
-            p.addLine(to: CGPoint(x: right, y: bottom - chamfer))
-            p.addLine(to: CGPoint(x: right - chamfer, y: bottom))
-            p.addLine(to: CGPoint(x: right - length, y: bottom))
-            corners.append(p)
-
-            p = Path()
-            p.move(to: CGPoint(x: left + length, y: bottom))
-            p.addLine(to: CGPoint(x: left + chamfer, y: bottom))
-            p.addLine(to: CGPoint(x: left, y: bottom - chamfer))
-            p.addLine(to: CGPoint(x: left, y: bottom - length))
-            corners.append(p)
-
-            for path in corners {
-                context.stroke(
-                    path,
-                    with: .color(specularColor.opacity(0.90)),
-                    style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
-                )
-            }
-
-            let nodeCenters = [
-                CGPoint(x: left + chamfer + 1.2, y: top + chamfer + 1.2),
-                CGPoint(x: right - chamfer - 1.2, y: top + chamfer + 1.2),
-                CGPoint(x: right - chamfer - 1.2, y: bottom - chamfer - 1.2),
-                CGPoint(x: left + chamfer + 1.2, y: bottom - chamfer - 1.2)
-            ]
-            for center in nodeCenters {
-                let dotRect = CGRect(x: center.x - 1.0, y: center.y - 1.0, width: 2.0, height: 2.0)
-                context.fill(
-                    Path(ellipseIn: dotRect),
-                    with: .color(accentColor.opacity(0.95))
-                )
-            }
+            .clipShape(shape)
         }
         .allowsHitTesting(false)
     }

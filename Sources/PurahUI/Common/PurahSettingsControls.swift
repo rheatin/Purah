@@ -31,8 +31,10 @@ public struct PurahSettingsCard<Content: View>: View {
     }
 
     public var body: some View {
+        let spec = tokens.surfaceSpec
         let radius = CGFloat(tokens.geometry.cardRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .elevatedCard)
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -56,98 +58,68 @@ public struct PurahSettingsCard<Content: View>: View {
         .background(
             ZStack {
                 Rectangle().fill(tokens.cardFill)
-                PurahTopLightSheenOverlay(
-                    strength: tokens.topLightSheenStrength * 0.65,
-                    isDark: tokens.isDark,
-                    backdropMode: tokens.backdropMode,
-                    grainKind: tokens.grainKind
-                )
-                PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity * 0.50,
-                    scale: tokens.grainScale,
-                    isDark: tokens.isDark
+                if !replacesAll {
+                    PurahTopLightSheenOverlay(
+                        strength: spec.topLightSheenStrength * 0.65,
+                        isDark: tokens.isDark,
+                        backdropMode: spec.backdropMode,
+                        crispness: spec.sheenSpecularCrispness
+                    )
+                    PurahMaterialGrainOverlay(
+                        texture: spec.texture,
+                        themeId: tokens.themeId,
+                        isDark: tokens.isDark,
+                        intensityScale: 0.50
+                    )
+                }
+                PurahSurfaceCustomChromeLayer(
+                    tokens: tokens,
+                    slot: .elevatedCard,
+                    placement: .underlay,
+                    cornerRadius: radius,
+                    surfaceFillHex: tokens.variant.cardFillHex
                 )
             }
         )
         .clipShape(shape)
         .overlay(
             ZStack {
-                if tokens.isNeumorphic {
-                    PurahNeumorphicInnerPillowOverlay(
+                if !replacesAll {
+                    PurahInnerShadowStackOverlay(
                         shape: shape,
-                        isDark: tokens.isDark,
-                        lightColor: tokens.neumorphicLightShadowColor,
-                        darkColor: tokens.neumorphicDarkShadowColor,
-                        isPressed: false
+                        shadows: spec.cardInnerShadows,
+                        tokens: tokens
                     )
-                } else {
-                    if tokens.elevatedSpecularStrength > 0.05 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    stops: tokens.borderStyle == .razorHairline
-                                        ? [
-                                            .init(color: tokens.elevatedTopCatchlight, location: 0.0),
-                                            .init(color: tokens.elevatedTopCatchlight.opacity(0.22), location: 0.16),
-                                            .init(color: Color.clear, location: 0.34)
-                                        ]
-                                        : [
-                                            .init(color: tokens.elevatedTopCatchlight, location: 0.0),
-                                            .init(color: tokens.elevatedTopCatchlight.opacity(0.15), location: 0.45),
-                                            .init(color: Color.clear, location: 1.0)
-                                        ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: tokens.borderStyle == .razorHairline ? 1.0 : 0.95
-                            )
-                            .padding(0.5)
-                    }
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(
-                            tokens.borderStyle == .razorHairline
-                                ? (tokens.isDark ? 0.92 : 0.72)
-                                : (tokens.isDark ? 0.78 : 0.56)
-                        ),
-                        lineWidth: 1.0
-                    )
-                    .padding(0.4)
-                    shape.strokeBorder(
-                        tokens.borderStyle == .razorHairline ? tokens.hairlineBorder : tokens.cardBorder,
-                        lineWidth: tokens.geometry.borderWidth
-                    )
-                    if tokens.borderStyle == .bevelTactile {
-                        RoundedBevelHighlight(
-                            radius: radius,
-                            highlightColor: Color(hex: tokens.variant.specularBorderHex),
-                            strength: tokens.elevatedSpecularStrength
-                        )
-                    }
                 }
+
+                PurahStrokeStackOverlay(
+                    shape: shape,
+                    strokes: spec.cardStrokes,
+                    slot: .elevatedCard,
+                    tokens: tokens
+                )
+
+                PurahSurfaceCustomChromeLayer(
+                    tokens: tokens,
+                    slot: .elevatedCard,
+                    placement: .overlay,
+                    cornerRadius: radius,
+                    surfaceFillHex: tokens.variant.cardFillHex
+                )
+                .clipShape(shape)
             }
             .allowsHitTesting(false)
         )
         .background {
-            if tokens.isNeumorphic {
-                PurahNeumorphicSeatedShadowBackground(
+            if !spec.cardOuterShadows.isEmpty {
+                PurahSeatedShadowStackBackground(
                     shape: shape,
                     baseFill: tokens.cardFill,
-                    isDark: tokens.isDark,
-                    lightColor: tokens.neumorphicLightShadowColor,
-                    darkColor: tokens.neumorphicDarkShadowColor,
-                    isHovered: false,
-                    isPressed: false
+                    shadows: spec.cardOuterShadows,
+                    tokens: tokens
                 )
             }
         }
-        .shadow(
-            color: tokens.isNeumorphic ? .clear : tokens.elevatedBottomContactShadow,
-            radius: tokens.isNeumorphic ? 0 : (tokens.backdropMode == .opaqueMatte && !tokens.isDark ? 3.5 : 3),
-            x: 0,
-            y: tokens.isNeumorphic ? 0 : 1
-        )
     }
 }
 

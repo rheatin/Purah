@@ -399,8 +399,8 @@ public struct PurahHeaderGroup<Content: View>: View {
     public var body: some View {
         let isDark = colorScheme == .dark
         let tokens = self.tokens
-        let isLiquidNative = tokens.materialPreset == .liquidGlass
-        let cornerRadius: CGFloat = isLiquidNative ? 7 : CGFloat(tokens.geometry.controlRadius)
+        let isHudElevated = tokens.surfaceSpec.hudPillElevated
+        let cornerRadius: CGFloat = isHudElevated ? 7 : CGFloat(tokens.geometry.controlRadius)
 
         HStack(spacing: PurahHeaderMetrics.groupSpacing) {
             content
@@ -410,7 +410,7 @@ public struct PurahHeaderGroup<Content: View>: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(
                     showsSurface
-                        ? (isLiquidNative
+                        ? (isHudElevated
                             ? (isDark ? Color.primary.opacity(0.05) : Color.black.opacity(0.045))
                             : tokens.controlElevatedFill.opacity(0.72))
                         : Color.clear
@@ -435,10 +435,10 @@ public struct PurahHeaderGroup<Content: View>: View {
                         }
                         groupShape
                             .strokeBorder(
-                                isLiquidNative && !isDark
+                                isHudElevated && !isDark
                                     ? Color.black.opacity(0.06)
                                     : tokens.cardBorder,
-                                lineWidth: min(0.8, tokens.geometry.borderWidth)
+                                lineWidth: min(0.8, CGFloat(tokens.geometry.borderWidth))
                             )
                     }
                     .allowsHitTesting(false)

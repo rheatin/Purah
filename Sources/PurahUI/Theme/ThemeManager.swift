@@ -14,6 +14,11 @@ public final class ThemeManager {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored public let packStore: ThemePackStore
+    @ObservationIgnored private var tokenCache: (
+        revision: UInt64,
+        dark: PurahSurfaceTokens,
+        light: PurahSurfaceTokens
+    )?
 
     public var currentStyle: AppThemeStyle = .native {
         didSet {
@@ -73,6 +78,8 @@ public final class ThemeManager {
         } else {
             self.appearanceMode = .system
         }
+        PurahFontResolver.registerBundledFontsIfNeeded(for: self.packStore.activeThemePack, store: self.packStore)
+        restoreImportedThemeRenderers()
         applySystemAppearance()
         refreshThemeDependentViews()
     }
@@ -112,6 +119,17 @@ public final class ThemeManager {
 
     public func resolvedThemePack(for id: String) -> PurahThemePack {
         packStore.resolvedPack(for: id)
+    }
+
+    public func surfaceTokens(for colorScheme: ColorScheme) -> PurahSurfaceTokens {
+        let revision = packStore.stateRevision
+        if let cached = tokenCache, cached.revision == revision {
+            return colorScheme == .dark ? cached.dark : cached.light
+        }
+        let dark = PurahSurfaceTokens(themePack: activeThemePack, colorScheme: .dark)
+        let light = PurahSurfaceTokens(themePack: activeThemePack, colorScheme: .light)
+        tokenCache = (revision, dark, light)
+        return colorScheme == .dark ? dark : light
     }
 
     public func overrideValue(
@@ -166,12 +184,154 @@ public final class ThemeManager {
         try packStore.importThemePack(from: data)
     }
 
+    @discardableResult
+    public func importThemeBundle(
+        from bundleURL: URL,
+        loader: ThemeDynamicLoader = .shared,
+        registry: ThemeRendererRegistry = .shared
+    ) throws -> PurahThemePack {
+        let existingThemeIds = Set(packStore.importedPacks.map(\.id))
+        let canonicalSource = bundleURL.resolvingSymlinksInPath().standardizedFileURL
+        let pack = try packStore.importThemeBundle(from: bundleURL)
+        let installedBundleURL = packStore.bundleDirectoryURL(for: pack.id)
+        let canonicalDestination = installedBundleURL?
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let shouldRollbackOnFailure = !existingThemeIds.contains(pack.id)
+            && canonicalSource != canonicalDestination
+        PurahFontResolver.registerBundledFontsIfNeeded(for: pack, store: packStore)
+        if let dylibURL = packStore.resolveBundleAssetURL(
+            themeId: pack.id,
+            relativePath: PurahThemeABI.bundleRendererFilename
+        ) {
+            do {
+                try loader.loadAndRegisterRenderer(from: dylibURL, registry: registry)
+            } catch let error as ThemeDynamicLoadError {
+                if let installedBundleURL {
+                    PurahMaterialTextureCache.shared.invalidateBundledAssets(for: installedBundleURL)
+                }
+                if case .restartRequired = error {
+                    throw error
+                }
+                if shouldRollbackOnFailure {
+                    try? packStore.deleteImportedThemePack(id: pack.id)
+                }
+                throw error
+            } catch {
+                if let installedBundleURL {
+                    PurahMaterialTextureCache.shared.invalidateBundledAssets(for: installedBundleURL)
+                }
+                if shouldRollbackOnFailure {
+                    try? packStore.deleteImportedThemePack(id: pack.id)
+                }
+                throw error
+            }
+        }
+        if let installedBundleURL {
+            PurahMaterialTextureCache.shared.invalidateBundledAssets(for: installedBundleURL)
+        }
+        if activeThemePackId == pack.id {
+            refreshThemeDependentViews()
+        }
+        return pack
+    }
+
+    @discardableResult
+    public func importThemePackage(
+        from packageDir: URL,
+        configuration: String = "release",
+        loader: ThemeDynamicLoader = .shared,
+        registry: ThemeRendererRegistry = .shared,
+        disableSandbox: Bool = false
+    ) async throws -> PurahThemePack {
+        let (pack, _) = try await ThemeJITCompiler.shared.compileAndInstallThemePackage(
+            packageDir: packageDir,
+            into: packStore,
+            loader: loader,
+            registry: registry,
+            configuration: configuration,
+            disableSandbox: disableSandbox
+        )
+        PurahFontResolver.registerBundledFontsIfNeeded(for: pack, store: packStore)
+        if activeThemePackId == pack.id {
+            refreshThemeDependentViews()
+        }
+        return pack
+    }
+
+    public func restoreImportedThemeRenderers(
+        loader: ThemeDynamicLoader = .shared,
+        registry: ThemeRendererRegistry = .shared
+    ) {
+        for pack in packStore.importedPacks {
+            guard let dylibURL = packStore.resolveBundleAssetURL(
+                themeId: pack.id,
+                relativePath: PurahThemeABI.bundleRendererFilename
+            ) else {
+                continue
+            }
+            do {
+                try loader.loadAndRegisterRenderer(from: dylibURL, registry: registry)
+            } catch {
+                DiagnosticLogger.shared.warn(
+                    "Theme",
+                    "Failed to restore renderer.dylib for theme '\(pack.id)': \(error.localizedDescription)"
+                )
+            }
+        }
+    }
+
+    public func hasCustomRenderer(
+        for pack: PurahThemePack,
+        registry: ThemeRendererRegistry = .shared
+    ) -> Bool {
+        guard let rendererId = pack.resolvedSurfaceSpec().renderer?.rendererId,
+              !rendererId.isEmpty else {
+            return false
+        }
+        return registry.renderer(for: rendererId) != nil
+    }
+
     public func exportThemePack(id: String) throws -> Data {
         try packStore.exportThemePack(id: id)
     }
 
-    public func deleteImportedThemePack(id: String) throws {
+    public func deleteImportedThemePack(
+        id: String,
+        loader: ThemeDynamicLoader = .shared,
+        registry: ThemeRendererRegistry = .shared
+    ) throws {
+        let existingPack = packStore.rawPack(for: id)
+        let existingDylibURL = packStore.resolveBundleAssetURL(
+            themeId: id,
+            relativePath: PurahThemeABI.bundleRendererFilename
+        )
+        let existingBundleURL = packStore.bundleDirectoryURL(for: id)
+        var candidateRendererIds = Set<String>()
+        if let boundId = existingPack?.surfaceSpec?.renderer?.rendererId, !boundId.isEmpty {
+            candidateRendererIds.insert(boundId)
+        }
+        if let dylibPath = existingDylibURL?.path,
+           let loadedId = loader.rendererId(forBundleDylibPath: dylibPath) {
+            candidateRendererIds.insert(loadedId)
+        }
+
         try packStore.deleteImportedThemePack(id: id)
+
+        let remainingRendererIds = Set(
+            packStore.allPacks.compactMap { $0.resolvedSurfaceSpec().renderer?.rendererId }
+        )
+        for rendererId in candidateRendererIds {
+            guard !registry.isBuiltInRenderer(id: rendererId),
+                  !remainingRendererIds.contains(rendererId) else {
+                continue
+            }
+            loader.unloadRenderer(id: rendererId, registry: registry)
+        }
+        if let existingBundleURL {
+            PurahMaterialTextureCache.shared.invalidateBundledAssets(for: existingBundleURL)
+        }
+
         if activeThemePackId == id {
             activeThemePackId = ThemePackStore.liquidNativeId
         }
@@ -179,6 +339,7 @@ public final class ThemeManager {
 
     public func reloadFromDefaults() {
         packStore.reloadPreferencesFromDefaults()
+        restoreImportedThemeRenderers()
         activeThemePackId = packStore.activeThemePackId
         if let rawMode = defaults.string(forKey: Self.appearanceModeKey),
            let savedMode = AppAppearanceMode(rawValue: rawMode) {
@@ -221,7 +382,9 @@ public final class ThemeManager {
     }
 
     private func refreshThemeDependentViews() {
-        palette = ThemePalette.palette(for: currentStyle, themePack: activeThemePack)
+        let activePack = activeThemePack
+        PurahFontResolver.registerBundledFontsIfNeeded(for: activePack, store: packStore)
+        palette = ThemePalette.palette(for: currentStyle, themePack: activePack)
         guard !PurahWorkspaceStore.isTestingEnvironment else { return }
         for tab in TerminalManager.shared.tabs {
             TerminalManager.shared.refreshAppearanceForEffectiveAppearance(of: tab.terminalView)

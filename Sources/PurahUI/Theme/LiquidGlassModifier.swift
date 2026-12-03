@@ -1,6 +1,7 @@
 // Sources/PurahUI/Theme/LiquidGlassModifier.swift
 import SwiftUI
 import AppKit
+import PurahCore
 
 // MARK: - Chromatic Harmony Color Helper
 private final class ColorHarmonicCache: @unchecked Sendable {
@@ -52,14 +53,6 @@ public extension Color {
 // MARK: - Guaranteed Active Behind-Window Blur Backdrop
 /// Click-through `NSVisualEffectView` configured for `.behindWindow` + `.active`
 /// at full `alphaValue = 1.0`.
-///
-/// Why not SwiftUI `.glassEffect(.clear)` on borderless `.nonactivatingPanel` drawers:
-/// - macOS 26/27's WindowServer `glassBackground` pass intermittently drops interior
-///   blur on a drawer's first mount (rendering curved edge lensing over unblurred text).
-/// - Stacking `.glassEffect` above an `NSVisualEffectView` creates two `windowServerAware`
-///   `CABackdropLayer`s where the upper glass layer re-samples raw unblurred pixels and
-///   overwrites the lower blur.
-/// - Lowering `NSVisualEffectView.alphaValue < 1.0` leaks raw unblurred background text.
 internal final class PassThroughVisualEffectView: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
@@ -102,69 +95,87 @@ internal struct PurahActiveBlurBackdropView: NSViewRepresentable {
     }
 }
 
-// MARK: - Apple Music Live Lyrics Aurora Background Modifier for Drawers
+// MARK: - Unified Parametric Drawer Background Modifier
 public struct LiquidDrawerBackgroundModifier: ViewModifier {
     public let shape: UnevenRoundedRectangle
     public let accentColor: Color
     public let includesOuterShadow: Bool
+    public let edge: ScreenEdge?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    public init(shape: UnevenRoundedRectangle, accentColor: Color, includesOuterShadow: Bool = true) {
+    public init(
+        shape: UnevenRoundedRectangle,
+        accentColor: Color,
+        includesOuterShadow: Bool = true,
+        edge: ScreenEdge? = nil
+    ) {
         self.shape = shape
         self.accentColor = accentColor
         self.includesOuterShadow = includesOuterShadow
+        self.edge = edge
+    }
+
+    private var inferredEdge: ScreenEdge? {
+        let r = shape.cornerRadii
+        if r.topTrailing == 0 && r.bottomTrailing == 0 && (r.topLeading > 0 || r.bottomLeading > 0) {
+            return .right
+        }
+        if r.topLeading == 0 && r.bottomLeading == 0 && (r.topTrailing > 0 || r.bottomTrailing > 0) {
+            return .left
+        }
+        return nil
+    }
+
+    private var inferredCornerRadius: CGFloat {
+        let r = shape.cornerRadii
+        return max(max(r.topLeading, r.topTrailing), max(r.bottomLeading, r.bottomTrailing))
     }
 
     @ViewBuilder
     public func body(content: Content) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
-        let isDark = tokens.isDark
-        let isWarmMatte = tokens.backdropMode == .opaqueMatte && !isDark
-        let ambientColor = isWarmMatte
-            ? Color(hex: "#524634").opacity(tokens.variant.shadowOpacity)
-            : tokens.ambientShadow
-
+        let resolvedEdge = edge ?? inferredEdge
         let card = content
             .background(
-                auroraBackground(tokens: tokens)
+                auroraBackground(tokens: tokens, edge: resolvedEdge)
             )
             .clipShape(shape)
             .contentShape(shape)
             .overlay(
-                rimOverlay(for: tokens)
+                rimOverlay(for: tokens, edge: resolvedEdge)
             )
 
         if includesOuterShadow {
-            card
-                .shadow(
-                    color: ambientColor,
-                    radius: tokens.variant.shadowRadius,
-                    x: 0,
-                    y: isDark ? 5 : 6
+            let silhouetteFill = Color(hex: tokens.variant.drawerFillHex)
+                .opacity(tokens.variant.drawerFillOpacity)
+            card.background {
+                PurahSeatedShadowStackBackground(
+                    shape: shape,
+                    baseFill: silhouetteFill,
+                    shadows: tokens.surfaceSpec.drawerOuterShadows,
+                    tokens: tokens,
+                    accent: accentColor
                 )
-                .shadow(
-                    color: tokens.elevatedBottomContactShadow,
-                    radius: 3,
-                    x: 0,
-                    y: 1
-                )
+            }
         } else {
             card
         }
     }
 
     @ViewBuilder
-    private func auroraBackground(tokens: PurahSurfaceTokens) -> some View {
+    private func auroraBackground(tokens: PurahSurfaceTokens, edge: ScreenEdge?) -> some View {
         let isDark = tokens.isDark
         let secondary = accentColor.harmonicSecondary()
         let variant = tokens.variant
+        let spec = tokens.surfaceSpec
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .drawerContainer)
 
         ZStack {
             if reduceTransparency {
                 Rectangle().fill(tokens.surface0)
             } else {
-                switch tokens.backdropMode {
+                switch spec.backdropMode {
                 case .hudGlass:
                     PurahActiveBlurBackdropView(colorScheme: tokens.colorScheme)
                         .allowsHitTesting(false)
@@ -187,7 +198,7 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                         .allowsHitTesting(false)
                 }
 
-                if variant.auroraEnabled {
+                if variant.auroraEnabled && !replacesAll {
                     LinearGradient(
                         stops: [
                             .init(color: accentColor.opacity(isDark ? 0.12 : 0.048), location: 0.0),
@@ -201,286 +212,70 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                     .allowsHitTesting(false)
                 }
 
-                PurahTopLightSheenOverlay(
-                    strength: tokens.topLightSheenStrength,
-                    isDark: isDark,
-                    backdropMode: tokens.backdropMode,
-                    grainKind: tokens.grainKind
-                )
+                if !replacesAll {
+                    PurahTopLightSheenOverlay(
+                        strength: spec.topLightSheenStrength,
+                        isDark: isDark,
+                        backdropMode: spec.backdropMode,
+                        crispness: spec.sheenSpecularCrispness
+                    )
 
-                PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity,
-                    scale: tokens.grainScale,
-                    isDark: isDark
-                )
+                    PurahMaterialGrainOverlay(
+                        texture: spec.texture,
+                        themeId: tokens.themeId,
+                        isDark: isDark
+                    )
+                }
             }
+
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .drawerContainer,
+                placement: .underlay,
+                cornerRadius: inferredCornerRadius,
+                edge: edge,
+                accentColor: accentColor,
+                surfaceFillHex: variant.drawerFillHex,
+                glowStrengthOverride: reduceTransparency ? 0.0 : nil
+            )
         }
     }
 
     @ViewBuilder
-    private func rimOverlay(for tokens: PurahSurfaceTokens) -> some View {
-        let width = tokens.geometry.borderWidth
-        let isDark = tokens.isDark
-        let topSpecular = tokens.elevatedTopCatchlight
-
-        if reduceTransparency {
-            ZStack {
+    private func rimOverlay(for tokens: PurahSurfaceTokens, edge: ScreenEdge?) -> some View {
+        ZStack {
+            if reduceTransparency {
                 shape.strokeBorder(
                     tokens.hairlineBorder,
-                    lineWidth: width
+                    lineWidth: CGFloat(tokens.geometry.borderWidth)
                 )
-                if tokens.borderStyle == .runeAccent {
-                    RuneCornerOverlay(
-                        frameColor: tokens.hairlineBorder,
-                        specularColor: Color(hex: tokens.variant.specularBorderHex)
-                            .opacity(tokens.variant.specularBorderOpacity),
-                        accentColor: tokens.primaryAccent,
-                        showsGlow: false
-                    )
-                    .clipShape(shape)
-                }
-            }
-            .allowsHitTesting(false)
-        } else if tokens.borderStyle == .refractiveDoubleRim {
-            ZStack {
-                shape
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                topSpecular,
-                                topSpecular.opacity(0.28),
-                                topSpecular.opacity(0.08)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: isDark ? 0.9 : 1.05
-                    )
-                    .padding(0.75)
-
-                shape.strokeBorder(tokens.hairlineBorder, lineWidth: width)
-            }
-            .allowsHitTesting(false)
-        } else if tokens.isNeumorphic {
-            ZStack {
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            tokens.neumorphicLightShadowColor,
-                            Color.clear,
-                            tokens.neumorphicDarkShadowColor.opacity(0.85)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.65
+            } else {
+                PurahStrokeStackOverlay(
+                    shape: shape,
+                    strokes: tokens.surfaceSpec.drawerStrokes,
+                    slot: .drawerContainer,
+                    tokens: tokens,
+                    accent: accentColor
                 )
             }
-            .allowsHitTesting(false)
-        } else {
-            ZStack {
-                if tokens.borderStyle == .bevelTactile {
-                    shape
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    topSpecular,
-                                    topSpecular.opacity(isDark ? 0.14 : 0.35),
-                                    Color.clear
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1.0
-                        )
-                        .padding(0.6)
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.85 : 0.65),
-                        lineWidth: 1.0
-                    )
-                } else if tokens.borderStyle == .razorHairline {
-                    if tokens.elevatedSpecularStrength > 0.05 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: topSpecular, location: 0.0),
-                                        .init(color: topSpecular.opacity(0.22), location: 0.14),
-                                        .init(color: Color.clear, location: 0.32)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1.0
-                            )
-                            .padding(0.5)
-                    }
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.92 : 0.72),
-                        lineWidth: 1.0
-                    )
-                    .padding(0.4)
-                } else if tokens.borderStyle == .runeAccent {
-                    if tokens.elevatedSpecularStrength > 0.05 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: topSpecular, location: 0.0),
-                                        .init(color: Color.clear, location: 0.35)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.9
-                            )
-                            .padding(0.5)
-                    }
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.85 : 0.62),
-                        lineWidth: 1.0
-                    )
-                }
 
-                shape.strokeBorder(
-                    tokens.hairlineBorder,
-                    lineWidth: width
-                )
-
-                if tokens.borderStyle == .runeAccent {
-                    RuneCornerOverlay(
-                        frameColor: tokens.hairlineBorder,
-                        specularColor: Color(hex: tokens.variant.specularBorderHex)
-                            .opacity(tokens.variant.specularBorderOpacity),
-                        accentColor: tokens.primaryAccent,
-                        showsGlow: tokens.glowEnabled && tokens.glowStrength > 0.05
-                    )
-                    .clipShape(shape)
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
-}
-
-private struct RuneCornerOverlay: View {
-    let frameColor: Color
-    let specularColor: Color
-    let accentColor: Color
-    let showsGlow: Bool
-
-    var body: some View {
-        Canvas { context, size in
-            let length: CGFloat = 10
-            let inset: CGFloat = 5.5
-            let chamfer: CGFloat = 3
-            let left = inset
-            let right = size.width - inset
-            let top = inset
-            let bottom = size.height - inset
-
-            // 1. Structural bronze-gold inner frame lines connecting corner brackets
-            var frameTrace = Path()
-            frameTrace.move(to: CGPoint(x: left + length + 4, y: top))
-            frameTrace.addLine(to: CGPoint(x: right - length - 4, y: top))
-            frameTrace.move(to: CGPoint(x: left + length + 4, y: bottom))
-            frameTrace.addLine(to: CGPoint(x: right - length - 4, y: bottom))
-            context.stroke(
-                frameTrace,
-                with: .color(frameColor.opacity(0.75)),
-                style: StrokeStyle(lineWidth: 0.85, lineCap: .round)
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .drawerContainer,
+                placement: .overlay,
+                cornerRadius: inferredCornerRadius,
+                edge: edge,
+                accentColor: tokens.primaryAccent,
+                surfaceFillHex: tokens.variant.drawerFillHex,
+                glowStrengthOverride: reduceTransparency ? 0.0 : nil
             )
-
-            // 2. Corner Sheikah chamfered L-brackets in ancient bronze-gold
-            var corners: [Path] = []
-            var p = Path()
-            p.move(to: CGPoint(x: left, y: top + length))
-            p.addLine(to: CGPoint(x: left, y: top + chamfer))
-            p.addLine(to: CGPoint(x: left + chamfer, y: top))
-            p.addLine(to: CGPoint(x: left + length, y: top))
-            corners.append(p)
-
-            p = Path()
-            p.move(to: CGPoint(x: right - length, y: top))
-            p.addLine(to: CGPoint(x: right - chamfer, y: top))
-            p.addLine(to: CGPoint(x: right, y: top + chamfer))
-            p.addLine(to: CGPoint(x: right, y: top + length))
-            corners.append(p)
-
-            p = Path()
-            p.move(to: CGPoint(x: right, y: bottom - length))
-            p.addLine(to: CGPoint(x: right, y: bottom - chamfer))
-            p.addLine(to: CGPoint(x: right - chamfer, y: bottom))
-            p.addLine(to: CGPoint(x: right - length, y: bottom))
-            corners.append(p)
-
-            p = Path()
-            p.move(to: CGPoint(x: left + length, y: bottom))
-            p.addLine(to: CGPoint(x: left + chamfer, y: bottom))
-            p.addLine(to: CGPoint(x: left, y: bottom - chamfer))
-            p.addLine(to: CGPoint(x: left, y: bottom - length))
-            corners.append(p)
-
-            for path in corners {
-                context.stroke(
-                    path,
-                    with: .color(specularColor.opacity(0.92)),
-                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
-                )
-            }
-
-            // 3. Glowing Sheikah cyan corner node dots inside chamfered elbows
-            let nodeCenters = [
-                CGPoint(x: left + chamfer + 1.5, y: top + chamfer + 1.5),
-                CGPoint(x: right - chamfer - 1.5, y: top + chamfer + 1.5),
-                CGPoint(x: right - chamfer - 1.5, y: bottom - chamfer - 1.5),
-                CGPoint(x: left + chamfer + 1.5, y: bottom - chamfer - 1.5)
-            ]
-            for center in nodeCenters {
-                let dotRect = CGRect(x: center.x - 1.3, y: center.y - 1.3, width: 2.6, height: 2.6)
-                context.fill(
-                    Path(ellipseIn: dotRect),
-                    with: .color(accentColor.opacity(0.92))
-                )
-            }
-
-            // 4. Crisp mid-edge rune telemetry ticks in Sheikah Cyan
-            if size.width > 90 {
-                let midX = size.width * 0.5
-                var tick = Path()
-                tick.move(to: CGPoint(x: midX - 6, y: top))
-                tick.addLine(to: CGPoint(x: midX - 2, y: top + 2.5))
-                tick.addLine(to: CGPoint(x: midX + 2, y: top + 2.5))
-                tick.addLine(to: CGPoint(x: midX + 6, y: top))
-                context.stroke(
-                    tick,
-                    with: .color(accentColor.opacity(0.85)),
-                    style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
-                )
-            }
-            if size.height > 96 {
-                let midY = size.height * 0.5
-                var vTick = Path()
-                vTick.move(to: CGPoint(x: right, y: midY - 5))
-                vTick.addLine(to: CGPoint(x: right - 2.5, y: midY))
-                vTick.addLine(to: CGPoint(x: right, y: midY + 5))
-                context.stroke(
-                    vTick,
-                    with: .color(accentColor.opacity(0.80)),
-                    style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
-                )
-            }
+            .clipShape(shape)
         }
         .allowsHitTesting(false)
-        .shadow(color: showsGlow ? accentColor.opacity(0.32) : .clear, radius: showsGlow ? 2.5 : 0)
     }
 }
 
-// MARK: - Apple Music Aurora Card Modifier
+// MARK: - Unified Parametric Card Modifier
 public struct LiquidCardBackgroundModifier: ViewModifier {
     public let cornerRadius: CGFloat?
     public let strokeColor: Color?
@@ -500,37 +295,35 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
 
         content
             .background(
-                auroraCardBackground(accent: accent, tokens: tokens)
+                auroraCardBackground(accent: accent, tokens: tokens, radius: radius)
             )
             .clipShape(shape)
             .overlay(
-                cardRimOverlay(for: tokens, shape: shape)
+                cardRimOverlay(for: tokens, shape: shape, radius: radius, accent: accent)
             )
             .background {
-                if tokens.isNeumorphic && !reduceTransparency {
-                    PurahNeumorphicSeatedShadowBackground(
+                if !reduceTransparency && !tokens.surfaceSpec.cardOuterShadows.isEmpty {
+                    PurahSeatedShadowStackBackground(
                         shape: shape,
                         baseFill: tokens.cardFill,
-                        isDark: tokens.isDark,
-                        lightColor: tokens.neumorphicLightShadowColor,
-                        darkColor: tokens.neumorphicDarkShadowColor,
-                        isHovered: false,
-                        isPressed: false
+                        shadows: tokens.surfaceSpec.cardOuterShadows,
+                        tokens: tokens,
+                        accent: accent
                     )
                 }
             }
-            .shadow(
-                color: tokens.isNeumorphic ? .clear : tokens.elevatedBottomContactShadow,
-                radius: tokens.isNeumorphic ? 0 : (tokens.backdropMode == .opaqueMatte && !tokens.isDark ? 3 : 2.5),
-                x: 0,
-                y: tokens.isNeumorphic ? 0 : 1.2
-            )
     }
 
     @ViewBuilder
-    private func auroraCardBackground(accent: Color, tokens: PurahSurfaceTokens) -> some View {
+    private func auroraCardBackground(
+        accent: Color,
+        tokens: PurahSurfaceTokens,
+        radius: CGFloat
+    ) -> some View {
         let isDark = tokens.isDark
         let secondary = accent.harmonicSecondary()
+        let spec = tokens.surfaceSpec
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .elevatedCard)
 
         ZStack {
             if reduceTransparency {
@@ -540,7 +333,7 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
                     .fill(tokens.cardFill)
                     .allowsHitTesting(false)
 
-                if tokens.auroraEnabled {
+                if tokens.auroraEnabled && !replacesAll {
                     LinearGradient(
                         stops: [
                             .init(color: accent.opacity(isDark ? 0.11 : 0.045), location: 0.0),
@@ -554,104 +347,80 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
                     .allowsHitTesting(false)
                 }
 
-                PurahTopLightSheenOverlay(
-                    strength: tokens.topLightSheenStrength * 0.72,
-                    isDark: isDark,
-                    backdropMode: tokens.backdropMode,
-                    grainKind: tokens.grainKind
-                )
+                if !replacesAll {
+                    PurahTopLightSheenOverlay(
+                        strength: spec.topLightSheenStrength * 0.72,
+                        isDark: isDark,
+                        backdropMode: spec.backdropMode,
+                        crispness: spec.sheenSpecularCrispness
+                    )
 
-                PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity * 0.55,
-                    scale: tokens.grainScale,
-                    isDark: isDark
-                )
+                    PurahMaterialGrainOverlay(
+                        texture: spec.texture,
+                        themeId: tokens.themeId,
+                        isDark: isDark,
+                        intensityScale: 0.55
+                    )
+                }
             }
+
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .elevatedCard,
+                placement: .underlay,
+                cornerRadius: radius,
+                accentColor: accent,
+                surfaceFillHex: tokens.variant.cardFillHex,
+                glowStrengthOverride: reduceTransparency ? 0.0 : nil
+            )
         }
     }
 
     @ViewBuilder
-    private func cardRimOverlay(for tokens: PurahSurfaceTokens, shape: RoundedRectangle) -> some View {
-        let topSpecular = tokens.elevatedTopCatchlight
-        let isDark = tokens.isDark
+    private func cardRimOverlay(
+        for tokens: PurahSurfaceTokens,
+        shape: RoundedRectangle,
+        radius: CGFloat,
+        accent: Color
+    ) -> some View {
+        let spec = tokens.surfaceSpec
+        let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .elevatedCard)
 
-        Group {
+        ZStack {
             if reduceTransparency {
                 shape.strokeBorder(
                     tokens.hairlineBorder,
-                    lineWidth: tokens.geometry.borderWidth
+                    lineWidth: CGFloat(tokens.geometry.borderWidth)
                 )
-            } else if tokens.isNeumorphic {
-                PurahNeumorphicInnerPillowOverlay(
-                    shape: shape,
-                    isDark: isDark,
-                    lightColor: tokens.neumorphicLightShadowColor,
-                    darkColor: tokens.neumorphicDarkShadowColor,
-                    isPressed: false
-                )
-            } else if tokens.materialPreset == .liquidGlass {
-                ZStack {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [topSpecular, topSpecular.opacity(0.18), Color.clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.9
-                    )
-                    .padding(0.5)
-                    PurahBottomContactBevelOverlay(
-                        shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(isDark ? 0.72 : 0.48),
-                        lineWidth: 0.85
-                    )
-                    shape.strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-                }
             } else {
-                ZStack {
-                    if tokens.elevatedSpecularStrength > 0.05 {
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    stops: tokens.borderStyle == .razorHairline
-                                        ? [
-                                            .init(color: topSpecular, location: 0.0),
-                                            .init(color: topSpecular.opacity(0.22), location: 0.16),
-                                            .init(color: Color.clear, location: 0.34)
-                                        ]
-                                        : [
-                                            .init(color: topSpecular, location: 0.0),
-                                            .init(color: topSpecular.opacity(isDark ? 0.12 : 0.30), location: 0.45),
-                                            .init(color: Color.clear, location: 1.0)
-                                        ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: tokens.borderStyle == .razorHairline ? 1.0 : 0.95
-                            )
-                            .padding(0.5)
-                    }
-
-                    PurahBottomContactBevelOverlay(
+                if !replacesAll {
+                    PurahInnerShadowStackOverlay(
                         shape: shape,
-                        shadowColor: tokens.elevatedBottomContactShadow.opacity(
-                            tokens.borderStyle == .razorHairline
-                                ? (isDark ? 0.92 : 0.72)
-                                : (isDark ? 0.82 : 0.62)
-                        ),
-                        lineWidth: 1.0
-                    )
-                    .padding(tokens.borderStyle == .bevelTactile ? -0.35 : 0.4)
-
-                    shape.strokeBorder(
-                        tokens.borderStyle == .razorHairline || tokens.borderStyle == .runeAccent
-                            ? tokens.hairlineBorder
-                            : tokens.cardBorder,
-                        lineWidth: tokens.geometry.borderWidth
+                        shadows: spec.cardInnerShadows,
+                        tokens: tokens,
+                        accent: accent
                     )
                 }
+
+                PurahStrokeStackOverlay(
+                    shape: shape,
+                    strokes: spec.cardStrokes,
+                    slot: .elevatedCard,
+                    tokens: tokens,
+                    accent: accent
+                )
             }
+
+            PurahSurfaceCustomChromeLayer(
+                tokens: tokens,
+                slot: .elevatedCard,
+                placement: .overlay,
+                cornerRadius: radius,
+                accentColor: accent,
+                surfaceFillHex: tokens.variant.cardFillHex,
+                glowStrengthOverride: reduceTransparency ? 0.0 : nil
+            )
+            .clipShape(shape)
         }
         .allowsHitTesting(false)
     }
@@ -661,12 +430,14 @@ public extension View {
     func liquidDrawerBackground(
         shape: UnevenRoundedRectangle,
         accentColor: Color,
-        includesOuterShadow: Bool = true
+        includesOuterShadow: Bool = true,
+        edge: ScreenEdge? = nil
     ) -> some View {
         modifier(LiquidDrawerBackgroundModifier(
             shape: shape,
             accentColor: accentColor,
-            includesOuterShadow: includesOuterShadow
+            includesOuterShadow: includesOuterShadow,
+            edge: edge
         ))
     }
 

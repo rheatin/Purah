@@ -9,6 +9,9 @@ public enum ThemePackStoreError: LocalizedError, Equatable, Sendable {
     case cannotShadowBuiltIn
     case notFound
     case invalidHexColor
+    case bundleTooLarge
+    case invalidBundleStructure
+    case unsafeBundlePath
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +22,9 @@ public enum ThemePackStoreError: LocalizedError, Equatable, Sendable {
         case .cannotShadowBuiltIn: return "An imported theme cannot shadow a built-in theme."
         case .notFound: return "The requested theme pack was not found."
         case .invalidHexColor: return "The theme pack contains an invalid hex color."
+        case .bundleTooLarge: return "The theme bundle exceeds the maximum allowed size."
+        case .invalidBundleStructure: return "The theme bundle is missing a valid theme.json manifest."
+        case .unsafeBundlePath: return "The theme bundle contains an unsafe or escaping file path."
         }
     }
 }
@@ -64,6 +70,9 @@ public final class ThemePackStore: Sendable {
     public static let themePackOverridesKey = "purah.themePackOverrides"
     public static let liquidNativeId = "liquid-native"
     public static let maxThemePackBytes = 2_000_000
+    public static let maxThemeBundleBytes = 20_000_000
+    public static let maxThemeBundleFileCount = 64
+    public static let bundleManifestFilename = "theme.json"
     private static let fileExtension = "purahtheme"
 
     public private(set) var importedPacks: [PurahThemePack] = [] {
@@ -72,10 +81,14 @@ public final class ThemePackStore: Sendable {
     public private(set) var overridesByThemeId: [String: PurahThemeUserOverride] = [:]
     public var activeThemePackId: String
     public var forceMonochromePods: Bool
+    public private(set) var stateRevision: UInt64 = 0
 
     @ObservationIgnored public let themesDirectory: URL
     @ObservationIgnored private let userDefaults: UserDefaults
     @ObservationIgnored private var cachedSortedPacks: [PurahThemePack]?
+    @ObservationIgnored private var bundleDirectoriesByThemeId: [String: URL] = [:]
+    @ObservationIgnored private var itemURLsByThemeId: [String: URL] = [:]
+    @ObservationIgnored private var resolvedPacks: [String: PurahThemePack] = [:]
 
     public init(
         themesDirectory: URL,
@@ -92,6 +105,102 @@ public final class ThemePackStore: Sendable {
             reloadImportedThemes()
         }
         normalizeActiveThemePackIdIfNeeded()
+    }
+
+    public convenience init(
+        directoryURL: URL,
+        userDefaults: UserDefaults,
+        initialImportedPacks: [PurahThemePack] = []
+    ) {
+        self.init(
+            themesDirectory: directoryURL,
+            defaults: userDefaults,
+            initialImportedPacks: initialImportedPacks
+        )
+    }
+
+    public func bundleDirectoryURL(for themeId: String) -> URL? {
+        bundleDirectoriesByThemeId[themeId]
+    }
+
+    /// Safely resolves a bundle-relative asset path (e.g. `textures/grain.png`, `fonts/custom.otf`,
+    /// `renderer.dylib`) inside an imported `.purahtheme/` directory bundle.
+    /// Strictly rejects absolute paths, `..` traversal, backslashes, NUL bytes, and any symlink
+    /// that resolves outside the canonical bundle root.
+    public func resolveBundleAssetURL(themeId: String, relativePath: String) -> URL? {
+        guard let bundleDir = bundleDirectoryURL(for: themeId) else {
+            return nil
+        }
+        return Self.safeResolveAssetURL(relativePath: relativePath, inside: bundleDir)
+    }
+
+    public static func isSafeRelativeBundlePath(_ relativePath: String) -> Bool {
+        let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed == relativePath else { return false }
+        guard !relativePath.contains("\0") else { return false }
+        guard !relativePath.hasPrefix("/"), !relativePath.hasPrefix("~"), !relativePath.contains("\\") else {
+            return false
+        }
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.isEmpty else { return false }
+        for component in components {
+            if component.isEmpty || component == "." || component == ".." {
+                return false
+            }
+        }
+        return true
+    }
+
+    public static func safeResolveAssetURL(
+        relativePath: String,
+        inside bundleDirectory: URL,
+        maxFileBytes: Int = ThemePackStore.maxThemeBundleBytes
+    ) -> URL? {
+        guard isSafeRelativeBundlePath(relativePath) else {
+            return nil
+        }
+        let canonicalRoot = bundleDirectory.resolvingSymlinksInPath().standardizedFileURL
+        var rootIsDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonicalRoot.path, isDirectory: &rootIsDir),
+              rootIsDir.boolValue else {
+            return nil
+        }
+        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+
+        var candidate = canonicalRoot
+        for component in relativePath.split(separator: "/") {
+            candidate.appendPathComponent(String(component), isDirectory: false)
+        }
+
+        // Verify the entry exists and is not a directory before/after symlink resolution.
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir),
+              !isDir.boolValue else {
+            return nil
+        }
+
+        let canonicalCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL
+        guard canonicalCandidate.path.hasPrefix(rootPrefix),
+              canonicalCandidate.path != canonicalRoot.path else {
+            return nil
+        }
+
+        var canonicalIsDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonicalCandidate.path, isDirectory: &canonicalIsDir),
+              !canonicalIsDir.boolValue else {
+            return nil
+        }
+
+        if let values = try? canonicalCandidate.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) {
+            if values.isRegularFile == false {
+                return nil
+            }
+            if let fileSize = values.fileSize, fileSize > maxFileBytes {
+                return nil
+            }
+        }
+
+        return canonicalCandidate
     }
 
     public var allPacks: [PurahThemePack] {
@@ -115,11 +224,19 @@ public final class ThemePackStore: Sendable {
     }
 
     public func resolvedPack(for id: String) -> PurahThemePack {
-        let base = rawPack(for: id) ?? BuiltInThemePacks.liquidNative
-        guard let override = overridesByThemeId[base.id], !override.isEmpty else {
-            return base
+        _ = stateRevision
+        if let cached = resolvedPacks[id] {
+            return cached
         }
-        return override.applying(to: base)
+        let base = rawPack(for: id) ?? BuiltInThemePacks.liquidNative
+        let resolved: PurahThemePack
+        if let override = overridesByThemeId[base.id], !override.isEmpty {
+            resolved = override.applying(to: base)
+        } else {
+            resolved = base
+        }
+        resolvedPacks[id] = resolved
+        return resolved
     }
 
     public var activeThemePack: PurahThemePack {
@@ -153,11 +270,13 @@ public final class ThemePackStore: Sendable {
             overridesByThemeId[themeId] = entry
         }
         persistOverrides()
+        bumpStateRevision()
     }
 
     public func resetOverrides(for themeId: String) {
         guard overridesByThemeId.removeValue(forKey: themeId) != nil else { return }
         persistOverrides()
+        bumpStateRevision()
     }
 
     private static func loadOverrides(from defaults: UserDefaults) -> [String: PurahThemeUserOverride] {
@@ -179,6 +298,11 @@ public final class ThemePackStore: Sendable {
         }
     }
 
+    private func bumpStateRevision() {
+        stateRevision &+= 1
+        resolvedPacks.removeAll()
+    }
+
     public var effectivePodAccentPolicy: PurahPodAccentPolicy {
         forceMonochromePods ? .monochrome : activeThemePack.podAccentPolicy
     }
@@ -196,12 +320,82 @@ public final class ThemePackStore: Sendable {
         try validate(pack)
         let fileURL = sanitizedFileURL(for: pack.id)
         try FileManager.default.createDirectory(at: themesDirectory, withIntermediateDirectories: true)
+        if let existingURL = itemURLsByThemeId[pack.id], existingURL != fileURL {
+            try? FileManager.default.removeItem(at: existingURL)
+        }
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDir), isDir.boolValue {
+                try FileManager.default.removeItem(at: fileURL)
+            }
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let output = try encoder.encode(pack)
         try output.write(to: fileURL, options: .atomic)
+        bundleDirectoriesByThemeId.removeValue(forKey: pack.id)
+        itemURLsByThemeId[pack.id] = fileURL
         importedPacks.removeAll { $0.id == pack.id }
         importedPacks.append(pack)
+        bumpStateRevision()
+        return pack
+    }
+
+    public func importThemeBundle(from sourceBundleURL: URL) throws -> PurahThemePack {
+        let canonicalSource = sourceBundleURL.resolvingSymlinksInPath().standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonicalSource.path, isDirectory: &isDir),
+              isDir.boolValue else {
+            throw ThemePackStoreError.invalidBundleStructure
+        }
+
+        try validateBundleDirectory(canonicalSource, rejectEscapingSymlinks: true)
+
+        guard let manifestURL = Self.safeResolveAssetURL(
+            relativePath: Self.bundleManifestFilename,
+            inside: canonicalSource,
+            maxFileBytes: Self.maxThemePackBytes
+        ) else {
+            throw ThemePackStoreError.invalidBundleStructure
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: manifestURL)
+        } catch {
+            throw ThemePackStoreError.invalidJSON
+        }
+        guard data.count <= Self.maxThemePackBytes else {
+            throw ThemePackStoreError.bundleTooLarge
+        }
+
+        let pack: PurahThemePack
+        do {
+            pack = try JSONDecoder().decode(PurahThemePack.self, from: data)
+        } catch {
+            throw ThemePackStoreError.invalidJSON
+        }
+        try validate(pack)
+
+        let destinationURL = sanitizedFileURL(for: pack.id)
+        try FileManager.default.createDirectory(at: themesDirectory, withIntermediateDirectories: true)
+
+        let canonicalDestination = destinationURL.resolvingSymlinksInPath().standardizedFileURL
+        if canonicalSource != canonicalDestination {
+            if let existingURL = itemURLsByThemeId[pack.id],
+               existingURL.resolvingSymlinksInPath().standardizedFileURL != canonicalDestination {
+                try? FileManager.default.removeItem(at: existingURL)
+            }
+            try? FileManager.default.removeItem(at: destinationURL)
+            try FileManager.default.copyItem(at: canonicalSource, to: destinationURL)
+        }
+
+        let installedCanonical = destinationURL.resolvingSymlinksInPath().standardizedFileURL
+        bundleDirectoriesByThemeId[pack.id] = installedCanonical
+        itemURLsByThemeId[pack.id] = destinationURL
+        importedPacks.removeAll { $0.id == pack.id }
+        importedPacks.append(pack)
+        bumpStateRevision()
         return pack
     }
 
@@ -221,26 +415,37 @@ public final class ThemePackStore: Sendable {
         guard let pack = importedPacks.first(where: { $0.id == id }) else {
             throw ThemePackStoreError.notFound
         }
+        let targetURL = itemURLsByThemeId[pack.id] ?? sanitizedFileURL(for: pack.id)
         do {
-            try FileManager.default.removeItem(at: sanitizedFileURL(for: pack.id))
+            try FileManager.default.removeItem(at: targetURL)
         } catch CocoaError.fileNoSuchFile {
             // A missing file is already the desired on-disk state.
         }
+        let sanitizedURL = sanitizedFileURL(for: pack.id)
+        if sanitizedURL != targetURL {
+            try? FileManager.default.removeItem(at: sanitizedURL)
+        }
+        bundleDirectoriesByThemeId.removeValue(forKey: id)
+        itemURLsByThemeId.removeValue(forKey: id)
         importedPacks.removeAll { $0.id == id }
         resetOverrides(for: id)
         if activeThemePackId == id {
             setActiveThemePack(id: Self.liquidNativeId)
         }
+        bumpStateRevision()
     }
 
     public func reloadImportedThemes() {
-        let files: [URL]
+        defer { bumpStateRevision() }
+        let entries: [URL]
         do {
-            files = try FileManager.default.contentsOfDirectory(
+            entries = try FileManager.default.contentsOfDirectory(
                 at: themesDirectory,
-                includingPropertiesForKeys: [.fileSizeKey]
+                includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey, .isSymbolicLinkKey]
             )
         } catch CocoaError.fileReadNoSuchFile {
+            bundleDirectoriesByThemeId = [:]
+            itemURLsByThemeId = [:]
             importedPacks = []
             return
         } catch {
@@ -248,26 +453,126 @@ public final class ThemePackStore: Sendable {
         }
 
         var seenIDs = Set<String>()
-        importedPacks = files
-            .filter { $0.pathExtension.lowercased() == Self.fileExtension }
-            .compactMap { fileURL -> PurahThemePack? in
-                if let fileSize = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                   fileSize > Self.maxThemePackBytes {
-                    DiagnosticLogger.shared.warn("Theme", "Skipping oversized theme file (>2 MB): \(fileURL.lastPathComponent)")
-                    return nil
+        var loadedBundles: [String: URL] = [:]
+        var loadedItemURLs: [String: URL] = [:]
+        var loadedPacks: [PurahThemePack] = []
+
+        for entryURL in entries where entryURL.pathExtension.lowercased() == Self.fileExtension {
+            let values = try? entryURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+            let isDirectory = values?.isDirectory ?? false
+
+            if isDirectory {
+                guard let pack = loadDirectoryBundle(at: entryURL) else {
+                    continue
                 }
-                guard let data = try? Data(contentsOf: fileURL),
+                guard !BuiltInThemePacks.builtInIDs.contains(pack.id),
+                      seenIDs.insert(pack.id).inserted else {
+                    continue
+                }
+                loadedBundles[pack.id] = entryURL.resolvingSymlinksInPath().standardizedFileURL
+                loadedItemURLs[pack.id] = entryURL
+                loadedPacks.append(pack)
+            } else {
+                if let fileSize = values?.fileSize,
+                   fileSize > Self.maxThemePackBytes {
+                    DiagnosticLogger.shared.warn("Theme", "Skipping oversized theme file (>2 MB): \(entryURL.lastPathComponent)")
+                    continue
+                }
+                guard let data = try? Data(contentsOf: entryURL),
                       data.count <= Self.maxThemePackBytes,
                       let pack = try? JSONDecoder().decode(PurahThemePack.self, from: data) else {
-                    return nil
+                    continue
                 }
                 guard (try? validate(pack)) != nil,
                       !BuiltInThemePacks.builtInIDs.contains(pack.id),
                       seenIDs.insert(pack.id).inserted else {
-                    return nil
+                    continue
                 }
-                return pack
+                loadedItemURLs[pack.id] = entryURL
+                loadedPacks.append(pack)
             }
+        }
+
+        bundleDirectoriesByThemeId = loadedBundles
+        itemURLsByThemeId = loadedItemURLs
+        importedPacks = loadedPacks
+    }
+
+    private func loadDirectoryBundle(at bundleURL: URL) -> PurahThemePack? {
+        let canonicalBundle = bundleURL.resolvingSymlinksInPath().standardizedFileURL
+        let canonicalThemesDirectory = themesDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let rootPath = canonicalThemesDirectory.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard canonicalBundle.path == rootPath || canonicalBundle.path.hasPrefix(rootPrefix) else {
+            DiagnosticLogger.shared.warn(
+                "Theme",
+                "Rejected theme bundle outside canonical directory: \(canonicalBundle.lastPathComponent)"
+            )
+            return nil
+        }
+        do {
+            try validateBundleDirectory(canonicalBundle, rejectEscapingSymlinks: false)
+        } catch {
+            DiagnosticLogger.shared.warn("Theme", "Skipping invalid/oversized theme bundle \(bundleURL.lastPathComponent): \(error.localizedDescription)")
+            return nil
+        }
+
+        guard let manifestURL = Self.safeResolveAssetURL(
+            relativePath: Self.bundleManifestFilename,
+            inside: canonicalBundle,
+            maxFileBytes: Self.maxThemePackBytes
+        ) else {
+            return nil
+        }
+        guard let data = try? Data(contentsOf: manifestURL),
+              data.count <= Self.maxThemePackBytes,
+              let pack = try? JSONDecoder().decode(PurahThemePack.self, from: data) else {
+            return nil
+        }
+        guard (try? validate(pack)) != nil else {
+            return nil
+        }
+        return pack
+    }
+
+    private func validateBundleDirectory(_ canonicalRoot: URL, rejectEscapingSymlinks: Bool) throws {
+        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        guard let enumerator = FileManager.default.enumerator(
+            at: canonicalRoot,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        ) else {
+            throw ThemePackStoreError.invalidBundleStructure
+        }
+
+        var totalBytes = 0
+        var fileCount = 0
+
+        for case let itemURL as URL in enumerator {
+            if itemURL.lastPathComponent == ".DS_Store" {
+                continue
+            }
+            let values = try? itemURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            if values?.isSymbolicLink == true {
+                let resolvedTarget = itemURL.resolvingSymlinksInPath().standardizedFileURL
+                if !resolvedTarget.path.hasPrefix(rootPrefix) {
+                    if rejectEscapingSymlinks {
+                        throw ThemePackStoreError.unsafeBundlePath
+                    }
+                    continue
+                }
+            }
+            if values?.isRegularFile == true && values?.isSymbolicLink != true {
+                fileCount += 1
+                if fileCount > Self.maxThemeBundleFileCount {
+                    throw ThemePackStoreError.bundleTooLarge
+                }
+                totalBytes += values?.fileSize ?? 0
+                if totalBytes > Self.maxThemeBundleBytes {
+                    throw ThemePackStoreError.bundleTooLarge
+                }
+            }
+        }
     }
 
     public func reloadPreferencesFromDefaults() {
@@ -276,6 +581,7 @@ public final class ThemePackStore: Sendable {
         forceMonochromePods = userDefaults.bool(forKey: Self.forceMonochromePodsKey)
         overridesByThemeId = Self.loadOverrides(from: userDefaults)
         normalizeActiveThemePackIdIfNeeded()
+        bumpStateRevision()
     }
 
     private func normalizeActiveThemePackIdIfNeeded() {
@@ -285,14 +591,20 @@ public final class ThemePackStore: Sendable {
     }
 
     public func setActiveThemePack(id: String) {
-        guard allPacks.contains(where: { $0.id == id }) else { return }
+        guard allPacks.contains(where: { $0.id == id }),
+              activeThemePackId != id || userDefaults.string(forKey: Self.activeThemePackIdKey) != id else {
+            return
+        }
         activeThemePackId = id
         userDefaults.set(id, forKey: Self.activeThemePackIdKey)
+        bumpStateRevision()
     }
 
     public func setForceMonochromePods(_ enabled: Bool) {
+        guard forceMonochromePods != enabled else { return }
         forceMonochromePods = enabled
         userDefaults.set(enabled, forKey: Self.forceMonochromePodsKey)
+        bumpStateRevision()
     }
 
     public func resolvedPodHex(
@@ -330,11 +642,20 @@ public final class ThemePackStore: Sendable {
         guard validHexColors(in: pack) else {
             throw ThemePackStoreError.invalidHexColor
         }
+        if let texturePath = pack.surfaceSpec?.texture.assetRelativePath,
+           !Self.isSafeRelativeBundlePath(texturePath) {
+            throw ThemePackStoreError.unsafeBundlePath
+        }
+        if let bundledFonts = pack.bundledFonts {
+            for fontPath in bundledFonts where !Self.isSafeRelativeBundlePath(fontPath) {
+                throw ThemePackStoreError.unsafeBundlePath
+            }
+        }
     }
 
     private func validHexColors(in pack: PurahThemePack) -> Bool {
         let variants = [pack.dark, pack.light].compactMap { $0 }
-        return variants.allSatisfy { variant in
+        let variantsValid = variants.allSatisfy { variant in
             let paletteHexes = [
                 variant.surface0Hex, variant.surface1Hex, variant.surface2Hex, variant.surface3Hex, variant.surface4Hex,
                 variant.drawerFillHex, variant.cardFillHex, variant.controlFillHex, variant.controlElevatedFillHex,
@@ -345,6 +666,11 @@ public final class ThemePackStore: Sendable {
             return (paletteHexes + terminalHexes + variant.terminal.ansi16Hex + variant.podPalette.values)
                 .allSatisfy { HexColor.parse($0) != nil }
         }
+        guard variantsValid else { return false }
+        if let spec = pack.surfaceSpec {
+            return spec.customHexColors.allSatisfy { HexColor.parse($0) != nil }
+        }
+        return true
     }
 
     private func sanitizedFileURL(for id: String) -> URL {

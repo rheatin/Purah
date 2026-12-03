@@ -593,10 +593,11 @@ public struct SteppedRailContainerView: View {
                 .fill(tintColor.opacity(0.85))
                 .overlay(
                     PurahRailFinishOverlay(
-                        finish: surfaceTokens.railFinish,
+                        tokens: surfaceTokens,
                         barWidth: barW,
                         cornerRadius: barRadius,
-                        tintColor: tintColor
+                        tintColor: tintColor,
+                        edge: edge
                     )
                 )
                 .frame(width: barW, height: height)

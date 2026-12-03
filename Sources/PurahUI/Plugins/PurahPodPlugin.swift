@@ -65,10 +65,11 @@ public struct PurahHostRailBarView: View {
                     )
                     .overlay(
                         PurahRailFinishOverlay(
-                            finish: tokens.railFinish,
+                            tokens: tokens,
                             barWidth: barW,
                             cornerRadius: barW / 2,
-                            tintColor: activeColor
+                            tintColor: activeColor,
+                            edge: context.edge
                         )
                     )
                     .frame(width: barW, height: barH)
@@ -77,10 +78,11 @@ public struct PurahHostRailBarView: View {
                     .fill(activeColor.opacity(hasContent ? 0.88 : 0.40))
                     .overlay(
                         PurahRailFinishOverlay(
-                            finish: tokens.railFinish,
+                            tokens: tokens,
                             barWidth: barW,
                             cornerRadius: radius,
-                            tintColor: activeColor
+                            tintColor: activeColor,
+                            edge: context.edge
                         )
                     )
                     .frame(width: barW, height: barH)

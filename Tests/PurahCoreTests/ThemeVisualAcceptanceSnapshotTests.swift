@@ -10,6 +10,10 @@ import AppKit
 struct ThemeVisualAcceptanceSnapshotTests {
     private static let retinaScale: CGFloat = 2.0
 
+    private static var shouldCapture: Bool {
+        ProcessInfo.processInfo.environment["PURAH_CAPTURE_SNAPSHOTS"] == "1"
+    }
+
     private func outputDirectory() throws -> URL {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -20,68 +24,90 @@ struct ThemeVisualAcceptanceSnapshotTests {
         return root
     }
 
+    private func renderRetinaBitmap<V: View>(
+        _ view: V,
+        size: CGSize,
+        isDark: Bool,
+        settleInterval: TimeInterval = 0.06
+    ) throws -> NSBitmapImageRep {
+        try autoreleasepool { () -> NSBitmapImageRep in
+            let appearance = try #require(NSAppearance(named: isDark ? .darkAqua : .aqua))
+            let rootView = view
+                .environment(\.colorScheme, isDark ? .dark : .light)
+                .frame(width: size.width, height: size.height)
+
+            let hosting = NSHostingView(rootView: rootView)
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.appearance = appearance
+
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.appearance = appearance
+            window.contentView = hosting
+            window.layoutIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            if settleInterval > 0 {
+                RunLoop.main.run(until: Date().addingTimeInterval(settleInterval))
+                hosting.layoutSubtreeIfNeeded()
+            }
+
+            let pixelW = Int((size.width * Self.retinaScale).rounded())
+            let pixelH = Int((size.height * Self.retinaScale).rounded())
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pixelW,
+                pixelsHigh: pixelH,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else {
+                window.orderOut(nil)
+                window.contentView = nil
+                throw NSError(domain: "ThemeAcceptance", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Failed to allocate 2x Retina NSBitmapImageRep"
+                ])
+            }
+            rep.size = size
+
+            appearance.performAsCurrentDrawingAppearance {
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            }
+            window.orderOut(nil)
+            window.contentView = nil
+            return rep
+        }
+    }
+
     @discardableResult
     private func renderRetinaPNG<V: View>(
         _ view: V,
         size: CGSize,
         isDark: Bool,
         to url: URL
-    ) throws -> (pixelsWide: Int, pixelsHigh: Int, byteCount: Int) {
-        let appearance = try #require(NSAppearance(named: isDark ? .darkAqua : .aqua))
-        let rootView = view
-            .environment(\.colorScheme, isDark ? .dark : .light)
-            .frame(width: size.width, height: size.height)
-
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = NSRect(origin: .zero, size: size)
-        hosting.appearance = appearance
-
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.appearance = appearance
-        window.contentView = hosting
-        window.layoutIfNeeded()
-        hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-        hosting.layoutSubtreeIfNeeded()
-
-        let pixelW = Int((size.width * Self.retinaScale).rounded())
-        let pixelH = Int((size.height * Self.retinaScale).rounded())
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixelW,
-            pixelsHigh: pixelH,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else {
-            throw NSError(domain: "ThemeAcceptance", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Failed to allocate 2x Retina NSBitmapImageRep"
-            ])
+    ) async throws -> (pixelsWide: Int, pixelsHigh: Int, byteCount: Int) {
+        let result = try autoreleasepool { () -> (pixelsWide: Int, pixelsHigh: Int, byteCount: Int) in
+            let rep = try renderRetinaBitmap(view, size: size, isDark: isDark)
+            guard let png = rep.representation(using: .png, properties: [:]) else {
+                throw NSError(domain: "ThemeAcceptance", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "Failed to encode PNG for \(url.lastPathComponent)"
+                ])
+            }
+            try png.write(to: url, options: .atomic)
+            return (rep.pixelsWide, rep.pixelsHigh, png.count)
         }
-        rep.size = size
-
-        appearance.performAsCurrentDrawingAppearance {
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        }
-        guard let png = rep.representation(using: .png, properties: [:]) else {
-            throw NSError(domain: "ThemeAcceptance", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Failed to encode PNG for \(url.lastPathComponent)"
-            ])
-        }
-        try png.write(to: url, options: .atomic)
-        window.orderOut(nil)
-        return (rep.pixelsWide, rep.pixelsHigh, png.count)
+        await Task.yield()
+        return result
     }
 
     // MARK: - Simulated Desktop Wallpaper Backdrop
@@ -186,7 +212,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
                     .fill(accent.opacity(0.88))
                     .overlay(
                         PurahRailFinishOverlay(
-                            finish: tokens.railFinish,
+                            tokens: tokens,
                             barWidth: 8,
                             cornerRadius: 4,
                             tintColor: accent
@@ -389,11 +415,12 @@ struct ThemeVisualAcceptanceSnapshotTests {
 
                                 // Zoom 8pt physical bar cleanly by 4x -> 32x240 visual macro
                                 HStack(spacing: 14) {
+                                    let railTokens = PurahSurfaceTokens(themePack: pack, colorScheme: .dark)
                                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                                         .fill(accent.opacity(0.90))
                                         .overlay(
                                             PurahRailFinishOverlay(
-                                                finish: finish,
+                                                tokens: railTokens,
                                                 barWidth: 8,
                                                 cornerRadius: 4,
                                                 tintColor: accent
@@ -507,7 +534,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
         .environment(\.colorScheme, scheme)
     }
 
-    private func renderElevationPolarityCloseup(size: CGSize, to url: URL) throws {
+    private func renderElevationPolarityCloseup(size: CGSize, to url: URL) async throws {
         let theme = ThemeManager.shared
         let colSize = CGSize(width: 256, height: 268)
         var columnImages: [NSImage] = []
@@ -517,7 +544,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             let tempURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("purah-polarity-\(pack.id)-\(UUID().uuidString).png")
             defer { try? FileManager.default.removeItem(at: tempURL) }
-            try renderRetinaPNG(
+            try await renderRetinaPNG(
                 elevationPolarityColumn(pack: pack),
                 size: colSize,
                 isDark: isDark,
@@ -552,7 +579,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             }
             .padding(22)
         }
-        try renderRetinaPNG(composed, size: size, isDark: true, to: url)
+        try await renderRetinaPNG(composed, size: size, isDark: true, to: url)
     }
 
     // MARK: - Markdown Option C & Solid Button Contrast Specimen
@@ -709,7 +736,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
         .environment(\.colorScheme, .dark)
     }
 
-    private func renderMarkdownOptionCAndCopyPill(size: CGSize, to url: URL) throws {
+    private func renderMarkdownOptionCAndCopyPill(size: CGSize, to url: URL) async throws {
         let theme = ThemeManager.shared
         let targetPacks = [BuiltInThemePacks.daylightPaper, BuiltInThemePacks.sheikahSlate]
         let colSize = CGSize(width: 454, height: 472)
@@ -726,7 +753,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
                     .padding(12)
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            try renderRetinaPNG(wrapped, size: colSize, isDark: true, to: tempURL)
+            try await renderRetinaPNG(wrapped, size: colSize, isDark: true, to: tempURL)
             if let img = NSImage(contentsOf: tempURL) {
                 columnImages.append(img)
             }
@@ -755,7 +782,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             }
             .padding(18)
         }
-        try renderRetinaPNG(composed, size: size, isDark: true, to: url)
+        try await renderRetinaPNG(composed, size: size, isDark: true, to: url)
     }
 
     // MARK: - Real Tight-Margin Clipboard Drawer Specimen (Tactile Studio Dark & Light)
@@ -855,7 +882,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             .tint(accent)
     }
 
-    private func renderRealClipboardDrawerTactileStudio(size: CGSize, to url: URL) throws {
+    private func renderClipboardDrawerHalfBitmaps() async throws -> [(label: String, rep: NSBitmapImageRep)] {
         let pack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
         let defaults = TestDefaults.make(TestDefaults.uniqueName("acceptance_clipboard_tactile"))
         let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
@@ -899,11 +926,8 @@ struct ThemeVisualAcceptanceSnapshotTests {
         ]
 
         let halfSize = CGSize(width: 398, height: 500)
-        var halfImages: [NSImage] = []
+        var bitmaps: [(String, NSBitmapImageRep)] = []
         for isDark in [true, false] {
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("purah-clipboard-\(isDark)-\(UUID().uuidString).png")
-            defer { try? FileManager.default.removeItem(at: tempURL) }
             let halfView = ZStack {
                 simulatedDesktopBackdrop(isDark: isDark)
                 makeIsolatedClipboardDrawer(
@@ -914,10 +938,21 @@ struct ThemeVisualAcceptanceSnapshotTests {
                     service: service
                 )
             }
-            try renderRetinaPNG(halfView, size: halfSize, isDark: isDark, to: tempURL)
-            if let img = NSImage(contentsOf: tempURL) {
-                halfImages.append(img)
-            }
+            let rep = try renderRetinaBitmap(halfView, size: halfSize, isDark: isDark, settleInterval: 0.025)
+            bitmaps.append((isDark ? "Dark" : "Light", rep))
+            await Task.yield()
+        }
+        try #require(bitmaps.count == 2)
+        return bitmaps
+    }
+
+    private func renderRealClipboardDrawerTactileStudio(size: CGSize, to url: URL) async throws {
+        let bitmaps = try await renderClipboardDrawerHalfBitmaps()
+        let halfSize = CGSize(width: 398, height: 500)
+        let halfImages: [NSImage] = bitmaps.map { _, rep in
+            let img = NSImage(size: halfSize)
+            img.addRepresentation(rep)
+            return img
         }
         try #require(halfImages.count == 2)
 
@@ -932,65 +967,81 @@ struct ThemeVisualAcceptanceSnapshotTests {
                 .frame(width: halfSize.width, height: halfSize.height)
         }
 
-        try renderRetinaPNG(board, size: size, isDark: true, to: url)
+        try await renderRetinaPNG(board, size: size, isDark: true, to: url)
     }
 
-    private func assertNoShadowCutoffStepInClipboardDrawer(pngURL: URL) throws {
-        let data = try Data(contentsOf: pngURL)
-        let rep = try #require(NSBitmapImageRep(data: data))
+    private func assertNoShadowCutoffStepInClipboardDrawer(
+        label: String,
+        rep: NSBitmapImageRep,
+        originX: Int = 18
+    ) {
         // Each 398x500 half centers a 380x460 drawer -> x_pt 9..389 (x_px 18..778) and x_pt 407..787 (x_px 814..1574),
         // y_pt 20..480 (y_px 40..960). Inside each drawer, cards sit at x_rel_pt = 8pt (dx = 16 px).
         // Check the outer scroll-clip margin zone (dx = 2..5 px, i.e., 1pt..2.5pt inside drawer)
         // across the vertical card region (y_px 68..420) for any abrupt vertical cutoff step,
         // and check top horizontal margin (dy = 2..5 px, i.e., y_px 42..45) across x_rel_pt = 12..368pt.
+        var maxVerticalGutterStep = 0.0
+        for y in 68..<420 {
+            for dx in 2..<6 {
+                guard let c0 = rep.colorAt(x: originX + dx, y: y)?.usingColorSpace(.deviceRGB),
+                      let c1 = rep.colorAt(x: originX + dx + 1, y: y)?.usingColorSpace(.deviceRGB) else {
+                    continue
+                }
+                let dR = abs(c0.redComponent - c1.redComponent) * 255.0
+                let dG = abs(c0.greenComponent - c1.greenComponent) * 255.0
+                let dB = abs(c0.blueComponent - c1.blueComponent) * 255.0
+                maxVerticalGutterStep = max(maxVerticalGutterStep, max(dR, max(dG, dB)))
+            }
+        }
+        #expect(
+            maxVerticalGutterStep <= 5.5,
+            "\(label) Clipboard drawer showed vertical shadow cutoff step in outer gutter: ΔRGB=\(maxVerticalGutterStep)"
+        )
+
+        var maxHorizontalTopStep = 0.0
+        let topOriginY = 40
+        for x in (originX + 24)..<(originX + 736) {
+            for dy in 2..<6 {
+                guard let c0 = rep.colorAt(x: x, y: topOriginY + dy)?.usingColorSpace(.deviceRGB),
+                      let c1 = rep.colorAt(x: x, y: topOriginY + dy + 1)?.usingColorSpace(.deviceRGB) else {
+                    continue
+                }
+                let dR = abs(c0.redComponent - c1.redComponent) * 255.0
+                let dG = abs(c0.greenComponent - c1.greenComponent) * 255.0
+                let dB = abs(c0.blueComponent - c1.blueComponent) * 255.0
+                maxHorizontalTopStep = max(maxHorizontalTopStep, max(dR, max(dG, dB)))
+            }
+        }
+        #expect(
+            maxHorizontalTopStep <= 5.5,
+            "\(label) Clipboard drawer showed horizontal shadow cutoff step in top gutter: ΔRGB=\(maxHorizontalTopStep)"
+        )
+    }
+
+    private func assertNoShadowCutoffStepInClipboardDrawer(pngURL: URL) throws {
+        let data = try Data(contentsOf: pngURL)
+        let rep = try #require(NSBitmapImageRep(data: data))
         let drawerOffsetsPx = [("Dark", 18), ("Light", 814)]
         for (label, originX) in drawerOffsetsPx {
-            var maxVerticalGutterStep = 0.0
-            for y in 68..<420 {
-                for dx in 2..<6 {
-                    guard let c0 = rep.colorAt(x: originX + dx, y: y)?.usingColorSpace(.deviceRGB),
-                          let c1 = rep.colorAt(x: originX + dx + 1, y: y)?.usingColorSpace(.deviceRGB) else {
-                        continue
-                    }
-                    let dR = abs(c0.redComponent - c1.redComponent) * 255.0
-                    let dG = abs(c0.greenComponent - c1.greenComponent) * 255.0
-                    let dB = abs(c0.blueComponent - c1.blueComponent) * 255.0
-                    maxVerticalGutterStep = max(maxVerticalGutterStep, max(dR, max(dG, dB)))
-                }
-            }
-            #expect(
-                maxVerticalGutterStep <= 5.5,
-                "\(label) Clipboard drawer showed vertical shadow cutoff step in outer gutter: ΔRGB=\(maxVerticalGutterStep)"
-            )
-
-            var maxHorizontalTopStep = 0.0
-            let topOriginY = 40
-            for x in (originX + 24)..<(originX + 736) {
-                for dy in 2..<6 {
-                    guard let c0 = rep.colorAt(x: x, y: topOriginY + dy)?.usingColorSpace(.deviceRGB),
-                          let c1 = rep.colorAt(x: x, y: topOriginY + dy + 1)?.usingColorSpace(.deviceRGB) else {
-                        continue
-                    }
-                    let dR = abs(c0.redComponent - c1.redComponent) * 255.0
-                    let dG = abs(c0.greenComponent - c1.greenComponent) * 255.0
-                    let dB = abs(c0.blueComponent - c1.blueComponent) * 255.0
-                    maxHorizontalTopStep = max(maxHorizontalTopStep, max(dR, max(dG, dB)))
-                }
-            }
-            #expect(
-                maxHorizontalTopStep <= 5.5,
-                "\(label) Clipboard drawer showed horizontal shadow cutoff step in top gutter: ΔRGB=\(maxHorizontalTopStep)"
-            )
+            assertNoShadowCutoffStepInClipboardDrawer(label: label, rep: rep, originX: originX)
         }
     }
 
     // MARK: - Verification & PNG Generation Test
 
-    @Test("Material TextureCache synthesizes seamless 128x128 tiles and generates 2x Retina visual acceptance PNG gallery")
-    func testMaterialTexturesAndGenerateRetinaAcceptanceGallery() throws {
+    @Test("Material TextureCache synthesizes seamless 128x128 tiles, verifies Retina pixel metrics, and exports 16-file gallery when PURAH_CAPTURE_SNAPSHOTS=1")
+    func testMaterialTexturesAndGenerateRetinaAcceptanceGallery() async throws {
         // 1. Assert Material Texture Cache deterministically synthesizes 128x128 tiles
         for dark in [false, true] {
-            #expect(PurahMaterialTextureCache.shared.tileImage(for: .none, isDark: dark) == nil)
+            #expect(PurahMaterialTextureCache.shared.tileImage(for: PurahNoiseGeneratorKind.none, isDark: dark) == nil)
+            #expect(PurahMaterialTextureCache.shared.tileImage(for: PurahThemeGrainKind.none, isDark: dark) == nil)
+            for generator in [PurahNoiseGeneratorKind.anisotropicLinear, .organicFiber, .cellularEtch, .uniformGaussian] {
+                let tileA = try #require(PurahMaterialTextureCache.shared.tileImage(for: generator, isDark: dark))
+                let tileB = try #require(PurahMaterialTextureCache.shared.tileImage(for: generator, isDark: dark))
+                #expect(tileA.width == 128)
+                #expect(tileA.height == 128)
+                #expect(tileA === tileB)
+            }
             for kind in [PurahThemeGrainKind.anodizedMetal, .cottonPaper, .etchedSlate, .ceramicMatte] {
                 let tileA = try #require(PurahMaterialTextureCache.shared.tileImage(for: kind, isDark: dark))
                 let tileB = try #require(PurahMaterialTextureCache.shared.tileImage(for: kind, isDark: dark))
@@ -1000,223 +1051,285 @@ struct ThemeVisualAcceptanceSnapshotTests {
             }
         }
 
-        // 2. Clean out stale PNGs in .build/theme-acceptance (preserve pi-ux-review.md and non-PNGs)
-        let dir = try outputDirectory()
-        if let existing = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-            for fileURL in existing where fileURL.pathExtension.lowercased() == "png" {
-                try? FileManager.default.removeItem(at: fileURL)
-            }
-        }
-
         let theme = ThemeManager.shared
         let originalId = theme.activeThemePackId
         let originalMono = theme.forceMonochromePods
         defer {
+            theme.resetOverrides(for: "tactile-studio")
             theme.forceMonochromePods = originalMono
             theme.selectThemePack(id: originalId)
         }
         theme.forceMonochromePods = false
 
-        var generated: [(String, CGSize)] = []
+        // 2. Heavy 16-file disk gallery PNG export is gated behind PURAH_CAPTURE_SNAPSHOTS=1
+        //    so parallel `swift test` never starves millisecond-sensitive suites on @MainActor.
+        //    When unset, we still run a representative lightweight 2x Retina PNG render and
+        //    execute all deterministic pixel-level shadow-gutter, grain ΔRGB, and appearance checks.
+        if Self.shouldCapture {
+            // Clean out stale PNGs in .build/theme-acceptance (preserve pi-ux-review.md and non-PNGs)
+            let dir = try outputDirectory()
+            if let existing = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                for fileURL in existing where fileURL.pathExtension.lowercased() == "png" {
+                    try? FileManager.default.removeItem(at: fileURL)
+                }
+            }
 
-        // 01 & 02: Side-by-side all 5 themes in Dark and Light modes (~1780pt wide)
-        let boardSize = CGSize(width: 1780, height: 424)
-        try renderPNGForAllFiveThemes(isDark: true, size: boardSize, to: dir.appendingPathComponent("01-five-themes-drawers-dark.png"))
-        generated.append(("01-five-themes-drawers-dark.png", boardSize))
+            var generated: [(String, CGSize)] = []
 
-        try renderPNGForAllFiveThemes(isDark: false, size: boardSize, to: dir.appendingPathComponent("02-five-themes-drawers-light.png"))
-        generated.append(("02-five-themes-drawers-light.png", boardSize))
+            // 01 & 02: Side-by-side all 5 themes in Dark and Light modes (~1780pt wide)
+            let boardSize = CGSize(width: 1780, height: 424)
+            try await renderPNGForAllFiveThemes(isDark: true, size: boardSize, to: dir.appendingPathComponent("01-five-themes-drawers-dark.png"))
+            generated.append(("01-five-themes-drawers-dark.png", boardSize))
 
-        // 03: Macro 4x Rail Finishes Comparison (all 5 finishes)
-        let railSize = CGSize(width: 780, height: 410)
-        try renderRetinaPNG(
-            railFinishesMacroView(),
-            size: railSize,
-            isDark: true,
-            to: dir.appendingPathComponent("03-rail-finishes-macro.png")
-        )
-        generated.append(("03-rail-finishes-macro.png", railSize))
+            try await renderPNGForAllFiveThemes(isDark: false, size: boardSize, to: dir.appendingPathComponent("02-five-themes-drawers-light.png"))
+            generated.append(("02-five-themes-drawers-light.png", boardSize))
 
-        // 04: Elevation Polarity Close-Up (all 5 themes)
-        let polaritySize = CGSize(width: 1372, height: 344)
-        try renderElevationPolarityCloseup(
-            size: polaritySize,
-            to: dir.appendingPathComponent("04-elevation-polarity-closeup.png")
-        )
-        generated.append(("04-elevation-polarity-closeup.png", polaritySize))
-
-        // 05: General Settings Appearance Section (2-column mini-stage selector + expanded tick-free fine-tune)
-        theme.selectThemePack(id: "tactile-studio")
-        theme.setOverride(0.62, for: .grainIntensity, themeId: "tactile-studio")
-        defer { theme.resetOverrides(for: "tactile-studio") }
-        let isolatedDefaults = TestDefaults.make(TestDefaults.uniqueName("acceptance_general_ui"))
-        let isolatedStore = PurahWorkspaceStore(userDefaults: isolatedDefaults)
-        let generalView = GeneralSettingsView(
-            store: isolatedStore,
-            onBrowseThemesInMarket: {},
-            initialTactilityExpanded: true,
-            previewAppearanceCardOnly: true
-        )
-        let generalSize = CGSize(width: 680, height: 960)
-        try renderRetinaPNG(
-            ZStack {
-                Color(hex: "#16181D")
-                generalView
-                    .padding(24)
-            },
-            size: generalSize,
-            isDark: true,
-            to: dir.appendingPathComponent("05-general-theme-selector-and-finetune.png")
-        )
-        generated.append(("05-general-theme-selector-and-finetune.png", generalSize))
-
-        // 06: Markdown Option C (InteractiveMarkdownPreviewView + PurahNotesNSTextView) + Fixed Blue Copy Pill
-        let markdownSize = CGSize(width: 960, height: 540)
-        try renderMarkdownOptionCAndCopyPill(
-            size: markdownSize,
-            to: dir.appendingPathComponent("06-markdown-option-c-and-copy-pill.png")
-        )
-        generated.append(("06-markdown-option-c-and-copy-pill.png", markdownSize))
-
-        // 07: Real Tight-Margin Clipboard Drawer in Tactile Studio Dark & Light (380x460 each, 796x500 board)
-        theme.resetOverrides(for: "tactile-studio")
-        theme.selectThemePack(id: "tactile-studio")
-        let clipboardBoardSize = CGSize(width: 796, height: 500)
-        let clipboardPngURL = dir.appendingPathComponent("07-real-clipboard-drawer-tactile-studio.png")
-        try renderRealClipboardDrawerTactileStudio(
-            size: clipboardBoardSize,
-            to: clipboardPngURL
-        )
-        generated.append(("07-real-clipboard-drawer-tactile-studio.png", clipboardBoardSize))
-
-        // 08: Calendar & Composite Gutters in Tactile Studio Dark & Light
-        theme.resetOverrides(for: "tactile-studio")
-        theme.selectThemePack(id: "tactile-studio")
-        let calTodoBoardSize = CGSize(width: 1470, height: 520)
-        let calTodoPngURL = dir.appendingPathComponent("08-calendar-and-composite-gutters-tactile-studio.png")
-        let calendarSpecimens = try renderCalendarAndTodoCompositeGutters(
-            size: calTodoBoardSize,
-            to: calTodoPngURL
-        )
-        generated.append(("08-calendar-and-composite-gutters-tactile-studio.png", calTodoBoardSize))
-
-        // 09 & 10: All 6 Decomposed Pods (Compact 1-Row & 110pt Stretched) across 4 Themes (Dark & Light)
-        let steppedBoardSize = CGSize(width: 1690, height: 1180)
-        try renderSixDecomposedSteppedPods(
-            isDark: true,
-            size: steppedBoardSize,
-            to: dir.appendingPathComponent("09-decomposed-stepped-chips-six-pods-dark.png")
-        )
-        generated.append(("09-decomposed-stepped-chips-six-pods-dark.png", steppedBoardSize))
-
-        try renderSixDecomposedSteppedPods(
-            isDark: false,
-            size: steppedBoardSize,
-            to: dir.appendingPathComponent("10-decomposed-stepped-chips-six-pods-light.png")
-        )
-        generated.append(("10-decomposed-stepped-chips-six-pods-light.png", steppedBoardSize))
-
-        // 11: +N More Merged Overview Drawers (Tactile Studio Dark & Sheikah Slate Dark)
-        let overviewsBoardSize = CGSize(width: 1200, height: 920)
-        let overviewsPngURL = dir.appendingPathComponent("11-decomposed-plus-n-more-overviews.png")
-        try renderDecomposedPlusNMoreOverviews(
-            size: overviewsBoardSize,
-            to: overviewsPngURL
-        )
-        generated.append(("11-decomposed-plus-n-more-overviews.png", overviewsBoardSize))
-
-        // theme-*.png: Individual High-Res Theme Showcase Cards (Dark + Light side by side per built-in pack)
-        let showcaseSize = CGSize(width: 716, height: 420)
-        for pack in BuiltInThemePacks.all {
-            theme.selectThemePack(id: pack.id)
-            let fileName = "theme-\(pack.id).png"
-            try renderRetinaPNG(
-                ZStack {
-                    HStack(spacing: 0) {
-                        simulatedDesktopBackdrop(isDark: true)
-                        simulatedDesktopBackdrop(isDark: false)
-                    }
-                    HStack(spacing: 20) {
-                        themeDrawerSpecimen(pack: pack, isDark: true)
-                            .environment(\.colorScheme, .dark)
-                        themeDrawerSpecimen(pack: pack, isDark: false)
-                            .environment(\.colorScheme, .light)
-                    }
-                    .padding(22)
-                },
-                size: showcaseSize,
-                isDark: pack.id != "daylight-paper",
-                to: dir.appendingPathComponent(fileName)
+            // 03: Macro 4x Rail Finishes Comparison (all 5 finishes)
+            let railSize = CGSize(width: 780, height: 410)
+            try await renderRetinaPNG(
+                railFinishesMacroView(),
+                size: railSize,
+                isDark: true,
+                to: dir.appendingPathComponent("03-rail-finishes-macro.png")
             )
-            generated.append((fileName, showcaseSize))
-        }
+            generated.append(("03-rail-finishes-macro.png", railSize))
 
-        // Verify all 16 PNGs exist, are non-empty, and are true 2x Retina pixel dimensions
-        #expect(generated.count == 16)
-        for (name, ptSize) in generated {
-            let fileURL = dir.appendingPathComponent(name)
-            #expect(FileManager.default.fileExists(atPath: fileURL.path), "Missing acceptance PNG: \(name)")
-            let data = try Data(contentsOf: fileURL)
-            #expect(data.count > 10_000, "PNG \(name) unexpectedly tiny (\(data.count) bytes)")
-            let rep = try #require(NSBitmapImageRep(data: data), "Invalid PNG bytes for \(name)")
-            #expect(rep.pixelsWide == Int((ptSize.width * 2.0).rounded()), "Expected 2x width for \(name)")
-            #expect(rep.pixelsHigh == Int((ptSize.height * 2.0).rounded()), "Expected 2x height for \(name)")
-        }
+            // 04: Elevation Polarity Close-Up (all 5 themes)
+            let polaritySize = CGSize(width: 1372, height: 344)
+            try await renderElevationPolarityCloseup(
+                size: polaritySize,
+                to: dir.appendingPathComponent("04-elevation-polarity-closeup.png")
+            )
+            generated.append(("04-elevation-polarity-closeup.png", polaritySize))
 
-        // Verify zero clipped straight-line shadow cutoff step inside the 8pt scroll gutter
-        // of the real Tactile Studio Dark & Light Clipboard drawers.
-        try assertNoShadowCutoffStepInClipboardDrawer(pngURL: clipboardPngURL)
+            // 05: General Settings Appearance Section (2-column mini-stage selector + expanded tick-free fine-tune)
+            theme.selectThemePack(id: "tactile-studio")
+            theme.setOverride(0.62, for: .grainIntensity, themeId: "tactile-studio")
+            let isolatedDefaults = TestDefaults.make(TestDefaults.uniqueName("acceptance_general_ui"))
+            let isolatedStore = PurahWorkspaceStore(userDefaults: isolatedDefaults)
+            let generalView = GeneralSettingsView(
+                store: isolatedStore,
+                onBrowseThemesInMarket: {},
+                initialTactilityExpanded: true,
+                previewAppearanceCardOnly: true
+            )
+            let generalSize = CGSize(width: 680, height: 960)
+            try await renderRetinaPNG(
+                ZStack {
+                    Color(hex: "#16181D")
+                    generalView
+                        .padding(24)
+                },
+                size: generalSize,
+                isDark: true,
+                to: dir.appendingPathComponent("05-general-theme-selector-and-finetune.png")
+            )
+            generated.append(("05-general-theme-selector-and-finetune.png", generalSize))
 
-        // Verify zero clipped straight-line shadow cutoff step inside CalendarDrawerView's
-        // outer left/right/top scroll & clip gutters in Tactile Studio Dark & Light.
-        for (label, rep) in calendarSpecimens {
-            try assertNoShadowCutoffStepInCalendarDrawer(label: label, rep: rep)
-        }
+            // 06: Markdown Option C (InteractiveMarkdownPreviewView + PurahNotesNSTextView) + Fixed Blue Copy Pill
+            let markdownSize = CGSize(width: 960, height: 540)
+            try await renderMarkdownOptionCAndCopyPill(
+                size: markdownSize,
+                to: dir.appendingPathComponent("06-markdown-option-c-and-copy-pill.png")
+            )
+            generated.append(("06-markdown-option-c-and-copy-pill.png", markdownSize))
 
-        // 3. Automated optical pixel-delta verification on flat drawer background patches
-        // Ensures anodizedMetal, etchedSlate, cottonPaper, and ceramicMatte grain are genuinely perceptible
-        // (and not crushed to sub-bit noise) in BOTH Dark and Light appearances.
-        for packId in ["obsidian-mono", "sheikah-slate", "daylight-paper"] {
-            let pack = try #require(BuiltInThemePacks.builtIn(id: packId))
-            for dark in [false, true] {
-                let stats = try measureFlatDrawerGrainDelta(pack: pack, isDark: dark)
-                #expect(
-                    stats.maxDeltaRGB >= 4.5,
-                    "\(packId) dark=\(dark) grain peak ΔRGB too low: \(stats.maxDeltaRGB)"
+            // 07: Real Tight-Margin Clipboard Drawer in Tactile Studio Dark & Light (380x460 each, 796x500 board)
+            theme.resetOverrides(for: "tactile-studio")
+            theme.selectThemePack(id: "tactile-studio")
+            let clipboardBoardSize = CGSize(width: 796, height: 500)
+            let clipboardPngURL = dir.appendingPathComponent("07-real-clipboard-drawer-tactile-studio.png")
+            try await renderRealClipboardDrawerTactileStudio(
+                size: clipboardBoardSize,
+                to: clipboardPngURL
+            )
+            generated.append(("07-real-clipboard-drawer-tactile-studio.png", clipboardBoardSize))
+
+            // 08: Calendar & Composite Gutters in Tactile Studio Dark & Light
+            theme.resetOverrides(for: "tactile-studio")
+            theme.selectThemePack(id: "tactile-studio")
+            let calTodoBoardSize = CGSize(width: 1470, height: 520)
+            let calTodoPngURL = dir.appendingPathComponent("08-calendar-and-composite-gutters-tactile-studio.png")
+            let calendarSpecimens = try await renderCalendarAndTodoCompositeGutters(
+                size: calTodoBoardSize,
+                to: calTodoPngURL
+            )
+            generated.append(("08-calendar-and-composite-gutters-tactile-studio.png", calTodoBoardSize))
+
+            // 09 & 10: All 6 Decomposed Pods (Compact 1-Row & 110pt Stretched) across 4 Themes (Dark & Light)
+            let steppedBoardSize = CGSize(width: 1690, height: 1180)
+            try await renderSixDecomposedSteppedPods(
+                isDark: true,
+                size: steppedBoardSize,
+                to: dir.appendingPathComponent("09-decomposed-stepped-chips-six-pods-dark.png")
+            )
+            generated.append(("09-decomposed-stepped-chips-six-pods-dark.png", steppedBoardSize))
+
+            try await renderSixDecomposedSteppedPods(
+                isDark: false,
+                size: steppedBoardSize,
+                to: dir.appendingPathComponent("10-decomposed-stepped-chips-six-pods-light.png")
+            )
+            generated.append(("10-decomposed-stepped-chips-six-pods-light.png", steppedBoardSize))
+
+            // 11: +N More Merged Overview Drawers (Tactile Studio Dark & Sheikah Slate Dark)
+            let overviewsBoardSize = CGSize(width: 1200, height: 920)
+            let overviewsPngURL = dir.appendingPathComponent("11-decomposed-plus-n-more-overviews.png")
+            try await renderDecomposedPlusNMoreOverviews(
+                size: overviewsBoardSize,
+                to: overviewsPngURL
+            )
+            generated.append(("11-decomposed-plus-n-more-overviews.png", overviewsBoardSize))
+
+            // theme-*.png: Individual High-Res Theme Showcase Cards (Dark + Light side by side per built-in pack)
+            let showcaseSize = CGSize(width: 716, height: 420)
+            for pack in BuiltInThemePacks.all {
+                theme.selectThemePack(id: pack.id)
+                let fileName = "theme-\(pack.id).png"
+                try await renderRetinaPNG(
+                    ZStack {
+                        HStack(spacing: 0) {
+                            simulatedDesktopBackdrop(isDark: true)
+                            simulatedDesktopBackdrop(isDark: false)
+                        }
+                        HStack(spacing: 20) {
+                            themeDrawerSpecimen(pack: pack, isDark: true)
+                                .environment(\.colorScheme, .dark)
+                            themeDrawerSpecimen(pack: pack, isDark: false)
+                                .environment(\.colorScheme, .light)
+                        }
+                        .padding(22)
+                    },
+                    size: showcaseSize,
+                    isDark: pack.id != "daylight-paper",
+                    to: dir.appendingPathComponent(fileName)
                 )
-                #expect(
-                    stats.meanDeltaRGB >= 0.85 && stats.meanDeltaRGB <= 7.0,
-                    "\(packId) dark=\(dark) grain mean ΔRGB out of target range: \(stats.meanDeltaRGB)"
-                )
+                generated.append((fileName, showcaseSize))
+            }
+
+            // Verify all 16 PNGs exist, are non-empty, and are true 2x Retina pixel dimensions
+            #expect(generated.count == 16)
+            for (name, ptSize) in generated {
+                let fileURL = dir.appendingPathComponent(name)
+                #expect(FileManager.default.fileExists(atPath: fileURL.path), "Missing acceptance PNG: \(name)")
+                let data = try Data(contentsOf: fileURL)
+                #expect(data.count > 10_000, "PNG \(name) unexpectedly tiny (\(data.count) bytes)")
+                let rep = try #require(NSBitmapImageRep(data: data), "Invalid PNG bytes for \(name)")
+                #expect(rep.pixelsWide == Int((ptSize.width * 2.0).rounded()), "Expected 2x width for \(name)")
+                #expect(rep.pixelsHigh == Int((ptSize.height * 2.0).rounded()), "Expected 2x height for \(name)")
+            }
+
+            // Verify zero clipped straight-line shadow cutoff step inside the 8pt scroll gutter
+            // of the real Tactile Studio Dark & Light Clipboard drawers.
+            try assertNoShadowCutoffStepInClipboardDrawer(pngURL: clipboardPngURL)
+
+            // Verify zero clipped straight-line shadow cutoff step inside CalendarDrawerView's
+            // outer left/right/top scroll & clip gutters in Tactile Studio Dark & Light.
+            for (label, rep) in calendarSpecimens {
+                try assertNoShadowCutoffStepInCalendarDrawer(label: label, rep: rep)
+            }
+        } else {
+            // Representative lightweight 2x Retina PNG render (verifies full hosting + 2x bitmap + PNG encoding path)
+            let specimenPack = BuiltInThemePacks.tactileStudio
+            theme.resetOverrides(for: specimenPack.id)
+            theme.selectThemePack(id: specimenPack.id)
+            let specimenSize = CGSize(width: 342, height: 396)
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("purah-lightweight-retina-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            let rendered = try await renderRetinaPNG(
+                ZStack {
+                    simulatedDesktopBackdrop(isDark: true)
+                    themeDrawerSpecimen(pack: specimenPack, isDark: true)
+                        .padding(10)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)),
+                size: specimenSize,
+                isDark: true,
+                to: tempURL
+            )
+            #expect(rendered.pixelsWide == Int((specimenSize.width * 2.0).rounded()))
+            #expect(rendered.pixelsHigh == Int((specimenSize.height * 2.0).rounded()))
+            #expect(rendered.byteCount > 10_000)
+            let decodedData = try Data(contentsOf: tempURL)
+            let decodedRep = try #require(NSBitmapImageRep(data: decodedData))
+            #expect(decodedRep.pixelsWide == rendered.pixelsWide)
+            #expect(decodedRep.pixelsHigh == rendered.pixelsHigh)
+
+            // Unconditional shadow-gutter non-clipping verification on real Tactile Studio
+            // Dark & Light Clipboard and Calendar drawers (in-memory 2x Retina bitmaps).
+            theme.resetOverrides(for: "tactile-studio")
+            theme.selectThemePack(id: "tactile-studio")
+            let clipboardHalves = try await renderClipboardDrawerHalfBitmaps()
+            for (label, rep) in clipboardHalves {
+                assertNoShadowCutoffStepInClipboardDrawer(label: label, rep: rep, originX: 18)
+            }
+
+            let calendarSpecimens = try await renderCalendarDrawerBitmaps()
+            for (label, rep) in calendarSpecimens {
+                try assertNoShadowCutoffStepInCalendarDrawer(label: label, rep: rep)
             }
         }
 
-        let tactilePack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
-        for dark in [false, true] {
-            let stats = try measureFlatDrawerGrainDelta(pack: tactilePack, isDark: dark)
+        // 3. Automated optical pixel-delta & Dark/Light appearance resolution verification
+        //    across all 5 built-in themes on flat 2x Retina drawer background patches.
+        //    Ensures anodizedMetal, etchedSlate, cottonPaper, and ceramicMatte grain are genuinely
+        //    perceptible (and not crushed to sub-bit noise), liquid-native stays smooth, and every
+        //    built-in theme resolves cleanly between Dark and Light appearances.
+        for pack in BuiltInThemePacks.all {
+            let lightStats = try await measureFlatDrawerGrainDelta(pack: pack, isDark: false)
+            let darkStats = try await measureFlatDrawerGrainDelta(pack: pack, isDark: true)
+
             #expect(
-                stats.maxDeltaRGB >= 0.9,
-                "tactile-studio dark=\(dark) ceramicMatte peak ΔRGB too low: \(stats.maxDeltaRGB)"
+                darkStats.meanLuminance < lightStats.meanLuminance - 0.15,
+                "\(pack.id) failed Dark/Light appearance resolution: darkLuma=\(darkStats.meanLuminance), lightLuma=\(lightStats.meanLuminance)"
             )
-            #expect(
-                stats.meanDeltaRGB >= 0.12 && stats.meanDeltaRGB <= 4.0,
-                "tactile-studio dark=\(dark) ceramicMatte mean ΔRGB out of target range: \(stats.meanDeltaRGB)"
-            )
+
+            switch pack.id {
+            case "obsidian-mono", "sheikah-slate", "daylight-paper":
+                for (dark, stats) in [(false, lightStats), (true, darkStats)] {
+                    #expect(
+                        stats.maxDeltaRGB >= 4.5,
+                        "\(pack.id) dark=\(dark) grain peak ΔRGB too low: \(stats.maxDeltaRGB)"
+                    )
+                    #expect(
+                        stats.meanDeltaRGB >= 0.85 && stats.meanDeltaRGB <= 7.0,
+                        "\(pack.id) dark=\(dark) grain mean ΔRGB out of target range: \(stats.meanDeltaRGB)"
+                    )
+                }
+            case "tactile-studio":
+                for (dark, stats) in [(false, lightStats), (true, darkStats)] {
+                    #expect(
+                        stats.maxDeltaRGB >= 0.9,
+                        "tactile-studio dark=\(dark) ceramicMatte peak ΔRGB too low: \(stats.maxDeltaRGB)"
+                    )
+                    #expect(
+                        stats.meanDeltaRGB >= 0.12 && stats.meanDeltaRGB <= 4.0,
+                        "tactile-studio dark=\(dark) ceramicMatte mean ΔRGB out of target range: \(stats.meanDeltaRGB)"
+                    )
+                }
+            case "liquid-native":
+                for (dark, stats) in [(false, lightStats), (true, darkStats)] {
+                    #expect(
+                        stats.meanDeltaRGB <= 1.5,
+                        "liquid-native dark=\(dark) frosted surface unexpectedly noisy: mean ΔRGB=\(stats.meanDeltaRGB)"
+                    )
+                }
+            default:
+                break
+            }
         }
     }
 
     private func measureFlatDrawerGrainDelta(
         pack: PurahThemePack,
         isDark: Bool
-    ) throws -> (meanDeltaRGB: Double, maxDeltaRGB: Double) {
+    ) async throws -> (meanDeltaRGB: Double, maxDeltaRGB: Double, meanLuminance: Double) {
         let theme = ThemeManager.shared
         theme.selectThemePack(id: pack.id)
         let scheme: ColorScheme = isDark ? .dark : .light
         let tokens = PurahSurfaceTokens(themePack: pack, colorScheme: scheme)
         let patchSize = CGSize(width: 140, height: 140)
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("purah-grain-\(pack.id)-\(isDark)-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: tempURL) }
 
         let patchView = ZStack {
             Rectangle().fill(isDark ? Color(hex: "#0D1528") : Color(hex: "#E6EBF2"))
@@ -1227,10 +1340,11 @@ struct ThemeVisualAcceptanceSnapshotTests {
                     accentColor: tokens.primaryAccent
                 )
         }
-        try renderRetinaPNG(patchView, size: patchSize, isDark: isDark, to: tempURL)
+        let rawRep = try renderRetinaBitmap(patchView, size: patchSize, isDark: isDark, settleInterval: 0.01)
+        let pngData = try #require(rawRep.representation(using: .png, properties: [:]))
+        let rep = try #require(NSBitmapImageRep(data: pngData))
+        await Task.yield()
 
-        let data = try Data(contentsOf: tempURL)
-        let rep = try #require(NSBitmapImageRep(data: data))
         let w = rep.pixelsWide
         let h = rep.pixelsHigh
         let xStart = 48
@@ -1239,6 +1353,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
         let yEnd = min(h - 48, 224)
 
         var sumDelta = 0.0
+        var sumLuminance = 0.0
         var maxDelta = 0.0
         var count = 0
 
@@ -1249,6 +1364,11 @@ struct ThemeVisualAcceptanceSnapshotTests {
                       let cy = rep.colorAt(x: x, y: y + 1)?.usingColorSpace(.deviceRGB) else {
                     continue
                 }
+                let luma = 0.2126 * Double(c0.redComponent)
+                    + 0.7152 * Double(c0.greenComponent)
+                    + 0.0722 * Double(c0.blueComponent)
+                sumLuminance += luma
+
                 let dxR = abs(c0.redComponent - cx.redComponent) * 255.0
                 let dxG = abs(c0.greenComponent - cx.greenComponent) * 255.0
                 let dxB = abs(c0.blueComponent - cx.blueComponent) * 255.0
@@ -1265,10 +1385,10 @@ struct ThemeVisualAcceptanceSnapshotTests {
             }
         }
         try #require(count > 0)
-        return (sumDelta / Double(count), maxDelta)
+        return (sumDelta / Double(count), maxDelta, sumLuminance / Double(count))
     }
 
-    private func renderPNGForAllFiveThemes(isDark: Bool, size: CGSize, to url: URL) throws {
+    private func renderPNGForAllFiveThemes(isDark: Bool, size: CGSize, to url: URL) async throws {
         // Render each column into its own 2x NSImage over its simulated wallpaper slice while
         // ThemeManager.shared points at that exact pack, then composite all 5 side-by-side.
         let theme = ThemeManager.shared
@@ -1285,7 +1405,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
                     .padding(10)
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            try renderRetinaPNG(
+            try await renderRetinaPNG(
                 wrapped,
                 size: colSize,
                 isDark: isDark,
@@ -1315,7 +1435,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             .padding(.horizontal, 15)
             .padding(.vertical, 14)
         }
-        try renderRetinaPNG(composed, size: size, isDark: isDark, to: url)
+        try await renderRetinaPNG(composed, size: size, isDark: isDark, to: url)
     }
 
     // MARK: - Acceptance Sheet 08: Calendar & Todo Composite Gutters
@@ -1511,10 +1631,46 @@ struct ThemeVisualAcceptanceSnapshotTests {
         return state
     }
 
+    private func renderCalendarDrawerBitmaps() async throws -> [(label: String, rep: NSBitmapImageRep)] {
+        let pack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
+        let colSize = CGSize(width: 360, height: 484)
+        let now = Date()
+        var calendarBitmaps: [(String, NSBitmapImageRep)] = []
+
+        for isDark in [true, false] {
+            let defaults = TestDefaults.make(TestDefaults.uniqueName("acceptance_cal_gutter_\(isDark)"))
+            let store = PurahWorkspaceStore(userDefaults: defaults)
+            let calState = makeSeededCalendarState(defaults: defaults, now: now)
+            store._calendarEvents = calState.events
+
+            let calAccent = Color(hex: pack.resolvedVariant(forDark: isDark).podPalette["calendar"] ?? "#0A84FF")
+            let calView = ZStack {
+                simulatedDesktopBackdrop(isDark: isDark)
+                hostCompositeDrawerFrame(
+                    title: "Calendar Timeline",
+                    icon: "calendar",
+                    accent: calAccent,
+                    drawerWidth: 340,
+                    drawerHeight: 460,
+                    isDark: isDark,
+                    pack: pack
+                ) {
+                    CalendarDrawerView(state: calState, store: store)
+                }
+            }
+            let calRep = try renderRetinaBitmap(calView, size: colSize, isDark: isDark, settleInterval: 0.025)
+            calendarBitmaps.append((isDark ? "Dark" : "Light", calRep))
+            await Task.yield()
+        }
+
+        try #require(calendarBitmaps.count == 2)
+        return calendarBitmaps
+    }
+
     private func renderCalendarAndTodoCompositeGutters(
         size: CGSize,
         to url: URL
-    ) throws -> [(label: String, rep: NSBitmapImageRep)] {
+    ) async throws -> [(label: String, rep: NSBitmapImageRep)] {
         let pack = try #require(BuiltInThemePacks.builtIn(id: "tactile-studio"))
         let colSize = CGSize(width: 360, height: 484)
         let now = Date()
@@ -1548,7 +1704,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
                     CalendarDrawerView(state: calState, store: store)
                 }
             }
-            try renderRetinaPNG(calView, size: colSize, isDark: isDark, to: calTempURL)
+            try await renderRetinaPNG(calView, size: colSize, isDark: isDark, to: calTempURL)
             let calData = try Data(contentsOf: calTempURL)
             let calRep = try #require(NSBitmapImageRep(data: calData))
             calendarBitmaps.append((isDark ? "Dark" : "Light", calRep))
@@ -1575,7 +1731,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
                     TodoDrawerView(state: todoState, store: store)
                 }
             }
-            try renderRetinaPNG(todoView, size: colSize, isDark: isDark, to: todoTempURL)
+            try await renderRetinaPNG(todoView, size: colSize, isDark: isDark, to: todoTempURL)
             if let img = NSImage(contentsOf: todoTempURL) {
                 columnImages.append(img)
             }
@@ -1601,7 +1757,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             .padding(12)
         }
 
-        try renderRetinaPNG(board, size: size, isDark: true, to: url)
+        try await renderRetinaPNG(board, size: size, isDark: true, to: url)
         return calendarBitmaps
     }
 
@@ -1884,7 +2040,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
         isDark: Bool,
         size: CGSize,
         to url: URL
-    ) throws {
+    ) async throws {
         let targetPackIDs = ["tactile-studio", "sheikah-slate", "obsidian-mono", "daylight-paper"]
         let theme = ThemeManager.shared
         let colSize = CGSize(width: 408, height: 1152)
@@ -1974,7 +2130,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            try renderRetinaPNG(columnView, size: colSize, isDark: isDark, to: tempURL)
+            try await renderRetinaPNG(columnView, size: colSize, isDark: isDark, to: tempURL)
             if let img = NSImage(contentsOf: tempURL) {
                 columnImages.append(img)
             }
@@ -2001,7 +2157,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             .padding(14)
         }
 
-        try renderRetinaPNG(board, size: size, isDark: isDark, to: url)
+        try await renderRetinaPNG(board, size: size, isDark: isDark, to: url)
     }
 
     // MARK: - Acceptance Sheet 11: +N More Merged Overviews (Tactile Studio & Sheikah Slate Dark)
@@ -2009,7 +2165,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
     private func renderDecomposedPlusNMoreOverviews(
         size: CGSize,
         to url: URL
-    ) throws {
+    ) async throws {
         let targetPackIDs = ["tactile-studio", "sheikah-slate"]
         let theme = ThemeManager.shared
         let colSize = CGSize(width: 576, height: 892)
@@ -2082,7 +2238,7 @@ struct ThemeVisualAcceptanceSnapshotTests {
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            try renderRetinaPNG(columnView, size: colSize, isDark: true, to: tempURL)
+            try await renderRetinaPNG(columnView, size: colSize, isDark: true, to: tempURL)
             if let img = NSImage(contentsOf: tempURL) {
                 columnImages.append(img)
             }
@@ -2107,6 +2263,6 @@ struct ThemeVisualAcceptanceSnapshotTests {
             .padding(14)
         }
 
-        try renderRetinaPNG(board, size: size, isDark: true, to: url)
+        try await renderRetinaPNG(board, size: size, isDark: true, to: url)
     }
 }

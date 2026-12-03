@@ -195,7 +195,7 @@ public struct PurahThemeSettingDescriptor: Identifiable, Codable, Sendable, Equa
         if let custom = pack.customizableSettings, !custom.isEmpty {
             return custom
         }
-        let minOpacity = pack.physics.backdropMode == .opaqueMatte ? 0.82 : 0.40
+        let minOpacity = pack.resolvedSurfaceSpec().backdropMode == .opaqueMatte ? 0.82 : 0.40
         return [
             PurahThemeSettingDescriptor(
                 key: .grainIntensity,
@@ -274,9 +274,9 @@ public struct PurahThemeUserOverride: Codable, Sendable, Equatable {
         let variant = pack.resolvedVariant(forDark: isDark)
         switch key {
         case .grainIntensity:
-            return pack.physics.grainIntensity
+            return pack.surfaceSpec?.texture.intensity ?? pack.physics.grainIntensity
         case .topLightSheenStrength:
-            return pack.physics.topLightSheenStrength
+            return pack.surfaceSpec?.topLightSheenStrength ?? pack.physics.topLightSheenStrength
         case .elevatedSpecularStrength:
             return pack.physics.elevatedSpecularStrength
         case .recessedInnerShadowStrength:
@@ -295,6 +295,7 @@ public struct PurahThemeUserOverride: Codable, Sendable, Equatable {
     public func applying(to pack: PurahThemePack) -> PurahThemePack {
         guard !values.isEmpty else { return pack }
         var copy = pack
+        let isOpaqueMatte = (pack.surfaceSpec?.backdropMode ?? pack.physics.backdropMode) == .opaqueMatte
         for (key, rawValue) in values {
             let value = clampedValue(rawValue, for: key)
             switch key {
@@ -310,7 +311,7 @@ public struct PurahThemeUserOverride: Codable, Sendable, Equatable {
             case .recessedInnerShadowStrength:
                 copy.physics.recessedInnerShadowStrength = value
             case .drawerFillOpacity:
-                let clampedOpacity = copy.physics.backdropMode == .opaqueMatte ? max(value, 0.82) : value
+                let clampedOpacity = isOpaqueMatte ? max(value, 0.82) : value
                 copy.dark?.drawerFillOpacity = clampedOpacity
                 copy.light?.drawerFillOpacity = clampedOpacity
             case .auroraStrength:
@@ -330,6 +331,13 @@ public struct PurahThemeUserOverride: Codable, Sendable, Equatable {
             case .borderWidth:
                 copy.geometry.borderWidth = value
             }
+        }
+        if let existingSpec = pack.surfaceSpec {
+            copy.surfaceSpec = existingSpec.applying(
+                override: self,
+                basePhysics: pack.physics,
+                baseBorderWidth: pack.geometry.borderWidth
+            )
         }
         return copy
     }

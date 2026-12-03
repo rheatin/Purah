@@ -715,10 +715,10 @@ public struct LiveSculptMajorClusterBoxView: View {
                 boxShape.fill(tokens.surface1)
                 boxShape.fill(tokens.cardFill)
                 PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity * 0.50,
-                    scale: tokens.grainScale,
-                    isDark: tokens.isDark
+                    texture: tokens.surfaceSpec.texture,
+                    themeId: tokens.themeId,
+                    isDark: tokens.isDark,
+                    intensityScale: 0.50
                 )
                 .clipShape(boxShape)
             }
@@ -1358,10 +1358,10 @@ public struct LiveSculptPodCapsuleView: View {
                 cardShape.fill(tokens.cardFill)
                 cardShape.fill(podColor.opacity(tokens.isDark ? 0.16 : 0.09))
                 PurahMaterialGrainOverlay(
-                    grainKind: tokens.grainKind,
-                    intensity: tokens.grainIntensity * 0.45,
-                    scale: tokens.grainScale,
-                    isDark: tokens.isDark
+                    texture: tokens.surfaceSpec.texture,
+                    themeId: tokens.themeId,
+                    isDark: tokens.isDark,
+                    intensityScale: 0.45
                 )
                 .clipShape(cardShape)
             }

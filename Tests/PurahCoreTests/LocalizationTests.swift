@@ -171,7 +171,8 @@ struct LocalizationTests {
             // +11: Material & Tactility fine-tune sliders and reset controls.
             // +3: Theme IA section title, Switch in General link, and Installed badge.
             // +1: general.appearance.lockedByTheme for single-mode theme lock.
-            .traditionalChinese: 1128
+            // +2: market.theme.compilingPackage and market.theme.customRendererBadge for Track 2 theme packages.
+            .traditionalChinese: 1130
         ]
 
         for (language, expected) in pinnedCoverage {
