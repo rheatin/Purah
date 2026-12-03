@@ -891,6 +891,7 @@ extension LocalizationTables {
         "vitals.dangerValue": "Danger: %@",
         "music.effectScheme": "Dynamic Effect Scheme",
         "music.beatAlignment": "Beat Timing Alignment",
+        "music.dynamicWave.powerNotice": "Dynamic Wave captures live system audio (CoreAudio) and animates at 60–120 Hz (WindowServer) while playing, using extra CPU and battery. Switch to Smooth Progress or Minimalist for near-zero idle power.",
         "music.outputSpeakers": "Mac Speakers (0ms)",
         "music.outputAirPods": "AirPods / Bluetooth (+150ms)",
         "music.rhythmAnimation": "Dynamic Rhythm Animation",

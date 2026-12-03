@@ -548,6 +548,7 @@ extension LocalizationTables {
         "vitals.dangerValue": "危險：%@",
         "music.effectScheme": "動態效果方案",
         "music.beatAlignment": "節拍對齊",
+        "music.dynamicWave.powerNotice": "動態波形在播放時會持續擷取系統音訊（CoreAudio）並以 60–120 Hz 即時渲染（WindowServer），會增加一定 CPU 與電池消耗。如需極致省電，可切換為「流暢進度」或「極簡」。",
         "music.outputSpeakers": "Mac 揚聲器（0ms）",
         "music.outputAirPods": "AirPods / 藍牙（+150ms）",
         "music.rhythmAnimation": "動態節奏動畫",

@@ -374,9 +374,11 @@ final class WaveMeterLayerNSView: NSView {
     private var blockCount = 0
     private var anchorPositionSeconds: Double = 0
     private var anchorTime: TimeInterval = 0
+    private var lastRenderTime: TimeInterval = 0
     private var displayedEnergy: Double = 0
     private var peakHoldBlock: Double = -1
-    private var peakHoldFrames: Int = 0
+    private var peakHoldRemaining: TimeInterval = 0
+    private var neonBaseColors: [CGColor] = []
     private let displayLinkProxy = DisplayLinkProxy()
 
     override var isFlipped: Bool { true }
@@ -470,6 +472,7 @@ final class WaveMeterLayerNSView: NSView {
             block.removeFromSuperlayer()
         }
         neonBlocks.removeAll(keepingCapacity: true)
+        neonBaseColors.removeAll(keepingCapacity: true)
         blockCount = neonBlockCount(for: height)
         if mode == .neonVUTower {
             let stepH: CGFloat = 8.0
@@ -482,6 +485,15 @@ final class WaveMeterLayerNSView: NSView {
                 let y = height - bottomInset - CGFloat(i + 1) * stepH - CGFloat(i) * gap
                 block.frame = CGRect(x: 1.0, y: y, width: max(width - 2.0, 1.0), height: stepH)
                 block.cornerRadius = 2.5
+                let ratio = Double(i) / Double(max(blockCount, 1))
+                let lit: CGColor
+                if ratio < 0.35 { lit = Self.crimson }
+                else if ratio < 0.70 { lit = Self.pink }
+                else if ratio < 0.88 { lit = Self.amber }
+                else { lit = Self.cyan }
+                block.backgroundColor = lit
+                block.opacity = 0.16
+                neonBaseColors.append(lit)
                 neonBlocks.append(block)
                 layer?.addSublayer(block)
             }
@@ -512,7 +524,9 @@ final class WaveMeterLayerNSView: NSView {
         }
         if displayLink == nil {
             let link = displayLink(target: displayLinkProxy, selector: #selector(DisplayLinkProxy.step(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+            // Adaptive 60–120Hz ProMotion refresh: pure CALayer mutations avoid SwiftUI invalidation
+            // while keeping the audio meter silky smooth on 120Hz displays.
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
@@ -547,10 +561,17 @@ final class WaveMeterLayerNSView: NSView {
         CATransaction.setDisableActions(true)
         playheadLayer.frame = CGRect(x: 0, y: max(playheadY - 1, 0), width: width, height: 2)
 
+        let dt: TimeInterval
+        if lastRenderTime > 0 && time > lastRenderTime {
+            dt = min(time - lastRenderTime, 0.10)
+        } else {
+            dt = 1.0 / 60.0
+        }
+        lastRenderTime = time
+
         let snapshot = SystemAudioLiveMonitor.shared.consumeDisplaySnapshot()
 
         if mode == .neonVUTower {
-            let activeBlocks: Int
             if snapshot.hasLiveAudio {
                 let targetEnergy = min(max(
                     Double(snapshot.bass) * 0.42
@@ -562,59 +583,68 @@ final class WaveMeterLayerNSView: NSView {
                 if forceStatic {
                     displayedEnergy = targetEnergy
                 } else if targetEnergy >= displayedEnergy {
-                    // Instant punch upward on kick drums and vocal accents
-                    displayedEnergy = displayedEnergy * 0.20 + targetEnergy * 0.80
+                    // Frame-rate independent fast punch upward (~22ms attack at 60Hz or 120Hz)
+                    let alpha = 1.0 - exp(-dt / 0.022)
+                    displayedEnergy += (targetEnergy - displayedEnergy) * alpha
                 } else {
-                    // Smooth physical gravity release between beats
-                    displayedEnergy = displayedEnergy * 0.76 + targetEnergy * 0.24
+                    // Frame-rate independent smooth gravity release (~140ms fall)
+                    let alpha = 1.0 - exp(-dt / 0.140)
+                    displayedEnergy += (targetEnergy - displayedEnergy) * alpha
                 }
-                activeBlocks = Int(round(Double(blockCount) * displayedEnergy))
             } else if isPlaying {
                 let beatPeriod = 0.50
                 let phase = (time.truncatingRemainder(dividingBy: beatPeriod) / beatPeriod)
                 let kick = exp(-phase * 4.5)
                 let groove = sin(time * 2.4) * 0.12 + 0.30
                 let fallback = min(max(groove + kick * 0.32, 0.12), 0.88)
-                displayedEnergy = forceStatic ? fallback : (displayedEnergy * 0.45 + fallback * 0.55)
-                activeBlocks = Int(round(Double(blockCount) * displayedEnergy))
+                if forceStatic {
+                    displayedEnergy = fallback
+                } else {
+                    let alpha = 1.0 - exp(-dt / 0.045)
+                    displayedEnergy += (fallback - displayedEnergy) * alpha
+                }
             } else {
                 displayedEnergy = 0
                 peakHoldBlock = -1
-                peakHoldFrames = 0
-                activeBlocks = 0
+                peakHoldRemaining = 0
             }
 
-            let topLit = Double(activeBlocks - 1)
-            if isPlaying && activeBlocks > 0 {
+            let litLevel = isPlaying ? displayedEnergy * Double(blockCount) : 0.0
+            let topLit = litLevel - 1.0
+            if isPlaying && litLevel >= 0.5 {
                 if forceStatic || topLit >= peakHoldBlock {
                     peakHoldBlock = topLit
-                    peakHoldFrames = 6
-                } else if peakHoldFrames > 0 {
-                    peakHoldFrames -= 1
+                    peakHoldRemaining = 0.18
+                } else if peakHoldRemaining > 0 {
+                    peakHoldRemaining = max(peakHoldRemaining - dt, 0)
                 } else {
-                    peakHoldBlock = max(peakHoldBlock - 0.35, -1.0)
+                    peakHoldBlock = max(peakHoldBlock - dt * 10.0, -1.0)
                 }
             } else {
                 peakHoldBlock = -1
-                peakHoldFrames = 0
+                peakHoldRemaining = 0
             }
             let peakIdx = isPlaying && peakHoldBlock >= 1.0
                 ? min(Int(round(peakHoldBlock)), blockCount - 1)
                 : -1
 
+            let fullW = max(width - 0.8, 1.0)
+            let dimW = max(width - 1.6, 1.0)
             for (i, block) in neonBlocks.enumerated() {
-                let ratio = Double(i) / Double(max(blockCount, 1))
-                let lit: CGColor
-                if ratio < 0.35 { lit = Self.crimson }
-                else if ratio < 0.70 { lit = Self.pink }
-                else if ratio < 0.88 { lit = Self.amber }
-                else { lit = Self.cyan }
                 let isPeakCap = (i == peakIdx)
-                let isLit = i < activeBlocks || isPeakCap
-                block.backgroundColor = isPeakCap
-                    ? NSColor.white.cgColor
-                    : (i < activeBlocks ? lit : (lit.copy(alpha: 0.16) ?? lit))
-                block.frame.size.width = max(width - (isLit ? 0.8 : 1.6), 1.0)
+                let baseColor = i < neonBaseColors.count ? neonBaseColors[i] : Self.crimson
+                let blockProgress = min(max(litLevel - Double(i), 0.0), 1.0)
+
+                if isPeakCap {
+                    block.backgroundColor = NSColor.white.cgColor
+                    block.opacity = 1.0
+                    block.frame.size.width = fullW
+                } else {
+                    block.backgroundColor = baseColor
+                    // Smooth fractional frontier opacity eliminates discrete step-jumping at 60-120Hz
+                    block.opacity = Float(0.16 + 0.84 * blockProgress)
+                    block.frame.size.width = dimW + (fullW - dimW) * CGFloat(blockProgress)
+                }
                 block.frame.origin.x = (width - block.frame.width) / 2
             }
         } else {

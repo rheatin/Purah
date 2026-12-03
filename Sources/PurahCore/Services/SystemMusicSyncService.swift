@@ -745,8 +745,21 @@ public final class SystemMusicSyncService {
         }
     }
 
+    /// Whether the active music visualizer needs live CoreAudio PCM capture
+    /// (true only when Dynamic Wave + waveform animation are enabled).
+    public var isLiveAudioTapDesired: Bool = true
+
+    public func setLiveAudioTapDesired(_ desired: Bool, isPlaying: Bool) {
+        isLiveAudioTapDesired = desired
+        if desired && isPlaying {
+            SystemAudioLiveMonitor.shared.start()
+        } else {
+            SystemAudioLiveMonitor.shared.stop()
+        }
+    }
+
     private func updatePlaybackTimer(store: PurahWorkspaceStore?, isPlaying: Bool) {
-        if isPlaying {
+        if isPlaying && isLiveAudioTapDesired {
             SystemAudioLiveMonitor.shared.start()
         } else {
             SystemAudioLiveMonitor.shared.stop()
