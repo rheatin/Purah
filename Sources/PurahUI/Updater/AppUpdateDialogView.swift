@@ -130,9 +130,9 @@ public struct AppUpdateDialogView: View {
 
                         ScrollView {
                             UpdateNotesView(markdown: release.releaseNotes)
-                                .padding(8)
+                                .padding(10)
                         }
-                        .frame(height: 120)
+                        .frame(height: 150)
                         .background(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                 .fill(tokens.recessedWellFill)
@@ -268,18 +268,18 @@ public struct AppUpdateDialogView: View {
     }
 }
 
-/// Release notes as the format `release.sh` publishes them: an H1 title, `##`
-/// sections and `*` bullets.
+/// Release notes rendered with block-level Markdown structure (`#`, `##`, `###`,
+/// bullets, dividers, quotes) plus inline Markdown styling (`**bold**`, `*italic*`,
+/// `` `code` ``, `[links](url)`, `~~strikethrough~~`).
 ///
-/// `Text(AttributedString(markdown:))` is the obvious one-liner and it does not
-/// work here: with `.full` every block collapses into one paragraph (SwiftUI's
-/// `Text` ignores presentation intents), and with the inline syntax the `#` and
-/// `*` markers stay on screen as literal characters.
-private struct UpdateNotesView: View {
+/// Whole-document `AttributedString(markdown:)` with `.full` collapses blocks
+/// into a single paragraph in SwiftUI `Text`, so blocks are parsed line-by-line
+/// while each line's content is parsed with `.inlineOnlyPreservingWhitespace`.
+internal struct UpdateNotesView: View {
     let markdown: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(markdown.components(separatedBy: .newlines).enumerated()), id: \.offset) { _, raw in
                 row(for: raw)
             }
@@ -288,29 +288,76 @@ private struct UpdateNotesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    internal static func inlineMarkdown(_ text: String) -> AttributedString {
+        guard var parsed = try? AttributedString(
+            markdown: text,
+            options: .init(
+                allowsExtendedAttributes: false,
+                interpretedSyntax: .inlineOnlyPreservingWhitespace,
+                failurePolicy: .returnPartiallyParsedIfPossible
+            )
+        ) else {
+            return AttributedString(text)
+        }
+
+        for run in parsed.runs {
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+                parsed[run.range].font = .system(size: 10.5, design: .monospaced)
+                parsed[run.range].backgroundColor = Color.primary.opacity(0.08)
+            }
+        }
+        return parsed
+    }
+
     @ViewBuilder
     private func row(for raw: String) -> some View {
         let line = raw.trimmingCharacters(in: .whitespaces)
         if line.isEmpty {
             Color.clear.frame(height: 3)
+        } else if line == "---" || line == "***" || line == "___" {
+            Divider()
+                .padding(.vertical, 2)
         } else if let title = line.droppingPrefix("# ") {
-            Text(title)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+            Text(Self.inlineMarkdown(title))
+                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 2)
-        } else if let heading = line.droppingPrefix("## ") ?? line.droppingPrefix("### ") {
-            Text(heading)
-                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+        } else if let heading = line.droppingPrefix("## ") {
+            Text(Self.inlineMarkdown(heading))
+                .font(.system(size: 11.5, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+        } else if let subheading = line.droppingPrefix("### ") ?? line.droppingPrefix("#### ") {
+            Text(Self.inlineMarkdown(subheading))
+                .font(.system(size: 11, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 3)
-        } else if let bullet = line.droppingPrefix("* ") ?? line.droppingPrefix("- ") {
-            HStack(alignment: .top, spacing: 5) {
-                Text("•")
-                Text(bullet)
+        } else if let quote = line.droppingPrefix("> ") {
+            HStack(alignment: .top, spacing: 6) {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color.secondary.opacity(0.45))
+                    .frame(width: 2)
+                Text(Self.inlineMarkdown(quote))
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.system(size: 10.5, design: .monospaced))
+            .padding(.leading, 2)
+        } else if let bullet = line.droppingPrefix("* ") ?? line.droppingPrefix("- ") {
+            HStack(alignment: .top, spacing: 6) {
+                Text("•")
+                    .foregroundColor(.secondary)
+                Text(Self.inlineMarkdown(bullet))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.system(size: 11))
+            .lineSpacing(1.5)
             .padding(.leading, 4)
         } else {
-            Text(line)
-                .font(.system(size: 10.5, design: .monospaced))
+            Text(Self.inlineMarkdown(line))
+                .font(.system(size: 11))
+                .lineSpacing(1.5)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

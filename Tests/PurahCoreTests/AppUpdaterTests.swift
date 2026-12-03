@@ -598,6 +598,25 @@ struct AppUpdaterTests {
         updater.stopPeriodicChecks()
         #expect(!updater.isPeriodicSchedulerRunning)
     }
+
+    @Test("UpdateNotesView renders inline bold, code, and links without raw markdown markers")
+    func testUpdateNotesInlineMarkdown() {
+        let sample = "**Dual-Track Theme Engine**: Uses `PurahThemeSurfaceSpec` from [Purah-Market](https://github.com/rheatin/Purah-Market)."
+        let rendered = UpdateNotesView.inlineMarkdown(sample)
+        let plain = String(rendered.characters)
+
+        #expect(!plain.contains("**"))
+        #expect(!plain.contains("`"))
+        #expect(!plain.contains("](https://"))
+        #expect(plain == "Dual-Track Theme Engine: Uses PurahThemeSurfaceSpec from Purah-Market.")
+
+        let hasBold = rendered.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        let hasCode = rendered.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true }
+        let hasLink = rendered.runs.contains { $0.link?.absoluteString == "https://github.com/rheatin/Purah-Market" }
+        #expect(hasBold)
+        #expect(hasCode)
+        #expect(hasLink)
+    }
 }
 
 private final class CountingManifestProvider: UpdateManifestProviding, @unchecked Sendable {
