@@ -214,6 +214,8 @@ final class SmoothProgressLayerNSView: NSView {
     private let fillLayer = CAGradientLayer()
     private let playheadLayer = CALayer()
 
+    override var isFlipped: Bool { true }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -372,7 +374,12 @@ final class WaveMeterLayerNSView: NSView {
     private var blockCount = 0
     private var anchorPositionSeconds: Double = 0
     private var anchorTime: TimeInterval = 0
+    private var displayedEnergy: Double = 0
+    private var peakHoldBlock: Double = -1
+    private var peakHoldFrames: Int = 0
     private let displayLinkProxy = DisplayLinkProxy()
+
+    override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -467,10 +474,12 @@ final class WaveMeterLayerNSView: NSView {
         if mode == .neonVUTower {
             let stepH: CGFloat = 8.0
             let gap: CGFloat = 3.0
+            let bottomInset: CGFloat = 2.0
             for i in 0..<blockCount {
                 let block = CALayer()
-                let idxFromBottom = blockCount - 1 - i
-                let y = CGFloat(idxFromBottom) * (stepH + gap) + 2.0
+                // `isFlipped == true`: y = 0 is TOP, y = height is BOTTOM.
+                // Index 0 sits flush at the bottom and grows strictly UPWARD toward y = 0.
+                let y = height - bottomInset - CGFloat(i + 1) * stepH - CGFloat(i) * gap
                 block.frame = CGRect(x: 1.0, y: y, width: max(width - 2.0, 1.0), height: stepH)
                 block.cornerRadius = 2.5
                 neonBlocks.append(block)
@@ -523,6 +532,7 @@ final class WaveMeterLayerNSView: NSView {
     }
 
     var isDisplayLinkRunning: Bool { displayLink != nil }
+    var neonBlockFrames: [CGRect] { neonBlocks.map(\.frame) }
 
     @objc fileprivate func handleDisplayLink(_ link: CADisplayLink) {
         renderFrame(at: link.timestamp, forceStatic: false)
@@ -537,24 +547,60 @@ final class WaveMeterLayerNSView: NSView {
         CATransaction.setDisableActions(true)
         playheadLayer.frame = CGRect(x: 0, y: max(playheadY - 1, 0), width: width, height: 2)
 
+        let snapshot = SystemAudioLiveMonitor.shared.consumeDisplaySnapshot()
+
         if mode == .neonVUTower {
-            let livePeak = Double(SystemAudioLiveMonitor.shared.currentLevel)
-            let liveBass = Double(SystemAudioLiveMonitor.shared.currentBass)
-            let liveBeat = Double(SystemAudioLiveMonitor.shared.currentBeat)
-            let hasLiveAudio = livePeak > 0.003 || liveBass > 0.003
             let activeBlocks: Int
-            if hasLiveAudio {
-                let base = max(livePeak * 0.45, liveBass * 0.55)
-                activeBlocks = Int(round(Double(blockCount) * min(max(base + liveBeat * 0.50, 0.08), 1.0)))
+            if snapshot.hasLiveAudio {
+                let targetEnergy = min(max(
+                    Double(snapshot.bass) * 0.42
+                        + Double(snapshot.vocal) * 0.38
+                        + Double(snapshot.level) * 0.20
+                        + Double(snapshot.beat) * 0.44,
+                    0.06
+                ), 1.0)
+                if forceStatic {
+                    displayedEnergy = targetEnergy
+                } else if targetEnergy >= displayedEnergy {
+                    // Instant punch upward on kick drums and vocal accents
+                    displayedEnergy = displayedEnergy * 0.20 + targetEnergy * 0.80
+                } else {
+                    // Smooth physical gravity release between beats
+                    displayedEnergy = displayedEnergy * 0.76 + targetEnergy * 0.24
+                }
+                activeBlocks = Int(round(Double(blockCount) * displayedEnergy))
             } else if isPlaying {
                 let beatPeriod = 0.50
                 let phase = (time.truncatingRemainder(dividingBy: beatPeriod) / beatPeriod)
                 let kick = exp(-phase * 4.5)
-                let groove = sin(time * 2.4) * 0.12 + 0.32
-                activeBlocks = Int(round(Double(blockCount) * min(max(groove + kick * 0.38, 0.12), 0.90)))
+                let groove = sin(time * 2.4) * 0.12 + 0.30
+                let fallback = min(max(groove + kick * 0.32, 0.12), 0.88)
+                displayedEnergy = forceStatic ? fallback : (displayedEnergy * 0.45 + fallback * 0.55)
+                activeBlocks = Int(round(Double(blockCount) * displayedEnergy))
             } else {
+                displayedEnergy = 0
+                peakHoldBlock = -1
+                peakHoldFrames = 0
                 activeBlocks = 0
             }
+
+            let topLit = Double(activeBlocks - 1)
+            if isPlaying && activeBlocks > 0 {
+                if forceStatic || topLit >= peakHoldBlock {
+                    peakHoldBlock = topLit
+                    peakHoldFrames = 6
+                } else if peakHoldFrames > 0 {
+                    peakHoldFrames -= 1
+                } else {
+                    peakHoldBlock = max(peakHoldBlock - 0.35, -1.0)
+                }
+            } else {
+                peakHoldBlock = -1
+                peakHoldFrames = 0
+            }
+            let peakIdx = isPlaying && peakHoldBlock >= 1.0
+                ? min(Int(round(peakHoldBlock)), blockCount - 1)
+                : -1
 
             for (i, block) in neonBlocks.enumerated() {
                 let ratio = Double(i) / Double(max(blockCount, 1))
@@ -563,17 +609,20 @@ final class WaveMeterLayerNSView: NSView {
                 else if ratio < 0.70 { lit = Self.pink }
                 else if ratio < 0.88 { lit = Self.amber }
                 else { lit = Self.cyan }
-                let isLit = i < activeBlocks
-                block.backgroundColor = isLit
-                    ? (i == activeBlocks - 1 && activeBlocks > 1 ? NSColor.white.cgColor : lit)
-                    : lit.copy(alpha: 0.16) ?? lit
+                let isPeakCap = (i == peakIdx)
+                let isLit = i < activeBlocks || isPeakCap
+                block.backgroundColor = isPeakCap
+                    ? NSColor.white.cgColor
+                    : (i < activeBlocks ? lit : (lit.copy(alpha: 0.16) ?? lit))
                 block.frame.size.width = max(width - (isLit ? 0.8 : 1.6), 1.0)
                 block.frame.origin.x = (width - block.frame.width) / 2
             }
         } else {
-            let livePeak = Double(SystemAudioLiveMonitor.shared.currentLevel)
-            let active = livePeak > 0.003 || isPlaying
-            let dynamicSpread = active ? (1.0 + CGFloat(livePeak) * 1.5) : 1.0
+            let livePeak = Double(snapshot.level)
+            let liveBass = Double(snapshot.bass)
+            let liveVocal = Double(snapshot.vocal)
+            let liveBeat = Double(snapshot.beat)
+            let active = snapshot.hasLiveAudio || isPlaying
             let steps = 40
             let dy = height / CGFloat(steps)
             let centerX = width / 2
@@ -582,11 +631,21 @@ final class WaveMeterLayerNSView: NSView {
             var left: [CGPoint] = []
             for i in 0...steps {
                 let y = CGFloat(i) * dy
+                // ny = 0 at TOP, ny = 1 at BOTTOM (`isFlipped == true`)
                 let ny = Double(y / height)
+                let bandBoost: Double
+                if snapshot.hasLiveAudio {
+                    // Bottom swells with kick/bass, middle swells with vocals, top responds to overall level
+                    let bassWeight = max(0.0, (ny - 0.45) / 0.55)
+                    let vocalWeight = max(0.0, 1.0 - abs(ny - 0.50) * 2.4)
+                    bandBoost = 1.0 + livePeak * 0.7 + liveBass * bassWeight * 1.1 + liveVocal * vocalWeight * 1.0 + liveBeat * 0.65
+                } else {
+                    bandBoost = active ? 1.15 : 1.0
+                }
                 let wave = active
-                    ? (sin(ny * 8.0 - time * 5.0) * 0.5 + cos(ny * 16.0 + time * 3.2) * 0.3 + 0.8)
+                    ? (sin(ny * 8.0 + time * 5.0) * 0.45 + cos(ny * 16.0 - time * 3.2) * 0.25 + 0.75)
                     : (sin(ny * 7.0) * 0.25 + 0.5)
-                let halfW = min(max(CGFloat(wave) * 1.8 * dynamicSpread, 1.2), width / 2 - 0.5)
+                let halfW = min(max(CGFloat(wave * bandBoost) * 1.6, 1.2), width / 2 - 0.5)
                 right.append(CGPoint(x: centerX + halfW, y: y))
                 left.append(CGPoint(x: centerX - halfW, y: y))
             }

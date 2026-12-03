@@ -495,6 +495,7 @@ struct Phase2PerformanceAndHardeningTests {
         }
 
         let smooth = SmoothProgressLayerNSView(frame: NSRect(x: 0, y: 0, width: 8, height: 80))
+        #expect(smooth.isFlipped == true, "SmoothProgressLayerNSView must stay flipped so top-down coordinates match SwiftUI")
         smooth.apply(
             accentColor: .pink,
             progress: 0.4,
@@ -507,6 +508,87 @@ struct Phase2PerformanceAndHardeningTests {
         )
         #expect(smooth.hitTest(NSPoint(x: 4, y: 40)) == nil)
         smooth.stop()
+    }
+
+    @Test("Neon VU tower is flipped and lays out blocks strictly from bottom to top")
+    func testNeonVUTowerBottomToTopGeometry() throws {
+        let height: CGFloat = 140.0
+        let neon = WaveMeterLayerNSView(frame: NSRect(x: 0, y: 0, width: 8, height: height))
+        neon.apply(
+            mode: .neonVUTower,
+            accentColor: .pink,
+            progress: 0.3,
+            duration: 180.0,
+            playbackRate: 1.0,
+            isPlaying: true,
+            isAnimated: true,
+            reduceMotion: true,
+            isDark: true,
+            width: 8.0,
+            height: height
+        )
+
+        #expect(neon.isFlipped == true, "WaveMeterLayerNSView must override isFlipped so AppKit does not invert CALayer geometry")
+        let frames = neon.neonBlockFrames
+        #expect(frames.count >= 8)
+        let first = try #require(frames.first)
+        let last = try #require(frames.last)
+        // With isFlipped == true (y = 0 at top, y = height at bottom), block 0 must sit
+        // near the bottom (largest maxY) and every subsequent block must move strictly upward.
+        #expect(first.maxY > height - 8.0)
+        #expect(first.origin.y > last.origin.y)
+        for idx in 1..<frames.count {
+            #expect(frames[idx].origin.y < frames[idx - 1].origin.y)
+        }
+        neon.stop()
+    }
+
+    @Test("AudioRhythmDSP separates kick bass from vocals and detects rhythmic onsets without clipping")
+    func testAudioRhythmDSPBandSeparationAndOnset() {
+        let sampleRate = 48_000.0
+        let blockSize = 512
+
+        func synthSine(freqHz: Double, amplitude: Float, phaseOffset: Int, count: Int) -> [Float] {
+            (0..<count).map { i in
+                let t = Double(phaseOffset + i) / sampleRate
+                return amplitude * Float(sin(2.0 * Double.pi * freqHz * t))
+            }
+        }
+
+        // 1. Sub-bass 65Hz kick tone should dominate bass over vocal band
+        var bassDSP = AudioRhythmDSP(sampleRate: sampleRate)
+        var lastBass = AudioRhythmDSP.FrameAnalysis(level: 0, bass: 0, vocal: 0, beat: 0, rms: 0, isAudible: false)
+        for frame in 0..<12 {
+            let samples = synthSine(freqHz: 65.0, amplitude: 0.6, phaseOffset: frame * blockSize, count: blockSize)
+            lastBass = bassDSP.processMonoFrames(count: blockSize) { samples[$0] }
+        }
+        #expect(lastBass.isAudible)
+        #expect(lastBass.bass > lastBass.vocal * 2.0)
+
+        // 2. 950Hz vocal formant tone should dominate vocal band over bass band
+        var vocalDSP = AudioRhythmDSP(sampleRate: sampleRate)
+        var lastVocal = AudioRhythmDSP.FrameAnalysis(level: 0, bass: 0, vocal: 0, beat: 0, rms: 0, isAudible: false)
+        for frame in 0..<12 {
+            let samples = synthSine(freqHz: 950.0, amplitude: 0.5, phaseOffset: frame * blockSize, count: blockSize)
+            lastVocal = vocalDSP.processMonoFrames(count: blockSize) { samples[$0] }
+        }
+        #expect(lastVocal.isAudible)
+        #expect(lastVocal.vocal > lastVocal.bass * 2.0)
+
+        // 3. Kick burst on top of steady background triggers a strong onset pulse
+        var onsetDSP = AudioRhythmDSP(sampleRate: sampleRate)
+        for frame in 0..<20 {
+            let bg = synthSine(freqHz: 440.0, amplitude: 0.12, phaseOffset: frame * blockSize, count: blockSize)
+            _ = onsetDSP.processMonoFrames(count: blockSize) { bg[$0] }
+        }
+        var peakBeat: Float = 0
+        for frame in 20..<24 {
+            let bg = synthSine(freqHz: 440.0, amplitude: 0.12, phaseOffset: frame * blockSize, count: blockSize)
+            let kick = synthSine(freqHz: 70.0, amplitude: 0.75, phaseOffset: frame * blockSize, count: blockSize)
+            let analysis = onsetDSP.processMonoFrames(count: blockSize) { bg[$0] + kick[$0] }
+            peakBeat = max(peakBeat, analysis.beat)
+        }
+        #expect(peakBeat > 0.35, "A sudden kick burst must register a clear onset trigger")
     }
 
     // MARK: - Layout cache invalidation on plugin settings
