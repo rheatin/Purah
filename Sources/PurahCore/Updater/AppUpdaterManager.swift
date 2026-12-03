@@ -306,12 +306,20 @@ public final class AppUpdaterManager {
     private let manifestProvider: (any UpdateManifestProviding)?
     private let defaults: UserDefaults
 
-    /// Whether Purah looks for a new release on its own shortly after launch.
+    /// Whether Purah looks for a new release on its own at launch and every 24 hours.
     ///
-    /// On by default: an app that never mentions updates is an app people run
-    /// a year out of date. The launch check is silent — it opens the dialog
-    /// only when there is something to install.
+    /// On by default (matching standard macOS updaters like Sparkle): the check
+    /// runs silently in the background and opens the dialog only when there is
+    /// something to install. Turning it off immediately cancels the periodic
+    /// timer and system-wake observer.
     public static let autoCheckDefaultsKey = "purah.updater.autoCheck"
+
+    /// Standard 24-hour background check cadence (matching Sparkle's default).
+    public static let periodicCheckInterval: TimeInterval = 24 * 60 * 60
+
+    /// Persisted timestamp of the last check so wake-from-sleep catch-up and
+    /// restarts know whether a 24-hour window has elapsed.
+    public static let lastCheckDateDefaultsKey = "purah.updater.lastCheckDate"
 
     /// How often a check that was not explicitly requested may ask again.
     /// Opening the update dialog repeatedly is not asking a new question.
@@ -341,9 +349,32 @@ public final class AppUpdaterManager {
     /// result of a check that replaced it.
     private var checkGeneration = 0
 
+    /// Backing observable flag kept in sync with `defaults` so SwiftUI toggles
+    /// react immediately and toggling off tears down the periodic scheduler.
+    private var _isAutoCheckEnabled: Bool
+
+    @ObservationIgnored private var periodicTimer: Timer?
+    @ObservationIgnored private var initialCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var wakeCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var scheduledInterval: TimeInterval = AppUpdaterManager.periodicCheckInterval
+    @ObservationIgnored private var onAutomaticUpdateAvailable: (@MainActor () -> Void)?
+
+    /// Exposed for tests to verify that disabling auto-check tears down timers.
+    public var isPeriodicSchedulerRunning: Bool {
+        periodicTimer != nil
+    }
+
     public var isAutoCheckEnabled: Bool {
-        get { defaults.object(forKey: Self.autoCheckDefaultsKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.autoCheckDefaultsKey) }
+        get {
+            _ = _isAutoCheckEnabled
+            return defaults.object(forKey: Self.autoCheckDefaultsKey) as? Bool ?? true
+        }
+        set {
+            defaults.set(newValue, forKey: Self.autoCheckDefaultsKey)
+            _isAutoCheckEnabled = newValue
+            syncPeriodicSchedulerToPreference()
+        }
     }
 
     /// The bundle being replaced, and the team allowed to replace it.
@@ -420,6 +451,13 @@ public final class AppUpdaterManager {
         self.defaults = defaults
         self.checkDeadline = checkDeadline
         self.hasVerifiedPublisher = explicitTeamIdentifier != nil
+        self._isAutoCheckEnabled = defaults.object(forKey: Self.autoCheckDefaultsKey) as? Bool ?? true
+
+        let shouldPersistHistory = (defaults !== UserDefaults.standard) || !PurahWorkspaceStore.isTestingEnvironment
+        if shouldPersistHistory,
+           let savedCheckDate = defaults.object(forKey: Self.lastCheckDateDefaultsKey) as? Date {
+            self.lastCheckDate = savedCheckDate
+        }
 
         // Never inherit another test's or the person's answer in a test run.
         if !PurahWorkspaceStore.isTestingEnvironment,
@@ -429,6 +467,125 @@ public final class AppUpdaterManager {
             if let cached = try? decoder.decode(AppReleaseInfo.self, from: data) {
                 state = availability(of: cached)
             }
+        }
+    }
+
+    /// Returns whether at least `interval` (default: 24 hours) has elapsed since
+    /// the last update check. Used by wake-from-sleep catch-up because macOS
+    /// timers pause while the Mac sleeps.
+    public func isPeriodicCheckDue(now: Date = Date(), interval: TimeInterval? = nil) -> Bool {
+        guard let last = lastCheckDate else { return true }
+        return now.timeIntervalSince(last) >= (interval ?? scheduledInterval)
+    }
+
+    /// Configures automatic background update checks:
+    /// 1. Silent launch check after `initialDelay` seconds (default 8s).
+    /// 2. Repeating background check every `interval` seconds (default 24h)
+    ///    with a generous power-coalescing tolerance.
+    /// 3. System wake-from-sleep catch-up (`NSWorkspace.didWakeNotification`)
+    ///    whenever 24h have elapsed while the Mac was asleep.
+    ///
+    /// If `isAutoCheckEnabled` is currently `false`, the callback is retained
+    /// so enabling the setting later starts the scheduler immediately without
+    /// requiring a restart, while zero timers or observers run while disabled.
+    public func startPeriodicChecks(
+        interval: TimeInterval = AppUpdaterManager.periodicCheckInterval,
+        initialDelay: TimeInterval = 8,
+        onUpdateAvailable: @escaping @MainActor () -> Void
+    ) {
+        scheduledInterval = max(1, interval)
+        onAutomaticUpdateAvailable = onUpdateAvailable
+        teardownSchedulerResources()
+
+        guard isAutoCheckEnabled else { return }
+
+        if initialDelay >= 0 {
+            initialCheckTask = Task { [weak self] in
+                if initialDelay > 0 {
+                    try? await Task.sleep(for: .seconds(initialDelay))
+                }
+                guard let self, !Task.isCancelled, self.isAutoCheckEnabled else { return }
+                await self.performScheduledCheck(force: false)
+            }
+        }
+
+        armRepeatingTimerAndWakeObserver()
+    }
+
+    /// Stops all periodic update timers, pending launch/wake tasks, and
+    /// `NSWorkspace` wake observers, and clears the callback.
+    public func stopPeriodicChecks() {
+        teardownSchedulerResources()
+        onAutomaticUpdateAvailable = nil
+    }
+
+    /// Executes a single automatic check and notifies `onAutomaticUpdateAvailable`
+    /// only when auto-checking is enabled and an installable update is found.
+    public func performScheduledCheck(force: Bool = false) async {
+        guard isAutoCheckEnabled else { return }
+        await checkForUpdates(force: force)
+        guard isAutoCheckEnabled else { return }
+        if case .updateAvailable = state {
+            onAutomaticUpdateAvailable?()
+        }
+    }
+
+    private func syncPeriodicSchedulerToPreference() {
+        if isAutoCheckEnabled {
+            if periodicTimer == nil, onAutomaticUpdateAvailable != nil {
+                armRepeatingTimerAndWakeObserver()
+            }
+        } else {
+            teardownSchedulerResources()
+        }
+    }
+
+    private func armRepeatingTimerAndWakeObserver() {
+        teardownSchedulerResources()
+        guard isAutoCheckEnabled else { return }
+
+        let timer = Timer(timeInterval: scheduledInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.performScheduledCheck(force: false)
+            }
+        }
+        // Generous tolerance lets macOS coalesce background wakeups for battery life.
+        timer.tolerance = min(600, scheduledInterval * 0.1)
+        RunLoop.main.add(timer, forMode: .common)
+        periodicTimer = timer
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSystemWake()
+            }
+        }
+    }
+
+    private func handleSystemWake() {
+        guard isAutoCheckEnabled, isPeriodicCheckDue() else { return }
+        wakeCheckTask?.cancel()
+        // Allow Wi-Fi / DNS a brief settle window after waking from sleep.
+        wakeCheckTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, !Task.isCancelled, self.isAutoCheckEnabled, self.isPeriodicCheckDue() else { return }
+            await self.performScheduledCheck(force: false)
+        }
+    }
+
+    private func teardownSchedulerResources() {
+        initialCheckTask?.cancel()
+        initialCheckTask = nil
+        wakeCheckTask?.cancel()
+        wakeCheckTask = nil
+        periodicTimer?.invalidate()
+        periodicTimer = nil
+        if let observer = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            wakeObserver = nil
         }
     }
 
@@ -462,8 +619,11 @@ public final class AppUpdaterManager {
         // screen, the check runs behind it and only the result changes.
         if case .idle = state { state = .checking }
         isChecking = true
-        lastCheckDate = Date()
         let started = Date()
+        lastCheckDate = started
+        if (defaults !== UserDefaults.standard) || !PurahWorkspaceStore.isTestingEnvironment {
+            defaults.set(started, forKey: Self.lastCheckDateDefaultsKey)
+        }
 
         // The watchdog is what gives `.checking` an exit. It fires after the
         // request deadline; if this check has been replaced by then, the

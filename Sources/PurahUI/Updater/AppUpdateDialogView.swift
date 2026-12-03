@@ -187,6 +187,18 @@ public struct AppUpdateDialogView: View {
 
             // Bottom Buttons
             HStack {
+                Toggle(
+                    "general.startup.autoUpdate.title".localized,
+                    isOn: Binding(
+                        get: { updater.isAutoCheckEnabled },
+                        set: { updater.isAutoCheckEnabled = $0 }
+                    )
+                )
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.caption)
+                .foregroundColor(.secondary)
+
                 Spacer()
 
                 Button("Close") {

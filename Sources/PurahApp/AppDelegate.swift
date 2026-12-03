@@ -167,17 +167,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
         }
 
-        // Silent auto-check, unless the user turned it off in Settings. Waits
-        // long enough that onboarding and the rail windows are settled, and
-        // only surfaces anything when a newer release actually exists.
-        if AppUpdaterManager.shared.isAutoCheckEnabled && !PurahWorkspaceStore.isTestingEnvironment {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-                Task { @MainActor in
-                    await AppUpdaterManager.shared.checkForUpdates()
-                    if case .updateAvailable = AppUpdaterManager.shared.state {
-                        self?.presentUpdaterWindow()
-                    }
-                }
+        // Silent auto-check at launch (+8s), every 24 hours, and on wake from
+        // sleep when 24h have elapsed. Only opens the dialog when a newer
+        // installable release actually exists; turning the switch off cancels
+        // all timers and observers immediately.
+        if !PurahWorkspaceStore.isTestingEnvironment {
+            AppUpdaterManager.shared.startPeriodicChecks(
+                interval: AppUpdaterManager.periodicCheckInterval,
+                initialDelay: 8
+            ) { [weak self] in
+                guard let self, self.updaterWindow?.isVisible != true else { return }
+                self.presentUpdaterWindow()
             }
         }
 
@@ -400,6 +400,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        AppUpdaterManager.shared.stopPeriodicChecks()
         alertDeliveryMonitor?.stop()
         SystemAudioLiveMonitor.shared.stop()
         HardwareVitalsService.shared.saveHistoryToDisk()

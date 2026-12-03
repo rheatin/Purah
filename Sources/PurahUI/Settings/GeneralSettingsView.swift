@@ -18,10 +18,6 @@ public struct GeneralSettingsView: View {
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
-    /// Bound straight to the updater's key so the toggle and the launch check
-    /// can never disagree about whether auto-checking is on.
-    @AppStorage(AppUpdaterManager.autoCheckDefaultsKey) private var autoCheckUpdates = true
-
     private var theme: ThemeManager {
         ThemeManager.shared
     }
@@ -199,7 +195,10 @@ public struct GeneralSettingsView: View {
                                     .foregroundColor(.secondary)
                             }
                             Spacer()
-                            Toggle("", isOn: $autoCheckUpdates)
+                            Toggle("", isOn: Binding(
+                                get: { AppUpdaterManager.shared.isAutoCheckEnabled },
+                                set: { AppUpdaterManager.shared.isAutoCheckEnabled = $0 }
+                            ))
                                 .toggleStyle(.switch)
                                 .labelsHidden()
                                 .purahRowAccessibility("general.startup.autoUpdate.title".localized, detail: "general.startup.autoUpdate.subtitle".localized)

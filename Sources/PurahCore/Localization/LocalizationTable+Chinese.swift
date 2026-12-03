@@ -63,7 +63,7 @@ extension LocalizationTables {
         "general.startup.onboarding.confirmTitle": "重新开始实景新手向导？",
         "general.startup.onboarding.confirmMessage": "两条边缘轨上的所有 Pod 会被停用，并开始 5 步向导。当前挂轨布局（高度、叠放与分页）将被替换，结束后不会自动恢复。",
         "general.startup.autoUpdate.title": "自动检查更新",
-        "general.startup.autoUpdate.subtitle": "每次启动检查一次，只有发现新版本才会打开更新窗口。",
+        "general.startup.autoUpdate.subtitle": "启动时与每 24 小时检查一次，仅在发现新版本时弹出更新窗口。关闭后仅支持手动检查。",
 
         "onboarding.skipAll": "跳过引导并应用默认布局",
         "onboarding.back": "上一步",

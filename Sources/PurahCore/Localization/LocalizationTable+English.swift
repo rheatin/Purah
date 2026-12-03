@@ -63,7 +63,7 @@ extension LocalizationTables {
         "general.startup.onboarding.confirmTitle": "Replay the interactive guide?",
         "general.startup.onboarding.confirmMessage": "Every pod on both rails is turned off and the 5-step walkthrough starts. The current rail layout — heights, stacks and pages — is replaced, not restored afterwards.",
         "general.startup.autoUpdate.title": "Check for Updates Automatically",
-        "general.startup.autoUpdate.subtitle": "Once at launch, and only opens the update window when a new version exists.",
+        "general.startup.autoUpdate.subtitle": "Checks at launch and every 24 hours; only opens the update window when a new version exists.",
 
         "onboarding.skipAll": "Skip All & Use Default Layout",
         "onboarding.back": "Back",

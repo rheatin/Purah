@@ -536,4 +536,80 @@ struct AppUpdaterTests {
             #expect(CodeSigning.teamIdentifier(ofBundleAt: xcode) != nil)
         }
     }
+
+    @Test("24-hour periodic scheduler respects live auto-check toggle and wake due window")
+    func testPeriodicSchedulerToggleAndDueWindow() async throws {
+        let suite = TestDefaults.uniqueName("updater_periodic")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(AppUpdaterManager.periodicCheckInterval == 24 * 60 * 60)
+
+        let digest = String(repeating: "a", count: 64)
+        let releaseJSON = """
+        {
+            "version": "9.9.9",
+            "releaseDate": "2026-12-03T00:00:00Z",
+            "releaseNotes": "Update",
+            "downloadURL": "https://example.com/Purah-v9.9.9-macOS.dmg",
+            "isMandatory": false,
+            "sha256": "\(digest)"
+        }
+        """
+        let provider = CountingManifestProvider(json: releaseJSON)
+        let updater = AppUpdaterManager(
+            currentVersion: "0.9.0",
+            manifestProvider: provider,
+            defaults: defaults
+        )
+        defer { updater.stopPeriodicChecks() }
+
+        var promptCount = 0
+        updater.startPeriodicChecks(interval: 3600, initialDelay: -1) {
+            promptCount += 1
+        }
+        #expect(updater.isPeriodicSchedulerRunning)
+        #expect(updater.isPeriodicCheckDue())
+
+        // Turning auto-check off immediately tears down timers and blocks scheduled checks.
+        updater.isAutoCheckEnabled = false
+        #expect(!updater.isPeriodicSchedulerRunning)
+        await updater.performScheduledCheck(force: true)
+        #expect(provider.fetchCount == 0)
+        #expect(promptCount == 0)
+
+        // Turning auto-check back on immediately re-arms the periodic scheduler.
+        updater.isAutoCheckEnabled = true
+        #expect(updater.isPeriodicSchedulerRunning)
+        await updater.performScheduledCheck(force: true)
+        #expect(provider.fetchCount == 1)
+        #expect(promptCount == 1)
+
+        // Immediately after a check, a 24h periodic check is not due; after 24h it is due.
+        let now = Date()
+        #expect(!updater.isPeriodicCheckDue(now: now, interval: AppUpdaterManager.periodicCheckInterval))
+        #expect(updater.isPeriodicCheckDue(now: now.addingTimeInterval(24 * 60 * 60 + 1), interval: AppUpdaterManager.periodicCheckInterval))
+
+        // Persisted lastCheckDate survives across manager reload.
+        let reloaded = AppUpdaterManager(currentVersion: "0.9.0", defaults: defaults)
+        #expect(reloaded.lastCheckDate != nil)
+        #expect(!reloaded.isPeriodicCheckDue(now: now, interval: AppUpdaterManager.periodicCheckInterval))
+
+        updater.stopPeriodicChecks()
+        #expect(!updater.isPeriodicSchedulerRunning)
+    }
+}
+
+private final class CountingManifestProvider: UpdateManifestProviding, @unchecked Sendable {
+    private let json: String
+    private(set) var fetchCount = 0
+
+    init(json: String) {
+        self.json = json
+    }
+
+    func fetchLatestRelease() async throws -> (data: Data, statusCode: Int) {
+        fetchCount += 1
+        return (data: Data(json.utf8), statusCode: 200)
+    }
 }
