@@ -32,12 +32,13 @@ Locate the official zero-dependency single-file SDK in this order:
 
 > **Mandatory Rule**: Copy `PurahExternalThemeSDK.swift` **unchanged** into your target's source folder. Never strip, edit, or hand-redeclare any SDK types, enums, or C-ABI bridge helpers.
 
-### Step 3 — Installation & Import Entry Points
+### Step 3 — Installation, Import & Official `Purah-Market` Entry Points
 
-Users and developers can install any track directly from **Purah Settings → Market → Themes → Import Theme**:
+Users and developers can discover or install themes directly from **Purah Settings → Market → Themes**:
+- **Official Marketplace (`Purah-Market`)**: Purah fetches [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market)'s `catalog.json` (`https://raw.githubusercontent.com/rheatin/Purah-Market/main/catalog.json`, with automatic `ReleaseMirror` failover) and verifies optional `sha256` digests before importing downloaded `.purahtheme` files. **Obsidian Mono** (`themes/obsidian-mono.purahtheme`) is hosted there as the official Track 1 example theme.
 - **Single JSON file**: `MyTheme.purahtheme` or `MyTheme.json` (or via **Paste Theme JSON...**)
 - **Asset bundle directory**: `MyTheme.purahtheme/` containing `theme.json` and optional `textures/`, `fonts/`, and `renderer.dylib`
-- **Swift Theme Package directory**: Any folder containing `Package.swift`. Purah compiles it off the main actor (`swift build -c release`), verifies the binary signature and ABI, packages `theme.json` + `renderer.dylib` + `textures/` + `fonts/` into a `.purahtheme/` bundle under `~/Library/Application Support/Purah/Themes/`, and registers the renderer immediately.
+- **Swift Theme Package directory**: Any folder containing `Package.swift`. Purah compiles it off the main actor (`swift build -c release`), stages the binary by SHA-256, verifies signature and ABI, packages `theme.json` + `renderer.dylib` + `textures/` + `fonts/` into a `.purahtheme/` bundle under `~/Library/Application Support/Purah/Themes/`, and registers the renderer immediately.
 
 > **Test Isolation Rule**: Automated verification tests must always use a temporary directory and an isolated `UserDefaults(suiteName:)` — never write test artifacts into the user's real `~/Library/Application Support/Purah/Themes`.
 
@@ -67,7 +68,7 @@ Every slot renders through the same deterministic bottom-to-top compositing stac
 [5] Custom Overlay      ← Track 2 makeOverlay(context:) (when bound & slot enabled; strictly non-interactive)
 ```
 
-**Built-in themes obey the exact same microkernel**: `Sheikah Slate` binds its `"purah.sheikah-runes"` renderer via `surfaceSpec.renderer`, while `Liquid Native`, `Obsidian Mono`, `Daylight Paper`, and `Tactile Studio` run purely on Track 1 `PurahThemeSurfaceSpec` with zero custom renderer overhead (`renderer == nil` takes an $O(1)$ fast-path skip with zero `GeometryReader` allocation).
+**Built-in themes obey the exact same microkernel**: `Sheikah Slate` binds its `"purah.sheikah-runes"` renderer via `surfaceSpec.renderer` (protected from external shadowing by `ThemeRendererRegistry.isBuiltInRenderer`), while the other 3 built-in themes (`Liquid Native`, `Daylight Paper`, `Tactile Studio`) and the official `Purah-Market` example theme (`Obsidian Mono`) run purely on Track 1 `PurahThemeSurfaceSpec` with zero custom renderer overhead (`renderer == nil` takes an $O(1)$ fast-path skip with zero `GeometryReader` allocation, backed by `ThemeManager`'s $O(1)$ `stateRevision`-keyed `PurahSurfaceTokens` cache).
 
 ---
 
@@ -78,7 +79,7 @@ Every slot renders through the same deterministic bottom-to-top compositing stac
 | Field | Type | Required | Description |
 | :--- | :--- | :---: | :--- |
 | `schemaVersion` | `Int` | Recommended `3` | Schema version. Use `3` for packs authoring explicit `surfaceSpec` (`1` and `2` remain backward-compatible). |
-| `id` | `String` | Yes | Unique theme identifier (reverse-DNS or kebab-case, e.g. `"studio.example.grid-slate"`). **Cannot** shadow built-in IDs: `liquid-native`, `obsidian-mono`, `sheikah-slate`, `daylight-paper`, `tactile-studio`. |
+| `id` | `String` | Yes | Unique theme identifier (reverse-DNS or kebab-case, e.g. `"studio.example.grid-slate"`). **Cannot** shadow the 4 built-in IDs: `liquid-native`, `sheikah-slate`, `daylight-paper`, `tactile-studio` (`obsidian-mono` is hosted on `Purah-Market` as the official example theme). |
 | `name` | `String` | Yes | Non-empty display name. |
 | `author` | `String` | No | Author attribution (default `"Community"`). |
 | `version` | `String` | No | Semantic version string (default `"1.0.0"`). |
@@ -92,6 +93,7 @@ Every slot renders through the same deterministic bottom-to-top compositing stac
 | `surfaceSpec` | `PurahThemeSurfaceSpec` | **Strongly Recommended** | Complete orthogonal surface specification (optics, texture, shadow stacks, stroke stacks, press kinematics, rail bar finish, optional renderer binding). |
 | `bundledFonts` | `[String]` | No | Relative paths to fonts inside a `.purahtheme/` bundle (e.g. `["fonts/Display-Regular.otf"]`); supports `.ttf`, `.otf`, `.ttc`, `.otc`. |
 | `customizableSettings` | `[PurahThemeSettingDescriptor]` | No | Custom list of sliders exposed in Purah's Tactility Editor. |
+| `usesSystemSemanticPalette` | `Bool` | No | Default `false`. When `true` (used by built-in `liquid-native`), opts into dynamic macOS system semantic colors without theme-ID branching. |
 | `dark` | `PurahThemeVariant?` | At least one | Dark appearance palette & terminal colors. Omitting `light` locks the theme to Dark (`fixedAppearanceMode = .dark`). |
 | `light` | `PurahThemeVariant?` | At least one | Light appearance palette & terminal colors. Omitting `dark` locks the theme to Light (`fixedAppearanceMode = .light`). |
 
@@ -128,7 +130,7 @@ All hex strings accept `#RGB`, `#RRGGBB`, or `#RRGGBBAA` (validated strictly on 
 - `borderWidth` (default `0.8`): Baseline border stroke width in points.
 
 #### `PurahThemeTypography`
-- `displayFontFamily`: `String?` — Heading/title font family (accepts system aliases `"New York"`, `"SF Mono"`, `"SF Pro"`, `"SF Pro Rounded"`, any installed macOS font family, or a family registered via `bundledFonts`).
+- `displayFontFamily`: `String?` — Heading/title font name (accepts system aliases `"New York"`, `"SF Mono"`, `"SF Pro"`, `"SF Pro Rounded"`, or any installed/bundled macOS font Family Name or CoreText PostScript Name).
 - `bodyFontFamily`: `String?` — Body text font family.
 - `monoFontFamily`: `String?` — Monospaced numeric/code font family.
 - `cjkFontFamily`: `String?` — Preferred font family under CJK locales when installed.
@@ -144,7 +146,7 @@ Place `.ttf`, `.otf`, `.ttc`, or `.otc` font files inside `fonts/` within a `.pu
   "fonts/MyBody-Regular.ttf"
 ]
 ```
-`PurahFontResolver` idempotently registers each bundled font process-wide via `CTFontManagerRegisterFontsForURL(..., .process, nil)` on import and theme activation. Reference the font's family name inside `typography`.
+`PurahFontResolver` idempotently registers each bundled font process-wide via `CTFontManagerRegisterFontsForURL(..., .process, nil)` on import and theme activation. Reference the font by either its Family Name or CoreText PostScript Name (`kCTFontNameAttribute` / `kCTFontFamilyNameAttribute`) inside `typography`.
 
 ---
 
@@ -165,7 +167,7 @@ Place `.ttf`, `.otf`, `.ttc`, or `.otc` font files inside `fonts/` within a `.pu
 | Field | Type / Values | Default | Description |
 | :--- | :--- | :---: | :--- |
 | `generator` | `"none"` \| `"uniformGaussian"` \| `"anisotropicLinear"` \| `"organicFiber"` \| `"cellularEtch"` | `"none"` | Deterministic 128×128 seamless procedural noise generator cached in `PurahMaterialTextureCache`: `uniformGaussian` (fine matte grain), `anisotropicLinear` (horizontal brushed metal), `organicFiber` (paper/linen fibers), `cellularEtch` (mineral/slate etch). |
-| `assetRelativePath` | `String?` | `null` | Optional bundle-relative tileable image path (e.g. `"textures/grain.png"`). Decoded once via ImageIO and cached; takes precedence over `generator`. |
+| `assetRelativePath` | `String?` | `null` | Optional bundle-relative tileable image path (e.g. `"textures/grain.png"`). Decoded once via ImageIO and cached in `PurahMaterialTextureCache`'s bounded `NSCache` (32 items / 48 MB, with URL memoization); takes precedence over `generator`. |
 | `intensity` | `Double` (`0.0...1.0`) | `0.0` | Texture compositing strength (direct opacity for bundled assets; polarity-calibrated optical alpha for procedural tiles). |
 | `scale` | `Double` (`0.5...2.0`) | `1.0` | Tile scaling factor (rendered at `2.0 / scale` Retina tiling density). |
 | `blendMode` | `"overlay"` \| `"softLight"` \| `"multiply"` \| `"screen"` | `"overlay"` | SwiftUI blend mode for texture compositing. |
@@ -560,7 +562,7 @@ The three `chromeModes` values:
 | `purahThemeCreateSurfaceOverlayView` | `.createOverlayView(renderer, json:)` | At least one of Underlay / Overlay | Creates a retained overlay `NSView` from initial context JSON. |
 | `purahThemeUpdateSurfaceView` | `.updateView(viewPtr, json:)` | **Strongly Recommended** | Pushes quantized context updates into the live hosted view in-place without recreating it. |
 
-> **Note**: A renderer supplying one layer (Overlay or Underlay) typically exports **7** `@_cdecl` symbols (`ABIVersion`, `RendererId`, `PackJSON`, its `SlotsMask`, its `CreateSurface...View`, `UpdateSurfaceView`, plus optionally the opposite mask); renderers supplying both layers export all 8 symbols.
+> **Note**: A renderer supplying one layer (Overlay or Underlay) typically exports **6** `@_cdecl` symbols (`ABIVersion`, `RendererId`, `PackJSON`, its `SlotsMask`, its `CreateSurface...View`, `UpdateSurfaceView`; 7 if also exporting the opposite mask), while renderers supplying both layers export all 8 symbols. External renderers cannot shadow built-in renderer IDs such as `"purah.sheikah-runes"` (`ThemeRendererRegistry.isBuiltInRenderer` rejects them with `cannotShadowBuiltInRenderer`). The host also checks placement-aware `rendersCustomChrome(for:placement:)` and attaches `.id("\(renderer.id):\(slot.rawValue):\(placement)")` so switching between renderer-backed themes resets SwiftUI view identity cleanly.
 
 Minimal style-neutral Track 2 implementation:
 
@@ -657,9 +659,9 @@ public func purahThemeUpdateSurfaceView(
 }
 ```
 
-### 3.6 Code Signing & Dynamic Library Residency
-- Before calling `dlopen(..., RTLD_NOW | RTLD_LOCAL)`, `ThemeDynamicLoader` verifies the `.dylib` signature via `SecStaticCodeCheckValidity`. Binaries built by `ThemeJITCompiler` (`swift build -c release`) are signed automatically on Apple Silicon; if shipping a prebuilt `.purahtheme/renderer.dylib`, ensure it is signed (`codesign --force --sign - renderer.dylib` or a Developer ID certificate).
-- For Swift runtime metadata safety, Purah intentionally keeps loaded Mach-O images resident rather than calling `dlclose`. Deleting an imported theme immediately unregisters its renderer from `ThemeRendererRegistry`; replacing the same canonical `renderer.dylib` path in-place takes effect on the next app launch.
+### 3.6 Code Signing, SHA-256 Staging & Dynamic Library Residency
+- Before calling `dlopen(..., RTLD_NOW | RTLD_LOCAL)`, `ThemeDynamicLoader` stages the `.dylib` via an atomic **SHA-256 `copy → hash → move`** flow into a read-only (`0o444`) content-addressed file (`tmp/purah-theme-dylibs/<sha256>.dylib`) to eliminate TOCTOU tampering, then verifies its code signature with `SecStaticCodeCheckValidity`. Binaries built by `ThemeJITCompiler` (`swift build -c release`) are signed automatically on Apple Silicon; if shipping a prebuilt `.purahtheme/renderer.dylib`, ensure it is signed (`codesign --force --sign - renderer.dylib` or a Developer ID certificate).
+- For Swift runtime metadata safety, Purah intentionally keeps loaded Mach-O images resident rather than calling `dlclose`. Deleting an imported theme immediately unregisters its renderer from `ThemeRendererRegistry`; replacing an already-resident theme's `renderer.dylib` with a different SHA-256 throws `ThemeDynamicLoadError.restartRequired` and takes effect on the next app launch.
 
 ---
 
@@ -671,7 +673,7 @@ public func purahThemeUpdateSurfaceView(
    - Seed any procedural perturbations or pattern offsets strictly from `context.seed` (using a deterministic PRNG such as SplitMix64 or LCG). Never call `Double.random` or `UUID()` inside `body` or `Canvas`, which causes flickering whenever state or hover updates.
 3. **Hard Click-Through & 0.5pt Quantized Update Gate**:
    - The host wraps every external surface view in `PassThroughThemeHostContainerView` (`hitTest(_:) -> nil`, `noIntrinsicMetric`) and `.allowsHitTesting(false)` so theme chrome can never steal clicks, text focus, or edge hover corridors.
-   - `HostedThemeSurfaceNSView` quantizes `width` and `height` to `0.5pt` increments (`quantizedForABI()`) and suppresses identical C-ABI updates — repeated identical or sub-0.25pt layout passes invoke **`0`** C-ABI updates. Never place interactive controls or gesture handlers in surface renderers.
+   - `HostedThemeSurfaceNSView` quantizes `width`, `height`, and `cornerRadius` to `0.5pt` increments (`quantizedForABI()`) and suppresses identical C-ABI updates — repeated identical or sub-0.25pt layout passes invoke **`0`** C-ABI updates. Never place interactive controls or gesture handlers in surface renderers.
 4. **WCAG Contrast & Dual-Polarity Discipline**:
    - In every provided variant (`dark` and/or `light`), maintain `>= 4.5:1` contrast (ideally `>= 7:1`) for `primaryInkHex` against `drawerFillHex` and `cardFillHex`, and `>= 3.0:1` (ideally `>= 4.5:1`) for `secondaryInkHex` and `primaryAccentHex`.
    - Ensure all 16 colors in `terminal.ansi16Hex` remain legible on `drawerFillHex`.
@@ -682,7 +684,7 @@ public func purahThemeUpdateSurfaceView(
 
 ## 5. Pre-Flight Verification Checklist
 
-1. **[ ] Schema & Hex Validation**: Non-empty `id` (not colliding with the 5 built-in IDs), valid hex colors across all variants and `surfaceSpec` custom hexes, valid relative paths for any `assetRelativePath` and `bundledFonts`.
+1. **[ ] Schema & Hex Validation**: Non-empty `id` (not colliding with the 4 built-in IDs: `liquid-native`, `sheikah-slate`, `daylight-paper`, `tactile-studio`), valid hex colors across all variants and `surfaceSpec` custom hexes, valid relative paths for any `assetRelativePath` and `bundledFonts`. When submitting to `Purah-Market`, run `python3 scripts/validate_catalog.py` to verify `sha256` parity.
 2. **[ ] Bundle Quotas**: Manifest `<= 2 MB`; total `.purahtheme/` bundle `<= 20 MB` and `<= 64` files.
 3. **[ ] Polarity & Contrast Audit**: Inspect Dark and Light variants across drawers, cards, recessed wells, buttons, rail bars, and terminal ANSI 16 output.
 4. **[ ] Edge & Resize Geometry**: Verify Left and Right bezel-flush edges and minimum-to-preferred drawer heights have zero clipped corners or misaligned chrome.

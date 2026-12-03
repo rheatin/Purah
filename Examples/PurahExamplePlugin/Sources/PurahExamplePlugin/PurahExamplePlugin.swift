@@ -114,8 +114,8 @@ struct ZenDrawerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // +Z Elevated Hero Counter Card — automatically adapts across all 5 themes
-            // (Liquid Native, Obsidian Mono, Sheikah Slate, Daylight Paper, Tactile Studio)
+            // +Z Elevated Hero Counter Card — automatically adapts across all built-in & market themes
+            // (Liquid Native, Sheikah Slate, Daylight Paper, Tactile Studio, Obsidian Mono, custom packs)
             PurahExternalElevatedCard(context: session.context) {
                 HStack(spacing: 10) {
                     ZStack {
@@ -334,19 +334,19 @@ private let manifestJSON = """
     "isCommunity": true,
     "minimumDrawerHeight": 140.0,
     "preferredDrawerHeight": 320.0,
-    "defaultDecomposed": true,
+    "defaultDecomposed": false,
     "pollingInterval": 5.0
 }
 """
 
 @_cdecl("purahPluginABIVersion")
 public func purahPluginABIVersion() -> UnsafePointer<CChar> {
-    return ("1" as NSString).utf8String!
+    return PurahCStringPool.internStatic("1")
 }
 
 @_cdecl("purahPluginManifestJSON")
 public func purahPluginManifestJSON() -> UnsafePointer<CChar> {
-    return (manifestJSON as NSString).utf8String!
+    return PurahCStringPool.internStatic(manifestJSON)
 }
 
 /// Composite rail bar state: Purah owns the 8pt edge bar and renders a vertical
@@ -629,7 +629,7 @@ public func purahCreateOverviewDrawerContentWithContext(
 public func purahDynamicBarColorHex(contextJSON: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
     _ = PurahExternalContext.decode(from: contextJSON)
     let reachedGoal = ZenCounterState.shared.count >= ZenCounterState.shared.targetGoal
-    return (reachedGoal ? "#FFD166" : "#FF6B6B" as NSString).utf8String
+    return PurahCStringPool.internStatic(reachedGoal ? "#FFD166" : "#FF6B6B")
 }
 
 /// Accent colour follows the same signal, so the drawer tint agrees with the
@@ -639,7 +639,7 @@ public func purahDynamicBarColorHex(contextJSON: UnsafePointer<CChar>) -> Unsafe
 public func purahDynamicAccentColorHex(contextJSON: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
     _ = PurahExternalContext.decode(from: contextJSON)
     let reachedGoal = ZenCounterState.shared.count >= ZenCounterState.shared.targetGoal
-    return (reachedGoal ? "#FFD166" : "#FF6B6B" as NSString).utf8String
+    return PurahCStringPool.internStatic(reachedGoal ? "#FFD166" : "#FF6B6B")
 }
 
 struct ZenSessionRowAccessoryView: View {

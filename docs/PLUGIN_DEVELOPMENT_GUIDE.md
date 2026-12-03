@@ -1,7 +1,7 @@
 # Project Purah - 插件开发权威指南 (Plugin Development Guide)
 
 欢迎为 **Project Purah (macOS Magnetic Edge Rails & Ambient Ergonomic Kernel)** 开发插件！
-Purah 采用模块化、解耦且强类型安全的插件架构，允许开发者（以及独立运行的 AI Coding Agent）在不修改核心布局引擎、甚至完全无需访问 Purah 宿主源码仓库的前提下，构建具备原生物理质感、五套内建主题及未来自定义主题自动适配、高帧率动效与严密沙盒隔离的边轨小组件与抽屉卡片。
+Purah 采用模块化、解耦且强类型安全的插件架构，允许开发者（以及独立运行的 AI Coding Agent）在不修改核心布局引擎、甚至完全无需访问 Purah 宿主源码仓库的前提下，构建具备原生物理质感、全面自动适配内置主题与市场/自定义主题、高帧率动效与严密沙盒隔离的边轨小组件与抽屉卡片。
 
 ---
 
@@ -155,22 +155,22 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
 
 ---
 
-## 3. 外部插件 ABI v2 触觉表面与五套主题自动适配指南（核心必读）
+## 3. 外部插件 ABI v3 触觉表面与多主题自动适配指南（核心必读）
 
-Purah 拥有 **5 套官方内建主题**，同时支持用户导入自定义 **`.purahtheme.json`** 主题包：
+Purah 默认内置 **4 套官方主题**（另有官方示例主题 `obsidian-mono` 托管于 [`Purah-Market`](https://github.com/rheatin/Purah-Market)），同时支持用户导入自定义 **`.purahtheme` / `.purahtheme/`** 主题包：
 
-| 主题 ID (`themeId`) | 材质预设 (`materialPreset`) | 边框风格 (`borderStyle`) | 表面物理特征 |
-| :--- | :--- | :--- | :--- |
-| `liquid-native` (Liquid Native) | `liquidGlass` | `refractiveDoubleRim` | 折射双高光玻璃边缘、通透 HUD 背景 (`hudGlass`) |
-| `obsidian-mono` (Obsidian Mono) | `frostedTonal` | `razorHairline` | CNC 阳极氧化金属微粒、锐利细线倒角 (`anodizedMetal`) |
-| `sheikah-slate` (Sheikah Slate) | `slateNeon` | `runeAccent` | 蚀刻石板纹、青金石符文内描边、微光导管 (`etchedSlate`) |
-| `daylight-paper` (Daylight Paper) | `mattePaper` | `bevelTactile` | 棉纸肌理、温润白昼斜切压印、纸质书签边缘 (`cottonPaper`) |
-| `tactile-studio` (Tactile Studio) | `neumorphicSoft` | `neumorphicExtruded` | 无裁剪新拟态双侧座影、按压内凹枕垫质感 (`ceramicMatte`) |
+| 主题 ID (`themeId`) | 来源 | 材质预设 (`materialPreset`) | 边框风格 (`borderStyle`) | 表面物理特征 |
+| :--- | :--- | :--- | :--- | :--- |
+| `liquid-native` (Liquid Native) | 内置 | `liquidGlass` | `refractiveDoubleRim` | 折射双高光玻璃边缘、通透 HUD 背景 (`hudGlass`) |
+| `sheikah-slate` (Sheikah Slate) | 内置 | `slateNeon` | `runeAccent` | 蚀刻石板纹、青金石符文内描边、微光导管 (`etchedSlate`) |
+| `daylight-paper` (Daylight Paper) | 内置 | `mattePaper` | `bevelTactile` | 棉纸肌理、温润白昼斜切压印、纸质书签边缘 (`cottonPaper`) |
+| `tactile-studio` (Tactile Studio) | 内置 | `neumorphicSoft` | `neumorphicExtruded` | 无裁剪新拟态双侧座影、按压内凹枕垫质感 (`ceramicMatte`) |
+| `obsidian-mono` (Obsidian Mono) | Purah-Market 示例 | `frostedTonal` | `razorHairline` | CNC 阳极氧化金属微粒、锐利细线倒角 (`anodizedMetal`) |
 
 ### 零分支自动适配原则 (Zero Theme-Branch Rule)
 第三方插件**绝不应该**写 `if themeId == "sheikah-slate" { ... } else if ...` 之类的硬编码主题分支！原因如下：
 1. 宿主已经 100% 接管了**抽屉外层背景（`.liquidDrawerBackground`）**、**8pt 边缘轨条**与**抽屉顶栏**。
-2. 对于抽屉主体内部，插件只需要通过 `PurahExternalPluginSDK.swift` 提供的 **3 个空间语义原语** 来表达「凸起 (`+Z`)」、「凹陷 (`-Z`)」、「按键 (`Keycap`)」，并读取 `context.theme` (`PurahExternalThemeTokens`) 中的语义化颜色与字体令牌，就能**零修改自动适配当前 5 套主题及所有未来 `.purahtheme.json` 主题包**！
+2. 对于抽屉主体内部，插件只需要通过 `PurahExternalPluginSDK.swift` 提供的 **3 个空间语义原语** 来表达「凸起 (`+Z`)」、「凹陷 (`-Z`)」、「按键 (`Keycap`)」，并读取 `context.theme` (`PurahExternalThemeTokens`) 中的语义化颜色与字体令牌，就能**零修改自动适配全部内置主题、Purah-Market 市场主题及所有未来 `.purahtheme` / `.purahtheme/` 主题包**！
 
 ### 3.1 SDK 三大触觉表面原语
 
@@ -180,7 +180,7 @@ Purah 拥有 **5 套官方内建主题**，同时支持用户导入自定义 **`
        // 卡片内部内容（自动带 10pt 内边距）
    }
    ```
-   - 根据 `context?.theme` 自动呈现：顶光高光坡度 (`topLightSheenStrength`)、顶部高光边 (`specularBorder`)、底部投影 (`elevatedBottomShadowStrength`)；在 `Tactile Studio` 下自动切换为无裁剪新拟态凸起枕垫 (`PurahExternalNeumorphicInnerPillowOverlay` + `PurahExternalNeumorphicSeatedShadowBackground`)。
+   - 完全由 ABI v3 参数化 `theme?.resolvedSurfaceSpec` 驱动：自动渲染顶光高光坡度 (`topLightSheenStrength` / `sheenSpecularCrispness`)、多层外阴影栈 (`PurahExternalSeatedShadowStackBackground`)、多层内阴影栈 (`PurahExternalInnerShadowStackOverlay`) 与多通道描边栈 (`PurahExternalStrokeStackOverlay`)，无需任何针对具体主题 ID 的硬编码分支。
    - `cornerRadius` 传 `nil` 时自动跟随 `theme?.cardRadius`（默认 `10`）。
 
 2. **下沉输入/搜索井 (`-Z`) — `PurahExternalRecessedField`**
@@ -197,7 +197,7 @@ Purah 拥有 **5 套官方内建主题**，同时支持用户导入自定义 **`
        }
    }
    ```
-   - 自动渲染顶部内凹阴影褶皱 (`recessedInnerShadowStrength`)、底部微弱反光沿、聚焦态 `primaryAccent` 高亮框；在 `Sheikah Slate` (`borderStyle == "runeAccent"`) 自动叠合符文导管内框；在 `Tactile Studio` 自动切换为四向渐变深凹槽。
+   - 完全由 `resolvedSurfaceSpec` 驱动：根据 `recessedFillStyle` (`darkenedCutout` / `tintedSameSurface`)、`wellInnerShadows`、`wellStrokes` 与聚焦态 `primaryAccent` 自动渲染对应主题的凹槽深度、内描边与高光沿。
 
 3. **物理键帽按钮 (`Keycap`) — `PurahExternalTactileButton`**
    ```swift
@@ -210,11 +210,11 @@ Purah 拥有 **5 套官方内建主题**，同时支持用户导入自定义 **`
            .foregroundColor(accentColor)
    }
    ```
-   - 自动使用 `theme?.controlElevatedFill`、`theme?.controlRadius`、按压瞬间的 `scaleEffect(0.965)` 与高光压缩反馈；在新拟态主题下自动切换为按压内凹态；自动尊重系统 `accessibilityReduceMotion` 开关。
+   - 自动使用 `theme?.controlElevatedFill`、`theme?.controlRadius` 与 `resolvedSurfaceSpec.kinematics`（按压缩放/位移、悬停描边增强、多层按键阴影与描边栈），并自动尊重系统 `accessibilityReduceMotion` 开关。
 
 ### 3.2 `PurahExternalThemeTokens` 与 `PurahExternalContext` 精确签名
 
-以下定义**逐字对应** `PurahExternalPluginSDK.swift`（v2 ABI）：
+以下定义**逐字对应** `PurahExternalPluginSDK.swift`（ABI v3 向下兼容 v1/v2）：
 
 ```swift
 public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
@@ -264,11 +264,11 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     public let specularBorderOpacity: Double?
     public let controlElevatedFillHex: String?
     public let controlElevatedFillOpacity: Double?
+    // Additive ABI v3 orthogonal parametric surface spec
+    public let surfaceSpec: PurahExternalSurfaceSpec?
 
     // SDK 开箱提供的语义便捷属性：
-    public var isNeumorphic: Bool
-    public func neumorphicLightShadowColor(isDark: Bool) -> Color
-    public func neumorphicDarkShadowColor(isDark: Bool) -> Color
+    public var resolvedSurfaceSpec: PurahExternalSurfaceSpec
     public var cardFill: Color
     public var controlFill: Color
     public var controlElevatedFill: Color
@@ -307,7 +307,7 @@ public struct PurahExternalContext: Codable, Sendable {
     public let borderColorHex: String
     /// 清单声明且用户已授予的权限列表
     public let grantedPermissions: [String]
-    /// ABI v2 完整主题与材质物理令牌
+    /// ABI v3 完整主题、物理材质与正交表面规范令牌
     public let theme: PurahExternalThemeTokens?
 
     public static func decode(from cString: UnsafePointer<CChar>) -> PurahExternalContext?
@@ -317,7 +317,7 @@ public struct PurahExternalContext: Codable, Sendable {
 ### 3.3 核心实时响应模式：`purahUpdateContext` + `@Observable` 会话容器（必学！）
 
 宿主在以下时刻不会销毁重建你的 `NSHostingView`，而是通过 `@_cdecl("purahUpdateContext")` 将最新 `PurahExternalContext` 推入已有视图：
-- 用户在设置里**实时切换 5 套主题**或切换**浅色/深色外观**；
+- 用户在设置里**实时切换主题**（内置或市场/自定义主题）或切换**浅色/深色外观**；
 - 用户拖动**触觉物理滑杆（Tactility Sliders）**或修改插件强调色；
 - 抽屉展开/收起 (`isExpanded`)、图钉固定/取消 (`isPinned`)、或轨条高度/宽度改变 (`slotHeight` / `drawerWidth`)。
 
@@ -412,7 +412,7 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | 可选 | `(requestId, answer, error)` — 接收 `PurahHostBridge.shared.askAI` 的异步回复 |
 
 > ⚠️ **C 字符串与视图指针内存安全铁律**：
-> 1. 凡是返回 `UnsafePointer<CChar>` 或 `UnsafePointer<CChar>?` 的函数，请始终使用 `.toCString()`、`.encodeListToCString(...)` 或 `(jsonString as NSString).utf8String` 返回 autoreleased 缓冲区指针，**绝不要返回 `withCString { ... }` 闭包内部的局部悬垂指针**！
+> 1. 凡是返回静态 C 字符串（如 ABI 版本、清单 JSON、固定色值）的函数，请使用 Swift 6 线程安全的 `PurahCStringPool.internStatic(_:)`；返回动态 JSON 的函数请使用 `.toCString()` / `.encodeListToCString(...)`（底层由 `PurahCStringPool.publishTransient(_:)` 64 槽环形缓冲区托管）。**绝不要返回 `withCString { ... }` 闭包内部的局部悬垂指针，也不要依赖 `(str as NSString).utf8String` 的 autorelease 生命周期**！
 > 2. 凡是在 `purahUpdateContext` 中读取 `viewPtr` 时，**必须**使用 `Unmanaged<NSView>.fromOpaque(viewPtr).takeUnretainedValue()`（绝不要 `takeRetainedValue()`，否则会导致 ARC 双重释放崩溃）。
 
 ### 4.2 数据驱动轨条与分档芯片 Wire 模型 (`PurahExternalPluginSDK.swift`)
@@ -506,7 +506,7 @@ PurahExternalDecomposedPolicy(
 
 ## 5. 完整可编译外部插件实战范例 (`Examples/PurahExamplePlugin`)
 
-以下代码与仓库内置 `Examples/PurahExamplePlugin/Sources/PurahExamplePlugin/PurahExamplePlugin.swift` 保持同步，完整展示了 **ABI v2 触觉原语 (`PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`) + `purahUpdateContext` 实时主题响应 + 声明式轨条/顶栏 + 分档芯片与渐进披露主体 + 总览去重**：
+以下代码与仓库内置 `Examples/PurahExamplePlugin/Sources/PurahExamplePlugin/PurahExamplePlugin.swift` 保持同步，完整展示了 **ABI v3 参数化触觉原语 (`PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`) + `purahUpdateContext` 实时主题响应 + `PurahCStringPool` 线程安全导出 + 声明式轨条/顶栏 + 分档芯片与渐进披露主体 + 总览去重**：
 
 ```swift
 // Sources/<YourPluginTarget>/PurahExamplePlugin.swift
@@ -596,7 +596,7 @@ final class ZenCounterState {
     func startSession(_ session: ZenSession) { activeSessionTitle = session.title }
 }
 
-// MARK: - 3. 复合抽屉纯内容视图（零主题分支，自动适配 5 套主题 + 未来自定义主题）
+// MARK: - 3. 复合抽屉纯内容视图（零主题分支，自动适配全部内置与市场/自定义主题）
 struct ZenDrawerView: View {
     @Bindable private var state = ZenCounterState.shared
     let session: ZenViewSession
@@ -718,19 +718,19 @@ private let manifestJSON = """
     "isCommunity": true,
     "minimumDrawerHeight": 140.0,
     "preferredDrawerHeight": 320.0,
-    "defaultDecomposed": true,
+    "defaultDecomposed": false,
     "pollingInterval": 5.0
 }
 """
 
 @_cdecl("purahPluginABIVersion")
 public func purahPluginABIVersion() -> UnsafePointer<CChar> {
-    return ("1" as NSString).utf8String!
+    return PurahCStringPool.internStatic("1")
 }
 
 @_cdecl("purahPluginManifestJSON")
 public func purahPluginManifestJSON() -> UnsafePointer<CChar> {
-    return (manifestJSON as NSString).utf8String!
+    return PurahCStringPool.internStatic(manifestJSON)
 }
 
 @MainActor
@@ -845,8 +845,8 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 7. **[ ] 最小高度下零裁剪**：在 `minimumDrawerHeight` 高度下不发生文字重叠、按钮被截断或内容溢出；变长内容使用 `ScrollView` 或弹性布局。
 8. **[ ] 宿主外壳边界干净**：复合抽屉中**未**手绘 8pt 轨条、未手绘毛玻璃外框、未手绘自定义标题栏或图钉/齿轮按钮；顶栏扩展通过 `purahHeaderAccessoryJSON` 与 `purahHeaderTrailingItemsJSON` 声明。
 9. **[ ] 零系统材质反模式**：源码中**零** `.ultraThinMaterial`、`.regularMaterial`、`.thinMaterial`、`.thickMaterial`、`.glassEffect`；所有内卡、输入井、按钮均使用 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`。
-10. **[ ] 主题零硬编码与 `purahUpdateContext` 实时响应**：使用 `@Observable` `PluginViewSession` + `NSMapTable.weakToStrongObjects()` 在 `purahUpdateContext` 更新 `session.context`，**无** `if themeId == ...` 主题分支，切换 5 套主题时同帧实时重绘。
+10. **[ ] 主题零硬编码与 `purahUpdateContext` 实时响应**：使用 `@Observable` `PluginViewSession` + `NSMapTable.weakToStrongObjects()` 在 `purahUpdateContext` 更新 `session.context`，**无** `if themeId == ...` 主题分支，切换任意内置或市场主题时同帧实时重绘。
 11. **[ ] 分档与总览边界规范（如支持分档）**：未在 `defaultDecomposed` 违背默认合并原则；`purahCreateSteppedDrawerContentWithContext` 不重复画图标/标题/徽标；`purahCreateOverviewDrawerContentWithContext` 已过滤 `context.visibleSubItemIds` 且不绘制第二个标题栏。
 12. **[ ] 权限与 AI 声明一致**：若读取 `context.grantedPermissions` 对应的系统能力，已在清单 `permissions` 中声明；若调用 `PurahHostBridge.shared.askAI`，已在清单声明 `"usesAI": true` 并导出 `purahHandleAIResponse`。
-13. **[ ] 指针与 ARC 内存安全**：所有返回 C 字符串的函数均使用 `.toCString()` / `.encodeListToCString(...)` / `(str as NSString).utf8String`；`purahUpdateContext` 严格使用 `takeUnretainedValue()`。
+13. **[ ] 指针与 ARC 内存安全**：所有返回静态 C 字符串的函数均使用 `PurahCStringPool.internStatic(...)`，动态载荷使用 `.toCString()` / `.encodeListToCString(...)`（`PurahCStringPool.publishTransient`）；`purahUpdateContext` 严格使用 `takeUnretainedValue()`。
 14. **[ ] 存储隔离与无私有定时器**：`UserDefaults` 键名全部以 `purah.plugin.<pluginId>.` 开头（大文件写入 `context.storageDirectoryPath`）；轮询全部由清单 `pollingInterval` + `purahOnPollingTick` 驱动，未私自创建周期性 `Timer`。

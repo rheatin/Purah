@@ -4,7 +4,7 @@
 shipping it: things only you can do, decisions that are waiting on you, and
 known gaps. Product-level gaps live in [`ROADMAP.md`](ROADMAP.md).
 
-Last reviewed: 2026-11-15 (v0.7.26)
+Last reviewed: 2026-12-03 (post-v0.8.4)
 
 ---
 
@@ -129,12 +129,26 @@ Signing decides what the in-app updater can do:
 
 ---
 
-## 4. Known gaps nobody outside can see
+## 4. Purah-Market registry — live
+
+Official themes and future community plugins are distributed through
+[`github.com/rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market).
+Purah fetches `catalog.json` from `raw.githubusercontent.com` via
+`ReleaseMirror.candidates(for:)` and verifies optional `sha256` digests before
+importing downloaded `.purahtheme` files.
+
+- Built into Purah: `liquid-native`, `sheikah-slate`, `daylight-paper`, `tactile-studio`.
+- Official example theme in `Purah-Market`: `themes/obsidian-mono.purahtheme`.
+- Before merging any catalog PR on `Purah-Market`, GitHub Actions runs
+  `python3 scripts/validate_catalog.py` to enforce schema, 2 MB cap, HTTPS URLs,
+  and exact SHA-256 parity.
+
+---
+
+## 5. Known gaps nobody outside can see
 
 - **No crash reporting.** `LaunchHealthMarker` tells the next launch that the
   last one ended badly, and `DiagnosticLogger` writes a local log — but nothing
   comes back to you. Every bug report is someone's description.
 - **No telemetry.** Deliberate. It also means the idle CPU and memory figures
   in `ROADMAP.md` are one machine's.
-- **Only two languages are complete.** zh-Hans and zh-Hant; the rest fall back
-  to English partway. See gap 2.2 in `ROADMAP.md`.

@@ -21,7 +21,7 @@ An executable built-in or external extension that supplies a **Pod**'s behavior,
 _Avoid_: Theme plugin, skin, addon
 
 **Theme Pack**:
-A declarative, non-executable visual specification defining Purah's colors, materials, borders, corners, typography, motion character, and terminal palette across **Rails**, **Drawers**, and Settings.
+A versioned visual specification (Track 1 declarative `.purahtheme` JSON or asset bundle, optionally paired with a Track 2 capability-declared C-ABI surface renderer) defining Purah's colors, materials, borders, corners, typography, motion character, and terminal palette across **Rails**, **Drawers**, and Settings.
 _Avoid_: Theme plugin, skin, CSS theme
 
 **Appearance Mode**:
@@ -41,5 +41,5 @@ Purah's unified ecosystem gallery in Settings for discovering, importing, switch
 _Avoid_: Plugin store, theme store
 
 **Theme Catalog Entry**:
-A remote directory listing inside the **Market** catalog describing a downloadable **Theme Pack**'s identity, preview metadata, and source URL without colliding with built-in theme IDs.
+A remote directory listing inside the **Market** catalog (`Purah-Market`'s `catalog.json`) describing a downloadable **Theme Pack**'s identity, preview metadata, source URL (routed through `ReleaseMirror`), and optional `sha256` digest without colliding with built-in theme IDs.
 _Avoid_: Theme manifest, catalog plugin

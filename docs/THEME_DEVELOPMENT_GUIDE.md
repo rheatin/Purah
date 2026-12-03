@@ -32,12 +32,13 @@ Purah 采用 **微内核双轨可扩展主题架构（Microkernel Dual-Track The
 
 > **铁律**：必须将 `PurahExternalThemeSDK.swift` **逐字原样**拷入你的 Target 源码目录，**绝对不要删改或重新声明 SDK 中的结构体、枚举或 C-ABI 桥接符号**。
 
-### Step 3 — 安装与导入入口
+### Step 3 — 安装、导入与官方市场 (`Purah-Market`) 入口
 
-用户或开发者均可在 **Purah 设置 → 市场 (Market) → 主题 (Themes) → 导入主题** 中一键导入以下任意形式：
-- **单文件 JSON**：`MyTheme.purahtheme` 或 `MyTheme.json`（或直接选择「粘贴主题 JSON…」）
-- **资源目录包**：`MyTheme.purahtheme/`（包含 `theme.json`，以及可选的 `textures/`、`fonts/`、`renderer.dylib`）
-- **Swift 源码包目录**：包含 `Package.swift` 的目录（宿主会在后台线程自动运行 `swift build -c release`、验证签名与 ABI、打包 `theme.json` + `renderer.dylib` + `textures/` + `fonts/` 为 `.purahtheme/` 安装到 `~/Library/Application Support/Purah/Themes/` 并即时生效）
+用户或开发者均可在 **Purah 设置 → 市场 (Market) → 主题 (Themes)** 中浏览或导入主题：
+- **官方市场一键安装**：Purah 直接拉取 [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) 的 `catalog.json`（`https://raw.githubusercontent.com/rheatin/Purah-Market/main/catalog.json`，国内网络自动通过 `ReleaseMirror` 镜像容灾），下载后校验可选 `sha256` 摘要并直接导入。官方示例主题 **Obsidian Mono**（`themes/obsidian-mono.purahtheme`）即托管于此，可作为 Track 1 投稿参考模板。
+- **本地单文件 JSON**：`MyTheme.purahtheme` 或 `MyTheme.json`（或直接选择「粘贴主题 JSON…」）
+- **本地资源目录包**：`MyTheme.purahtheme/`（包含 `theme.json`，以及可选的 `textures/`、`fonts/`、`renderer.dylib`）
+- **Swift 源码包目录**：包含 `Package.swift` 的目录（宿主会在后台线程自动运行 `swift build -c release`、以 SHA-256 staging 并验证签名与 ABI、打包 `theme.json` + `renderer.dylib` + `textures/` + `fonts/` 为 `.purahtheme/` 安装到 `~/Library/Application Support/Purah/Themes/` 并即时生效）
 
 > **测试隔离提醒**：编写自动化测试验证主题加载或渲染时，请务必使用临时目录与独立的 `UserDefaults(suiteName:)`，切勿向真实用户的 `~/Library/Application Support/Purah/Themes` 写入测试产物。
 
@@ -66,7 +67,7 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
 [5] Custom Overlay      ← Track 2 渲染器 makeOverlay(context:)（仅当该槽位启用 Overlay，强制不可拦截点击）
 ```
 
-**内置主题同等遵守该微内核架构**：例如内置的 `Sheikah Slate` 即通过 `surfaceSpec.renderer` 绑定内置渲染器 `"purah.sheikah-runes"`，而 `Liquid Native`、`Obsidian Mono`、`Daylight Paper` 与 `Tactile Studio` 则完全由 Track 1 的 `PurahThemeSurfaceSpec` 驱动，零自定义渲染器开销（`renderer == nil` 时宿主 $O(1)$ 跳过，连 `GeometryReader` 都不分配）。
+**内置主题同等遵守该微内核架构**：例如内置的 `Sheikah Slate` 通过 `surfaceSpec.renderer` 绑定内置渲染器 `"purah.sheikah-runes"`（`ThemeRendererRegistry.isBuiltInRenderer` 禁止外部渲染器冒名覆盖），而其余 3 套内置主题（`Liquid Native`、`Daylight Paper`、`Tactile Studio`）以及官方市场示例主题 `Obsidian Mono`（托管于 `Purah-Market`）则完全由 Track 1 的 `PurahThemeSurfaceSpec` 驱动，零自定义渲染器开销（`renderer == nil` 时宿主 $O(1)$ 跳过，连 `GeometryReader` 都不分配；`ThemeManager` 按 `stateRevision` 对 `PurahSurfaceTokens` 做 $O(1)$ 缓存）。
 
 ---
 
@@ -77,7 +78,7 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
 | 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :---: | :--- |
 | `schemaVersion` | `Int` | 推荐 `3` | 架构版本号。带完整 `surfaceSpec` 的新主题请使用 `3`（兼容 `1` / `2`）。 |
-| `id` | `String` | 是 | 全局唯一标识符（推荐反向域名或 kebab-case，如 `"studio.example.grid-slate"`）。**禁止**与内置主题 ID 冲突：`liquid-native`、`obsidian-mono`、`sheikah-slate`、`daylight-paper`、`tactile-studio`。 |
+| `id` | `String` | 是 | 全局唯一标识符（推荐反向域名或 kebab-case，如 `"studio.example.grid-slate"`）。**禁止**与 4 套内置主题 ID 冲突：`liquid-native`、`sheikah-slate`、`daylight-paper`、`tactile-studio`（`obsidian-mono` 现为 `Purah-Market` 官方示例主题）。 |
 | `name` | `String` | 是 | 显示名称（非空）。 |
 | `author` | `String` | 否 | 作者名，默认 `"Community"`。 |
 | `version` | `String` | 否 | 语义化版本号，默认 `"1.0.0"`。 |
@@ -91,6 +92,7 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
 | `surfaceSpec` | `PurahThemeSurfaceSpec` | **强烈推荐** | 正交表面物理规范（材质、纹理、阴影栈、描边栈、按压动力学、导轨工艺、可选自定义渲染器绑定）。 |
 | `bundledFonts` | `[String]` | 否 | `.purahtheme/` 目录包内的相对字体路径数组（如 `["fonts/Display-Regular.otf"]`），支持 `.ttf` / `.otf` / `.ttc` / `.otc`。 |
 | `customizableSettings` | `[PurahThemeSettingDescriptor]` | 否 | 自定义用户在「触感与材质微调器」中可见的滑块列表。 |
+| `usesSystemSemanticPalette` | `Bool` | 否 | 默认 `false`。设为 `true`（如内置 `liquid-native`）时，允许宿主使用 macOS 动态系统语义色，避免硬编码判断主题 ID。 |
 | `dark` | `PurahThemeVariant?` | 至少提供一个 | 深色模式配色与终端色板。若省略 `light`，主题会自动锁定为纯深色（`fixedAppearanceMode = .dark`）。 |
 | `light` | `PurahThemeVariant?` | 至少提供一个 | 浅色模式配色与终端色板。若省略 `dark`，主题会自动锁定为纯浅色（`fixedAppearanceMode = .light`）。 |
 
@@ -127,7 +129,7 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
 - `borderWidth`（默认 `0.8`）：基准描边线宽（单位 pt）。
 
 #### `PurahThemeTypography`
-- `displayFontFamily`: `String?` — 标题字体族名（支持系统别名 `"New York"` / `"SF Mono"` / `"SF Pro"` / `"SF Pro Rounded"`、已安装系统字体或 `bundledFonts` 中的字体族名）。
+- `displayFontFamily`: `String?` — 标题字体名（同时支持系统别名 `"New York"` / `"SF Mono"` / `"SF Pro"` / `"SF Pro Rounded"`、已安装系统字体或 `bundledFonts` 中的 Family Name 或 CoreText PostScript Name）。
 - `bodyFontFamily`: `String?` — 正文字体族名。
 - `monoFontFamily`: `String?` — 等宽数字/代码字体族名。
 - `cjkFontFamily`: `String?` — 中日韩环境下的优先字体族名（非空且已安装时在 CJK 语言下优先选用）。
@@ -143,7 +145,7 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
   "fonts/MyBody-Regular.ttf"
 ]
 ```
-宿主在导入或激活该主题时，会通过 `PurahFontResolver` 幂等地调用 `CTFontManagerRegisterFontsForURL(..., .process, nil)` 在进程内注册字体，随后在 `typography` 中直接填写该字体的真实 Family Name 即可生效。
+宿主在导入或激活该主题时，会通过 `PurahFontResolver` 幂等地调用 `CTFontManagerRegisterFontsForURL(..., .process, nil)` 在进程内注册字体，随后在 `typography` 中填写该字体的 Family Name 或 CoreText PostScript Name（`kCTFontNameAttribute` / `kCTFontFamilyNameAttribute`）均可生效。
 
 ---
 
@@ -164,7 +166,7 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
 | 字段 | 类型 / 可选值 | 默认值 | 说明 |
 | :--- | :--- | :---: | :--- |
 | `generator` | `"none"` \| `"uniformGaussian"` \| `"anisotropicLinear"` \| `"organicFiber"` \| `"cellularEtch"` | `"none"` | 宿主内置的 128×128 确定性无缝程序化纹理生成器：`uniformGaussian`（细腻颗粒/微磨砂）、`anisotropicLinear`（水平拉丝金属感）、`organicFiber`（有机纤维/纸肌理）、`cellularEtch`（蚀刻石板/岩纹）。 |
-| `assetRelativePath` | `String?` | `null` | 可选，指向 `.purahtheme/` 目录包内的自定义无缝平铺纹理图（如 `"textures/grain.png"`，支持 PNG/JPEG/WebP 等 ImageIO 格式）。存在且可读时优先于 `generator`。 |
+| `assetRelativePath` | `String?` | `null` | 可选，指向 `.purahtheme/` 目录包内的自定义无缝平铺纹理图（如 `"textures/grain.png"`，支持 PNG/JPEG/WebP 等 ImageIO 格式）。存在且可读时优先于 `generator`，并由 `PurahMaterialTextureCache` 在受控 `NSCache`（最多 32 项 / 48 MB，含 URL 记忆化）中缓存。 |
 | `intensity` | `Double` (`0.0...1.0`) | `0.0` | 纹理混合强度。对于自定义 `assetRelativePath` 直接作为不透明度；对于内置程序化纹理会按极性与混合模式自动校准光学透明度。 |
 | `scale` | `Double` (`0.5...2.0`) | `1.0` | 平铺缩放倍率（按 `2.0 / scale` Retina 基准平铺）。 |
 | `blendMode` | `"overlay"` \| `"softLight"` \| `"multiply"` \| `"screen"` | `"overlay"` | 纹理叠合混合模式。 |
@@ -563,7 +565,7 @@ public protocol PurahExternalThemeRenderer: Sendable {
 | `purahThemeCreateSurfaceOverlayView` | `.createOverlayView(renderer, json:)` | 与 Underlay 至少导出其一 | 根据初始上下文 JSON 创建 Overlay 托管 `NSView` 指针。 |
 | `purahThemeUpdateSurfaceView` | `.updateView(viewPtr, json:)` | **强烈推荐** | 将量化后的新上下文 JSON 就地推送给已挂载视图，避免重建 `NSView`。 |
 
-> **说明**：只绘制 Overlay（或只绘制 Underlay）的标准主题通常导出 **7 个** `@_cdecl` 符号（`ABIVersion`、`RendererId`、`PackJSON`、对应方向的 `SlotsMask`、`CreateSurface...View`、`UpdateSurfaceView`；若同时绘制 Underlay 与 Overlay 则共导出全部 8 个符号）。
+> **说明**：只绘制 Overlay（或只绘制 Underlay）的标准主题通常导出 **6 个** `@_cdecl` 符号（`ABIVersion`、`RendererId`、`PackJSON`、对应方向的 `SlotsMask`、`CreateSurface...View`、`UpdateSurfaceView`；若同时导出另一侧掩码则为 7 个，同时绘制 Underlay 与 Overlay 则共导出全部 8 个符号）。外部渲染器禁止冒用内置渲染器 ID（如 `"purah.sheikah-runes"`），否则会被 `ThemeRendererRegistry.isBuiltInRenderer` 拒绝加载（`cannotShadowBuiltInRenderer`）。宿主还会按槽位与层级检查 `rendersCustomChrome(for:placement:)`，并通过 `.id("\(renderer.id):\(slot.rawValue):\(placement)")` 保证切换不同渲染器主题时 SwiftUI 视图身份完全隔离。
 
 以下为风格中性的最小程序化渲染器模板：
 
@@ -660,9 +662,9 @@ public func purahThemeUpdateSurfaceView(
 }
 ```
 
-### 3.6 代码签名与进程内热替换说明
-- `ThemeDynamicLoader` 在 `dlopen(..., RTLD_NOW | RTLD_LOCAL)` 前会通过 `SecStaticCodeCheckValidity` 校验 `.dylib` 的代码签名。通过 Purah 内置 JIT 编译（`swift build -c release`）生成的动态库会自动附带有效签名；若手工分发预编译 `.purahtheme/renderer.dylib`，请确保已签名（例如 `codesign --force --sign - renderer.dylib` 或使用开发者证书签名）。
-- 为保护 Swift 运行时类型元数据安全，宿主永不对已加载的 `.dylib` 调用 `dlclose`。卸载主题会立即从 `ThemeRendererRegistry` 注销渲染器；如果需要在同一路径原地覆盖升级同一个 `renderer.dylib`，重启 Purah 后新镜像即生效。
+### 3.6 代码签名、SHA-256 Staging 与进程内热替换说明
+- `ThemeDynamicLoader` 在加载外部 `.dylib` 前，会先按 **SHA-256 `copy → hash → move`** 流程将其暂存为只读（`0o444`）内容寻址镜像（`tmp/purah-theme-dylibs/<sha256>.dylib`），防止 TOCTOU 篡改，随后通过 `SecStaticCodeCheckValidity` 校验代码签名再执行 `dlopen(..., RTLD_NOW | RTLD_LOCAL)`。通过 Purah 内置 JIT 编译（`swift build -c release`）生成的动态库会自动附带有效签名；若手工分发预编译 `.purahtheme/renderer.dylib`，请确保已签名（例如 `codesign --force --sign - renderer.dylib` 或使用开发者证书签名）。
+- 为保护 Swift 运行时类型元数据安全，宿主永不对已加载的 `.dylib` 调用 `dlclose`。卸载主题会立即从 `ThemeRendererRegistry` 注销渲染器；如果同一主题在原路径替换了新 SHA-256 的 `renderer.dylib`，加载器会返回 `ThemeDynamicLoadError.restartRequired`，重启 Purah 后新镜像即生效。
 
 ---
 
@@ -674,7 +676,7 @@ public func purahThemeUpdateSurfaceView(
    - 若你的矢量路径包含程序化微扰、纹理点阵或装饰变化，**必须**以 `context.seed`（可结合槽位稳定维度）驱动确定性伪随机生成器（如 SplitMix64 / LCG）。绝对不要在 `body` 或 `Canvas` 闭包中调用 `Double.random` 或 `UUID()`，否则每次悬停或状态切换都会导致边框跳变闪烁。
 3. **100% 零阻挡点击穿透与 0.5pt 量化防抖**：
    - 宿主会将所有外部渲染器视图包裹在 `PassThroughThemeHostContainerView` 中（`hitTest(_:)` 恒返回 `nil`，`intrinsicContentSize` 为 `noIntrinsicMetric`），并在 SwiftUI 层强制附加 `.allowsHitTesting(false)`。
-   - 宿主通过 `quantizedForABI()` 将 `width` 与 `height` 按 `0.5pt` 量化并比对上次下发的上下文，重复或亚像素（`< 0.25pt`）布局迭代触发 **`0` 次** C-ABI 更新。请勿在渲染器中放置交互控件或手势识别器。
+   - 宿主通过 `quantizedForABI()` 将 `width`、`height` 与 `cornerRadius` 按 `0.5pt` 量化并比对上次下发的上下文，重复或亚像素（`< 0.25pt`）布局迭代触发 **`0` 次** C-ABI 更新。请勿在渲染器中放置交互控件或手势识别器。
 4. **双极性 WCAG 对比度与信息可读性**：
    - 无论深色还是浅色变体，`primaryInkHex` 相对 `drawerFillHex` / `cardFillHex` 的对比度必须 `>= 4.5:1`（推荐 `>= 7:1`）；`secondaryInkHex` 与 `primaryAccentHex` 对比度应 `>= 3.0:1`（推荐 `>= 4.5:1`）。
    - `terminal.ansi16Hex` 必须针对同极性的 `drawerFillHex` 保持清晰可读。
@@ -685,7 +687,7 @@ public func purahThemeUpdateSurfaceView(
 
 ## 5. 发布前自检清单 (Pre-Flight Verification Checklist)
 
-1. **[ ] JSON 与色值校验**：`id` 非空且不与 5 套内置主题冲突；所有十六进制颜色格式合法；所有 `assetRelativePath` 与 `bundledFonts` 均为合法安全相对路径且文件真实存在。
+1. **[ ] JSON 与色值校验**：`id` 非空且不与 4 套内置主题（`liquid-native`、`sheikah-slate`、`daylight-paper`、`tactile-studio`）冲突；所有十六进制颜色格式合法；所有 `assetRelativePath` 与 `bundledFonts` 均为合法安全相对路径且文件真实存在。投稿至 `Purah-Market` 时请额外运行 `python3 scripts/validate_catalog.py` 核对 `sha256`。
 2. **[ ] 资源体积合规**：单文件 JSON `<= 2 MB`；`.purahtheme/` 目录包总大小 `<= 20 MB` 且文件数 `<= 64`。
 3. **[ ] 双极性 / 单极性可读性**：在 Dark 与 Light 模式下分别检查正文、次级文字、强调色、凹陷输入框、按键以及终端 ANSI 16 色的可读性。
 4. **[ ] 贴屏与缩放检查**：在 Left / Right 边缘以及最小高度与拉伸高度下，确认 `drawerShape` 贴屏侧保持干净直角、无裁切错位。

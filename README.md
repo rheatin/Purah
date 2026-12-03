@@ -10,7 +10,7 @@
 
 [![Swift 6.0](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://apple.com/macos)
-[![60 / 120 FPS Waveform](https://img.shields.io/badge/Waveform-60%20%2F%20120%20FPS-147EFB?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/documentation/swiftui/canvas)
+[![60 / 120 FPS Waveform](https://img.shields.io/badge/Waveform-60%20%2F%20120%20FPS-147EFB?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/documentation/quartzcore)
 [![Zero Block Click-Through](https://img.shields.io/badge/Windowing-Zero--Block%20Click--Through-success?style=flat-square)](https://github.com)
 [![License MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
@@ -58,19 +58,19 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/03-scripts.gif" width="400" alt="Script Runway drafting a zsh action from one sentence" />
       <br />
-      <sub><b>Script Runway</b><br />Describe a job in one sentence; review the zsh it drafts.</sub>
+      <sub><b>Scripts</b><br />Describe a job in one sentence; review the zsh it drafts.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/01-music.gif" width="400" alt="Music waveform visualizer on the screen edge" />
       <br />
-      <sub><b>Music</b><br />A 60 / 120 FPS visualizer driven live by Apple Music.</sub>
+      <sub><b>Music</b><br />A 60 / 120 FPS ProMotion visualizer driven live by system audio & Now Playing.</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="assets/demos/11-vitals.gif" width="400" alt="Hardware Vitals process inspector" />
+      <img src="assets/demos/11-vitals.gif" width="400" alt="Vitals process inspector" />
       <br />
-      <sub><b>Hardware Vitals</b><br />CPU, memory, thermal, disk, battery — and who is using the machine.</sub>
+      <sub><b>Vitals</b><br />CPU, memory, thermal, disk, battery — and who is using the machine.</sub>
     </td>
   </tr>
   <tr>
@@ -80,16 +80,16 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
       <sub><b>Clipboard</b><br />Color formats, pretty-printed JSON, instant fuzzy search.</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="assets/demos/05-notes.gif" width="400" alt="Quick Notes live Markdown editor" />
+      <img src="assets/demos/05-notes.gif" width="400" alt="Notes live Markdown editor" />
       <br />
-      <sub><b>Quick Notes</b><br />Live Markdown, autosaved as you type.</sub>
+      <sub><b>Notes</b><br />Live Markdown, autosaved as you type.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="assets/demos/06-shelf.gif" width="400" alt="Drop Shelf gathering files into one archive" />
+      <img src="assets/demos/06-shelf.gif" width="400" alt="Shelf gathering files into one archive" />
       <br />
-      <sub><b>Drop Shelf</b><br />Gather, pack, send — drop two folders in and get one archive.</sub>
+      <sub><b>Shelf</b><br />Gather, pack, send — drop two folders in and get one archive.</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="assets/demos/08-calendar.gif" width="400" alt="Calendar agenda with one-click meeting join" />
@@ -128,7 +128,8 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
 - **📐 1:1 Live Desktop Rail Sculptor (`⌃⌥E`)**: Sculpt, resize, stack/unstack, and move modules across edges and pages directly on your live desktop bezel.
 - **💾 Configuration Backup & Restore**: Export, import, and factory-reset your entire workspace layout, shortcuts, and plugin preferences as portable JSON files.
 - **💻 Edge Interactive Terminal**: Multi-tab persistent shell powered by [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) with full VT100/Xterm emulation, 1-click `cd` to active Finder folder, live font scaling, and Starship / Nerd Font glyphs.
-- **🌊 60 / 120 FPS Fluid Waveform**: Real-time audio visualizer that pulses naturally along the screen edge.
+- **🌊 60 / 120 FPS ProMotion Audio Visualizer**: Pure Core Animation (`CALayer`) edge rail visualizer driven by a 60–120Hz `CADisplayLink` and 3-band Butterworth Biquad rhythm DSP with automatic CoreAudio output latency compensation and power-gated audio tapping.
+- **🎨 Dual-Track Theme Microkernel & Purah Market**: Ships 4 built-in themes (**Liquid Native**, **Sheikah Slate**, **Daylight Paper**, **Tactile Studio**) with O(1) revision-keyed surface tokens, plus live theme discovery from [**Purah-Market**](https://github.com/rheatin/Purah-Market) (featuring **Obsidian Mono** as the official example theme, automatic mirror failover, and SHA-256 verification).
 - **🔔 Three Alert Styles**: `Beacon Bar` (a tinted pill flashing beside the pod), `Sonar Wave` (three staggered ripples), and `Subtle Glow` (a slow ambient bloom). Every style is Core Animation on the render server, so an alerting rail costs ~0.01% CPU instead of redrawing a SwiftUI view every frame — and the rail canvas widens while a pod is alerting, so the glow fades out naturally instead of ending on a hard window edge.
 - **🖥 Multi-Display Adaptive**: Follows your cursor across displays while suppressing accidental triggers when crossing screen borders.
 
@@ -138,20 +139,20 @@ Thirteen real screen recordings — no mockups, no motion graphics. Each clip is
 
 | Plugin | Icon | Description |
 | :--- | :---: | :--- |
-| **AI Assistant** | `sparkles` | Multi-provider AI workbench supporting On-Device Apple Intelligence (`FoundationModels`), Local CLI Agents (`claude`, `pi`, `codex`, custom), and OpenAI / Anthropic / Ollama HTTP APIs. Features frontmost selection capture, 50/50 split drop zones (New Session vs. Follow-up), inline diff polishing, custom role prompts, built-in local file skills, and MCP server integration. A decomposed role chip answers inline; when the answer is longer than the chip, hover it to read the full text in a floating preview instead of losing it to the ellipsis. |
-| **Hardware Vitals** | `waveform.path.ecg` | Deep Darwin/IOKit telemetry across a unified 2x2 overview grid (CPU User/Sys/LoadAvg/Load, GPU, RAM App/Wired/Compressed/Swap, Battery Health/Cycles), a machine-facts row (chip, cores, OS, RAM, SSD, uptime, load, fan), CPU/GPU temperature history, full-width Network I/O plus a Wi-Fi band (SSID, RSSI history, speed, channel, latency, loss), Disk R/W throughput, and a ranked process list under every tab. The header pill chooses which metric the rail gauge draws, and that choice is remembered across launches. |
-| **Drop Shelf** | `tray.fill` | Desktop staging shelf with 3-zone drag-and-drop (`Link` / `Move` with 1-click Undo / `AirDrop`), marquee rubber-band multi-selection, batch drag-out, 1-click ZIP, and pinned interactive floating sidecar preview (`👁`). |
+| **AI** | `sparkles` | Multi-provider AI workbench supporting On-Device Apple Intelligence (`FoundationModels`), Local CLI Agents (`claude`, `pi`, `codex`, custom), and OpenAI / Anthropic / Ollama HTTP APIs. Features frontmost selection capture, 50/50 split drop zones (New Session vs. Follow-up), inline diff polishing, custom role prompts, built-in local file skills, and MCP server integration. A decomposed role chip answers inline; when the answer is longer than the chip, hover it to read the full text in a floating preview instead of losing it to the ellipsis. |
+| **Vitals** | `waveform.path.ecg` | Deep Darwin/IOKit telemetry across a unified 2x2 overview grid (CPU User/Sys/LoadAvg/Load, GPU, RAM App/Wired/Compressed/Swap, Battery Health/Cycles), a machine-facts row (chip, cores, OS, RAM, SSD, uptime, load, fan), CPU/GPU temperature history, full-width Network I/O plus a Wi-Fi band (SSID, RSSI history, speed, channel, latency, loss), Disk R/W throughput, and a ranked process list under every tab. The header pill chooses which metric the rail gauge draws, and that choice is remembered across launches. |
+| **Shelf** | `tray.fill` | Desktop staging shelf with 3-zone drag-and-drop (`Link` / `Move` with 1-click Undo / `AirDrop`), marquee rubber-band multi-selection, batch drag-out, 1-click ZIP, and pinned interactive floating sidecar preview (`👁`). |
 | **Clipboard** | `doc.on.clipboard.fill` | Instant history manager with marquee rubber-band multi-selection, batch drag-out, 1-click ZIP & AirDrop, pinned interactive floating sidecar preview (`👁`), color preview, image caching, and fuzzy search. |
-| **Quick Notes** | `note.text` | Typora-style live Markdown & resizable tables, one-tag filing and instant search, image paste, and 1-click `.md` export. |
+| **Notes** | `note.text` | Typora-style live Markdown & resizable tables, one-tag filing and instant search, image paste, and 1-click `.md` export. |
 | **Terminal** | `apple.terminal.fill` | Multi-tab persistent shell powered by [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) with 1-click `cd` to active Finder folder, Starship & Nerd Font glyph support, and natural-language commands (`??`) that write the shell command for you. |
-| **Dynamic Audio** | `waveform` | Universal playback controller (Apple Music, Spotify, and system Now Playing) with dynamic 60/120 FPS visualizer, fluid scrub bar, and live synced lyrics (LRCLIB + NetEase) with multi-candidate scoring and an in-drawer correction menu (version switcher, `±0.5s` timing offset, re-fetch, hide). |
-| **Calendar Timeline** | `calendar` | Day agenda timeline with meeting link detection (`Zoom`, `Meet`, `Teams`). |
-| **Reminders & Todos** | `checklist` | System Reminders integration with one-tap completion. |
-| **Script Runway** | `terminal.fill` | Quick-fire developer automation runway for everyday maintenance tasks, with one-sentence script drafting: describe the job and review the zsh it writes. |
+| **Music** | `waveform` | Universal playback controller (Apple Music, Spotify, and system Now Playing) with bottom-to-top 60/120 FPS ProMotion VU tower & smooth progress bar, 3-band rhythm DSP with auto CoreAudio latency compensation, power-gated audio tap, and live synced lyrics (LRCLIB + NetEase) with multi-candidate scoring and an in-drawer correction menu (version switcher, `±0.5s` timing offset, re-fetch, hide). |
+| **Calendar** | `calendar` | Day agenda timeline with meeting link detection (`Zoom`, `Meet`, `Teams`). |
+| **Todos** | `checklist` | System Reminders integration with one-tap completion. |
+| **Scripts** | `terminal.fill` | Quick-fire developer automation runway for everyday maintenance tasks, with one-sentence script drafting: describe the job and review the zsh it writes. |
 
 > 🔌 **Build Your Own Plugins**: Purah ships a zero-dependency C-ABI External Plugin SDK (`Examples/PurahExamplePlugin`) and instant SPM JIT loading (`Dev: Load Package...`) with host-owned rail bars, stepped cards, declarative headers, and declarative settings. See the [Plugin Development Guide (English)](docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md) or [插件开发指南 (中文)](docs/PLUGIN_DEVELOPMENT_GUIDE.md).
 >
-> 🎨 **Build Your Own Themes**: Purah ships a microkernel dual-track theme engine supporting both orthogonal declarative `.purahtheme` JSON / asset bundles and programmable Swift Theme Packages via a zero-dependency C-ABI (`PurahExternalThemeSDK.swift`). See the [Theme Development Guide (English)](docs/THEME_DEVELOPMENT_GUIDE_EN.md) or [主题开发指南 (中文)](docs/THEME_DEVELOPMENT_GUIDE.md).
+> 🎨 **Build Your Own Themes**: Purah ships a dual-track theme microkernel supporting both orthogonal declarative `.purahtheme` JSON / asset bundles and programmable Swift Theme Packages via a zero-dependency C-ABI (`PurahExternalThemeSDK.swift`), with official theme distribution through [**Purah-Market**](https://github.com/rheatin/Purah-Market). See the [Theme Development Guide (English)](docs/THEME_DEVELOPMENT_GUIDE_EN.md) or [主题开发指南 (中文)](docs/THEME_DEVELOPMENT_GUIDE.md).
 
 ---
 
@@ -246,8 +247,8 @@ Every release publishes its SHA-256 beside the DMG; check it with `shasum -a 256
 GitHub release downloads redirect to `objects.githubusercontent.com`, which is frequently reset there. Prefix the download URL with an acceleration proxy:
 
 ```
-https://gh-proxy.com/https://github.com/rheatin/Purah/releases/download/v0.7.26/Purah-v0.7.26-macOS.dmg
-https://ghfast.top/https://github.com/rheatin/Purah/releases/download/v0.7.26/Purah-v0.7.26-macOS.dmg
+https://gh-proxy.com/https://github.com/rheatin/Purah/releases/download/v0.8.4/Purah-v0.8.4-macOS.dmg
+https://ghfast.top/https://github.com/rheatin/Purah/releases/download/v0.8.4/Purah-v0.8.4-macOS.dmg
 ```
 
 Swap in the version you want. Purah's updater already does the same thing on its own: it retries through these prefixes when the direct download fails, with no setting to flip. The proxies are third-party, so compare the file against the SHA-256 published on the release page.
