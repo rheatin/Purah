@@ -131,10 +131,10 @@ struct ThemePackTests {
     @Test("Built-in theme packs are distinct and contain valid palettes")
     func testBuiltInPacks() {
         let packs = BuiltInThemePacks.all
-        #expect(packs.map(\.id) == ["liquid-native", "sheikah-slate"])
-        #expect(Set(packs.map(\.materialPreset)).count == 2)
-        #expect(Set(packs.map(\.borderStyle)).count == 2)
-        #expect(Set(packs.map(\.typographyStyle)).count == 2)
+        #expect(packs.map(\.id) == ["liquid-native", "sheikah-slate", "daylight-paper", "tactile-studio"])
+        #expect(Set(packs.map(\.materialPreset)).count == 4)
+        #expect(Set(packs.map(\.borderStyle)).count == 4)
+        #expect(Set(packs.map(\.typographyStyle)).count == 3)
         #expect(Set(packs.map(\.podAccentPolicy)).count == 1)
         for pack in packs {
             #expect(pack.isBuiltIn)
@@ -154,6 +154,8 @@ struct ThemePackTests {
             }
         }
         #expect(BuiltInThemePacks.builtIn(id: "sheikah-slate")?.id == "sheikah-slate")
+        #expect(BuiltInThemePacks.builtIn(id: "daylight-paper")?.id == "daylight-paper")
+        #expect(BuiltInThemePacks.builtIn(id: "tactile-studio")?.id == "tactile-studio")
         #expect(BuiltInThemePacks.builtIn(id: "obsidian-mono") == nil)
         #expect(BuiltInThemePacks.builtIn(id: "missing") == nil)
     }

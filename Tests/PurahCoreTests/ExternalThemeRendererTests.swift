@@ -481,7 +481,9 @@ struct ExternalThemeRendererTests {
         let builtIns = BuiltInThemePacks.all
         #expect(builtIns.map(\.id) == [
             "liquid-native",
-            "sheikah-slate"
+            "sheikah-slate",
+            "daylight-paper",
+            "tactile-studio"
         ])
 
         for pack in builtIns {
