@@ -36,25 +36,21 @@ public struct PurahPluginFileStorage: Sendable {
     ///
     /// A test may still pass an explicit `customBaseDirectory` to get its own
     /// isolated location; only the default is redirected.
-    public static var testBaseDirectory: URL {
+    public static let testBaseDirectory: URL = {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("purah-tests", isDirectory: true)
             .appendingPathComponent("Plugins", isDirectory: true)
-    }
+    }()
 
-    /// Whether the current process is a test run.
-    ///
-    /// Duplicated from `PurahWorkspaceStore.isTestingEnvironment` on purpose:
-    /// that property is `@MainActor`-isolated and this type is constructed from
-    /// nonisolated contexts. Keeping storage independent of the UI-facing store
-    /// also means a storage unit test does not drag the whole store with it.
-    public static var isRunningTests: Bool {
+    /// Whether the current process is a test run. Evaluated once per process
+    /// so hot paths never bridge `ProcessInfo.processInfo.environment` repeatedly.
+    public static let isRunningTests: Bool = {
         NSClassFromString("XCTest") != nil ||
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ||
         ProcessInfo.processInfo.arguments.contains(where: {
             $0.contains("swiftpm-testing-helper") || $0.contains("xctest")
         })
-    }
+    }()
 
     public static func isValidPluginId(_ id: String) -> Bool {
         guard !id.isEmpty,

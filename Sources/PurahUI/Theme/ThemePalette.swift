@@ -325,32 +325,82 @@ public enum TagTintContrast {
         alpha: 1.0
     )
 
+    private static let lightGlassLuminance: Double = relativeLuminance(lightGlassReference)
+
+    private static let sRGBByteToLinear: [Double] = (0...255).map { b in
+        let c = Double(b) / 255.0
+        return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+
+    private static let hexDigits: [UInt8] = Array("0123456789ABCDEF".utf8)
+
+    private final class LightGlassCache: @unchecked Sendable {
+        static let shared = LightGlassCache()
+        private let lock = NSLock()
+        private var entries: [String: String] = [:]
+
+        func get(_ hex: String) -> String? {
+            lock.lock()
+            let hit = entries[hex]
+            lock.unlock()
+            return hit
+        }
+
+        func set(_ value: String, for hex: String) {
+            lock.lock()
+            if entries.count >= 512 {
+                entries.removeAll(keepingCapacity: true)
+            }
+            entries[hex] = value
+            lock.unlock()
+        }
+    }
+
     public static func adjustedHex(
         hex: String,
         background: HexColor.Components
     ) -> String {
+        let isLightGlass = (background == lightGlassReference)
+        if isLightGlass, let cached = LightGlassCache.shared.get(hex) {
+            return cached
+        }
+
         guard let original = HexColor.parse(hex) else { return hex }
-        let backgroundLuminance = relativeLuminance(background)
+        let backgroundLuminance = isLightGlass ? lightGlassLuminance : relativeLuminance(background)
         guard backgroundLuminance >= 0.18 else { return hex }
-        guard contrastRatio(foreground: original, background: background) < minimumRatio else {
+
+        let origLum = relativeLuminance(original)
+        let origRatio = (max(origLum, backgroundLuminance) + 0.05) / (min(origLum, backgroundLuminance) + 0.05)
+        guard origRatio < minimumRatio else {
+            if isLightGlass { LightGlassCache.shared.set(hex, for: hex) }
             return hex
         }
 
-        var candidate = original
+        var r = original.red
+        var g = original.green
+        var b = original.blue
+        let lut = sRGBByteToLinear
+        var result = "#000000"
+
         for _ in 0..<80 {
-            candidate = HexColor.Components(
-                red: candidate.red * 0.92,
-                green: candidate.green * 0.92,
-                blue: candidate.blue * 0.92,
-                alpha: candidate.alpha
-            )
-            let candidateHex = hexString(candidate)
-            if let rounded = HexColor.parse(candidateHex),
-               contrastRatio(foreground: rounded, background: background) >= minimumRatio {
-                return candidateHex
+            r *= 0.92
+            g *= 0.92
+            b *= 0.92
+            let rb = min(255, max(0, Int((r * 255.0).rounded())))
+            let gb = min(255, max(0, Int((g * 255.0).rounded())))
+            let bb = min(255, max(0, Int((b * 255.0).rounded())))
+            let lum = 0.2126 * lut[rb] + 0.7152 * lut[gb] + 0.0722 * lut[bb]
+            let ratio = (max(lum, backgroundLuminance) + 0.05) / (min(lum, backgroundLuminance) + 0.05)
+            if ratio >= minimumRatio {
+                result = formatHexBytes(rb, gb, bb)
+                break
             }
         }
-        return "#000000"
+
+        if isLightGlass {
+            LightGlassCache.shared.set(result, for: hex)
+        }
+        return result
     }
 
     public static func contrastRatio(
@@ -369,20 +419,21 @@ public enum TagTintContrast {
     }
 
     private static func linear(_ component: Double) -> Double {
-        component <= 0.04045
-            ? component / 12.92
-            : pow((component + 0.055) / 1.055, 2.4)
+        let c = component.isFinite ? min(max(component, 0.0), 1.0) : 0.0
+        return c <= 0.04045
+            ? c / 12.92
+            : pow((c + 0.055) / 1.055, 2.4)
     }
 
-    private static func hexString(_ color: HexColor.Components) -> String {
-        let red = byte(color.red)
-        let green = byte(color.green)
-        let blue = byte(color.blue)
-        return String(format: "#%02X%02X%02X", red, green, blue)
-    }
-
-    private static func byte(_ component: Double) -> Int {
-        min(255, max(0, Int((component * 255).rounded())))
+    private static func formatHexBytes(_ red: Int, _ green: Int, _ blue: Int) -> String {
+        let d = hexDigits
+        let bytes: [UInt8] = [
+            0x23,
+            d[(red >> 4) & 0xF], d[red & 0xF],
+            d[(green >> 4) & 0xF], d[green & 0xF],
+            d[(blue >> 4) & 0xF], d[blue & 0xF]
+        ]
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

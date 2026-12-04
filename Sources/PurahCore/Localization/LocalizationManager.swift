@@ -24,13 +24,11 @@ public enum AppLanguage: String, Codable, Sendable, CaseIterable, Identifiable {
 /// so translation edits stay scoped to one locale file instead of colliding
 /// inside a single 3,400-line monolith.
 enum LocalizationTables {
-    static var all: [AppLanguage: [String: String]] {
-        [
-            .english: english,
-            .chinese: chinese,
-            .traditionalChinese: traditionalChinese,
-        ]
-    }
+    static let all: [AppLanguage: [String: String]] = [
+        .english: english,
+        .chinese: chinese,
+        .traditionalChinese: traditionalChinese,
+    ]
 }
 
 @Observable
@@ -40,32 +38,55 @@ public final class LocalizationManager {
 
     private static let languageDefaultsKey = "purah.appLanguage"
     private let userDefaults: UserDefaults
+    @ObservationIgnored private let tables: [AppLanguage: [String: String]] = LocalizationTables.all
+    @ObservationIgnored private let englishTable: [String: String] = LocalizationTables.english
+    @ObservationIgnored private var cachedSystemLanguage: AppLanguage
+    @ObservationIgnored private var activeTable: [String: String]
+    @ObservationIgnored nonisolated(unsafe) private var localeObserver: (any NSObjectProtocol)?
 
     public var currentLanguage: AppLanguage = .system {
         didSet {
             userDefaults.set(currentLanguage.rawValue, forKey: Self.languageDefaultsKey)
+            refreshActiveTable()
         }
     }
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
+        let resolvedSystem = Self.detectSystemLanguage()
+        self.cachedSystemLanguage = resolvedSystem
+        let initialLanguage: AppLanguage
         if let saved = userDefaults.string(forKey: Self.languageDefaultsKey),
            let lang = AppLanguage(rawValue: saved) {
-            self.currentLanguage = lang
+            initialLanguage = lang
         } else {
-            // A removed language ("ja", "fr"…) or garbage must not survive as
-            // a stored raw value the enum can no longer represent. Resolve it
-            // to the system language and write that back so the picker has
-            // nothing stale to show on the next launch.
-            self.currentLanguage = .system
+            initialLanguage = .system
             userDefaults.set(AppLanguage.system.rawValue, forKey: Self.languageDefaultsKey)
+        }
+        self.currentLanguage = initialLanguage
+        let effective = (initialLanguage == .system) ? resolvedSystem : initialLanguage
+        self.activeTable = LocalizationTables.all[effective] ?? LocalizationTables.english
+
+        self.localeObserver = NotificationCenter.default.addObserver(
+            forName: NSLocale.currentLocaleDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.cachedSystemLanguage = Self.detectSystemLanguage()
+                self.refreshActiveTable()
+            }
         }
     }
 
-    public var resolvedLanguage: AppLanguage {
-        if currentLanguage != .system {
-            return currentLanguage
+    deinit {
+        if let observer = localeObserver {
+            NotificationCenter.default.removeObserver(observer)
         }
+    }
+
+    private static func detectSystemLanguage() -> AppLanguage {
         let preferred = Locale.preferredLanguages.first?.lowercased() ?? ""
         if preferred.hasPrefix("zh-hant") || preferred.hasPrefix("zh-tw") || preferred.hasPrefix("zh-hk") {
             return .traditionalChinese
@@ -76,12 +97,22 @@ public final class LocalizationManager {
         return .english
     }
 
+    private func refreshActiveTable() {
+        let effective = (currentLanguage == .system) ? cachedSystemLanguage : currentLanguage
+        activeTable = tables[effective] ?? englishTable
+    }
+
+    public var resolvedLanguage: AppLanguage {
+        let selected = currentLanguage
+        return selected == .system ? cachedSystemLanguage : selected
+    }
+
     public func localized(_ key: String) -> String {
-        let lang = resolvedLanguage
-        if let dict = tables[lang], let val = dict[key] {
+        _ = currentLanguage
+        if let val = activeTable[key] {
             return val
         }
-        if let enDict = tables[.english], let val = enDict[key] {
+        if let val = englishTable[key] {
             return val
         }
         return key
@@ -99,17 +130,10 @@ public final class LocalizationManager {
     }
 
     /// The keys defined in one table.
-    ///
-    /// Every table is allowed to be smaller than English — the fallback chain
-    /// fills the gaps — but a key that exists *only* in a non-English table can
-    /// never be reached. Exposing the key sets lets a test state that as a fact
-    /// instead of hoping someone diffs 1,100 rows by eye.
     @MainActor
     public static func keys(for language: AppLanguage) -> [String] {
         Array((shared.tables[language] ?? [:]).keys)
     }
-
-    private let tables: [AppLanguage: [String: String]] = LocalizationTables.all
 }
 
 public extension String {

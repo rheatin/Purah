@@ -20,6 +20,48 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     @ObservationIgnored private var cachedSteppedItems: [PurahPluginSubItem] = []
     @ObservationIgnored private weak var boundStore: PurahWorkspaceStore?
 
+    private struct QueryCacheKey: Equatable {
+        let renderRevision: UInt64
+        let storageRevision: UInt64
+        let errorRevision: UInt64
+        let themeRevision: UInt64
+        let edge: MountEdge
+        let railWidth: CGFloat
+        let slotHeight: CGFloat
+        let drawerWidth: CGFloat
+        let isExpanded: Bool
+        let isPinned: Bool
+        let visibleSubItemIds: Set<String>
+    }
+
+    @ObservationIgnored private var railBarCache: (key: QueryCacheKey, value: PurahRailBarDescriptor)?
+    @ObservationIgnored private var headerAccessoryCache: (key: QueryCacheKey, value: PurahHeaderAccessoryDescriptor?)?
+    @ObservationIgnored private var headerTrailingCache: (key: QueryCacheKey, value: [PurahHeaderTrailingItem])?
+    @ObservationIgnored private var steppedItemsCache: (key: QueryCacheKey, value: [PurahPluginSubItem])?
+
+    private func makeQueryCacheKey(context: PurahPluginContext) -> QueryCacheKey {
+        QueryCacheKey(
+            renderRevision: renderRevision,
+            storageRevision: sandbox.storageMutationRevision,
+            errorRevision: sandbox.errorRevision,
+            themeRevision: ThemeManager.shared.packStore.stateRevision,
+            edge: context.edge,
+            railWidth: context.railWidth,
+            slotHeight: context.slotHeight,
+            drawerWidth: context.drawerWidth,
+            isExpanded: context.isExpanded,
+            isPinned: context.isPinned,
+            visibleSubItemIds: context.visibleSubItemIds
+        )
+    }
+
+    private func clearQueryCaches() {
+        railBarCache = nil
+        headerAccessoryCache = nil
+        headerTrailingCache = nil
+        steppedItemsCache = nil
+    }
+
     /// Observable revision bumped whenever JS state may have mutated.
     public private(set) var renderRevision: UInt64 = 0
 
@@ -83,9 +125,11 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
 
     public func bumpRenderRevision() {
         renderRevision &+= 1
+        clearQueryCaches()
     }
 
     public func invalidate() {
+        clearQueryCaches()
         sandbox.invalidate()
         boundStore = nil
     }
@@ -110,17 +154,27 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {
         _ = renderRevision
         boundStore = context.store
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = railBarCache, cached.key == cacheKey {
+            return cached.value
+        }
         let defaultColor = dynamicBarColor(context: context) ?? context.accentColor
         guard sandbox.hasExport("railBarState") else {
-            return .solid(color: defaultColor, hasContent: true)
+            let desc = PurahRailBarDescriptor.solid(color: defaultColor, hasContent: true)
+            railBarCache = (cacheKey, desc)
+            return desc
         }
         let payload = PurahABIContextPayload.from(context: context)
         guard let json = sandbox.callJSON("railBarState", contextPayload: payload),
               let state = PurahABIRailBarState.decode(json) else {
-            return .solid(color: defaultColor, hasContent: true)
+            let desc = PurahRailBarDescriptor.solid(color: defaultColor, hasContent: true)
+            railBarCache = (cacheKey, desc)
+            return desc
         }
 
-        return state.toDescriptor(defaultColor: defaultColor, pluginId: manifest.id)
+        let desc = state.toDescriptor(defaultColor: defaultColor, pluginId: manifest.id)
+        railBarCache = (cacheKey, desc)
+        return desc
     }
 
     // MARK: - Composite Drawer
@@ -158,19 +212,37 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public func headerAccessory(context: PurahPluginContext) -> PurahHeaderAccessoryDescriptor? {
         _ = renderRevision
         boundStore = context.store
-        guard sandbox.hasExport("headerAccessory") else { return nil }
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = headerAccessoryCache, cached.key == cacheKey {
+            return cached.value
+        }
+        guard sandbox.hasExport("headerAccessory") else {
+            headerAccessoryCache = (cacheKey, nil)
+            return nil
+        }
         let payload = PurahABIContextPayload.from(context: context)
-        guard let json = sandbox.callJSON("headerAccessory", contextPayload: payload) else { return nil }
-        return PurahHeaderAccessoryDescriptor.decode(json)
+        let decoded = sandbox.callJSON("headerAccessory", contextPayload: payload)
+            .flatMap { PurahHeaderAccessoryDescriptor.decode($0) }
+        headerAccessoryCache = (cacheKey, decoded)
+        return decoded
     }
 
     public func headerTrailingItems(context: PurahPluginContext) -> [PurahHeaderTrailingItem] {
         _ = renderRevision
         boundStore = context.store
-        guard sandbox.hasExport("headerTrailingItems") else { return [] }
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = headerTrailingCache, cached.key == cacheKey {
+            return cached.value
+        }
+        guard sandbox.hasExport("headerTrailingItems") else {
+            headerTrailingCache = (cacheKey, [])
+            return []
+        }
         let payload = PurahABIContextPayload.from(context: context)
-        guard let json = sandbox.callJSON("headerTrailingItems", contextPayload: payload) else { return [] }
-        return PurahHeaderTrailingItem.decodeList(json)
+        let decoded = sandbox.callJSON("headerTrailingItems", contextPayload: payload)
+            .map { PurahHeaderTrailingItem.decodeList($0) } ?? []
+        headerTrailingCache = (cacheKey, decoded)
+        return decoded
     }
 
     public func onHeaderAction(actionId: String, context: PurahPluginContext) {
@@ -209,11 +281,22 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public func steppedItems(context: PurahPluginContext) -> [PurahPluginSubItem] {
         _ = renderRevision
         boundStore = context.store
-        guard sandbox.hasExport("steppedItems") else { return [] }
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = steppedItemsCache, cached.key == cacheKey {
+            return cached.value
+        }
+        guard sandbox.hasExport("steppedItems") else {
+            steppedItemsCache = (cacheKey, [])
+            return []
+        }
         let payload = PurahABIContextPayload.from(context: context)
-        guard let json = sandbox.callJSON("steppedItems", contextPayload: payload) else { return [] }
+        guard let json = sandbox.callJSON("steppedItems", contextPayload: payload) else {
+            steppedItemsCache = (cacheKey, [])
+            return []
+        }
         let items = PurahABISubItem.decodeList(json)
         cachedSteppedItems = items
+        steppedItemsCache = (cacheKey, items)
         return items
     }
 
