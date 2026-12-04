@@ -178,6 +178,9 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     /// The pod's default edge voice. A global override wins when one is set.
     public var alertStyle: PluginAlertStyle?
 
+    /// Optional relative entry script path for JavaScript plugins (e.g. `"main.js"`).
+    public var entry: String?
+
     public init(
         id: String,
         displayName: String,
@@ -204,7 +207,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         pollingInterval: Double? = nil,
         usesAI: Bool = false,
         supportsAlerts: Bool = false,
-        alertStyle: PluginAlertStyle? = nil
+        alertStyle: PluginAlertStyle? = nil,
+        entry: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -232,6 +236,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         self.usesAI = usesAI
         self.supportsAlerts = supportsAlerts
         self.alertStyle = alertStyle
+        self.entry = entry
     }
 
     enum CodingKeys: String, CodingKey {
@@ -240,7 +245,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         case defaultDrawerWidth
         case category, permissions, website, tags, isCommunity, downloadUrl
         case minimumDrawerHeight, preferredDrawerHeight, defaultDecomposed, pollingInterval
-        case usesAI, supportsAlerts, alertStyle
+        case usesAI, supportsAlerts, alertStyle, entry
     }
 
     public init(from decoder: Decoder) throws {
@@ -289,6 +294,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         if alertStyle == .off {
             alertStyle = nil
         }
+        entry = try container.decodeIfPresent(String.self, forKey: .entry)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -320,6 +326,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         if let alertStyle, alertStyle != .off {
             try container.encode(alertStyle, forKey: .alertStyle)
         }
+        try container.encodeIfPresent(entry, forKey: .entry)
     }
 
     public func makeDefaultSlotPod(range: NormalizedRange? = nil, isEnabled: Bool = true) -> SlotPod {

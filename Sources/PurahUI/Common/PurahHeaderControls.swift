@@ -487,6 +487,19 @@ public struct PurahHeaderMenuOption: Identifiable, Codable, Sendable, Equatable 
         self.isSelected = isSelected
         self.isDisabled = isDisabled
     }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, systemIcon, isSelected, isDisabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        systemIcon = try container.decodeIfPresent(String.self, forKey: .systemIcon)
+        isSelected = try container.decodeIfPresent(Bool.self, forKey: .isSelected) ?? false
+        isDisabled = try container.decodeIfPresent(Bool.self, forKey: .isDisabled) ?? false
+    }
 }
 
 public struct PurahHeaderAccessoryDescriptor: Codable, Sendable, Equatable {
@@ -511,6 +524,20 @@ public struct PurahHeaderAccessoryDescriptor: Codable, Sendable, Equatable {
         self.isSelected = isSelected
         self.isEmphasized = isEmphasized
         self.menuOptions = menuOptions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case text, systemIcon, colorHex, isSelected, isEmphasized, menuOptions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decode(String.self, forKey: .text)
+        systemIcon = try container.decodeIfPresent(String.self, forKey: .systemIcon)
+        colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+        isSelected = try container.decodeIfPresent(Bool.self, forKey: .isSelected) ?? false
+        isEmphasized = try container.decodeIfPresent(Bool.self, forKey: .isEmphasized) ?? false
+        menuOptions = try container.decodeIfPresent([PurahHeaderMenuOption].self, forKey: .menuOptions)
     }
 
     public static func badge(
@@ -575,6 +602,22 @@ public struct PurahHeaderTrailingItem: Identifiable, Codable, Sendable, Equatabl
         self.isEmphasized = isEmphasized
         self.isDestructive = isDestructive
         self.menuOptions = menuOptions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, systemIcon, help, colorHex, isActive, isEmphasized, isDestructive, menuOptions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        systemIcon = try container.decode(String.self, forKey: .systemIcon)
+        help = try container.decode(String.self, forKey: .help)
+        colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+        isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? false
+        isEmphasized = try container.decodeIfPresent(Bool.self, forKey: .isEmphasized) ?? false
+        isDestructive = try container.decodeIfPresent(Bool.self, forKey: .isDestructive) ?? false
+        menuOptions = try container.decodeIfPresent([PurahHeaderMenuOption].self, forKey: .menuOptions)
     }
 
     public static func button(

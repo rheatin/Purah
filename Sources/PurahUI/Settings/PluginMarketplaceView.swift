@@ -1048,7 +1048,25 @@ public struct PluginMarketplaceView: View {
 
                     Spacer()
 
-                    if let pkgPath = PluginDynamicLoader.shared.installedPackagePath(for: manifest.id),
+                    if JSPluginLoader.shared.isJSPlugin(id: manifest.id) {
+                        Button {
+                            reloadJSPlugin(id: manifest.id, displayName: manifest.displayName)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                Text("Reload")
+                            }
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(Color.accentColor.opacity(0.1))
+                            .cornerRadius(6)
+                        }
+                        .buttonStyle(.tactile)
+                        .disabled(isCompiling)
+                        .help("Hot-reload this JavaScript plugin without restarting Purah")
+                    } else if let pkgPath = PluginDynamicLoader.shared.installedPackagePath(for: manifest.id),
                        FileManager.default.fileExists(atPath: pkgPath) {
                         Button {
                             rebuildAndReloadPlugin(packagePath: pkgPath, displayName: manifest.displayName)
@@ -1174,7 +1192,7 @@ public struct PluginMarketplaceView: View {
     @MainActor
     private func loadLocalPlugin() {
         let panel = NSOpenPanel()
-        panel.title = "Select Local Plugin (folder with Package.swift, or a built .dylib)"
+        panel.title = "Select Local Plugin (JS folder, Swift Package, or built .dylib)"
         panel.prompt = "Load Plugin"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -1190,18 +1208,57 @@ public struct PluginMarketplaceView: View {
         let packageSwift = selectedURL.appendingPathComponent("Package.swift")
         let isPackage = FileManager.default.fileExists(atPath: packageSwift.path)
         let isDylib = selectedURL.pathExtension == "dylib"
+        let isJSFolder = JSPluginLoader.isJSPluginDirectory(selectedURL)
 
-        guard isPackage || isDylib else {
+        guard isPackage || isDylib || isJSFolder else {
             // A bare manifest has no code behind it, so accepting one used to
             // mount a pod that could only render its own description.
             sideloadError = """
             '\(selectedURL.lastPathComponent)' contains no plugin code.
 
-            Select a folder with a Package.swift, or a built .dylib. A manifest \
-            on its own only declares metadata — Purah has nothing to draw on the \
-            rail without the views the plugin exports.
+            Select a JavaScript plugin folder (manifest.json + main.js), a Swift \
+            Package folder with Package.swift, or a built .dylib.
             """
             showSideloadAlert = true
+            return
+        }
+
+        if isJSFolder {
+            do {
+                let pkg = try JSPluginLoader.validatePackage(at: selectedURL)
+                if JSPluginLoader.shared.isJSPlugin(id: pkg.manifest.id),
+                   marketManager.isInstalled(id: pkg.manifest.id) {
+                    JSPluginLoader.shared.rememberInstalled(folderPath: pkg.directoryURL.path, for: pkg.manifest.id)
+                    let reloaded = try JSPluginLoader.shared.reloadPlugin(id: pkg.manifest.id, store: store)
+                    activeDevPackageURL = pkg.directoryURL
+                    pendingRestartLoad = nil
+                    feedbackBanner = "Hot-reloaded \(reloaded.manifest.displayName) (no restart required)."
+                    store.triggerControlHaptic(.alignment)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                        feedbackBanner = nil
+                    }
+                } else {
+                    let plugin = try JSPluginLoader.shared.loadPlugin(
+                        from: selectedURL,
+                        allowReplaceExisting: false,
+                        registry: PluginRegistry.shared
+                    )
+                    pendingRestartLoad = nil
+                    feedbackBanner = nil
+                    activeModal = .stagedReview(
+                        StagedPluginReview(
+                            plugin: plugin,
+                            dylibURL: nil,
+                            packageDir: pkg.directoryURL,
+                            isJavaScriptPlugin: true
+                        )
+                    )
+                }
+            } catch {
+                pendingRestartLoad = nil
+                sideloadError = "Failed to load JavaScript plugin:\n\(error.localizedDescription)"
+                showSideloadAlert = true
+            }
             return
         }
 
@@ -1252,6 +1309,23 @@ public struct PluginMarketplaceView: View {
                     showSideloadAlert = true
                 }
             }
+        }
+    }
+
+    @MainActor
+    private func reloadJSPlugin(id: String, displayName: String) {
+        do {
+            let reloaded = try JSPluginLoader.shared.reloadPlugin(id: id, store: store)
+            pendingRestartLoad = nil
+            feedbackBanner = "Hot-reloaded \(reloaded.manifest.displayName) (no restart required)."
+            store.triggerControlHaptic(.alignment)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                feedbackBanner = nil
+            }
+        } catch {
+            pendingRestartLoad = nil
+            sideloadError = "Failed to reload \(displayName):\n\(error.localizedDescription)"
+            showSideloadAlert = true
         }
     }
 
@@ -1523,15 +1597,22 @@ public struct PluginConfigureModalView: View {
 public struct StagedPluginReview: Identifiable {
     public var id: String { plugin.manifest.id }
     public let plugin: any PurahPodPlugin
-    public let dylibURL: URL
+    public let dylibURL: URL?
     public let packageDir: URL?
+    public let isJavaScriptPlugin: Bool
 
     public var manifest: PurahPluginManifest { plugin.manifest }
 
-    public init(plugin: any PurahPodPlugin, dylibURL: URL, packageDir: URL?) {
+    public init(
+        plugin: any PurahPodPlugin,
+        dylibURL: URL? = nil,
+        packageDir: URL?,
+        isJavaScriptPlugin: Bool = false
+    ) {
         self.plugin = plugin
         self.dylibURL = dylibURL
         self.packageDir = packageDir
+        self.isJavaScriptPlugin = isJavaScriptPlugin
     }
 }
 
