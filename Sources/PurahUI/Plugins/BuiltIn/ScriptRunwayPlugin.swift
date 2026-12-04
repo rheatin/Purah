@@ -201,21 +201,6 @@ public struct ScriptRunwayPlugin: PurahPodPlugin {
     }
 }
 
-public struct ScriptsRailBarPluginView: View {
-    public let context: PurahPluginContext
-
-    public init(context: PurahPluginContext) {
-        self.context = context
-    }
-
-    public var body: some View {
-        let radius = min(context.railWidth / 2, 4)
-        RoundedRectangle(cornerRadius: radius)
-            .fill(context.accentColor.opacity(0.88))
-            .frame(width: context.railWidth, height: context.slotHeight)
-    }
-}
-
 // MARK: - Quick Notes Plugin
 
 public struct ScriptsPluginSettingsView: View {

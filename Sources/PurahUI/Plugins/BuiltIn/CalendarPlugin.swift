@@ -442,55 +442,6 @@ public struct CalendarPlugin: PurahPodPlugin {
 
 // MARK: - Ambient rail expression
 
-public struct CalendarRailBarPluginView: View {
-    public let context: PurahPluginContext
-    public let state: CalendarPluginState
-
-    public init(context: PurahPluginContext, state: CalendarPluginState) {
-        self.context = context
-        self.state = state
-    }
-
-    public var body: some View {
-        let now = Date()
-        let event = observedUpNext(at: now)
-        let normalColor = event?.colorHex.flatMap { Color(hex: $0) } ?? context.accentColor
-        let color = event.map {
-            CalendarUpNextStyle.color(for: $0, now: now, normalColor: normalColor)
-        } ?? normalColor
-        let status = event.map {
-            CalendarUpNextStyle.status(for: $0, now: now)
-        }
-
-        PurahSegmentGaugeBarView(
-            segments: event.map {
-                [PurahGaugeSegment(
-                    id: $0.id,
-                    ratio: state.upNextRailRatio(at: now),
-                    color: color,
-                    isAlerting: status == .danger
-                )]
-            } ?? [],
-            barWidth: context.railWidth,
-            height: context.slotHeight,
-            trackColor: color.opacity(0.25),
-            minimumVisibleFill: 0
-        )
-        .accessibilityLabel(
-            event.flatMap { event in
-                state.upNextCountdownText(at: now).map { "\(event.title), \($0)" }
-            } ?? "calendar.empty.title".localized
-        )
-    }
-
-    private func observedUpNext(at now: Date) -> CalendarEventItem? {
-        // The countdown/intensity pair rides the existing 10s heartbeat, not a
-        // private timer. Reading it here makes SwiftUI observe the change.
-        _ = state.lastAlertTick
-        return state.resolveUpNextEvent(now: now)
-    }
-}
-
 enum CalendarUpNextStyle {
     /// Inverted deadlines are inclusive at their boundary. `danger` is a hair
     /// below ten so exactly 10m remains amber, while anything under 10m alerts.

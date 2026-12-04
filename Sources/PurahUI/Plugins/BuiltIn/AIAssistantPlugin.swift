@@ -382,31 +382,6 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     }
 }
 
-// MARK: - AI Rail Bar View
-public struct AIRailBarPluginView: View {
-    public let state: AIAssistantPluginState
-    public let context: PurahPluginContext
-
-    public init(state: AIAssistantPluginState, context: PurahPluginContext) {
-        self.state = state
-        self.context = context
-    }
-
-    public var body: some View {
-        let barW = context.railWidth
-        let barH = context.slotHeight
-        let radius = min(barW / 2, 4)
-        let roleColor = Color(hex: state.selectedRole.colorHex)
-
-        // While a role is streaming, the host draws the activity sweep over
-        // this bar (`activity(store:)` reports `.working`); the bar itself
-        // stays a plain role colour.
-        RoundedRectangle(cornerRadius: radius)
-            .fill(roleColor.opacity(0.88))
-            .frame(width: barW, height: barH)
-    }
-}
-
 // MARK: - AI Assistant Settings View
 public struct AIAssistantPluginSettingsView: View {
     @Bindable public var state: AIAssistantPluginState

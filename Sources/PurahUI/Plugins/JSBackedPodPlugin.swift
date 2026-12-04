@@ -120,65 +120,37 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
             return .solid(color: defaultColor, hasContent: true)
         }
 
-        let baseColor = state.colorHex.flatMap { Color(hex: $0) } ?? defaultColor
-        let style = (state.style ?? "solid").lowercased()
-        if style == "gauge" || style == "segmented" || state.ratio != nil || state.segments != nil {
-            let resolvedSegments: [PurahGaugeSegment]
-            if let segs = state.segments, !segs.isEmpty {
-                resolvedSegments = segs.map { seg in
-                    PurahGaugeSegment(
-                        id: seg.id,
-                        ratio: min(max(seg.ratio, 0.0), 1.0),
-                        color: seg.colorHex.flatMap { Color(hex: $0) } ?? baseColor,
-                        isAlerting: seg.isAlerting ?? false
-                    )
-                }
-            } else if let ratio = state.ratio {
-                resolvedSegments = [
-                    PurahGaugeSegment(
-                        id: manifest.id,
-                        ratio: min(max(ratio, 0.0), 1.0),
-                        color: baseColor,
-                        isAlerting: state.isAlerting ?? false
-                    )
-                ]
-            } else {
-                resolvedSegments = []
-            }
-            return .gauge(
-                segments: resolvedSegments,
-                trackColor: baseColor.opacity(0.25),
-                minimumVisibleFill: CGFloat(state.minimumVisibleFill ?? 4.0),
-                accessibilityValueLabel: state.accessibilityValueLabel
-            )
-        }
-
-        return .solid(
-            color: baseColor,
-            hasContent: state.hasContent ?? true,
-            isGradient: state.isGradient ?? false
-        )
+        return state.toDescriptor(defaultColor: defaultColor, pluginId: manifest.id)
     }
 
     // MARK: - Composite Drawer
 
-    public func makeDrawerView(context: PurahPluginContext) -> AnyView {
+    private func makeSurfaceView(
+        hook: String,
+        extraArgs: [Any] = [],
+        wrapsInScrollableBody: Bool,
+        context: PurahPluginContext
+    ) -> AnyView {
         boundStore = context.store
         return AnyView(
             JSDeclarativeSurfaceView(
                 plugin: self,
                 store: context.store,
-                wrapsInScrollableBody: true,
+                wrapsInScrollableBody: wrapsInScrollableBody,
                 renderNode: { [weak self] in
                     guard let self else { return nil }
                     let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderDrawer", contextPayload: payload)
+                    return self.sandbox.renderNode(hook, extraArgs: extraArgs, contextPayload: payload)
                 },
                 onAction: { [weak self] actionId in
                     self?.performAction(actionId, context: context)
                 }
             )
         )
+    }
+
+    public func makeDrawerView(context: PurahPluginContext) -> AnyView {
+        makeSurfaceView(hook: "renderDrawer", wrapsInScrollableBody: true, context: context)
     }
 
     // MARK: - Header Accessory & Trailing Tools
@@ -276,64 +248,19 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         guard !PurahPluginSubItem.isMoreItemsID(subItemId) else { return nil }
         guard ownsSubItemId(subItemId, store: context.store) else { return nil }
         guard sandbox.hasExport("renderSteppedBody") else { return AnyView(EmptyView()) }
-        boundStore = context.store
-        return AnyView(
-            JSDeclarativeSurfaceView(
-                plugin: self,
-                store: context.store,
-                wrapsInScrollableBody: true,
-                renderNode: { [weak self] in
-                    guard let self else { return nil }
-                    let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderSteppedBody", extraArgs: [subItemId], contextPayload: payload)
-                },
-                onAction: { [weak self] actionId in
-                    self?.performAction(actionId, context: context)
-                }
-            )
-        )
+        return makeSurfaceView(hook: "renderSteppedBody", extraArgs: [subItemId], wrapsInScrollableBody: true, context: context)
     }
 
     public func makeSteppedRowAccessory(subItemId: String, context: PurahPluginContext) -> AnyView? {
         guard !PurahPluginSubItem.isMoreItemsID(subItemId),
               sandbox.hasExport("renderSteppedRowAccessory"),
               ownsSubItemId(subItemId, store: context.store) else { return nil }
-        boundStore = context.store
-        return AnyView(
-            JSDeclarativeSurfaceView(
-                plugin: self,
-                store: context.store,
-                wrapsInScrollableBody: false,
-                renderNode: { [weak self] in
-                    guard let self else { return nil }
-                    let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderSteppedRowAccessory", extraArgs: [subItemId], contextPayload: payload)
-                },
-                onAction: { [weak self] actionId in
-                    self?.performAction(actionId, context: context)
-                }
-            )
-        )
+        return makeSurfaceView(hook: "renderSteppedRowAccessory", extraArgs: [subItemId], wrapsInScrollableBody: false, context: context)
     }
 
     public func makeOverviewDrawerContent(context: PurahPluginContext) -> AnyView? {
         guard sandbox.hasExport("renderOverview") else { return nil }
-        boundStore = context.store
-        return AnyView(
-            JSDeclarativeSurfaceView(
-                plugin: self,
-                store: context.store,
-                wrapsInScrollableBody: true,
-                renderNode: { [weak self] in
-                    guard let self else { return nil }
-                    let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderOverview", contextPayload: payload)
-                },
-                onAction: { [weak self] actionId in
-                    self?.performAction(actionId, context: context)
-                }
-            )
-        )
+        return makeSurfaceView(hook: "renderOverview", wrapsInScrollableBody: true, context: context)
     }
 
     // MARK: - Settings

@@ -129,14 +129,6 @@ public enum OnboardingRigPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public enum OnboardingTarget: Equatable, Sendable {
-    case none
-    case dockButton(podId: String, edge: MountEdge)
-    case railPods(Set<String>)
-    case railBand(MountEdge, pods: Set<String>)
-    case guidePanel
-}
-
 @Observable
 @MainActor
 public final class PurahWorkspaceStore {
@@ -190,11 +182,7 @@ public final class PurahWorkspaceStore {
     public var isOnboardingGuideShowingAmbientRail: Bool {
         isOnboardingGuideActive && onboardingStep == .feelTheEdge
     }
-    public var onboardingTarget: OnboardingTarget { .none }
-    public var onboardingCalloutTarget: OnboardingCalloutTarget? = nil
-    public func publishOnboardingCalloutTarget(_ target: OnboardingCalloutTarget?, owner: String, step: OnboardingGuideStep) {}
 
-    public var onboardingDidToggleDecompose: Bool = false
     public var onboardingDidCreateStack: Bool = false
     public var onboardingDidCreatePage: Bool = false
     public var onboardingDidSwitchPage: Bool = false
@@ -1078,12 +1066,9 @@ public final class PurahWorkspaceStore {
             onboardingGateProgress = 1.0
             onboardingGateCurrentValue = onboardingGateTargetValue
         }
-        if isOnboardingGuideActive && onboardingStep == .coreGrammar {
-            if onboardingActiveGrammarSubstep == "breathing" {
-                onboardingBreathingHoveredPods.insert(podId)
-            } else if onboardingActiveGrammarSubstep == "decompose" {
-                onboardingDidToggleDecompose = true
-            }
+        if isOnboardingGuideActive && onboardingStep == .coreGrammar,
+           onboardingActiveGrammarSubstep == "breathing" {
+            onboardingBreathingHoveredPods.insert(podId)
         }
         // Opening the drawer is the acknowledgment. It used to be hover, which
         // was the same moment in almost every case (hovering the rail opens the
@@ -4368,7 +4353,6 @@ public final class PurahWorkspaceStore {
         userPodsSnapshotBeforeRehearsal = nil
         userDynamicFlagBeforeRehearsal = nil
         isUsingTemporaryDemoSandbox = false
-        onboardingDidToggleDecompose = false
         onboardingDidCreateStack = false
         onboardingDidCreatePage = false
         onboardingDidSwitchPage = false
@@ -4585,7 +4569,6 @@ public final class PurahWorkspaceStore {
         // capability provider owns its own state mutation, persistence, and
         // chip auto-fitting without hardcoded podId switches in the store.
         provider?.setDecomposed(next, store: self)
-        onboardingDidToggleDecompose = true
         _ = triggerControlHaptic(.alignment)
         invalidateLayoutCache()
         savePersistentState()

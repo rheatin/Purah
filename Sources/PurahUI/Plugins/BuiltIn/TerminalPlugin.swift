@@ -101,24 +101,6 @@ public struct TerminalPlugin: PurahPodPlugin {
     }
 }
 
-public struct TerminalRailBarPluginView: View {
-    public let context: PurahPluginContext
-
-    public init(context: PurahPluginContext) {
-        self.context = context
-    }
-
-    public var body: some View {
-        let radius = min(context.railWidth / 2, 4)
-        // The green dot that marked a running command is gone: the host now
-        // draws the activity sweep over this bar, the same one the AI pod
-        // uses, and a second status light beside it said the same thing.
-        RoundedRectangle(cornerRadius: radius)
-            .fill(context.accentColor.opacity(0.85))
-            .frame(width: context.railWidth, height: context.slotHeight)
-    }
-}
-
 public struct TerminalPluginSettingsView: View {
     public let state: TerminalPluginState
     public let store: PurahWorkspaceStore

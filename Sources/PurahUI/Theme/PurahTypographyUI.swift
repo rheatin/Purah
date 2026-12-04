@@ -24,33 +24,6 @@ public extension Text {
     }
 
     @MainActor
-    func purahTitle(size: CGFloat = 15, weight: Font.Weight = .bold, design: Font.Design? = nil) -> Text {
-        let tokens = PurahSurfaceTokens(colorScheme: Self.activeColorScheme)
-        let font = design == nil
-            ? tokens.displayFont(size: size, weight: weight)
-            : Font.system(size: size, weight: weight, design: design!)
-        return self
-            .font(font)
-            .tracking(CGFloat(PurahTypography.opticalTracking(for: Double(size))) + tokens.titleTracking)
-    }
-
-    @MainActor
-    func purahBody(size: CGFloat = 11, weight: Font.Weight = .medium, design: Font.Design = .default) -> Text {
-        let tokens = PurahSurfaceTokens(colorScheme: Self.activeColorScheme)
-        let font: Font = switch design {
-        case .monospaced:
-            tokens.monoFont(size: size, weight: weight)
-        case .default:
-            tokens.bodyFont(size: size, weight: weight)
-        default:
-            Font.system(size: size, weight: weight, design: design)
-        }
-        return self
-            .font(font)
-            .tracking(CGFloat(PurahTypography.opticalTracking(for: Double(size))))
-    }
-
-    @MainActor
     func purahCaption(size: CGFloat = 9, weight: Font.Weight = .regular, design: Font.Design = .default) -> Text {
         let tokens = PurahSurfaceTokens(colorScheme: Self.activeColorScheme)
         let font: Font = switch design {
