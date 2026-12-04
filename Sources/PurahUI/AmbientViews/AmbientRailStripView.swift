@@ -534,12 +534,19 @@ private struct PluginRailPodSlotView: View {
             railWidth: activeBarW
         )
 
+        let isDecomposedSlot: Bool = {
+            guard !isSharedMajorSubBar,
+                  let plugin = PluginRegistry.shared.plugin(for: pod.id),
+                  plugin.supportedDrawerModes.contains(.stepped),
+                  store.isPodDecomposed(pod.id) else {
+                return false
+            }
+            return !plugin.steppedItems(context: context).isEmpty
+        }()
+
         VStack(alignment: edge == .left ? .leading : .trailing, spacing: 0) {
             if let plugin = PluginRegistry.shared.plugin(for: pod.id) {
-                if !isSharedMajorSubBar
-                    && plugin.supportedDrawerModes.contains(.stepped)
-                    && store.isPodDecomposed(pod.id)
-                    && !plugin.steppedItems(context: context).isEmpty {
+                if isDecomposedSlot {
                     SteppedRailContainerView(
                         plugin: plugin,
                         pod: pod,
@@ -550,6 +557,7 @@ private struct PluginRailPodSlotView: View {
                         startY: startY,
                         screenHeight: totalHeight
                     )
+                    .transition(.identity)
                 } else {
                     renderPluginPod(
                         plugin: plugin,
@@ -561,6 +569,7 @@ private struct PluginRailPodSlotView: View {
                         railWidth: activeBarW,
                         isThisPodActive: isThisPodActive
                     )
+                    .transition(.identity)
                 }
             } else {
                 genericRailBar(pod: pod, totalHeight: spanH, railWidth: activeBarW, isThisPodActive: isThisPodActive)
@@ -570,6 +579,7 @@ private struct PluginRailPodSlotView: View {
         .opacity(isBreathing && store.activePod != nil && !isThisPodActive ? 0.65 : 1.0)
         .offset(y: startY)
         .zIndex(shouldShowDrawer ? 120 : (isThisPodActive ? 100 : 1))
+        .animation(nil, value: isDecomposedSlot)
         .animation(PurahMotionPolicy.railReflow, value: spanH)
         .animation(PurahMotionPolicy.railReflow, value: startY)
         .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isThisPodActive)

@@ -276,4 +276,33 @@ struct ArchitectureGuardrailTests {
             "Tests must use isolated TestDefaults instead of mutating UserDefaults.standard: \(offenders.sorted())"
         )
     }
+
+    @Test("DynamicABIPodPlugin never calls layoutSubtreeIfNeeded on nested plugin NSHostingViews")
+    func testDynamicPluginHostAvoidsReentrantSubtreeLayout() throws {
+        let file = Self.repoRoot.appendingPathComponent("Sources/PurahUI/Plugins/DynamicABIPodPlugin.swift")
+        let raw = try String(contentsOf: file, encoding: .utf8)
+        let codeOnly = raw
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+        #expect(
+            !codeOnly.contains("layoutSubtreeIfNeeded("),
+            "DynamicABIPodPlugin must not call layoutSubtreeIfNeeded() on hosted plugin views (causes re-entrant AttributeGraph SIGABRT inside NSHostingView layout/sizeThatFits)"
+        )
+    }
+
+    @Test("External pod decomposition state stays @Observable so display-mode toggles update immediately")
+    func testExternalDecomposedStatesIsNotObservationIgnored() throws {
+        let file = Self.repoRoot.appendingPathComponent("Sources/PurahCore/Store/PurahWorkspaceStore.swift")
+        let raw = try String(contentsOf: file, encoding: .utf8)
+        let lines = raw.components(separatedBy: .newlines)
+        let matching = lines.filter { $0.contains("var externalDecomposedStates") }
+        #expect(!matching.isEmpty)
+        for line in matching {
+            #expect(
+                !line.contains("@ObservationIgnored"),
+                "externalDecomposedStates must remain observable so Rail Display Mode toggles update settings and rail immediately"
+            )
+        }
+    }
 }

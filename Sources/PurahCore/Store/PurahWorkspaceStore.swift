@@ -2494,7 +2494,9 @@ public final class PurahWorkspaceStore {
     // (the user explicitly chose the composite bar) has to be distinguishable
     // from "never touched", or an explicit choice would be overwritten by the
     // plugin's default on the next launch.
-    @ObservationIgnored private var externalDecomposedStates: [String: Bool] = [:]
+    // Observable so toggling an external plugin between composite bar and
+    // stepped chips immediately updates both PodSettingsPage and the edge rail.
+    private var externalDecomposedStates: [String: Bool] = [:]
     private static let externalDecomposedKey = "purah.externalDecomposedStates"
 
     /// The raw map, for capturing and restoring a context profile.
@@ -4570,10 +4572,19 @@ public final class PurahWorkspaceStore {
     public func togglePodDecomposedInSculptor(podId: String) {
         let current = isPodDecomposed(podId)
         let next = !current
+        let provider = capabilityProvider(for: podId)
+        // Clear any open drawer belonging to this pod (composite or stepped sub-item)
+        // before switching modes so the rail does not flash a half-transitioned frame.
+        if activeDrawerPodId == podId
+            || activeDrawerItemId == podId
+            || (activeDrawerItemId.map { provider?.ownsSubItemId($0, store: self) == true || $0 == PurahPluginSubItem.moreItemsID(forPod: podId) } ?? false) {
+            activeDrawerPodId = nil
+            activeDrawerItemId = nil
+        }
         // Single polymorphic decomposition seam: every built-in and external
         // capability provider owns its own state mutation, persistence, and
         // chip auto-fitting without hardcoded podId switches in the store.
-        capabilityProvider(for: podId)?.setDecomposed(next, store: self)
+        provider?.setDecomposed(next, store: self)
         onboardingDidToggleDecompose = true
         _ = triggerControlHaptic(.alignment)
         invalidateLayoutCache()

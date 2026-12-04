@@ -316,11 +316,11 @@ public struct PodSettingsPage: View {
 
                     if showsDisplayModePicker {
                         HStack {
-                            Text("Rail Display Mode")
+                            Text("podPage.displayMode".localized)
                                 .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .foregroundColor(tokens.hudPrimaryInk)
 
-                            Spacer()
+                            Spacer(minLength: 12)
 
                             PurahThemedSegmentedPicker(
                                 options: [false, true],
@@ -330,9 +330,13 @@ public struct PodSettingsPage: View {
                                         store.togglePodDecomposedIfNeeded(podId: podId, decomposed: newValue)
                                     }
                                 ),
-                                titleForOption: { $0 ? "Stepped Chips" : "Composite Bar" }
+                                titleForOption: {
+                                    $0
+                                        ? "podPage.displayMode.stepped".localized
+                                        : "podPage.displayMode.composite".localized
+                                }
                             )
-                            .frame(width: 190)
+                            .fixedSize(horizontal: true, vertical: false)
                             .disabled(store.isInSharedMajorPod(podId: podId))
                         }
                     }

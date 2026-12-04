@@ -74,7 +74,7 @@ Purah 由三大解耦模块构成：
    - **严禁绕过触觉主题引擎**：插件内部禁止使用 `.ultraThinMaterial`、`.regularMaterial`、`.thinMaterial`、`.thickMaterial`、`.glassEffect` 或私自堆叠阴影。一切内部卡片、输入槽、按键必须使用 SDK 原语 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`。
 3. **宿主几何边界与最小高度不裁剪法则 (Host Clamping & Non-Clipping Invariant)**：
    - 复合抽屉在清单中声明的 `minimumDrawerHeight` 会被宿主强制钳制在 **`>= 120.0` pt** 的人机工学下限；`preferredDrawerHeight` 必须严格大于 `minimumDrawerHeight`（宿主会强制至少 `+24.0` pt 展开区间，**绝不要把两者设成相等**）。
-   - 宿主通过 `PurahClampedPluginContainerView`（开启 `clipsToBounds = true` 与零边框翻转 `NSScrollView`）将外部插件的 `NSHostingView` 严格限制在 `slotHeight` 扣除顶栏和内边距后的安全区域内：你的视图在 `minimumDrawerHeight` 下**绝对不能**出现按钮被截断、文字重叠或被迫顶翻顶栏的问题；变长列表应配合 `ScrollView` 或弹性布局，切勿写死超过 `minimumDrawerHeight` 的固定高度。
+   - 宿主通过 `PurahClampedPluginContainerView`（开启 `clipsToBounds = true` 与自适应零边框翻转 `NSScrollView`）将外部插件的 `NSHostingView` 严格限制在 `slotHeight` 扣除顶栏和内边距后的安全区域内：你的视图在 `minimumDrawerHeight` 下**绝对不能**出现按钮被截断、文字重叠或被迫顶翻顶栏的问题。普通变长列表和 `+N more` 总览内容推荐直接返回纯 `VStack`（由宿主统一提供滚动与裁剪）；若布局需要固定顶/底操作栏并做局部滚动，也可以安全使用 `ScrollView(.vertical)`（宿主会自动检测内层垂直 `NSScrollView` 并交出精确视口高度，避免双层滚动冲突），切勿写死超过 `minimumDrawerHeight` 的固定高度。
 4. **物理共面等高法则 (Co-Planar Rule)**：单卡片抽屉在滑出时，高度必须与母体轨条像素级等高 (`drawerHeight == barHeight`)，杜绝视觉脱节。
 5. **默认合并法则 (Default Composite Principle)**：拆解始终是显式可选的。所有插件在全新安装时默认应处于复合抽屉模式（省略 `defaultDecomposed` 或设为 `false`），仅当插件天生以多条并行芯片为核心体验时才在清单显式声明 `"defaultDecomposed": true`。用户在 Live Rail Sculptor (`⌃⌥E`) 或设置中的切换由宿主持久化，永远优先于清单默认值。
 6. **命名空间隔离持久化法则**：独立插件若使用 `UserDefaults.standard`，所有键名**必须**带插件唯一前缀（`purah.plugin.<pluginId>.<key>`）；大文件、缓存与附件必须写入 `context.storageDirectoryPath`（即 `~/Library/Application Support/Purah/Plugins/<pluginId>/`），严禁将大二进制数据塞入 `UserDefaults`。
@@ -842,7 +842,7 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 4. **[ ] 必需 C-ABI 符号全部导出**：`nm -gU` 确认至少包含 `_purahPluginManifestJSON`、`_purahPluginABIVersion`（返回 `"1"`）、`_purahCreateDrawerViewWithContext`、`_purahUpdateContext`、`_purahSetHostActionBridge`。
 5. **[ ] 清单字段合法且无碰撞**：`id` 满足 `1~64` 字符 `[A-Za-z0-9._-]` 且不与内置 ID 冲突；`defaultEdge`、`preferredZone`、`category`、`permissions`、`alertStyle` 拼写与大小写完全符合第 2 节规范表。
 6. **[ ] 高度区间合法 (`minimumDrawerHeight >= 120` & `preferred > minimum`)**：复合抽屉明确满足 `minimumDrawerHeight >= 120.0` 且 `preferredDrawerHeight >= minimumDrawerHeight + 24.0`，绝不设成相等。
-7. **[ ] 最小高度下零裁剪**：在 `minimumDrawerHeight` 高度下不发生文字重叠、按钮被截断或内容溢出；变长内容使用 `ScrollView` 或弹性布局。
+7. **[ ] 最小高度下零裁剪**：在 `minimumDrawerHeight` 高度下不发生文字重叠、按钮被截断或内容溢出；普通变长列表与 `+N more` 总览直接返回 `VStack`（由宿主统一滚动），需要固定底栏/顶栏时再局部使用 `ScrollView(.vertical)`。
 8. **[ ] 宿主外壳边界干净**：复合抽屉中**未**手绘 8pt 轨条、未手绘毛玻璃外框、未手绘自定义标题栏或图钉/齿轮按钮；顶栏扩展通过 `purahHeaderAccessoryJSON` 与 `purahHeaderTrailingItemsJSON` 声明。
 9. **[ ] 零系统材质反模式**：源码中**零** `.ultraThinMaterial`、`.regularMaterial`、`.thinMaterial`、`.thickMaterial`、`.glassEffect`；所有内卡、输入井、按钮均使用 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`。
 10. **[ ] 主题零硬编码与 `purahUpdateContext` 实时响应**：使用 `@Observable` `PluginViewSession` + `NSMapTable.weakToStrongObjects()` 在 `purahUpdateContext` 更新 `session.context`，**无** `if themeId == ...` 主题分支，切换任意内置或市场主题时同帧实时重绘。

@@ -173,7 +173,8 @@ struct LocalizationTests {
             // +1: general.appearance.lockedByTheme for single-mode theme lock.
             // +2: market.theme.compilingPackage and market.theme.customRendererBadge for Track 2 theme packages.
             // +1: music.dynamicWave.powerNotice explaining CoreAudio + WindowServer resource usage.
-            .traditionalChinese: 1131
+            // +3: podPage.displayMode / .composite / .stepped for localized Rail Display Mode picker.
+            .traditionalChinese: 1134
         ]
 
         for (language, expected) in pinnedCoverage {

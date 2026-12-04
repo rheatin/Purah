@@ -368,6 +368,7 @@ public struct SteppedRailContainerView: View {
         .padding(.trailing, edge == .left ? 18 : 12)
         .padding(.vertical, PurahSteppedCardMetrics.verticalPadding)
         .frame(width: effectiveW, height: cardH, alignment: edge == .left ? .leading : .trailing)
+        .clipped()
         .background {
             if showsRowFill, let ratio = subItem.gaugeRatio {
                 GeometryReader { geo in
@@ -631,6 +632,7 @@ public struct SteppedRailContainerView: View {
             .padding(.trailing, edge == .left ? 18.0 : 12.0)
             .padding(.vertical, padV)
             .frame(width: drawerW, height: height, alignment: .topLeading)
+            .clipped()
             .liquidDrawerBackground(
                 shape: PurahDrawerShape.composite(
                     edge: edge,
@@ -639,7 +641,7 @@ public struct SteppedRailContainerView: View {
                 accentColor: tintColor
             )
         }
-        .frame(height: height, alignment: .top)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: edge == .right ? .topTrailing : .topLeading)
     }
 
     @ViewBuilder

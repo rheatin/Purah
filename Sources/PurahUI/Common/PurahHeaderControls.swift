@@ -669,11 +669,22 @@ public struct PurahHostHeaderAccessoryView: View {
             .purahHeaderMenuStyle()
             .fixedSize()
         } else {
-            PurahHeaderBadge(
+            let badge = PurahHeaderBadge(
                 descriptor.text,
                 tint: tint,
                 isSelected: descriptor.isSelected
             )
+            // Short metric/progress pills (e.g. "1150 / 2000", "48%") should stay
+            // legible beside multi-word plugin names while trailing host tools
+            // (layoutPriority 2) keep top priority. Longer strings (filenames)
+            // remain truncatable at priority 0.
+            if descriptor.text.count <= 16 {
+                badge
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1.5)
+            } else {
+                badge
+            }
         }
     }
 }

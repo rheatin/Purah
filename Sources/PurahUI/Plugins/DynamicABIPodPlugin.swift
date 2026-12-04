@@ -40,6 +40,7 @@ private final class PurahClampedPluginContainerView: NSView {
     private let documentContainer = PurahFlippedDocumentView()
     let hostedView: NSView
     private var didInitialScrollToTop = false
+    private var didScheduleScrollViewRecheck = false
 
     override var isFlipped: Bool { true }
 
@@ -81,19 +82,84 @@ private final class PurahClampedPluginContainerView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Detects whether the hosted SwiftUI/AppKit plugin view already contains
+    /// its own vertically scrollable `NSScrollView` (e.g. SwiftUI `ScrollView(.vertical)`
+    /// or `List`). Wrapping a second outer vertical `NSScrollView` around an
+    /// inner one stretched to `fittingSize.height` causes the inner scroll view
+    /// to swallow trackpad events and rubber-band without scrolling.
+    private static func containsNestedVerticalScrollView(in view: NSView) -> Bool {
+        for subview in view.subviews {
+            if let nested = subview as? NSScrollView {
+                // Distinguish vertical/bidirectional scroll views (including SwiftUI
+                // `ScrollView(.vertical, showsIndicators: false)`) from horizontal-only
+                // carousels, where SwiftUI disables vertical elasticity (`== .none`).
+                let docSize = nested.documentView?.frame.size ?? .zero
+                let clipSize = nested.contentView.bounds.size
+                let isHorizontalOnly = nested.verticalScrollElasticity == .none
+                    && !nested.hasVerticalScroller
+                    && docSize.height <= clipSize.height + 1
+                if !isHorizontalOnly {
+                    return true
+                }
+            }
+            if containsNestedVerticalScrollView(in: subview) {
+                return true
+            }
+        }
+        return false
+    }
+
     override func layout() {
         super.layout()
         scrollView.frame = bounds
         let targetWidth = max(bounds.width, 1)
-        hostedView.frame.size.width = targetWidth
-        hostedView.layoutSubtreeIfNeeded()
-        let fittingH = hostedView.fittingSize.height
-        let contentH = max(bounds.height, fittingH)
-        documentContainer.frame = NSRect(x: 0, y: 0, width: targetWidth, height: contentH)
-        hostedView.frame = documentContainer.bounds
-        if !didInitialScrollToTop && bounds.height > 0 {
-            didInitialScrollToTop = true
+        let hasNestedScroll = Self.containsNestedVerticalScrollView(in: hostedView)
+
+        if hasNestedScroll {
+            // Let the plugin's own vertical ScrollView own scrolling inside the
+            // exact viewport bounds — never stretch it to `fittingSize.height`.
+            if scrollView.hasVerticalScroller {
+                scrollView.hasVerticalScroller = false
+            }
+            if scrollView.verticalScrollElasticity != .none {
+                scrollView.verticalScrollElasticity = .none
+            }
+            documentContainer.frame = NSRect(x: 0, y: 0, width: targetWidth, height: bounds.height)
+            hostedView.frame = documentContainer.bounds
             scrollView.contentView.scroll(to: .zero)
+        } else {
+            if !scrollView.hasVerticalScroller {
+                scrollView.hasVerticalScroller = true
+            }
+            if scrollView.verticalScrollElasticity != .automatic {
+                scrollView.verticalScrollElasticity = .automatic
+            }
+            hostedView.frame.size.width = targetWidth
+            // Avoid synchronous `hostedView.layoutSubtreeIfNeeded()` inside `layout()`:
+            // when `PurahClampedPluginContainerView` is laid out inside an outer
+            // `NSHostingView`, forcing a nested `NSHostingView.layout()` can re-enter
+            // SwiftUI's `AttributeGraph` update pass and abort with `SIGABRT`.
+            let fittingH = hostedView.fittingSize.height
+            let contentH = max(bounds.height, fittingH)
+            documentContainer.frame = NSRect(x: 0, y: 0, width: targetWidth, height: contentH)
+            hostedView.frame = documentContainer.bounds
+            if !didInitialScrollToTop && bounds.height > 0 {
+                didInitialScrollToTop = true
+                scrollView.contentView.scroll(to: .zero)
+            }
+            // SwiftUI may materialize its internal `NSScrollView` during the first
+            // layout pass of `hostedView` (which happens right after this `layout()`).
+            // Re-check once on the next turn so nested scroll views immediately switch
+            // to viewport-bound sizing without requiring a window resize.
+            if !didScheduleScrollViewRecheck && bounds.height > 0 {
+                didScheduleScrollViewRecheck = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if Self.containsNestedVerticalScrollView(in: self.hostedView) {
+                        self.needsLayout = true
+                    }
+                }
+            }
         }
     }
 }
@@ -177,12 +243,15 @@ struct HostedPluginNSView: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
         if isSettingsView {
-            let width = proposal.width ?? 400
+            let width = max(1, proposal.width ?? 400)
             let hostedView = (nsView as? PurahClampedPluginContainerView)?.hostedView ?? nsView
-            hostedView.frame.size.width = width
-            hostedView.layoutSubtreeIfNeeded()
+            // Never call `layoutSubtreeIfNeeded()` on a nested `NSHostingView`
+            // synchronously inside `sizeThatFits`: the outer SwiftUI `ViewGraph`
+            // is mid-update, so re-entering `NSHostingView.layout()` aborts with
+            // `AG::precondition_failure` in `AG::Graph::value_set`.
             let fitting = hostedView.fittingSize
-            return CGSize(width: width, height: max(fitting.height, 1))
+            let height = fitting.height.isFinite && fitting.height > 0 ? fitting.height : 120
+            return CGSize(width: width, height: height)
         }
         if isIntrinsicSized {
             let fitting = nsView.fittingSize
