@@ -73,17 +73,13 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
         }
         .padding(2)
         .frame(height: height)
-        // The rail is a faint plate of the theme's own ink, not a solid
-        // `controlFill` block: on Liquid that block turned into a heavy navy
-        // slab sitting on the glass. A low-opacity ink tint reads as the same
-        // material as the drawer, and the selected pill supplies the contrast.
-        .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous)
-                .fill(tokens.hudPrimaryInk.opacity(0.06))
-        )
+        .background(PurahTabRailChrome.shape(tokens).fill(PurahTabRailChrome.fill(tokens)))
         .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous)
-                .strokeBorder(tokens.cardBorder.opacity(0.55), lineWidth: 0.6)
+            PurahTabRailChrome.shape(tokens)
+                .strokeBorder(
+                    PurahTabRailChrome.border(tokens),
+                    lineWidth: PurahTabRailChrome.borderWidth
+                )
         )
     }
 }

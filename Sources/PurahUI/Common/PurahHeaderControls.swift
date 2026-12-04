@@ -397,59 +397,27 @@ public struct PurahHeaderGroup<Content: View>: View {
     }
 
     public var body: some View {
-        let isDark = colorScheme == .dark
         let tokens = self.tokens
-        let isHudElevated = tokens.surfaceSpec.hudPillElevated
-        let cornerRadius: CGFloat = isHudElevated ? 7 : CGFloat(tokens.geometry.controlRadius)
+        let shape = PurahTabRailChrome.shape(tokens)
 
         HStack(spacing: PurahHeaderMetrics.groupSpacing) {
             content
         }
         .padding(showsSurface ? 2 : 0)
         .background(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(
-                    showsSurface
-                        ? (isHudElevated
-                            ? (isDark ? Color.primary.opacity(0.05) : Color.black.opacity(0.045))
-                            : tokens.controlElevatedFill.opacity(0.72))
-                        : Color.clear
-                )
+            shape.fill(showsSurface ? PurahTabRailChrome.fill(tokens) : Color.clear)
         )
         .overlay(
             Group {
                 if showsSurface {
-                    let groupShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    ZStack {
-                        if tokens.elevatedSpecularStrength > 0.05 {
-                            groupShape
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [tokens.elevatedTopCatchlight, Color.clear],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.75
-                                )
-                                .padding(0.35)
-                        }
-                        groupShape
-                            .strokeBorder(
-                                isHudElevated && !isDark
-                                    ? Color.black.opacity(0.06)
-                                    : tokens.cardBorder,
-                                lineWidth: min(0.8, CGFloat(tokens.geometry.borderWidth))
-                            )
-                    }
+                    shape
+                        .strokeBorder(
+                            PurahTabRailChrome.border(tokens),
+                            lineWidth: PurahTabRailChrome.borderWidth
+                        )
                     .allowsHitTesting(false)
                 }
             }
-        )
-        .shadow(
-            color: showsSurface ? tokens.elevatedBottomContactShadow.opacity(0.65) : .clear,
-            radius: 1.5,
-            x: 0,
-            y: 0.75
         )
     }
 }

@@ -246,24 +246,29 @@ if [ "$VERSION" != "$CURRENT_VERSION" ]; then
     sed -i '' "s/public static let version = \"[^\"]*\"/public static let version = \"${VERSION}\"/" "$PURAH_CORE_FILE"
     if command -v plutil >/dev/null 2>&1; then
         plutil -replace CFBundleShortVersionString -string "${VERSION}" "$INFO_PLIST_FILE"
-
-        # CFBundleVersion is the monotonically increasing build number. It sat
-        # at "2" across every release so far, so a crash report could not say
-        # which build it came from. Increment it whenever a release is cut.
-        if [ "$PUBLISH" = true ] && [ "$SKIP_TAG" = false ]; then
-            CURRENT_BUILD=$(plutil -extract CFBundleVersion raw "$INFO_PLIST_FILE" 2>/dev/null || echo "0")
-            case "$CURRENT_BUILD" in
-                ''|*[!0-9]*) CURRENT_BUILD=0 ;;
-            esac
-            plutil -replace CFBundleVersion -string "$((CURRENT_BUILD + 1))" "$INFO_PLIST_FILE"
-            echo -e "   └── Build number: ${CURRENT_BUILD} → $((CURRENT_BUILD + 1))"
-        fi
     fi
     echo -e "${GREEN}✓ Updated ${PURAH_CORE_FILE} and ${INFO_PLIST_FILE}${RESET}"
+fi
 
-    # Commit version bump if git is in a repository and publish is requested
-    if [ "$PUBLISH" = true ] && [ "$SKIP_TAG" = false ]; then
-        git add "$PURAH_CORE_FILE" "$INFO_PLIST_FILE"
+# CFBundleVersion is the monotonically increasing build number. It sat at "2"
+# across every release so far, so a crash report could not say which build it
+# came from. It increments on every published cut — including a re-cut of the
+# same version, where reusing the previous number makes two different binaries
+# claim the same build and leaves the tap's checksum pointing at the old one.
+if [ "$PUBLISH" = true ] && [ "$SKIP_TAG" = false ]; then
+    CURRENT_BUILD=$(plutil -extract CFBundleVersion raw "$INFO_PLIST_FILE" 2>/dev/null || echo "0")
+    case "$CURRENT_BUILD" in
+        ''|*[!0-9]*) CURRENT_BUILD=0 ;;
+    esac
+    plutil -replace CFBundleVersion -string "$((CURRENT_BUILD + 1))" "$INFO_PLIST_FILE"
+    echo -e "   └── Build number: ${CURRENT_BUILD} → $((CURRENT_BUILD + 1))"
+fi
+
+# Commit whatever the release changed (version and/or build number). A clean
+# tree was required above, so these are the only staged paths.
+if [ "$PUBLISH" = true ] && [ "$SKIP_TAG" = false ]; then
+    git add "$PURAH_CORE_FILE" "$INFO_PLIST_FILE"
+    if ! git diff --cached --quiet; then
         git commit -m "📦Build:[Release] Bump version to v${VERSION}"
         echo -e "${GREEN}✓ Committed version bump: v${VERSION}${RESET}"
     fi
@@ -633,10 +638,17 @@ if [ "$PUBLISH" = true ]; then
     TAP_REPO="rheatin/homebrew-tap"
     TAP_CASK="Casks/purah.rb"
 
-    tap_cask_version() {
+    # A re-cut of the same version keeps the version string but changes the
+    # archive, so the version alone cannot tell a current tap from a stale one.
+    # Compare the checksum the tap installs against the one this run produced.
+    tap_cask_sha() {
         gh api "repos/${TAP_REPO}/contents/${TAP_CASK}" --jq '.content' 2>/dev/null \
             | tr -d '\n' | base64 -d 2>/dev/null \
-            | sed -n 's/^  version "\([^"]*\)"$/\1/p' | head -1
+            | sed -n 's/^  sha256 "\([^"]*\)"$/\1/p' | head -1
+    }
+
+    tap_is_current() {
+        [ "$(tap_cask_sha)" = "$ZIP_SHA256" ]
     }
 
     update_tap() {
@@ -655,8 +667,8 @@ if [ "$PUBLISH" = true ]; then
         if [ "$dispatched" = true ]; then
             local waited
             for waited in 1 2 3 4 5 6 7 8 9 10; do
-                if [ "$(tap_cask_version)" = "$VERSION" ]; then
-                    echo -e "${GREEN}✓ Tap cask is at ${VERSION}.${RESET}"
+                if tap_is_current; then
+                    echo -e "${GREEN}✓ Tap cask is at ${VERSION} (${ZIP_SHA256:0:12}).${RESET}"
                     return 0
                 fi
                 sleep 3
