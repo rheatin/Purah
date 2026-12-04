@@ -17,6 +17,8 @@ public final class JSPluginSandbox {
 
     public private(set) var lastError: String?
     public private(set) var didFailInitialLoad: Bool = false
+    public private(set) var storageMutationRevision: UInt64 = 0
+    public private(set) var errorRevision: UInt64 = 0
 
     public var runtimeState: PurahJSPluginRuntimeState {
         if let lastError {
@@ -35,6 +37,9 @@ public final class JSPluginSandbox {
 
     private var virtualMachine: JSVirtualMachine?
     private var context: JSContext?
+    private var cachedCallJSONInvoker: JSValue?
+    private var cachedHasExportInvoker: JSValue?
+    private var exportAvailability: [String: Bool] = [:]
     private var isInvalidated: Bool = false
 
     public init(
@@ -68,6 +73,9 @@ public final class JSPluginSandbox {
 
         if lastError != nil {
             didFailInitialLoad = true
+        } else {
+            cachedCallJSONInvoker = ctx.objectForKeyedSubscript("__purahCallJSON")
+            cachedHasExportInvoker = ctx.objectForKeyedSubscript("__purahHas")
         }
     }
 
@@ -77,6 +85,7 @@ public final class JSPluginSandbox {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = trimmed.isEmpty ? "Unknown JavaScript runtime error" : trimmed
         lastError = resolved
+        errorRevision &+= 1
         DiagnosticLogger.shared.warn("JSPlugin", "[\(pluginId)] \(resolved)")
     }
 
@@ -115,6 +124,9 @@ public final class JSPluginSandbox {
             ctx.setObject(nil, forKeyedSubscript: "__purahLog" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "purah" as NSString)
         }
+        cachedCallJSONInvoker = nil
+        cachedHasExportInvoker = nil
+        exportAvailability.removeAll()
         context = nil
         virtualMachine = nil
     }
@@ -122,9 +134,19 @@ public final class JSPluginSandbox {
     // MARK: - Export Inspection & Invocation
 
     public func hasExport(_ name: String) -> Bool {
-        guard !isInvalidated, !didFailInitialLoad, let ctx = context else { return false }
-        guard let fn = ctx.objectForKeyedSubscript("__purahHas"), !fn.isUndefined else { return false }
-        return fn.call(withArguments: [name])?.toBool() ?? false
+        guard !isInvalidated, !didFailInitialLoad else { return false }
+        if exportAvailability[name] == true {
+            return true
+        }
+        guard let fn = cachedHasExportInvoker ?? context?.objectForKeyedSubscript("__purahHas"),
+              !fn.isUndefined else {
+            return false
+        }
+        let available = fn.call(withArguments: [name])?.toBool() ?? false
+        if available {
+            exportAvailability[name] = true
+        }
+        return available
     }
 
     /// Invokes an exported JS function and returns its result as a JSON string
@@ -134,8 +156,9 @@ public final class JSPluginSandbox {
         extraArgs: [Any] = [],
         contextPayload: PurahABIContextPayload? = nil
     ) -> String? {
-        guard !isInvalidated, !didFailInitialLoad, let ctx = context else { return nil }
-        guard let invoker = ctx.objectForKeyedSubscript("__purahCallJSON"), !invoker.isUndefined else {
+        guard !isInvalidated, !didFailInitialLoad else { return nil }
+        guard let invoker = cachedCallJSONInvoker ?? context?.objectForKeyedSubscript("__purahCallJSON"),
+              !invoker.isUndefined else {
             return nil
         }
 
@@ -149,9 +172,9 @@ public final class JSPluginSandbox {
             extraArg = "[]"
         }
 
-        let errorBefore = lastError
+        let errorBefore = errorRevision
         let value = invoker.call(withArguments: [name, ctxArg, extraArg])
-        if lastError != errorBefore {
+        if errorRevision != errorBefore {
             return nil
         }
         guard let value, !value.isNull, !value.isUndefined else {
@@ -242,11 +265,17 @@ public final class JSPluginSandbox {
             }
             return NSNull()
         }
-        let storageSetRaw: @convention(block) (String, String) -> Void = { key, value in
+        let storageSetRaw: @convention(block) (String, String) -> Void = { [weak self] key, value in
             storage.set(value, forKey: key)
+            Self.runOnMainActor {
+                self?.storageMutationRevision &+= 1
+            }
         }
-        let storageRemove: @convention(block) (String) -> Void = { key in
+        let storageRemove: @convention(block) (String) -> Void = { [weak self] key in
             storage.removeObject(forKey: key)
+            Self.runOnMainActor {
+                self?.storageMutationRevision &+= 1
+            }
         }
 
         let toastBlock: @convention(block) (String) -> Void = { [weak self] message in

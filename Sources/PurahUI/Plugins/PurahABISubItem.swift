@@ -1,5 +1,6 @@
 // Sources/PurahUI/Plugins/PurahABISubItem.swift
 import Foundation
+import SwiftUI
 import PurahCore
 
 /// Wire representation of a stepped sub-item for C-ABI plugins.
@@ -173,6 +174,49 @@ public struct PurahABIRailBarState: Codable, Sendable, Equatable {
             return nil
         }
         return decoded
+    }
+
+    public func toDescriptor(defaultColor: Color, pluginId: String) -> PurahRailBarDescriptor {
+        let baseColor = colorHex.flatMap { Color(hex: $0) } ?? defaultColor
+        let resolvedStyle = (style ?? "solid").lowercased()
+        if resolvedStyle == "gauge" || resolvedStyle == "segmented" || ratio != nil || segments != nil {
+            let resolvedSegments: [PurahGaugeSegment]
+            if let segs = segments, !segs.isEmpty {
+                resolvedSegments = segs.map { seg in
+                    let clamped = seg.ratio.isFinite ? min(max(seg.ratio, 0.0), 1.0) : 0.0
+                    return PurahGaugeSegment(
+                        id: seg.id,
+                        ratio: clamped,
+                        color: seg.colorHex.flatMap { Color(hex: $0) } ?? baseColor,
+                        isAlerting: seg.isAlerting ?? false
+                    )
+                }
+            } else if let ratio {
+                let clamped = ratio.isFinite ? min(max(ratio, 0.0), 1.0) : 0.0
+                resolvedSegments = [
+                    PurahGaugeSegment(
+                        id: pluginId,
+                        ratio: clamped,
+                        color: baseColor,
+                        isAlerting: isAlerting ?? false
+                    )
+                ]
+            } else {
+                resolvedSegments = []
+            }
+            return .gauge(
+                segments: resolvedSegments,
+                trackColor: baseColor.opacity(0.25),
+                minimumVisibleFill: CGFloat(minimumVisibleFill ?? 4.0),
+                accessibilityValueLabel: accessibilityValueLabel
+            )
+        }
+
+        return .solid(
+            color: baseColor,
+            hasContent: hasContent ?? true,
+            isGradient: isGradient ?? false
+        )
     }
 }
 

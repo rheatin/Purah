@@ -66,24 +66,6 @@ public struct AmbientRailStripView: View {
                         slotWidth: geo.size.width
                     )
                 }
-
-                if showsOnboardingEdgeBand {
-                    Rectangle()
-                        .fill(palette.primaryAccent.opacity(0.35))
-                        .overlay(Rectangle().stroke(palette.primaryAccent, lineWidth: 1))
-                        .frame(width: max(CGFloat(store.railBarWidth), 8), height: totalHeight)
-                        .allowsHitTesting(false)
-                        .onboardingCalloutAnchor(
-                            store: store,
-                            owner: "edge-band-\(edge)",
-                            step: .edgeUse,
-                            isActive: true,
-                            labelKey: "onboarding.callout.moveHere",
-                            accent: palette.primaryAccent,
-                            side: edge == .left ? .trailing : .leading
-                        )
-                        .zIndex(210)
-                }
             }
             .frame(height: totalHeight, alignment: .top)
             .animation(
@@ -108,14 +90,6 @@ public struct AmbientRailStripView: View {
         .onDisappear {
             store.activeDropdownScreenFrame = nil
         }
-    }
-
-    private var showsOnboardingEdgeBand: Bool {
-        guard store.isOnboardingGuideActive,
-              case .railBand(let bandEdge, _) = store.onboardingTarget else {
-            return false
-        }
-        return bandEdge == edge
     }
 
     private func updateDropdownScreenFrame() {

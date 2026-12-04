@@ -372,42 +372,6 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
     }
 }
 
-public struct VitalsRailBarPluginView: View {
-    public let context: PurahPluginContext
-    public let state: VitalsPluginState
-
-    public init(context: PurahPluginContext, state: VitalsPluginState? = nil) {
-        self.context = context
-        self.state = state ?? (PluginRegistry.shared.plugin(for: "vitals") as? HardwareVitalsPlugin)?.state ?? VitalsPluginState()
-    }
-
-    public var body: some View {
-        // One gauge, the metric the header pill names. They used to disagree:
-        // the header could say "内存 69%" while the pod still drew CPU.
-        let metric = state.headerMetric
-        let color = VitalsColorResolver.statusColor(
-            for: metric,
-            vitals: state.metrics,
-            thresholds: state.thresholds
-        )
-
-        PurahSegmentGaugeBarView(
-            segments: [PurahGaugeSegment(
-                id: metric.rawValue,
-                ratio: state.ratio(for: metric),
-                color: color,
-                isAlerting: state.isAlerting(for: metric)
-            )],
-            barWidth: context.railWidth,
-            height: context.slotHeight,
-            trackColor: color.opacity(0.25),
-            // The old bar always kept a 4pt sliver so the pod never looked
-            // switched off at idle CPU.
-            minimumVisibleFill: 4.0
-        )
-    }
-}
-
 // MARK: - Script Runway Plugin
 
 public struct VitalsPluginSettingsView: View {

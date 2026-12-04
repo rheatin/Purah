@@ -20,6 +20,75 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     @ObservationIgnored private var cachedSteppedItems: [PurahPluginSubItem] = []
     @ObservationIgnored private weak var boundStore: PurahWorkspaceStore?
 
+    private struct QueryCacheKey: Equatable {
+        let renderRevision: UInt64
+        let storageRevision: UInt64
+        let errorRevision: UInt64
+        let themeRevision: UInt64
+        let appearanceMode: AppAppearanceMode
+        let isDark: Bool
+        let forceMonochromePods: Bool
+        let edge: MountEdge
+        let railWidth: CGFloat
+        let slotHeight: CGFloat
+        let drawerWidth: CGFloat
+        let isExpanded: Bool
+        let isPinned: Bool
+        let isDecomposed: Bool
+        let accentColor: Color
+        let paletteStyle: AppThemeStyle
+        let palettePrimaryAccent: Color
+        let paletteBorderColor: Color
+        let visibleSubItemIds: Set<String>
+        let grantedPermissions: [String]
+    }
+
+    @ObservationIgnored private var railBarCache: (key: QueryCacheKey, value: PurahRailBarDescriptor)?
+    @ObservationIgnored private var headerAccessoryCache: (key: QueryCacheKey, value: PurahHeaderAccessoryDescriptor?)?
+    @ObservationIgnored private var headerTrailingCache: (key: QueryCacheKey, value: [PurahHeaderTrailingItem])?
+    @ObservationIgnored private var steppedItemsCache: (key: QueryCacheKey, value: [PurahPluginSubItem])?
+
+    private func makeQueryCacheKey(context: PurahPluginContext) -> QueryCacheKey {
+        let theme = ThemeManager.shared
+        let grantedPermissions: [String]
+        if manifest.permissions.isEmpty {
+            grantedPermissions = []
+        } else {
+            grantedPermissions = manifest.permissions
+                .filter { PermissionManager.shared.status(for: $0).isGranted }
+                .map(\.rawValue)
+        }
+        return QueryCacheKey(
+            renderRevision: renderRevision,
+            storageRevision: sandbox.storageMutationRevision,
+            errorRevision: sandbox.errorRevision,
+            themeRevision: theme.packStore.stateRevision,
+            appearanceMode: theme.appearanceMode,
+            isDark: PurahABIContextPayload.resolvedIsDark(),
+            forceMonochromePods: theme.forceMonochromePods,
+            edge: context.edge,
+            railWidth: context.railWidth,
+            slotHeight: context.slotHeight,
+            drawerWidth: context.drawerWidth,
+            isExpanded: context.isExpanded,
+            isPinned: context.isPinned,
+            isDecomposed: context.store.isPodDecomposed(context.pod.id),
+            accentColor: context.accentColor,
+            paletteStyle: context.palette.style,
+            palettePrimaryAccent: context.palette.primaryAccent,
+            paletteBorderColor: context.palette.borderColor,
+            visibleSubItemIds: context.visibleSubItemIds,
+            grantedPermissions: grantedPermissions
+        )
+    }
+
+    private func clearQueryCaches() {
+        railBarCache = nil
+        headerAccessoryCache = nil
+        headerTrailingCache = nil
+        steppedItemsCache = nil
+    }
+
     /// Observable revision bumped whenever JS state may have mutated.
     public private(set) var renderRevision: UInt64 = 0
 
@@ -83,9 +152,11 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
 
     public func bumpRenderRevision() {
         renderRevision &+= 1
+        clearQueryCaches()
     }
 
     public func invalidate() {
+        clearQueryCaches()
         sandbox.invalidate()
         boundStore = nil
     }
@@ -110,69 +181,47 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {
         _ = renderRevision
         boundStore = context.store
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = railBarCache, cached.key == cacheKey {
+            return cached.value
+        }
         let defaultColor = dynamicBarColor(context: context) ?? context.accentColor
         guard sandbox.hasExport("railBarState") else {
-            return .solid(color: defaultColor, hasContent: true)
+            let desc = PurahRailBarDescriptor.solid(color: defaultColor, hasContent: true)
+            railBarCache = (cacheKey, desc)
+            return desc
         }
         let payload = PurahABIContextPayload.from(context: context)
         guard let json = sandbox.callJSON("railBarState", contextPayload: payload),
               let state = PurahABIRailBarState.decode(json) else {
-            return .solid(color: defaultColor, hasContent: true)
+            let desc = PurahRailBarDescriptor.solid(color: defaultColor, hasContent: true)
+            railBarCache = (cacheKey, desc)
+            return desc
         }
 
-        let baseColor = state.colorHex.flatMap { Color(hex: $0) } ?? defaultColor
-        let style = (state.style ?? "solid").lowercased()
-        if style == "gauge" || style == "segmented" || state.ratio != nil || state.segments != nil {
-            let resolvedSegments: [PurahGaugeSegment]
-            if let segs = state.segments, !segs.isEmpty {
-                resolvedSegments = segs.map { seg in
-                    PurahGaugeSegment(
-                        id: seg.id,
-                        ratio: min(max(seg.ratio, 0.0), 1.0),
-                        color: seg.colorHex.flatMap { Color(hex: $0) } ?? baseColor,
-                        isAlerting: seg.isAlerting ?? false
-                    )
-                }
-            } else if let ratio = state.ratio {
-                resolvedSegments = [
-                    PurahGaugeSegment(
-                        id: manifest.id,
-                        ratio: min(max(ratio, 0.0), 1.0),
-                        color: baseColor,
-                        isAlerting: state.isAlerting ?? false
-                    )
-                ]
-            } else {
-                resolvedSegments = []
-            }
-            return .gauge(
-                segments: resolvedSegments,
-                trackColor: baseColor.opacity(0.25),
-                minimumVisibleFill: CGFloat(state.minimumVisibleFill ?? 4.0),
-                accessibilityValueLabel: state.accessibilityValueLabel
-            )
-        }
-
-        return .solid(
-            color: baseColor,
-            hasContent: state.hasContent ?? true,
-            isGradient: state.isGradient ?? false
-        )
+        let desc = state.toDescriptor(defaultColor: defaultColor, pluginId: manifest.id)
+        railBarCache = (cacheKey, desc)
+        return desc
     }
 
     // MARK: - Composite Drawer
 
-    public func makeDrawerView(context: PurahPluginContext) -> AnyView {
+    private func makeSurfaceView(
+        hook: String,
+        extraArgs: [Any] = [],
+        wrapsInScrollableBody: Bool,
+        context: PurahPluginContext
+    ) -> AnyView {
         boundStore = context.store
         return AnyView(
             JSDeclarativeSurfaceView(
                 plugin: self,
                 store: context.store,
-                wrapsInScrollableBody: true,
+                wrapsInScrollableBody: wrapsInScrollableBody,
                 renderNode: { [weak self] in
                     guard let self else { return nil }
                     let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderDrawer", contextPayload: payload)
+                    return self.sandbox.renderNode(hook, extraArgs: extraArgs, contextPayload: payload)
                 },
                 onAction: { [weak self] actionId in
                     self?.performAction(actionId, context: context)
@@ -181,24 +230,46 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         )
     }
 
+    public func makeDrawerView(context: PurahPluginContext) -> AnyView {
+        makeSurfaceView(hook: "renderDrawer", wrapsInScrollableBody: true, context: context)
+    }
+
     // MARK: - Header Accessory & Trailing Tools
 
     public func headerAccessory(context: PurahPluginContext) -> PurahHeaderAccessoryDescriptor? {
         _ = renderRevision
         boundStore = context.store
-        guard sandbox.hasExport("headerAccessory") else { return nil }
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = headerAccessoryCache, cached.key == cacheKey {
+            return cached.value
+        }
+        guard sandbox.hasExport("headerAccessory") else {
+            headerAccessoryCache = (cacheKey, nil)
+            return nil
+        }
         let payload = PurahABIContextPayload.from(context: context)
-        guard let json = sandbox.callJSON("headerAccessory", contextPayload: payload) else { return nil }
-        return PurahHeaderAccessoryDescriptor.decode(json)
+        let decoded = sandbox.callJSON("headerAccessory", contextPayload: payload)
+            .flatMap { PurahHeaderAccessoryDescriptor.decode($0) }
+        headerAccessoryCache = (cacheKey, decoded)
+        return decoded
     }
 
     public func headerTrailingItems(context: PurahPluginContext) -> [PurahHeaderTrailingItem] {
         _ = renderRevision
         boundStore = context.store
-        guard sandbox.hasExport("headerTrailingItems") else { return [] }
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = headerTrailingCache, cached.key == cacheKey {
+            return cached.value
+        }
+        guard sandbox.hasExport("headerTrailingItems") else {
+            headerTrailingCache = (cacheKey, [])
+            return []
+        }
         let payload = PurahABIContextPayload.from(context: context)
-        guard let json = sandbox.callJSON("headerTrailingItems", contextPayload: payload) else { return [] }
-        return PurahHeaderTrailingItem.decodeList(json)
+        let decoded = sandbox.callJSON("headerTrailingItems", contextPayload: payload)
+            .map { PurahHeaderTrailingItem.decodeList($0) } ?? []
+        headerTrailingCache = (cacheKey, decoded)
+        return decoded
     }
 
     public func onHeaderAction(actionId: String, context: PurahPluginContext) {
@@ -237,11 +308,22 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public func steppedItems(context: PurahPluginContext) -> [PurahPluginSubItem] {
         _ = renderRevision
         boundStore = context.store
-        guard sandbox.hasExport("steppedItems") else { return [] }
+        let cacheKey = makeQueryCacheKey(context: context)
+        if let cached = steppedItemsCache, cached.key == cacheKey {
+            return cached.value
+        }
+        guard sandbox.hasExport("steppedItems") else {
+            steppedItemsCache = (cacheKey, [])
+            return []
+        }
         let payload = PurahABIContextPayload.from(context: context)
-        guard let json = sandbox.callJSON("steppedItems", contextPayload: payload) else { return [] }
+        guard let json = sandbox.callJSON("steppedItems", contextPayload: payload) else {
+            steppedItemsCache = (cacheKey, [])
+            return []
+        }
         let items = PurahABISubItem.decodeList(json)
         cachedSteppedItems = items
+        steppedItemsCache = (cacheKey, items)
         return items
     }
 
@@ -276,64 +358,19 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         guard !PurahPluginSubItem.isMoreItemsID(subItemId) else { return nil }
         guard ownsSubItemId(subItemId, store: context.store) else { return nil }
         guard sandbox.hasExport("renderSteppedBody") else { return AnyView(EmptyView()) }
-        boundStore = context.store
-        return AnyView(
-            JSDeclarativeSurfaceView(
-                plugin: self,
-                store: context.store,
-                wrapsInScrollableBody: true,
-                renderNode: { [weak self] in
-                    guard let self else { return nil }
-                    let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderSteppedBody", extraArgs: [subItemId], contextPayload: payload)
-                },
-                onAction: { [weak self] actionId in
-                    self?.performAction(actionId, context: context)
-                }
-            )
-        )
+        return makeSurfaceView(hook: "renderSteppedBody", extraArgs: [subItemId], wrapsInScrollableBody: true, context: context)
     }
 
     public func makeSteppedRowAccessory(subItemId: String, context: PurahPluginContext) -> AnyView? {
         guard !PurahPluginSubItem.isMoreItemsID(subItemId),
               sandbox.hasExport("renderSteppedRowAccessory"),
               ownsSubItemId(subItemId, store: context.store) else { return nil }
-        boundStore = context.store
-        return AnyView(
-            JSDeclarativeSurfaceView(
-                plugin: self,
-                store: context.store,
-                wrapsInScrollableBody: false,
-                renderNode: { [weak self] in
-                    guard let self else { return nil }
-                    let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderSteppedRowAccessory", extraArgs: [subItemId], contextPayload: payload)
-                },
-                onAction: { [weak self] actionId in
-                    self?.performAction(actionId, context: context)
-                }
-            )
-        )
+        return makeSurfaceView(hook: "renderSteppedRowAccessory", extraArgs: [subItemId], wrapsInScrollableBody: false, context: context)
     }
 
     public func makeOverviewDrawerContent(context: PurahPluginContext) -> AnyView? {
         guard sandbox.hasExport("renderOverview") else { return nil }
-        boundStore = context.store
-        return AnyView(
-            JSDeclarativeSurfaceView(
-                plugin: self,
-                store: context.store,
-                wrapsInScrollableBody: true,
-                renderNode: { [weak self] in
-                    guard let self else { return nil }
-                    let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode("renderOverview", contextPayload: payload)
-                },
-                onAction: { [weak self] actionId in
-                    self?.performAction(actionId, context: context)
-                }
-            )
-        )
+        return makeSurfaceView(hook: "renderOverview", wrapsInScrollableBody: true, context: context)
     }
 
     // MARK: - Settings
@@ -489,6 +526,7 @@ private struct JSDeclarativeSurfaceView: View {
         let _ = plugin.renderRevision
         let _ = ThemeManager.shared.activeThemePackId
         let _ = ThemeManager.shared.packStore.stateRevision
+        let _ = ThemeManager.shared.appearanceMode
         let _ = ThemeManager.shared.forceMonochromePods
         let _ = colorScheme
 

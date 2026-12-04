@@ -109,10 +109,14 @@ public final class JSPluginLoader {
         guard fm.fileExists(atPath: manifestURL.path) else {
             throw JSPluginLoadError.manifestNotFound(canonicalDir.path)
         }
+        let resolvedManifestURL = manifestURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard resolvedManifestURL.path.hasPrefix(canonicalPrefix) else {
+            throw JSPluginLoadError.invalidEntryPath("manifest.json")
+        }
 
         let manifestData: Data
         do {
-            manifestData = try Data(contentsOf: manifestURL)
+            manifestData = try Data(contentsOf: resolvedManifestURL)
         } catch {
             throw JSPluginLoadError.invalidManifest(error.localizedDescription)
         }
@@ -133,6 +137,7 @@ public final class JSPluginLoader {
             if declared.hasPrefix("/")
                 || declared.hasPrefix("~")
                 || declared.contains("\\")
+                || declared.contains("\0")
                 || declared.split(separator: "/").contains("..") {
                 throw JSPluginLoadError.invalidEntryPath(declared)
             }
@@ -253,11 +258,17 @@ public final class JSPluginLoader {
             throw JSPluginLoadError.pluginNotInstalled(id)
         }
 
+        let folderURL = URL(fileURLWithPath: folderPath)
+        let validated = try Self.validatePackage(at: folderURL)
+        guard validated.manifest.id == id else {
+            throw JSPluginLoadError.invalidPluginId(validated.manifest.id)
+        }
+
         registry.unmountPlugin(id: id, store: store)
         unloadPlugin(id: id)
 
         let freshPlugin = try loadPlugin(
-            from: URL(fileURLWithPath: folderPath),
+            from: folderURL,
             allowReplaceExisting: true,
             registry: registry
         )

@@ -868,6 +868,128 @@ struct JSPluginRuntimeTests {
         #expect(reloaded.headerAccessory(context: makeContext(for: reloaded, store: store))?.text == "500 ml")
     }
 
+    @Test("JS query caches invalidate on appearance, accent color, decompose toggles, and late exports")
+    func testQueryCacheInvalidationAndLateExports() throws {
+        let tempDir = try makeTempDir(prefix: "purah-js-cache-inv")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let script = """
+        function headerAccessory(ctx) {
+            return {
+                text: (ctx.isDark ? "dark" : "light")
+                    + "|" + ctx.accentColorHex
+                    + "|" + (ctx.isDecomposed ? "stepped" : "composite")
+            };
+        }
+
+        function railBarState(ctx) {
+            return {
+                style: "solid",
+                colorHex: ctx.isDark ? "#112233" : "#DDEEFF",
+                accessibilityLabel: ctx.isDark ? "dark-bar" : "light-bar"
+            };
+        }
+
+        function steppedItems(ctx) {
+            return [
+                {
+                    id: "com.test.js.cache-item",
+                    title: ctx.isDark ? "Dark Chip" : "Light Chip",
+                    systemIcon: "circle.fill"
+                }
+            ];
+        }
+
+        function onAction(actionId, ctx) {
+            if (actionId === "register-late") {
+                module.exports.headerTrailingItems = function() {
+                    return [{ id: "late-btn", systemIcon: "star.fill", help: "Late", isActive: true, isEmphasized: false, isDestructive: false }];
+                };
+            }
+        }
+
+        module.exports = {
+            headerAccessory: headerAccessory,
+            railBarState: railBarState,
+            steppedItems: steppedItems,
+            onAction: onAction
+        };
+        """
+        try writeJSPlugin(into: tempDir, id: "com.test.js.cache", script: script)
+
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("js_cache_inv"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let loader = JSPluginLoader(userDefaults: defaults)
+        let plugin = try loader.loadPlugin(from: tempDir)
+        defer { loader.unloadPlugin(id: plugin.manifest.id) }
+        store.registerCapabilityProvider(plugin)
+
+        let savedAppearance = ThemeManager.shared.appearanceMode
+        let savedPackId = ThemeManager.shared.activeThemePackId
+        defer {
+            ThemeManager.shared.selectThemePack(id: savedPackId)
+            ThemeManager.shared.appearanceMode = savedAppearance
+        }
+        // Use a dual-mode theme pack so appearanceMode toggles dark <-> light directly.
+        ThemeManager.shared.selectThemePack(id: BuiltInThemePacks.liquidNative.id)
+        ThemeManager.shared.appearanceMode = .dark
+
+        let pod = plugin.manifest.makeDefaultSlotPod()
+        func contextWithAccent(_ hex: String) -> PurahPluginContext {
+            PurahPluginContext(
+                pod: pod,
+                edge: pod.edge,
+                railWidth: 8,
+                slotHeight: 160,
+                drawerWidth: 280,
+                isExpanded: true,
+                isPinned: false,
+                accentColor: Color(hex: hex),
+                palette: ThemeManager.shared.palette,
+                storage: plugin.sandbox.storage,
+                store: store,
+                visibleSubItemIds: [],
+                requestExpand: {},
+                requestDismiss: {},
+                togglePin: {}
+            )
+        }
+
+        let darkCtx = contextWithAccent("#0A84FF")
+        #expect(plugin.headerAccessory(context: darkCtx)?.text == "dark|#0A84FF|composite")
+        #expect(plugin.steppedItems(context: darkCtx).first?.title == "Dark Chip")
+        if case .solid(let color, _, _) = plugin.railBarDescriptor(context: darkCtx) {
+            #expect(color?.toHex() == "#112233")
+        } else {
+            Issue.record("Expected .solid rail bar in dark mode")
+        }
+
+        // 1. Dark -> Light appearance toggle invalidates all cached query surfaces immediately
+        ThemeManager.shared.appearanceMode = .light
+        #expect(plugin.headerAccessory(context: darkCtx)?.text == "light|#0A84FF|composite")
+        #expect(plugin.steppedItems(context: darkCtx).first?.title == "Light Chip")
+        if case .solid(let color, _, _) = plugin.railBarDescriptor(context: darkCtx) {
+            #expect(color?.toHex() == "#DDEEFF")
+        } else {
+            Issue.record("Expected .solid rail bar in light mode")
+        }
+
+        // 2. Per-pod accent color change invalidates query cache
+        let pinkCtx = contextWithAccent("#FF2D55")
+        #expect(plugin.headerAccessory(context: pinkCtx)?.text == "light|#FF2D55|composite")
+
+        // 3. Decompose state toggle invalidates query cache
+        plugin.setDecomposed(true, store: store)
+        #expect(plugin.headerAccessory(context: pinkCtx)?.text == "light|#FF2D55|stepped")
+
+        // 4. Missing export is not cached as false forever; registering it later becomes visible
+        #expect(plugin.sandbox.hasExport("headerTrailingItems") == false)
+        #expect(plugin.headerTrailingItems(context: pinkCtx).isEmpty)
+        plugin.performAction("register-late", context: pinkCtx)
+        #expect(plugin.sandbox.hasExport("headerTrailingItems") == true)
+        #expect(plugin.headerTrailingItems(context: pinkCtx).map(\.id) == ["late-btn"])
+    }
+
     private static func containsScrollView(_ view: NSView) -> Bool {
         if view is NSScrollView {
             return true

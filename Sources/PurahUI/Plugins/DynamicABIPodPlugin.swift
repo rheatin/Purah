@@ -606,8 +606,28 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     }
 
     @MainActor
+    public static func resolvedIsDark() -> Bool {
+        let theme = ThemeManager.shared
+        if let fixed = theme.activeThemePack.fixedAppearanceMode {
+            return fixed == .dark
+        }
+        switch theme.appearanceMode {
+        case .dark:
+            return true
+        case .light:
+            return false
+        case .system:
+            let name = NSApplication.shared.effectiveAppearance.name
+            return name == .darkAqua
+                || name == .vibrantDark
+                || name == .accessibilityHighContrastDarkAqua
+                || name == .accessibilityHighContrastVibrantDark
+        }
+    }
+
+    @MainActor
     public static func from(context: PurahPluginContext) -> PurahABIContextPayload {
-        let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let isDark = resolvedIsDark()
         let hex = context.accentColor.toHex() ?? "#00D1FF"
         let storagePath = PurahPluginFileStorage(pluginId: context.pod.id).rootDirectory.path
         return PurahABIContextPayload(
@@ -641,7 +661,7 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
 
     @MainActor
     public static func from(store: PurahWorkspaceStore, pluginId: String) -> PurahABIContextPayload {
-        let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let isDark = resolvedIsDark()
         let pod = store.pods.first(where: { $0.id == pluginId })
         let edgeStr = (pod?.edge ?? .right) == .left ? "left" : "right"
         let hex = ThemeManager.shared.resolvedPodHex(for: pluginId, store: store, isDark: isDark)
@@ -673,7 +693,7 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     /// absent so the plugin's decoder sees the shape it expects.
     @MainActor
     public static func forLoadTime(pluginId: String) -> PurahABIContextPayload {
-        let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let isDark = resolvedIsDark()
         return PurahABIContextPayload(
             pluginId: pluginId,
             edge: "right",
@@ -925,44 +945,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return .solid(color: defaultColor, hasContent: true)
         }
 
-        let baseColor = state.colorHex.flatMap { Color(hex: $0) } ?? defaultColor
-        let style = (state.style ?? "solid").lowercased()
-        if style == "gauge" || style == "segmented" || state.ratio != nil || state.segments != nil {
-            let resolvedSegments: [PurahGaugeSegment]
-            if let segs = state.segments, !segs.isEmpty {
-                resolvedSegments = segs.map { seg in
-                    PurahGaugeSegment(
-                        id: seg.id,
-                        ratio: min(max(seg.ratio, 0.0), 1.0),
-                        color: seg.colorHex.flatMap { Color(hex: $0) } ?? baseColor,
-                        isAlerting: seg.isAlerting ?? false
-                    )
-                }
-            } else if let ratio = state.ratio {
-                resolvedSegments = [
-                    PurahGaugeSegment(
-                        id: manifest.id,
-                        ratio: min(max(ratio, 0.0), 1.0),
-                        color: baseColor,
-                        isAlerting: state.isAlerting ?? false
-                    )
-                ]
-            } else {
-                resolvedSegments = []
-            }
-            return .gauge(
-                segments: resolvedSegments,
-                trackColor: baseColor.opacity(0.25),
-                minimumVisibleFill: CGFloat(state.minimumVisibleFill ?? 4.0),
-                accessibilityValueLabel: state.accessibilityValueLabel
-            )
-        }
-
-        return .solid(
-            color: baseColor,
-            hasContent: state.hasContent ?? true,
-            isGradient: state.isGradient ?? false
-        )
+        return state.toDescriptor(defaultColor: defaultColor, pluginId: manifest.id)
     }
 
     public func makeRailBarView(context: PurahPluginContext) -> AnyView {
