@@ -68,14 +68,23 @@ enum ProcessBarSplitter {
     ) -> ProcessBarWidths {
         let first = finiteNonNegative(first)
         let second = finiteNonNegative(second)
-        let totalValue = first + second
         let trackWidth = finiteNonNegative(trackWidth)
         let scale = finiteNonNegative(scale)
-        guard totalValue > 0, trackWidth > 0, scale > 0 else { return .zero }
+        let maxInput = max(first, second)
+        guard maxInput > 0, trackWidth > 0, scale > 0 else { return .zero }
+
+        // Normalize huge inputs before summing so `1e308 + 1e308` cannot overflow to +Infinity.
+        let totalValue = first + second
+        let normalizedRatio: Double = totalValue.isFinite
+            ? min(totalValue / scale, 1.0)
+            : 1.0
+        let firstShare: Double = totalValue.isFinite
+            ? (first / totalValue)
+            : ((first / maxInput) / ((first / maxInput) + (second / maxInput)))
 
         let minimum = min(finiteNonNegative(minimumNonZeroWidth), trackWidth)
         let nonzeroCount = (first > 0 ? 1.0 : 0.0) + (second > 0 ? 1.0 : 0.0)
-        let proportional = trackWidth * min(totalValue / scale, 1)
+        let proportional = trackWidth * normalizedRatio
         let totalWidth = min(
             trackWidth,
             max(proportional, minimum * nonzeroCount)
@@ -89,7 +98,7 @@ enum ProcessBarSplitter {
 
         let effectiveMinimum = min(minimum, totalWidth / 2)
         let distributable = max(totalWidth - effectiveMinimum * 2, 0)
-        let firstWidth = effectiveMinimum + distributable * (first / totalValue)
+        let firstWidth = effectiveMinimum + distributable * firstShare
         let secondWidth = totalWidth - firstWidth
         return ProcessBarWidths(first: firstWidth, second: secondWidth)
     }
@@ -129,16 +138,16 @@ struct VitalsCoreGridMetrics: Equatable, Sendable {
     ) -> VitalsCoreGridMetrics? {
         let performance = max(performanceCount, 0)
         let efficiency = max(efficiencyCount, 0)
-        let cores = performance + efficiency
+        let cores = Double(performance) + Double(efficiency)
         guard cores > 0 else { return nil }
 
-        let available = max(availableWidth, 0)
+        let available = availableWidth.isFinite ? max(availableWidth, 0) : 0
         let isSplit = performance > 0 && efficiency > 0
         let gap = isSplit ? groupGap : 0
-        // One gap between neighbours in the brief's single-row model; the
-        // rendered two-group HStack simply leaves a little extra slack.
         let gaps = CGFloat(max(cores - 1, 0)) * intraGroupSpacing
-        let weights = CGFloat(performance) * performanceWeight + CGFloat(efficiency)
+        let weights = isSplit
+            ? (CGFloat(performance) * performanceWeight + CGFloat(efficiency))
+            : CGFloat(cores)
         let unit = max((available - gap - gaps) / max(weights, 0.0001), 0)
 
         if isSplit {
@@ -148,7 +157,7 @@ struct VitalsCoreGridMetrics: Equatable, Sendable {
             )
         }
 
-        // No P/E claim: every core in the one group gets the same width.
+        // No P/E split: every core in the single group fills the full row width equally.
         return VitalsCoreGridMetrics(
             performanceWidth: performance > 0 ? unit : 0,
             efficiencyWidth: efficiency > 0 ? unit : 0
@@ -170,16 +179,19 @@ struct VitalsThroughputDomain: Equatable, Sendable {
             return floorCeiling
         }
         var scale = pow(10.0, floor(log10(maximumBytesPerSecond)) - 2)
-        while scale > 0 {
+        while scale > 0 && scale.isFinite {
             for multiplier in [1.0, 2.0, 5.0] {
                 let candidate = multiplier * scale
+                if !candidate.isFinite {
+                    return Double.greatestFiniteMagnitude
+                }
                 if candidate >= maximumBytesPerSecond {
                     return max(candidate, floorCeiling)
                 }
             }
             scale *= 10
         }
-        return floorCeiling
+        return max(maximumBytesPerSecond, floorCeiling)
     }
 
     init(maximumBytesPerSecond: Double) {

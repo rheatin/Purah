@@ -102,10 +102,14 @@ enum VitalsColumnStripLayout {
     }
 
     static func index(at x: CGFloat, count: Int, width: CGFloat) -> Int? {
-        guard count > 0, width > 0 else { return nil }
+        guard count > 0, width > 0, width.isFinite, x.isFinite else { return nil }
         let geometry = cellGeometry(count: count, width: width)
-        let index = Int(floor(max(x, 0) / (geometry.cell + geometry.gap)))
-        return min(max(index, 0), count - 1)
+        let step = geometry.cell + geometry.gap
+        guard step > 0, step.isFinite else { return nil }
+        let raw = floor(max(x, 0) / step)
+        guard raw.isFinite else { return count - 1 }
+        let clamped = min(max(raw, 0), CGFloat(count - 1))
+        return Int(clamped)
     }
 
     static func centerX(index: Int, count: Int, width: CGFloat) -> CGFloat {

@@ -14,9 +14,11 @@ public struct NormalizedRange: Codable, Sendable, Equatable {
     }
 
     public init(start: Double, length: Double) {
-        let validStart = min(max(start, 0.0), 1.0)
+        let safeStart = start.isFinite ? start : 0.0
+        let safeLength = length.isFinite ? length : 0.01
+        let validStart = min(max(safeStart, 0.0), 1.0)
         let maxLength = 1.0 - validStart
-        let validLength = min(max(length, 0.01), maxLength)
+        let validLength = min(max(safeLength, 0.01), maxLength)
         self.start = validStart
         self.length = validLength
     }
