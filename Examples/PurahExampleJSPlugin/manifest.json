@@ -1,6 +1,6 @@
 {
   "id": "com.example.js.hydration",
-  "displayName": "Hydration Pulse",
+  "displayName": "Hydration",
   "systemIcon": "drop.fill",
   "author": "Purah Community",
   "version": "1.0.0",
@@ -16,7 +16,7 @@
   "tags": ["Hydration", "Habit", "JavaScript", "Lightweight"],
   "isCommunity": true,
   "minimumDrawerHeight": 180.0,
-  "preferredDrawerHeight": 280.0,
+  "preferredDrawerHeight": 260.0,
   "defaultDecomposed": false,
   "entry": "main.js"
 }

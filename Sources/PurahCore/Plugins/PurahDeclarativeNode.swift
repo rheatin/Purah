@@ -29,11 +29,23 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         case ghost
     }
 
+    /// Theme-adapted semantic color role resolved through `PurahSurfaceTokens`.
+    /// Prefer `tone` (or omitting color) over raw `colorHex` so controls follow
+    /// every Purah theme pack automatically.
+    public enum Tone: String, Codable, Equatable, Sendable, CaseIterable {
+        case accent
+        case success
+        case warning
+        case danger
+        case neutral
+    }
+
     public struct BarItem: Identifiable, Codable, Equatable, Sendable {
         public var id: String
         public var label: String
         public var ratio: Double
         public var isHighlighted: Bool
+        public var tone: Tone?
         public var colorHex: String?
 
         public init(
@@ -41,17 +53,19 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             label: String,
             ratio: Double,
             isHighlighted: Bool = false,
+            tone: Tone? = nil,
             colorHex: String? = nil
         ) {
             self.id = id
             self.label = label
             self.ratio = ratio
             self.isHighlighted = isHighlighted
+            self.tone = tone
             self.colorHex = colorHex
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, label, ratio, isHighlighted, colorHex
+            case id, label, ratio, isHighlighted, tone, colorHex
         }
 
         public init(from decoder: Decoder) throws {
@@ -60,6 +74,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             label = try container.decode(String.self, forKey: .label)
             ratio = try container.decode(Double.self, forKey: .ratio)
             isHighlighted = try container.decodeIfPresent(Bool.self, forKey: .isHighlighted) ?? false
+            tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
             colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
         }
     }
@@ -70,6 +85,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         public var systemIcon: String?
         public var subtitle: String?
         public var style: ButtonStyle?
+        public var tone: Tone?
         public var colorHex: String?
         public var help: String?
 
@@ -79,6 +95,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             systemIcon: String? = nil,
             subtitle: String? = nil,
             style: ButtonStyle? = nil,
+            tone: Tone? = nil,
             colorHex: String? = nil,
             help: String? = nil
         ) {
@@ -87,6 +104,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             self.systemIcon = systemIcon
             self.subtitle = subtitle
             self.style = style
+            self.tone = tone
             self.colorHex = colorHex
             self.help = help
         }
@@ -95,8 +113,8 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
     case vstack(spacing: Double? = nil, alignment: String? = nil, children: [PurahDeclarativeNode])
     case hstack(spacing: Double? = nil, alignment: String? = nil, children: [PurahDeclarativeNode])
     case card(title: String? = nil, subtitle: String? = nil, children: [PurahDeclarativeNode])
-    case text(text: String, style: TextStyle? = nil, colorHex: String? = nil, lineLimit: Int? = nil)
-    case badge(text: String, colorHex: String? = nil)
+    case text(text: String, style: TextStyle? = nil, tone: Tone? = nil, colorHex: String? = nil, lineLimit: Int? = nil)
+    case badge(text: String, tone: Tone? = nil, colorHex: String? = nil)
     case metricRing(
         value: String,
         unit: String? = nil,
@@ -104,6 +122,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         progress: Double,
         rightTitle: String? = nil,
         rightSubtitle: String? = nil,
+        tone: Tone? = nil,
         colorHex: String? = nil
     )
     case barChart(bars: [BarItem], height: Double? = nil)
@@ -112,6 +131,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         subtitle: String? = nil,
         trailing: String? = nil,
         progress: Double,
+        tone: Tone? = nil,
         colorHex: String? = nil,
         actionId: String? = nil
     )
@@ -121,6 +141,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         systemIcon: String? = nil,
         subtitle: String? = nil,
         style: ButtonStyle? = nil,
+        tone: Tone? = nil,
         colorHex: String? = nil,
         help: String? = nil
     )
@@ -154,6 +175,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         case subtitle
         case text
         case style
+        case tone
         case colorHex
         case lineLimit
         case value
@@ -205,14 +227,16 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         case .text:
             let text = try container.decode(String.self, forKey: .text)
             let style = try container.decodeIfPresent(TextStyle.self, forKey: .style)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
             let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
             let lineLimit = try container.decodeIfPresent(Int.self, forKey: .lineLimit)
-            self = .text(text: text, style: style, colorHex: colorHex, lineLimit: lineLimit)
+            self = .text(text: text, style: style, tone: tone, colorHex: colorHex, lineLimit: lineLimit)
 
         case .badge:
             let text = try container.decode(String.self, forKey: .text)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
             let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
-            self = .badge(text: text, colorHex: colorHex)
+            self = .badge(text: text, tone: tone, colorHex: colorHex)
 
         case .metricRing:
             let value = try container.decode(String.self, forKey: .value)
@@ -221,6 +245,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             let progress = try container.decode(Double.self, forKey: .progress)
             let rightTitle = try container.decodeIfPresent(String.self, forKey: .rightTitle)
             let rightSubtitle = try container.decodeIfPresent(String.self, forKey: .rightSubtitle)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
             let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
             self = .metricRing(
                 value: value,
@@ -229,6 +254,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
                 progress: progress,
                 rightTitle: rightTitle,
                 rightSubtitle: rightSubtitle,
+                tone: tone,
                 colorHex: colorHex
             )
 
@@ -242,6 +268,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             let subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
             let trailing = try container.decodeIfPresent(String.self, forKey: .trailing)
             let progress = try container.decode(Double.self, forKey: .progress)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
             let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
             let actionId = try container.decodeIfPresent(String.self, forKey: .actionId)
             self = .progressRow(
@@ -249,6 +276,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
                 subtitle: subtitle,
                 trailing: trailing,
                 progress: progress,
+                tone: tone,
                 colorHex: colorHex,
                 actionId: actionId
             )
@@ -259,6 +287,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             let systemIcon = try container.decodeIfPresent(String.self, forKey: .systemIcon)
             let subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
             let style = try container.decodeIfPresent(ButtonStyle.self, forKey: .style)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
             let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
             let help = try container.decodeIfPresent(String.self, forKey: .help)
             self = .button(
@@ -267,6 +296,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
                 systemIcon: systemIcon,
                 subtitle: subtitle,
                 style: style,
+                tone: tone,
                 colorHex: colorHex,
                 help: help
             )
@@ -305,19 +335,21 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             try container.encodeIfPresent(subtitle, forKey: .subtitle)
             try container.encode(children, forKey: .children)
 
-        case .text(let text, let style, let colorHex, let lineLimit):
+        case .text(let text, let style, let tone, let colorHex, let lineLimit):
             try container.encode(NodeType.text.rawValue, forKey: .type)
             try container.encode(text, forKey: .text)
             try container.encodeIfPresent(style, forKey: .style)
+            try container.encodeIfPresent(tone, forKey: .tone)
             try container.encodeIfPresent(colorHex, forKey: .colorHex)
             try container.encodeIfPresent(lineLimit, forKey: .lineLimit)
 
-        case .badge(let text, let colorHex):
+        case .badge(let text, let tone, let colorHex):
             try container.encode(NodeType.badge.rawValue, forKey: .type)
             try container.encode(text, forKey: .text)
+            try container.encodeIfPresent(tone, forKey: .tone)
             try container.encodeIfPresent(colorHex, forKey: .colorHex)
 
-        case .metricRing(let value, let unit, let subtitle, let progress, let rightTitle, let rightSubtitle, let colorHex):
+        case .metricRing(let value, let unit, let subtitle, let progress, let rightTitle, let rightSubtitle, let tone, let colorHex):
             try container.encode(NodeType.metricRing.rawValue, forKey: .type)
             try container.encode(value, forKey: .value)
             try container.encodeIfPresent(unit, forKey: .unit)
@@ -325,6 +357,7 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             try container.encode(progress, forKey: .progress)
             try container.encodeIfPresent(rightTitle, forKey: .rightTitle)
             try container.encodeIfPresent(rightSubtitle, forKey: .rightSubtitle)
+            try container.encodeIfPresent(tone, forKey: .tone)
             try container.encodeIfPresent(colorHex, forKey: .colorHex)
 
         case .barChart(let bars, let height):
@@ -332,22 +365,24 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             try container.encode(bars, forKey: .bars)
             try container.encodeIfPresent(height, forKey: .height)
 
-        case .progressRow(let title, let subtitle, let trailing, let progress, let colorHex, let actionId):
+        case .progressRow(let title, let subtitle, let trailing, let progress, let tone, let colorHex, let actionId):
             try container.encode(NodeType.progressRow.rawValue, forKey: .type)
             try container.encode(title, forKey: .title)
             try container.encodeIfPresent(subtitle, forKey: .subtitle)
             try container.encodeIfPresent(trailing, forKey: .trailing)
             try container.encode(progress, forKey: .progress)
+            try container.encodeIfPresent(tone, forKey: .tone)
             try container.encodeIfPresent(colorHex, forKey: .colorHex)
             try container.encodeIfPresent(actionId, forKey: .actionId)
 
-        case .button(let id, let title, let systemIcon, let subtitle, let style, let colorHex, let help):
+        case .button(let id, let title, let systemIcon, let subtitle, let style, let tone, let colorHex, let help):
             try container.encode(NodeType.button.rawValue, forKey: .type)
             try container.encode(id, forKey: .id)
             try container.encode(title, forKey: .title)
             try container.encodeIfPresent(systemIcon, forKey: .systemIcon)
             try container.encodeIfPresent(subtitle, forKey: .subtitle)
             try container.encodeIfPresent(style, forKey: .style)
+            try container.encodeIfPresent(tone, forKey: .tone)
             try container.encodeIfPresent(colorHex, forKey: .colorHex)
             try container.encodeIfPresent(help, forKey: .help)
 

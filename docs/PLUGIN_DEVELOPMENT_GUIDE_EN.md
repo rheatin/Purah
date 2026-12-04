@@ -341,18 +341,32 @@ Every node object requires a flat `"type"` string discriminator. Malformed paylo
 | :--- | :--- | :--- | :--- |
 | `"vstack"` | `children: [Node]` | `spacing: number` (default `8`), `alignment: "leading" \| "center" \| "trailing"` (default `"leading"`) | Vertical SwiftUI `VStack`. |
 | `"hstack"` | `children: [Node]` | `spacing: number` (default `8`), `alignment: "top" \| "center" \| "bottom"` (default `"center"`) | Horizontal SwiftUI `HStack`. |
-| `"card"` | `children: [Node]` | `title: string`, `subtitle: string` | Elevated card using `tokens.cardFill`, `tokens.cardBorder`, `tokens.geometry.cardRadius`, and `tokens.uppercaseSectionLabels`. |
-| `"text"` | `text: string` | `style: "title" \| "headline" \| "body" \| "caption" \| "mono" \| "metric"` (default `"body"`), `colorHex: "#RRGGBB"`, `lineLimit: integer` | Theme-adapted typography (`tokens.displayFont`, `tokens.bodyFont`, `tokens.monoFont`) and adaptive ink contrast. |
-| `"badge"` | `text: string` | `colorHex: "#RRGGBB"` | Tinted capsule pill using `tokens.isDark` fill and stroke opacity. |
-| `"metricRing"` | `value: string`, `progress: number` (`0.0..1.0`) | `unit: string`, `subtitle: string`, `rightTitle: string`, `rightSubtitle: string`, `colorHex: "#RRGGBB"` | 54pt circular progress gauge beside right-aligned status labels. |
-| `"barChart"` | `bars: [{ id, label, ratio, isHighlighted?, colorHex? }]` | `height: number` (default `48`, minimum `24`) | Equal-width vertical bar chart over `tokens.recessedWellFill` tracks. |
-| `"progressRow"` | `title: string`, `progress: number` (`0.0..1.0`) | `subtitle: string`, `trailing: string`, `colorHex: "#RRGGBB"`, `actionId: string` | Labeled horizontal progress capsule. Setting `actionId` makes the row a tactile button that invokes `onAction(actionId, ctx)`. |
-| `"button"` | `id: string`, `title: string` | `systemIcon: string`, `subtitle: string`, `style: "standard" \| "accent" \| "destructive" \| "ghost"` (default `"standard"`), `colorHex: "#RRGGBB"`, `help: string` | Full-width tactile button that invokes `onAction(id, ctx)`. |
-| `"buttonRow"` | `items: [{ id, title, systemIcon?, subtitle?, style?, colorHex?, help? }]` | None | Equal-width horizontal row of tactile buttons with 6pt spacing. |
+| `"card"` | `children: [Node]` | `title: string`, `subtitle: string` | Native `.liquidCardBackground()` card inheriting theme grain, top light sheen, inner/outer shadow stacks, multi-pass strokes, and custom theme chrome (such as Sheikah runes). |
+| `"text"` | `text: string` | `style: "title" \| "headline" \| "body" \| "caption" \| "mono" \| "metric"` (default `"body"`), `tone: "accent" \| "success" \| "warning" \| "danger" \| "neutral"`, `colorHex: "#RRGGBB"`, `lineLimit: integer` | Theme-adapted typography (`tokens.displayFont`, `tokens.bodyFont`, `tokens.monoFont`) and adaptive ink contrast. |
+| `"badge"` | `text: string` | `tone`, `colorHex: "#RRGGBB"` | Tinted capsule pill adapted to `tokens.isDark` and theme stroke width. |
+| `"metricRing"` | `value: string`, `progress: number` (`0.0..1.0`) | `unit: string`, `subtitle: string`, `rightTitle: string`, `rightSubtitle: string`, `tone`, `colorHex: "#RRGGBB"` | 46pt gradient progress gauge (with automatic theme glow when `tokens.glowEnabled`) beside monospaced readouts and status labels. |
+| `"barChart"` | `bars: [{ id, label, ratio, isHighlighted?, tone?, colorHex? }]` | `height: number` (default `36`, minimum `24`) | Equal-width gradient bar chart seated inside a native `.purahRecessedWell()` cavity with monospaced axis labels. |
+| `"progressRow"` | `title: string`, `progress: number` (`0.0..1.0`) | `subtitle: string`, `trailing: string`, `tone`, `colorHex: "#RRGGBB"`, `actionId: string` | Labeled progress bar with a `.purahRecessedWell()` track. Setting `actionId` renders it as an interactive `.liquidCardBackground()` row that invokes `onAction(actionId, ctx)`. |
+| `"button"` | `id: string`, `title: string` | `systemIcon: string`, `subtitle: string`, `style: "standard" \| "accent" \| "destructive" \| "ghost"` (default `"standard"`), `tone`, `colorHex: "#RRGGBB"`, `help: string` | `standard`, `accent`, and `destructive` render with `TactileKeycapButtonStyle` keycap surfaces and press kinematics; invokes `onAction(id, ctx)`. |
+| `"buttonRow"` | `items: [{ id, title, systemIcon?, subtitle?, style?, tone?, colorHex?, help? }]` | None | Equal-width horizontal row of tactile keycap buttons with 6pt spacing and label scaling. |
 | `"divider"` | None | None | Hairline separator using `tokens.hairlineBorder` and `tokens.geometry.borderWidth`. |
 | `"spacer"` | None | `minLength: number` | SwiftUI `Spacer(minLength:)`. |
 
-### 3.6 Crash isolation and zero-restart hot reload
+### 3.6 Height budget, scrolling contract, and theme-first styling (Essential)
+
+1. **Co-planar height budget and mandatory scrollability (Composite, Stepped, and `+N more`)**:
+   - Purah enforces physical co-planar bezel sliding (`drawerHeight == barHeight`) and clips cards to their rail slot height.
+   - For Track 1 JavaScript plugins, the host automatically wraps `renderDrawer`, `renderSteppedBody`, and `renderOverview` (`+N more`) in `PurahScrollableBody` (vertical scrolling, hidden overlay indicators, size-based bounce, non-focusable). Inline `renderSteppedRowAccessory` views are not wrapped in a scroll view.
+   - Even with host scroll protection, design primary content and actions to fit comfortably inside `minimumDrawerHeight` (`170-220pt`) so key controls remain visible without scrolling at typical slot heights.
+2. **Header width budget (never truncate titles to `...`)**:
+   - Drawers are typically `260-300pt` wide and reserve space on the right for host gear and pin controls.
+   - Keep `manifest.displayName` short (`<= 14` chars), `headerAccessory.text` concise (`<= 10` chars), and `headerTrailingItems` to `1-2` icon buttons.
+3. **Theme-first styling (never hardcode primary `colorHex`)**:
+   - Do **not** hardcode hex colors on `metricRing`, `barChart`, `button`, `progressRow`, or `steppedItems[].tintColorHex`. Hardcoded colors freeze those elements in a static hue when the user switches between **Liquid Native**, **Sheikah Slate**, **Daylight Paper**, **Tactile Studio**, or imported theme packs.
+   - Omit color fields to inherit the active theme's `tokens.primaryAccent` (automatically honoring user custom pod colors and monochrome mode). Use semantic `tone` (`"accent"`, `"success"`, `"warning"`, `"danger"`, `"neutral"`) for state distinction, and reserve `colorHex` strictly for user-owned external data categories.
+   - Group primary content inside `card` nodes so `.liquidCardBackground()`, `TactileKeycapButtonStyle`, and `.purahRecessedWell()` deliver authentic per-theme materials, grain, shadows, and custom chrome.
+
+### 3.7 Crash isolation and zero-restart hot reload
 
 - **Runtime error boundary**: If a hook throws an uncaught JavaScript exception, `JSPluginSandbox` records the message and line number in `lastError` and switches `runtimeState` to `.error(message)`. `PurahDeclarativeViewRenderer` renders an in-drawer **Plugin Runtime Error** card with the message and a **Retry** button (initial script syntax or boot errors stay latched until **Reload**).
 - **Zero-restart hot reload**: Edit `main.js` or `manifest.json` on disk and click **Reload** on the plugin card in **Market (Plugins)** (or re-select the folder via **Dev: Load Package...**). `JSPluginLoader.reloadPlugin` unmounts the pod, calls `invalidate()` on the old `JSPluginSandbox` to drop its `JSContext` and `JSVirtualMachine`, reads the updated files from disk, and re-mounts the fresh pod in the same process.
@@ -994,10 +1008,12 @@ Built-in plugins conform to `PurahPodPlugin` (`Sources/PurahUI/Plugins/PurahPodP
 
 Before delivering a Track 1 JavaScript plugin, confirm each item:
 1. **[ ] Valid folder layout**: Contains `manifest.json` and its entry script (`main.js`, `index.js`, or relative `manifest.entry`), with no `Package.swift` and no symlinks escaping the folder.
-2. **[ ] Valid manifest and unique ID**: `id` matches `^[A-Za-z0-9._-]{1,64}$` with no collision against built-in IDs; `minimumDrawerHeight >= 120.0` and `preferredDrawerHeight >= minimumDrawerHeight + 24.0`.
+2. **[ ] Valid manifest and header budget**: `id` matches `^[A-Za-z0-9._-]{1,64}$` with no collision against built-in IDs; `minimumDrawerHeight >= 120.0` and `preferredDrawerHeight >= minimumDrawerHeight + 24.0`; `displayName`, `headerAccessory`, and `headerTrailingItems` fit without truncating the title to `...`.
 3. **[ ] Valid declarative nodes**: Every node returned by `renderDrawer`, `renderSteppedRowAccessory`, `renderSteppedBody`, and `renderOverview` uses one of the 12 `PurahDeclarativeNode` types and includes all required fields.
-4. **[ ] State persistence and refresh**: User actions store state with `purah.storage.set` and call `purah.refresh()` (or rely on `onAction` / `onHeaderAction` / `onSettingChanged` automatic revision bumps).
-5. **[ ] Clean error-free load**: Loading the folder via `JSPluginLoader` or **Dev: Load Package...** leaves `runtimeState == .ready` and renders across light and dark themes.
+4. **[ ] Height budget and scrollability**: Primary actions stay visible at default height, and overflowing content scrolls smoothly in composite, stepped body, and `+N more` overview modes without unreachable clipped controls.
+5. **[ ] Theme-first styling**: Primary controls and `steppedItems` avoid hardcoded `colorHex` or `tintColorHex` (omit color or use semantic `tone`), and switching across **Liquid Native**, **Sheikah Slate**, **Daylight Paper**, and **Tactile Studio** updates materials and accents live.
+6. **[ ] State persistence and refresh**: User actions store state with `purah.storage.set` and call `purah.refresh()` (or rely on `onAction` / `onHeaderAction` / `onSettingChanged` automatic revision bumps).
+7. **[ ] Clean load and zero-restart reload**: Loading via `JSPluginLoader` or **Dev: Load Package...** leaves `runtimeState == .ready`, and editing `main.js` followed by **Reload** updates live without restarting Purah.
 
 ### 9.2 Track 2 (Native Swift C-ABI) mandatory shell commands
 
@@ -1026,7 +1042,7 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 4. **[ ] Required C-ABI Exports Present**: `nm -gU` confirms `_purahPluginManifestJSON`, `_purahPluginABIVersion` (`"1"`), `_purahCreateDrawerViewWithContext`, `_purahUpdateContext`, and `_purahSetHostActionBridge` are exported (`T`).
 5. **[ ] Valid Manifest & Unique ID**: `id` matches `^[A-Za-z0-9._-]{1,64}$` (no leading `.`, no `..`/`/`, no collision with built-in IDs); `defaultEdge`, `preferredZone`, `category`, `permissions`, and `alertStyle` match the exact schema strings in Section 2.
 6. **[ ] Valid Composite Height Bounds**: `minimumDrawerHeight >= 120.0` AND `preferredDrawerHeight >= minimumDrawerHeight + 24.0` (never set equal!).
-7. **[ ] Non-Clipping at Minimum Height**: Drawer body renders cleanly at `minimumDrawerHeight` with no clipped buttons or overlapping text (return a plain `VStack` for host-managed scrolling on simple lists/`+N more` overviews, or use `ScrollView(.vertical)` when pinning headers/footers).
+7. **[ ] Non-Clipping & Scrollable in All Modes**: Primary controls fit at `minimumDrawerHeight`, and overflowing content scrolls smoothly in composite, stepped body, and `+N more` overview modes without nested `ScrollView` deadlocks or truncated drawer titles.
 8. **[ ] Clean Host Chrome Boundaries**: No custom 8pt rail bar view, no custom card backdrop, no duplicate drawer title bar, and no custom Pin/Gear buttons; header extensions use `purahHeaderAccessoryJSON` / `purahHeaderTrailingItemsJSON`.
 9. **[ ] Zero Forbidden Materials**: Zero occurrences of `.ultraThinMaterial`, `.regularMaterial`, `.thinMaterial`, `.thickMaterial`, or `.glassEffect`; all cards, inputs, and buttons use `PurahExternalElevatedCard`, `PurahExternalRecessedField`, and `PurahExternalTactileButton`.
 10. **[ ] Zero Theme Branches & Live `purahUpdateContext`**: Uses an `@Observable` `PluginViewSession` + `NSMapTable.weakToStrongObjects()` updated in `purahUpdateContext` with zero `if themeId == ...` branches, re-rendering live on theme switches.

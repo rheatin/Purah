@@ -758,9 +758,10 @@ struct JSPluginRuntimeTests {
 
         let pkg = try JSPluginLoader.validatePackage(at: exampleDir)
         #expect(pkg.manifest.id == "com.example.js.hydration")
+        #expect(pkg.manifest.displayName == "Hydration")
         #expect(pkg.manifest.defaultDecomposed == false)
         #expect(pkg.manifest.minimumDrawerHeight == 180.0)
-        #expect(pkg.manifest.preferredDrawerHeight == 280.0)
+        #expect(pkg.manifest.preferredDrawerHeight == 260.0)
         #expect(pkg.manifest.defaultDrawerWidth == 290.0)
         #expect(pkg.manifest.isCommunity == true)
         #expect(pkg.manifest.category == .lightweight)
@@ -789,19 +790,32 @@ struct JSPluginRuntimeTests {
         #expect(stepped.count == 3)
         #expect(stepped[0].showsRowFill == true)
         #expect(stepped[0].badge == "0/8")
+        #expect(stepped.allSatisfy { $0.tintColorHex == nil })
 
         let rowAccessory = try #require(plugin.makeSteppedRowAccessory(subItemId: stepped[0].id, context: ctx))
-        #expect(NSHostingView(rootView: rowAccessory).fittingSize.width > 0)
+        let rowAccessoryHost = NSHostingView(rootView: rowAccessory)
+        rowAccessoryHost.layoutSubtreeIfNeeded()
+        #expect(rowAccessoryHost.fittingSize.width > 0)
+        #expect(!Self.containsScrollView(rowAccessoryHost))
 
         let overview = try #require(plugin.makeOverviewDrawerContent(context: ctx))
-        #expect(NSHostingView(rootView: overview.frame(width: 260)).fittingSize.height > 20)
+        let overviewHost = NSHostingView(rootView: overview.frame(width: 260, height: 140))
+        overviewHost.frame = NSRect(x: 0, y: 0, width: 260, height: 140)
+        overviewHost.layoutSubtreeIfNeeded()
+        #expect(Self.containsScrollView(overviewHost))
+
+        let steppedBody = try #require(plugin.makeSteppedDrawerContent(subItemId: stepped[0].id, context: ctx))
+        let steppedBodyHost = NSHostingView(rootView: steppedBody.frame(width: 260, height: 90))
+        steppedBodyHost.frame = NSRect(x: 0, y: 0, width: 260, height: 90)
+        steppedBodyHost.layoutSubtreeIfNeeded()
+        #expect(Self.containsScrollView(steppedBodyHost))
 
         let sections = plugin.settingsSections(store: store)
         #expect(!sections.isEmpty)
         #expect(sections[0].items.count == 3)
 
         #expect(plugin.headerAccessory(context: ctx)?.text == "0 ml")
-        #expect(plugin.headerTrailingItems(context: ctx).map(\.id) == ["quick-cup", "reset-day"])
+        #expect(plugin.headerTrailingItems(context: ctx).map(\.id) == ["quick-cup"])
 
         // Action execution updates railBarDescriptor and persists to isolated defaults
         plugin.performAction("add-cup", context: ctx)
@@ -826,17 +840,24 @@ struct JSPluginRuntimeTests {
             Issue.record("Expected updated .gauge railBarDescriptor after dailyGoal change")
         }
 
-        // Clean NSHostingView rendering across Liquid Native and Daylight Paper
+        // Clean NSHostingView rendering and scrollability across all built-in themes
         let savedThemeId = ThemeManager.shared.activeThemePackId
         defer { ThemeManager.shared.selectThemePack(id: savedThemeId) }
 
-        for themeId in [BuiltInThemePacks.liquidNative.id, BuiltInThemePacks.daylightPaper.id] {
+        for themeId in [
+            BuiltInThemePacks.liquidNative.id,
+            BuiltInThemePacks.sheikahSlate.id,
+            BuiltInThemePacks.daylightPaper.id,
+            BuiltInThemePacks.tactileStudio.id
+        ] {
             ThemeManager.shared.selectThemePack(id: themeId)
             let themedCtx = makeContext(for: plugin, store: store)
-            let drawerView = plugin.makeDrawerView(context: themedCtx).frame(width: 290)
+            let drawerView = plugin.makeDrawerView(context: themedCtx).frame(width: 290, height: 180)
             let hosting = NSHostingView(rootView: drawerView)
+            hosting.frame = NSRect(x: 0, y: 0, width: 290, height: 180)
+            hosting.layoutSubtreeIfNeeded()
             #expect(hosting.fittingSize.width > 0)
-            #expect(hosting.fittingSize.height > 100)
+            #expect(Self.containsScrollView(hosting))
             #expect(plugin.runtimeState == .ready)
         }
 
@@ -845,5 +866,12 @@ struct JSPluginRuntimeTests {
         let reloaded = try loader.loadPlugin(from: exampleDir)
         defer { loader.unloadPlugin(id: reloaded.manifest.id) }
         #expect(reloaded.headerAccessory(context: makeContext(for: reloaded, store: store))?.text == "500 ml")
+    }
+
+    private static func containsScrollView(_ view: NSView) -> Bool {
+        if view is NSScrollView {
+            return true
+        }
+        return view.subviews.contains { containsScrollView($0) }
     }
 }

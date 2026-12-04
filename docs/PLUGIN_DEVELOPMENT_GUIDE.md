@@ -341,18 +341,32 @@ module.exports = {
 | :--- | :--- | :--- | :--- |
 | `"vstack"` | `children: [Node]` | `spacing: number`（默认 `8`）、`alignment: "leading" \| "center" \| "trailing"`（默认 `"leading"`） | 垂直 SwiftUI `VStack` |
 | `"hstack"` | `children: [Node]` | `spacing: number`（默认 `8`）、`alignment: "top" \| "center" \| "bottom"`（默认 `"center"`） | 水平 SwiftUI `HStack` |
-| `"card"` | `children: [Node]` | `title: string`、`subtitle: string` | 使用 `tokens.cardFill`、`tokens.cardBorder`、`tokens.geometry.cardRadius` 与 `tokens.uppercaseSectionLabels` 渲染的内部卡片 |
-| `"text"` | `text: string` | `style: "title" \| "headline" \| "body" \| "caption" \| "mono" \| "metric"`（默认 `"body"`）、`colorHex: "#RRGGBB"`、`lineLimit: integer` | 主题适配字体（`tokens.displayFont` / `bodyFont` / `monoFont`）与自适应对比度墨色 |
-| `"badge"` | `text: string` | `colorHex: "#RRGGBB"` | 按深浅模式自动调整透明度的胶囊徽标 |
-| `"metricRing"` | `value: string`、`progress: number`（`0.0..1.0`） | `unit: string`、`subtitle: string`、`rightTitle: string`、`rightSubtitle: string`、`colorHex: "#RRGGBB"` | 左侧 54pt 圆形进度环配右侧标题与副标题 |
-| `"barChart"` | `bars: [{ id, label, ratio, isHighlighted?, colorHex? }]` | `height: number`（默认 `48`，下限 `24`） | 等宽竖向柱状图，轨道使用 `tokens.recessedWellFill` |
-| `"progressRow"` | `title: string`、`progress: number`（`0.0..1.0`） | `subtitle: string`、`trailing: string`、`colorHex: "#RRGGBB"`、`actionId: string` | 带标签的水平进度条；填写 `actionId` 时整行变为可点击按钮并派发 `onAction(actionId, ctx)` |
-| `"button"` | `id: string`、`title: string` | `systemIcon: string`、`subtitle: string`、`style: "standard" \| "accent" \| "destructive" \| "ghost"`（默认 `"standard"`）、`colorHex: "#RRGGBB"`、`help: string` | 占满宽度的触觉按钮，点击派发 `onAction(id, ctx)` |
-| `"buttonRow"` | `items: [{ id, title, systemIcon?, subtitle?, style?, colorHex?, help? }]` | 无 | 等宽水平按钮行（间距 6pt） |
+| `"card"` | `children: [Node]` | `title: string`、`subtitle: string` | 宿主原生 `.liquidCardBackground()` 卡片，自动继承主题材质纹理、顶部高光、内外阴影栈、多通道描边与定制主题装饰（如 Sheikah 符文） |
+| `"text"` | `text: string` | `style: "title" \| "headline" \| "body" \| "caption" \| "mono" \| "metric"`（默认 `"body"`）、`tone: "accent" \| "success" \| "warning" \| "danger" \| "neutral"`、`colorHex: "#RRGGBB"`、`lineLimit: integer` | 主题适配字体（`tokens.displayFont` / `bodyFont` / `monoFont`）与自适应对比度墨色 |
+| `"badge"` | `text: string` | `tone`、`colorHex: "#RRGGBB"` | 按深浅模式与主题边框宽度自动适配的胶囊徽标 |
+| `"metricRing"` | `value: string`、`progress: number`（`0.0..1.0`） | `unit: string`、`subtitle: string`、`rightTitle: string`、`rightSubtitle: string`、`tone`、`colorHex: "#RRGGBB"` | 46pt 渐变进度环（随 `tokens.glowEnabled` 自动开关辉光）配右侧等宽数值与状态标签 |
+| `"barChart"` | `bars: [{ id, label, ratio, isHighlighted?, tone?, colorHex? }]` | `height: number`（默认 `36`，下限 `24`） | 置于 `.purahRecessedWell()` 下沉凹槽内的等宽渐变柱状图与等宽轴标签 |
+| `"progressRow"` | `title: string`、`progress: number`（`0.0..1.0`） | `subtitle: string`、`trailing: string`、`tone`、`colorHex: "#RRGGBB"`、`actionId: string` | 带 `.purahRecessedWell()` 凹槽轨道的水平进度行；填写 `actionId` 时自动以 `.liquidCardBackground()` 渲染为可点击卡片并派发 `onAction(actionId, ctx)` |
+| `"button"` | `id: string`、`title: string` | `systemIcon: string`、`subtitle: string`、`style: "standard" \| "accent" \| "destructive" \| "ghost"`（默认 `"standard"`）、`tone`、`colorHex: "#RRGGBB"`、`help: string` | `standard` / `accent` / `destructive` 使用宿主 `TactileKeycapButtonStyle` 键帽材质与按压动力学；点击派发 `onAction(id, ctx)` |
+| `"buttonRow"` | `items: [{ id, title, systemIcon?, subtitle?, style?, tone?, colorHex?, help? }]` | 无 | 等宽水平键帽按钮行（间距 6pt，文字自动防截断） |
 | `"divider"` | 无 | 无 | 使用 `tokens.hairlineBorder` 与 `tokens.geometry.borderWidth` 的细分割线 |
 | `"spacer"` | 无 | `minLength: number` | SwiftUI `Spacer(minLength:)` |
 
-### 3.6 崩溃隔离与零重启热重载
+### 3.6 高度预算、滚动契约与主题自适应守则（必读）
+
+1. **共面高度与强制可滚动契约（复合态、分档态与 `+N more` 总览）**：
+   - Purah 严格执行共面滑动法则（`drawerHeight == barHeight`），超出抽屉高度的区域会被宿主卡片边界裁切。
+   - 对 Track 1 JS 插件，宿主已自动使用 `PurahScrollableBody`（隐藏式系统滚条、按内容尺寸回弹、不抢占焦点）包裹 `renderDrawer`、`renderSteppedBody` 与 `renderOverview`（`+N more` 总览）；内联行组件 `renderSteppedRowAccessory` 不包裹滚动容器。
+   - 即便宿主提供纵向滚动兜底，作者仍应将核心展示与高频操作控制在 `minimumDrawerHeight`（约 `170~220pt`）内一屏可见，避免把主按钮推到默认首屏以下。
+2. **顶栏宽度预算（杜绝标题被截断为 `...`）**：
+   - 抽屉宽度通常为 `260~300pt`，宿主右侧固定占用齿轮与图钉按钮。
+   - 保持 `manifest.displayName <= 14` 字符、`headerAccessory.text <= 10` 字符、`headerTrailingItems` 不超过 `1~2` 个高频图标按钮。
+3. **主题优先配色与材质纪律（禁止硬编码主色调）**：
+   - **不要**在 `metricRing`、`barChart`、`button`、`progressRow` 或 `steppedItems[].tintColorHex` 上硬编码固定十六进制颜色（如 `#0A84FF`），否则用户切换 **Liquid Native / Sheikah Slate / Daylight Paper / Tactile Studio** 或自定义主题包时，抽屉内部会停留在违和的静态色块。
+   - 省略颜色字段即可自动跟随当前主题的 `tokens.primaryAccent`（当用户在设置中自定义 Pod 颜色或开启 Monochrome 时也会自动联动）；需要区分语义状态时统一使用 `tone`（`"accent"` / `"success"` / `"warning"` / `"danger"` / `"neutral"`），仅在表达外部数据固有分类（如用户日历色标）时才传入 `colorHex`。
+   - 用 `card` 组织核心信息区块，让宿主 `.liquidCardBackground()`、`TactileKeycapButtonStyle` 与 `.purahRecessedWell()` 统一呈现各主题的纸张肌理、玻璃高光、符文描边与键帽阴影。
+
+### 3.7 崩溃隔离与零重启热重载
 
 - **运行时错误边界**：任意钩子抛出未捕获异常时，`JSPluginSandbox` 会将错误信息与行号记录到 `lastError`，并将 `runtimeState` 切换为 `.error(message)`。`PurahDeclarativeViewRenderer` 在抽屉内渲染 **Plugin Runtime Error** 卡片与 **Retry** 按钮（初始加载时的语法或启动异常需点击 **Reload** 重新加载后清除）。
 - **零重启热重载**：修改磁盘上的 `main.js` 或 `manifest.json` 后，在 **Market (Plugins)** 的已安装卡片上点击 **Reload**（或再次通过 **Dev: Load Package...** 选中同一目录）。`JSPluginLoader.reloadPlugin` 会卸载旧 Pod、调用旧 `JSPluginSandbox.invalidate()` 释放 `JSContext` 与 `JSVirtualMachine`，并在同一进程内重新读取文件并挂载新实例。
@@ -1032,10 +1046,12 @@ public enum PurahRailBarDescriptor {
 
 交付 Track 1 JavaScript 插件前，逐项核对：
 1. **[ ] 目录布局合法**：包含 `manifest.json` 与入口脚本（`main.js`、`index.js` 或相对路径 `manifest.entry`），不含 `Package.swift`，且无指向目录外的符号链接。
-2. **[ ] 清单字段合法且无碰撞**：`id` 满足 `^[A-Za-z0-9._-]{1,64}$` 且不与内置 ID 冲突；`minimumDrawerHeight >= 120.0` 且 `preferredDrawerHeight >= minimumDrawerHeight + 24.0`。
+2. **[ ] 清单字段合法且无碰撞**：`id` 满足 `^[A-Za-z0-9._-]{1,64}$` 且不与内置 ID 冲突；`minimumDrawerHeight >= 120.0` 且 `preferredDrawerHeight >= minimumDrawerHeight + 24.0`；`displayName` 简洁不致顶栏被截断为 `...`。
 3. **[ ] 声明式节点合法**：`renderDrawer`、`renderSteppedRowAccessory`、`renderSteppedBody` 与 `renderOverview` 返回的每个节点都属于 12 种 `PurahDeclarativeNode` 类型且包含全部必填字段。
-4. **[ ] 持久化与刷新闭环**：交互状态通过 `purah.storage.set` 写入隔离存储，变更后调用 `purah.refresh()`（或依赖 `onAction` / `onHeaderAction` / `onSettingChanged` 的自动版本递增）。
-5. **[ ] 无异常加载与多主题渲染**：通过 `JSPluginLoader` 或 **Dev: Load Package...** 加载后 `runtimeState == .ready`，在浅色与深色主题下均可正常渲染。
+4. **[ ] 高度预算与滚动体验**：核心交互按钮在默认抽屉高度下首屏可见；复合态、分档主体与 `+N more` 总览在高度受限时均可顺滑纵向滚动，无不可达内容。
+5. **[ ] 主题优先零硬编码**：主视觉控件与 `steppedItems` 不硬编码 `colorHex` / `tintColorHex`（优先省略或使用语义 `tone`），切换 **Liquid Native / Sheikah Slate / Daylight Paper / Tactile Studio** 时表面材质与强调色即时同步更新。
+6. **[ ] 持久化与刷新闭环**：交互状态通过 `purah.storage.set` 写入隔离存储，变更后调用 `purah.refresh()`（或依赖 `onAction` / `onHeaderAction` / `onSettingChanged` 的自动版本递增）。
+7. **[ ] 无异常加载与热重载验证**：通过 `JSPluginLoader` 或 **Dev: Load Package...** 加载后 `runtimeState == .ready`，修改 `main.js` 点击 **Reload** 可零重启生效。
 
 ### 9.2 Track 2（原生 Swift C-ABI）必跑终端自检命令
 
@@ -1064,7 +1080,7 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 4. **[ ] 必需 C-ABI 符号全部导出**：`nm -gU` 确认至少包含 `_purahPluginManifestJSON`、`_purahPluginABIVersion`（返回 `"1"`）、`_purahCreateDrawerViewWithContext`、`_purahUpdateContext`、`_purahSetHostActionBridge`。
 5. **[ ] 清单字段合法且无碰撞**：`id` 满足 `1~64` 字符 `[A-Za-z0-9._-]` 且不与内置 ID 冲突；`defaultEdge`、`preferredZone`、`category`、`permissions`、`alertStyle` 拼写与大小写完全符合第 2 节规范表。
 6. **[ ] 高度区间合法 (`minimumDrawerHeight >= 120` & `preferred > minimum`)**：复合抽屉明确满足 `minimumDrawerHeight >= 120.0` 且 `preferredDrawerHeight >= minimumDrawerHeight + 24.0`，绝不设成相等。
-7. **[ ] 最小高度下零裁剪**：在 `minimumDrawerHeight` 高度下不发生文字重叠、按钮被截断或内容溢出；普通变长列表与 `+N more` 总览直接返回 `VStack`（由宿主统一滚动），需要固定底栏/顶栏时再局部使用 `ScrollView(.vertical)`。
+7. **[ ] 最小高度零裁剪与双态可滚动**：在 `minimumDrawerHeight` 下核心控件不被裁切；复合抽屉、`+N more` 总览与分档主体在内容超出当前 `slotHeight` 时必须可顺滑纵向滚动（无双层嵌套 `ScrollView` 死锁），且顶栏标题不因过长徽标或过多按钮被截断。
 8. **[ ] 宿主外壳边界干净**：复合抽屉中**未**手绘 8pt 轨条、未手绘毛玻璃外框、未手绘自定义标题栏或图钉/齿轮按钮；顶栏扩展通过 `purahHeaderAccessoryJSON` 与 `purahHeaderTrailingItemsJSON` 声明。
 9. **[ ] 零系统材质反模式**：源码中**零** `.ultraThinMaterial`、`.regularMaterial`、`.thinMaterial`、`.thickMaterial`、`.glassEffect`；所有内卡、输入井、按钮均使用 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`。
 10. **[ ] 主题零硬编码与 `purahUpdateContext` 实时响应**：使用 `@Observable` `PluginViewSession` + `NSMapTable.weakToStrongObjects()` 在 `purahUpdateContext` 更新 `session.context`，**无** `if themeId == ...` 主题分支，切换任意内置或市场主题时同帧实时重绘。

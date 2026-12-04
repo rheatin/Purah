@@ -2,22 +2,21 @@
 import SwiftUI
 import PurahCore
 
-/// Renders a typed `PurahDeclarativeNode` tree into 100% theme-adapted native
-/// SwiftUI views routed exclusively through `PurahSurfaceTokens` and
-/// `ThemeManager.shared.palette`.
+/// Renders a typed `PurahDeclarativeNode` tree into theme-adapted native
+/// SwiftUI views using Purah's real parametric material modifiers
+/// (`.liquidCardBackground()`, `TactileKeycapButtonStyle`, `.purahRecessedWell()`)
+/// and live `PurahSurfaceTokens` from `ThemeManager.shared`.
 @MainActor
 public struct PurahDeclarativeViewRenderer: View {
     public let node: PurahDeclarativeNode?
     public let runtimeState: PurahJSPluginRuntimeState
-    public let accentColor: Color
+    /// Optional accent override (e.g. user-selected custom pod color or live telemetry tint).
+    /// When `nil`, the renderer resolves `tokens.primaryAccent` live on every theme switch.
+    public let accentColor: Color?
     public let onAction: (String) -> Void
     public let onRetry: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
-
-    private var tokens: PurahSurfaceTokens {
-        PurahSurfaceTokens(colorScheme: colorScheme)
-    }
 
     public init(
         node: PurahDeclarativeNode?,
@@ -28,32 +27,40 @@ public struct PurahDeclarativeViewRenderer: View {
     ) {
         self.node = node
         self.runtimeState = runtimeState
-        self.accentColor = accentColor ?? ThemeManager.shared.palette.primaryAccent
+        self.accentColor = accentColor
         self.onAction = onAction
         self.onRetry = onRetry
     }
 
+    private var tokens: PurahSurfaceTokens {
+        _ = ThemeManager.shared.activeThemePackId
+        _ = ThemeManager.shared.forceMonochromePods
+        return ThemeManager.shared.surfaceTokens(for: colorScheme)
+    }
+
     public var body: some View {
+        let currentTokens = tokens
+        let liveAccent: Color = (ThemeManager.shared.forceMonochromePods ? nil : accentColor)
+            ?? currentTokens.primaryAccent
+
         switch runtimeState {
         case .error(let message):
-            errorStateCard(message: message)
+            errorStateCard(message: message, tokens: currentTokens)
         case .ready:
             if let node {
                 PurahDeclarativeNodeView(
                     node: node,
-                    accentColor: accentColor,
+                    accentColor: liveAccent,
                     onAction: onAction
                 )
             } else {
-                emptyStateCard
+                emptyStateCard(tokens: currentTokens)
             }
         }
     }
 
-    private func errorStateCard(message: String) -> some View {
-        let radius = CGFloat(tokens.geometry.cardRadius)
-        let borderWidth = max(0.75, CGFloat(tokens.geometry.borderWidth))
-        return VStack(alignment: .leading, spacing: 8) {
+    private func errorStateCard(message: String, tokens: PurahSurfaceTokens) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold))
@@ -82,35 +89,18 @@ public struct PurahDeclarativeViewRenderer: View {
                     .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .fill(tokens.controlFill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .stroke(tokens.cardBorder, lineWidth: borderWidth)
-                    )
                 }
-                .buttonStyle(.tactile)
+                .buttonStyle(TactileKeycapButtonStyle())
                 .help("Retry rendering plugin")
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(tokens.cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(tokens.dangerAccent.opacity(0.45), lineWidth: borderWidth)
-        )
+        .liquidCardBackground(strokeColor: tokens.dangerAccent.opacity(0.65))
     }
 
-    private var emptyStateCard: some View {
-        let radius = CGFloat(tokens.geometry.cardRadius)
-        let borderWidth = max(0.5, CGFloat(tokens.geometry.borderWidth))
-        return HStack(spacing: 6) {
+    private func emptyStateCard(tokens: PurahSurfaceTokens) -> some View {
+        HStack(spacing: 6) {
             Image(systemName: "square.dashed")
                 .font(.system(size: 11))
                 .foregroundColor(tokens.hudSecondaryInk)
@@ -121,14 +111,7 @@ public struct PurahDeclarativeViewRenderer: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(tokens.cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(tokens.cardBorder, lineWidth: borderWidth)
-        )
+        .liquidCardBackground()
     }
 }
 
@@ -141,11 +124,9 @@ private struct PurahDeclarativeNodeView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var tokens: PurahSurfaceTokens {
-        PurahSurfaceTokens(colorScheme: colorScheme)
-    }
-
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
+        _ = ThemeManager.shared.activeThemePackId
+        _ = ThemeManager.shared.forceMonochromePods
+        return ThemeManager.shared.surfaceTokens(for: colorScheme)
     }
 
     var body: some View {
@@ -167,13 +148,13 @@ private struct PurahDeclarativeNodeView: View {
         case .card(let title, let subtitle, let children):
             renderCard(title: title, subtitle: subtitle, children: children)
 
-        case .text(let text, let style, let colorHex, let lineLimit):
-            renderText(text: text, style: style ?? .body, colorHex: colorHex, lineLimit: lineLimit)
+        case .text(let text, let style, let tone, let colorHex, let lineLimit):
+            renderText(text: text, style: style ?? .body, tone: tone, colorHex: colorHex, lineLimit: lineLimit)
 
-        case .badge(let text, let colorHex):
-            renderBadge(text: text, colorHex: colorHex)
+        case .badge(let text, let tone, let colorHex):
+            renderBadge(text: text, tone: tone, colorHex: colorHex)
 
-        case .metricRing(let value, let unit, let subtitle, let progress, let rightTitle, let rightSubtitle, let colorHex):
+        case .metricRing(let value, let unit, let subtitle, let progress, let rightTitle, let rightSubtitle, let tone, let colorHex):
             renderMetricRing(
                 value: value,
                 unit: unit,
@@ -181,29 +162,32 @@ private struct PurahDeclarativeNodeView: View {
                 progress: progress,
                 rightTitle: rightTitle,
                 rightSubtitle: rightSubtitle,
+                tone: tone,
                 colorHex: colorHex
             )
 
         case .barChart(let bars, let height):
             renderBarChart(bars: bars, height: height)
 
-        case .progressRow(let title, let subtitle, let trailing, let progress, let colorHex, let actionId):
+        case .progressRow(let title, let subtitle, let trailing, let progress, let tone, let colorHex, let actionId):
             renderProgressRow(
                 title: title,
                 subtitle: subtitle,
                 trailing: trailing,
                 progress: progress,
+                tone: tone,
                 colorHex: colorHex,
                 actionId: actionId
             )
 
-        case .button(let id, let title, let systemIcon, let subtitle, let style, let colorHex, let help):
+        case .button(let id, let title, let systemIcon, let subtitle, let style, let tone, let colorHex, let help):
             renderButton(
                 id: id,
                 title: title,
                 systemIcon: systemIcon,
                 subtitle: subtitle,
                 style: style ?? .standard,
+                tone: tone,
                 colorHex: colorHex,
                 help: help,
                 fillWidth: true
@@ -218,6 +202,7 @@ private struct PurahDeclarativeNodeView: View {
                         systemIcon: item.systemIcon,
                         subtitle: item.subtitle,
                         style: item.style ?? .standard,
+                        tone: item.tone,
                         colorHex: item.colorHex,
                         help: item.help,
                         fillWidth: true
@@ -238,21 +223,22 @@ private struct PurahDeclarativeNodeView: View {
     // MARK: - Sub-Renderers
 
     private func renderCard(title: String?, subtitle: String?, children: [PurahDeclarativeNode]) -> some View {
-        let radius = CGFloat(tokens.geometry.cardRadius)
-        let borderWidth = max(0.5, CGFloat(tokens.geometry.borderWidth))
-        return VStack(alignment: .leading, spacing: 8) {
+        let currentTokens = tokens
+        return VStack(alignment: .leading, spacing: 7) {
             if title != nil || subtitle != nil {
                 VStack(alignment: .leading, spacing: 2) {
                     if let title, !title.isEmpty {
-                        Text(tokens.uppercaseSectionLabels ? title.uppercased() : title)
-                            .font(tokens.displayFont(size: 11.5, weight: .semibold))
-                            .tracking(tokens.labelTracking)
-                            .foregroundColor(tokens.hudPrimaryInk)
+                        Text(currentTokens.uppercaseSectionLabels ? title.uppercased() : title)
+                            .font(currentTokens.displayFont(size: 11, weight: .semibold))
+                            .tracking(currentTokens.labelTracking)
+                            .foregroundColor(currentTokens.hudPrimaryInk)
+                            .lineLimit(1)
                     }
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(tokens.bodyFont(size: 10, weight: .regular))
-                            .foregroundColor(tokens.hudSecondaryInk)
+                            .font(currentTokens.bodyFont(size: 9.5, weight: .regular))
+                            .foregroundColor(currentTokens.hudSecondaryInk)
+                            .lineLimit(1)
                     }
                 }
             }
@@ -261,56 +247,58 @@ private struct PurahDeclarativeNodeView: View {
                 PurahDeclarativeNodeView(node: child, accentColor: accentColor, onAction: onAction)
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(tokens.cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(tokens.cardBorder, lineWidth: borderWidth)
-        )
+        .liquidCardBackground(strokeColor: accentColor.opacity(0.45))
     }
 
     private func renderText(
         text: String,
         style: PurahDeclarativeNode.TextStyle,
+        tone: PurahDeclarativeNode.Tone?,
         colorHex: String?,
         lineLimit: Int?
     ) -> some View {
+        let currentTokens = tokens
         let resolvedFont: Font
         let defaultColor: Color
         let tracking: CGFloat
 
         switch style {
         case .title:
-            resolvedFont = tokens.displayFont(size: 14.5, weight: .bold)
-            defaultColor = tokens.hudPrimaryInk
-            tracking = tokens.titleTracking
+            resolvedFont = currentTokens.displayFont(size: 14, weight: .bold)
+            defaultColor = currentTokens.hudPrimaryInk
+            tracking = currentTokens.titleTracking
         case .headline:
-            resolvedFont = tokens.displayFont(size: 12.5, weight: .semibold)
-            defaultColor = tokens.hudPrimaryInk
-            tracking = tokens.labelTracking
+            resolvedFont = currentTokens.displayFont(size: 12, weight: .semibold)
+            defaultColor = currentTokens.hudPrimaryInk
+            tracking = currentTokens.labelTracking
         case .body:
-            resolvedFont = tokens.bodyFont(size: 11.5, weight: .regular)
-            defaultColor = tokens.hudPrimaryInk
+            resolvedFont = currentTokens.bodyFont(size: 11, weight: .regular)
+            defaultColor = currentTokens.hudPrimaryInk
             tracking = 0
         case .caption:
-            resolvedFont = tokens.bodyFont(size: 10, weight: .medium)
-            defaultColor = tokens.hudSecondaryInk
+            resolvedFont = currentTokens.bodyFont(size: 9.5, weight: .medium)
+            defaultColor = currentTokens.hudSecondaryInk
             tracking = 0
         case .mono:
-            resolvedFont = tokens.monoFont(size: 11, weight: .medium)
-            defaultColor = tokens.hudPrimaryInk
+            resolvedFont = currentTokens.monoFont(size: 10.5, weight: .medium)
+            defaultColor = currentTokens.hudPrimaryInk
             tracking = 0
         case .metric:
-            resolvedFont = tokens.monoFont(size: 20, weight: .bold)
-            defaultColor = tokens.hudPrimaryInk
+            resolvedFont = currentTokens.monoFont(size: 18, weight: .bold)
+            defaultColor = currentTokens.hudPrimaryInk
             tracking = 0
         }
 
-        let ink = colorHex.map { Color(hex: $0).adaptiveInk(for: colorScheme) } ?? defaultColor
+        let ink: Color
+        if tone != nil || (colorHex != nil && !(colorHex?.isEmpty ?? true)) {
+            ink = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens).adaptiveInk(for: colorScheme)
+        } else {
+            ink = defaultColor
+        }
+
         return Text(text)
             .font(resolvedFont)
             .tracking(tracking)
@@ -319,21 +307,24 @@ private struct PurahDeclarativeNodeView: View {
             .fixedSize(horizontal: false, vertical: lineLimit == nil)
     }
 
-    private func renderBadge(text: String, colorHex: String?) -> some View {
-        let tint = resolvedTint(colorHex)
-        return Text(text)
-            .font(tokens.bodyFont(size: 10, weight: .semibold))
-            .foregroundColor(tint.adaptiveInk(for: colorScheme))
+    private func renderBadge(text: String, tone: PurahDeclarativeNode.Tone?, colorHex: String?) -> some View {
+        let currentTokens = tokens
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        let ink = tint.adaptiveInk(for: colorScheme)
+        return Text(currentTokens.uppercaseSectionLabels ? text.uppercased() : text)
+            .font(currentTokens.monoFont(size: 9.5, weight: .semibold))
+            .tracking(currentTokens.labelTracking * 0.5)
+            .foregroundColor(ink)
             .lineLimit(1)
             .padding(.horizontal, 7)
             .padding(.vertical, 2.5)
             .background(
                 Capsule()
-                    .fill(tint.opacity(tokens.isDark ? 0.22 : 0.14))
+                    .fill(tint.opacity(currentTokens.isDark ? 0.18 : 0.12))
             )
             .overlay(
                 Capsule()
-                    .stroke(tint.opacity(0.35), lineWidth: 0.75)
+                    .strokeBorder(tint.opacity(currentTokens.isDark ? 0.38 : 0.30), lineWidth: max(0.6, CGFloat(currentTokens.geometry.borderWidth) * 0.75))
             )
     }
 
@@ -344,50 +335,72 @@ private struct PurahDeclarativeNodeView: View {
         progress: Double,
         rightTitle: String?,
         rightSubtitle: String?,
+        tone: PurahDeclarativeNode.Tone?,
         colorHex: String?
     ) -> some View {
+        let currentTokens = tokens
         let clamped = min(max(progress.isFinite ? progress : 0, 0), 1)
-        let tint = resolvedTint(colorHex)
-        return HStack(spacing: 12) {
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        let inkTint = tint.adaptiveInk(for: colorScheme)
+        let ringStroke = AngularGradient(
+            gradient: Gradient(colors: [tint.harmonicSecondary(), tint]),
+            center: .center,
+            startAngle: .degrees(0),
+            endAngle: .degrees(max(12, 360 * clamped))
+        )
+
+        return HStack(spacing: 11) {
             ZStack {
                 Circle()
-                    .stroke(tokens.recessedWellFill, lineWidth: 5)
+                    .stroke(currentTokens.recessedWellFill, lineWidth: 5)
+                Circle()
+                    .strokeBorder(currentTokens.hairlineBorder.opacity(0.65), lineWidth: 0.6)
+                    .padding(2.5)
                 Circle()
                     .trim(from: 0, to: clamped)
-                    .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .stroke(ringStroke, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .shadow(
+                        color: currentTokens.glowEnabled
+                            ? tint.opacity(0.45 * currentTokens.glowStrength)
+                            : Color.clear,
+                        radius: currentTokens.glowEnabled ? 3.5 : 0
+                    )
                 VStack(spacing: 0) {
                     Text(value)
-                        .font(tokens.monoFont(size: 12.5, weight: .bold))
-                        .foregroundColor(tokens.hudPrimaryInk)
+                        .font(currentTokens.monoFont(size: 12, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundColor(currentTokens.hudPrimaryInk)
                         .lineLimit(1)
                     if let unit, !unit.isEmpty {
                         Text(unit)
-                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                            .foregroundColor(tokens.hudSecondaryInk)
+                            .font(currentTokens.bodyFont(size: 8, weight: .semibold))
+                            .foregroundColor(currentTokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
                 }
             }
-            .frame(width: 54, height: 54)
+            .frame(width: 46, height: 46)
 
             VStack(alignment: .leading, spacing: 2) {
                 if let rightTitle, !rightTitle.isEmpty {
                     Text(rightTitle)
-                        .font(tokens.displayFont(size: 12.5, weight: .semibold))
-                        .foregroundColor(tokens.hudPrimaryInk)
+                        .font(currentTokens.displayFont(size: 12, weight: .semibold))
+                        .tracking(currentTokens.labelTracking * 0.5)
+                        .foregroundColor(currentTokens.hudPrimaryInk)
                         .lineLimit(1)
                 }
                 if let rightSubtitle, !rightSubtitle.isEmpty {
                     Text(rightSubtitle)
-                        .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .lineLimit(2)
+                        .font(currentTokens.monoFont(size: 10, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundColor(currentTokens.hudSecondaryInk)
+                        .lineLimit(1)
                 }
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(tokens.bodyFont(size: 10, weight: .medium))
-                        .foregroundColor(tokens.hudSecondaryInk)
+                        .font(currentTokens.bodyFont(size: 9.5, weight: .medium))
+                        .foregroundColor(inkTint.opacity(0.88))
                         .lineLimit(1)
                 }
             }
@@ -396,29 +409,57 @@ private struct PurahDeclarativeNodeView: View {
     }
 
     private func renderBarChart(bars: [PurahDeclarativeNode.BarItem], height: Double?) -> some View {
-        let chartHeight = max(24, CGFloat(height ?? 48))
-        let barCorner = min(CGFloat(tokens.geometry.controlRadius), 4)
+        let currentTokens = tokens
+        let chartHeight = max(24, CGFloat(height ?? 36))
+        let wellRadius = CGFloat(currentTokens.geometry.controlRadius)
+        let barCorner = max(2, min(CGFloat(currentTokens.geometry.controlRadius) * 0.45, 3.5))
+
         return HStack(alignment: .bottom, spacing: 5) {
             ForEach(bars) { bar in
                 let clamped = min(max(bar.ratio.isFinite ? bar.ratio : 0, 0), 1)
-                let fillTint = bar.colorHex.map { Color(hex: $0) } ?? accentColor
-                VStack(spacing: 3) {
+                let fillTint = resolvedTint(tone: bar.tone, colorHex: bar.colorHex, tokens: currentTokens)
+                let barGradient = LinearGradient(
+                    colors: bar.isHighlighted
+                        ? [fillTint.opacity(0.96), fillTint.opacity(0.72)]
+                        : [fillTint.opacity(currentTokens.isDark ? 0.52 : 0.48), fillTint.opacity(currentTokens.isDark ? 0.28 : 0.24)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                VStack(spacing: 4) {
                     ZStack(alignment: .bottom) {
                         RoundedRectangle(cornerRadius: barCorner, style: .continuous)
-                            .fill(tokens.recessedWellFill)
+                            .fill(currentTokens.hudPrimaryInk.opacity(currentTokens.isDark ? 0.05 : 0.045))
                             .frame(height: chartHeight)
                         RoundedRectangle(cornerRadius: barCorner, style: .continuous)
-                            .fill(fillTint.opacity(bar.isHighlighted ? 0.95 : 0.62))
+                            .fill(barGradient)
+                            .overlay(alignment: .top) {
+                                if clamped > 0.04 {
+                                    RoundedRectangle(cornerRadius: barCorner, style: .continuous)
+                                        .fill(currentTokens.innerSpecularBorder.opacity(bar.isHighlighted ? 0.55 : 0.22))
+                                        .frame(height: 1)
+                                }
+                            }
                             .frame(height: max(clamped > 0 ? 3 : 0, chartHeight * clamped))
+                            .shadow(
+                                color: (bar.isHighlighted && currentTokens.glowEnabled)
+                                    ? fillTint.opacity(0.42 * currentTokens.glowStrength)
+                                    : Color.clear,
+                                radius: currentTokens.glowEnabled ? 3 : 0
+                            )
                     }
                     Text(bar.label)
-                        .font(tokens.bodyFont(size: 9, weight: bar.isHighlighted ? .semibold : .regular))
-                        .foregroundColor(bar.isHighlighted ? tokens.hudPrimaryInk : tokens.hudSecondaryInk)
+                        .font(currentTokens.monoFont(size: 8.5, weight: bar.isHighlighted ? .bold : .medium))
+                        .foregroundColor(bar.isHighlighted ? currentTokens.hudPrimaryInk : currentTokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
             }
         }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .purahRecessedWell(cornerRadius: wellRadius, accentColor: accentColor)
     }
 
     private func renderProgressRow(
@@ -426,46 +467,59 @@ private struct PurahDeclarativeNodeView: View {
         subtitle: String?,
         trailing: String?,
         progress: Double,
+        tone: PurahDeclarativeNode.Tone?,
         colorHex: String?,
         actionId: String?
     ) -> some View {
+        let currentTokens = tokens
         let clamped = min(max(progress.isFinite ? progress : 0, 0), 1)
-        let tint = resolvedTint(colorHex)
-        let rowContent = VStack(alignment: .leading, spacing: 4) {
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        let isInteractive = actionId != nil && !(actionId?.isEmpty ?? true)
+        let rowContent = VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(tokens.bodyFont(size: 11, weight: .medium))
-                        .foregroundColor(tokens.hudPrimaryInk)
+                        .font(currentTokens.bodyFont(size: 11, weight: .semibold))
+                        .foregroundColor(currentTokens.hudPrimaryInk)
                         .lineLimit(1)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(tokens.bodyFont(size: 9.5, weight: .regular))
-                            .foregroundColor(tokens.hudSecondaryInk)
+                            .font(currentTokens.bodyFont(size: 9.5, weight: .regular))
+                            .foregroundColor(currentTokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
                 if let trailing, !trailing.isEmpty {
                     Text(trailing)
-                        .font(tokens.monoFont(size: 10.5, weight: .semibold))
-                        .foregroundColor(tokens.hudSecondaryInk)
+                        .font(currentTokens.monoFont(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundColor(tint.adaptiveInk(for: colorScheme))
                         .lineLimit(1)
                 }
             }
 
-            Capsule()
-                .fill(tokens.recessedWellFill)
-                .overlay(alignment: .leading) {
-                    GeometryReader { geo in
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Color.clear
+                    if clamped > 0 {
                         Capsule()
-                            .fill(tint)
-                            .frame(width: clamped > 0 ? max(4, geo.size.width * clamped) : 0)
+                            .fill(
+                                LinearGradient(
+                                    colors: [tint.opacity(0.95), tint.harmonicSecondary().opacity(0.85)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(4, geo.size.width * clamped))
                     }
                 }
-                .frame(height: 5)
+            }
+            .frame(height: 5)
+            .purahRecessedWell(cornerRadius: 2.5, accentColor: tint)
         }
-        .padding(.vertical, 3)
+        .padding(.horizontal, isInteractive ? 9 : 2)
+        .padding(.vertical, isInteractive ? 7 : 3)
 
         if let actionId, !actionId.isEmpty {
             return AnyView(
@@ -473,6 +527,11 @@ private struct PurahDeclarativeNodeView: View {
                     onAction(actionId)
                 } label: {
                     rowContent
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .liquidCardBackground(
+                            cornerRadius: CGFloat(currentTokens.geometry.controlRadius),
+                            strokeColor: tint.opacity(0.50)
+                        )
                 }
                 .buttonStyle(.tactile)
                 .help(title)
@@ -481,92 +540,147 @@ private struct PurahDeclarativeNodeView: View {
         return AnyView(rowContent)
     }
 
+    @ViewBuilder
     private func renderButton(
         id: String,
         title: String,
         systemIcon: String?,
         subtitle: String?,
         style: PurahDeclarativeNode.ButtonStyle,
+        tone: PurahDeclarativeNode.Tone?,
         colorHex: String?,
         help: String?,
         fillWidth: Bool
     ) -> some View {
-        let tint = resolvedTint(colorHex)
-        let radius = CGFloat(tokens.geometry.controlRadius)
-        let borderWidth = max(0.5, CGFloat(tokens.geometry.borderWidth))
+        let currentTokens = tokens
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        let radius = CGFloat(currentTokens.geometry.controlRadius)
         let resolvedHelp = help ?? (title.isEmpty ? id : title)
 
-        let bgColor: Color
-        let fgColor: Color
-        let strokeColor: Color
-        switch style {
-        case .standard:
-            bgColor = tokens.controlFill
-            fgColor = tokens.hudPrimaryInk
-            strokeColor = tokens.cardBorder
-        case .accent:
-            bgColor = tint
-            fgColor = tint.contrastingSolidInk
-            strokeColor = tint.opacity(0.25)
-        case .destructive:
-            bgColor = tokens.dangerAccent.opacity(tokens.isDark ? 0.22 : 0.14)
-            fgColor = tokens.destructiveInk
-            strokeColor = tokens.dangerAccent.opacity(0.40)
-        case .ghost:
-            bgColor = Color.clear
-            fgColor = colorHex != nil ? tint.adaptiveInk(for: colorScheme) : tokens.hudPrimaryInk
-            strokeColor = tokens.hairlineBorder
-        }
-
-        return Button {
-            onAction(id)
-        } label: {
-            HStack(spacing: 5) {
-                if let systemIcon, !systemIcon.isEmpty {
-                    Image(systemName: systemIcon)
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                if !title.isEmpty || (subtitle != nil && !(subtitle?.isEmpty ?? true)) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        if !title.isEmpty {
-                            Text(title)
-                                .font(tokens.bodyFont(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        if let subtitle, !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(tokens.bodyFont(size: 9.5, weight: .regular))
-                                .opacity(0.8)
-                                .lineLimit(1)
-                        }
+        let label = HStack(spacing: 4.5) {
+            if let systemIcon, !systemIcon.isEmpty {
+                Image(systemName: systemIcon)
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            if !title.isEmpty || (subtitle != nil && !(subtitle?.isEmpty ?? true)) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if !title.isEmpty {
+                        Text(title)
+                            .font(currentTokens.bodyFont(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(currentTokens.bodyFont(size: 9, weight: .regular))
+                            .opacity(0.78)
+                            .lineLimit(1)
                     }
                 }
             }
-            .foregroundColor(fgColor)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .frame(maxWidth: fillWidth ? .infinity : nil)
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(bgColor)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(strokeColor, lineWidth: borderWidth)
-            )
         }
-        .buttonStyle(.tactile)
-        .help(resolvedHelp)
-        .accessibilityLabel(title.isEmpty ? resolvedHelp : title)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5.5)
+        .frame(maxWidth: fillWidth ? .infinity : nil)
+
+        switch style {
+        case .standard:
+            Button {
+                onAction(id)
+            } label: {
+                label.foregroundColor(currentTokens.hudPrimaryInk)
+            }
+            .buttonStyle(TactileKeycapButtonStyle(cornerRadius: radius))
+            .help(resolvedHelp)
+            .accessibilityLabel(title.isEmpty ? resolvedHelp : title)
+
+        case .accent:
+            Button {
+                onAction(id)
+            } label: {
+                label.foregroundColor(tint.adaptiveInk(for: colorScheme))
+            }
+            .buttonStyle(
+                TactileKeycapButtonStyle(
+                    cornerRadius: radius,
+                    fillColor: tint.opacity(currentTokens.isDark ? 0.22 : 0.14),
+                    borderColor: tint.opacity(currentTokens.isDark ? 0.55 : 0.45)
+                )
+            )
+            .help(resolvedHelp)
+            .accessibilityLabel(title.isEmpty ? resolvedHelp : title)
+
+        case .destructive:
+            Button {
+                onAction(id)
+            } label: {
+                label.foregroundColor(currentTokens.destructiveInk.adaptiveInk(for: colorScheme))
+            }
+            .buttonStyle(
+                TactileKeycapButtonStyle(
+                    cornerRadius: radius,
+                    fillColor: currentTokens.dangerAccent.opacity(currentTokens.isDark ? 0.20 : 0.12),
+                    borderColor: currentTokens.dangerAccent.opacity(0.45)
+                )
+            )
+            .help(resolvedHelp)
+            .accessibilityLabel(title.isEmpty ? resolvedHelp : title)
+
+        case .ghost:
+            let hasExplicitColor = tone != nil || (colorHex != nil && !(colorHex?.isEmpty ?? true))
+            let fgColor = hasExplicitColor
+                ? tint.adaptiveInk(for: colorScheme)
+                : currentTokens.hudSecondaryInk
+            Button {
+                onAction(id)
+            } label: {
+                label
+                    .foregroundColor(fgColor)
+                    .background(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(currentTokens.controlFill.opacity(0.55))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(
+                                currentTokens.hairlineBorder,
+                                lineWidth: max(0.5, CGFloat(currentTokens.geometry.borderWidth) * 0.75)
+                            )
+                    )
+            }
+            .buttonStyle(.tactile)
+            .help(resolvedHelp)
+            .accessibilityLabel(title.isEmpty ? resolvedHelp : title)
+        }
     }
 
     // MARK: - Helpers
 
-    private func resolvedTint(_ colorHex: String?) -> Color {
+    private func resolvedTint(
+        tone: PurahDeclarativeNode.Tone?,
+        colorHex: String?,
+        tokens: PurahSurfaceTokens
+    ) -> Color {
+        if ThemeManager.shared.forceMonochromePods {
+            switch tone {
+            case .danger: return tokens.dangerAccent
+            case .neutral: return tokens.hudSecondaryInk
+            default: return tokens.primaryAccent
+            }
+        }
+        if let tone {
+            switch tone {
+            case .accent: return accentColor
+            case .success: return tokens.successAccent
+            case .warning: return tokens.warningAccent
+            case .danger: return tokens.dangerAccent
+            case .neutral: return tokens.hudSecondaryInk
+            }
+        }
         if let colorHex, !colorHex.isEmpty {
             return Color(hex: colorHex)
         }
-        return accentColor == .clear ? palette.primaryAccent : accentColor
+        return accentColor
     }
 
     private func resolveHorizontalAlignment(_ raw: String?) -> HorizontalAlignment {

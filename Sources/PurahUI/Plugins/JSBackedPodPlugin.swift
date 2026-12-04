@@ -167,7 +167,8 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return AnyView(
             JSDeclarativeSurfaceView(
                 plugin: self,
-                accentColor: context.accentColor,
+                store: context.store,
+                wrapsInScrollableBody: true,
                 renderNode: { [weak self] in
                     guard let self else { return nil }
                     let payload = PurahABIContextPayload.from(context: context)
@@ -279,7 +280,8 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return AnyView(
             JSDeclarativeSurfaceView(
                 plugin: self,
-                accentColor: context.accentColor,
+                store: context.store,
+                wrapsInScrollableBody: true,
                 renderNode: { [weak self] in
                     guard let self else { return nil }
                     let payload = PurahABIContextPayload.from(context: context)
@@ -300,7 +302,8 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return AnyView(
             JSDeclarativeSurfaceView(
                 plugin: self,
-                accentColor: context.accentColor,
+                store: context.store,
+                wrapsInScrollableBody: false,
                 renderNode: { [weak self] in
                     guard let self else { return nil }
                     let payload = PurahABIContextPayload.from(context: context)
@@ -319,7 +322,8 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return AnyView(
             JSDeclarativeSurfaceView(
                 plugin: self,
-                accentColor: context.accentColor,
+                store: context.store,
+                wrapsInScrollableBody: true,
                 renderNode: { [weak self] in
                     guard let self else { return nil }
                     let payload = PurahABIContextPayload.from(context: context)
@@ -459,28 +463,59 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     }
 }
 
-/// Subscribes SwiftUI to `JSBackedPodPlugin.renderRevision` so any JS state
-/// mutation immediately re-evaluates the declarative tree.
+/// Subscribes SwiftUI to `JSBackedPodPlugin.renderRevision` and `ThemeManager.shared`
+/// so JS state changes and theme pack switches both immediately re-render the tree.
+/// Drawer, stepped body, and `+N more` overview surfaces opt into `PurahScrollableBody`
+/// so tall declarative trees scroll smoothly without clipping or stealing focus.
 @MainActor
 private struct JSDeclarativeSurfaceView: View {
     let plugin: JSBackedPodPlugin
-    let accentColor: Color
+    let store: PurahWorkspaceStore
+    let wrapsInScrollableBody: Bool
     let renderNode: () -> PurahDeclarativeNode?
     let onAction: (String) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var resolvedAccentOverride: Color? {
+        guard !ThemeManager.shared.forceMonochromePods else { return nil }
+        if let customHex = store.customPodColors[plugin.manifest.id], !customHex.isEmpty {
+            return Color(hex: customHex)
+        }
+        return plugin.dynamicAccentColor(store: store)
+    }
+
     var body: some View {
         let _ = plugin.renderRevision
+        let _ = ThemeManager.shared.activeThemePackId
+        let _ = ThemeManager.shared.packStore.stateRevision
+        let _ = ThemeManager.shared.forceMonochromePods
+        let _ = colorScheme
+
         let initialState = plugin.runtimeState
         let node: PurahDeclarativeNode? = (initialState == .ready) ? renderNode() : nil
         let finalState = plugin.runtimeState
-        PurahDeclarativeViewRenderer(
+        let rendered = PurahDeclarativeViewRenderer(
             node: node,
             runtimeState: finalState,
-            accentColor: accentColor,
+            accentColor: resolvedAccentOverride,
             onAction: onAction,
             onRetry: plugin.sandbox.didFailInitialLoad ? nil : { [weak plugin] in
                 plugin?.retryAfterError()
             }
         )
+
+        if wrapsInScrollableBody {
+            PurahScrollableBody(
+                .vertical,
+                indicators: .hidden,
+                contentInsets: EdgeInsets(top: 1, leading: 2, bottom: 4, trailing: 2)
+            ) {
+                rendered
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        } else {
+            rendered
+        }
     }
 }

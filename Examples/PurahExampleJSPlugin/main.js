@@ -161,14 +161,6 @@ module.exports = {
                 isActive: false,
                 isEmphasized: true,
                 isDestructive: false
-            },
-            {
-                id: "reset-day",
-                systemIcon: "arrow.counterclockwise",
-                help: "Reset today's hydration log",
-                isActive: false,
-                isEmphasized: false,
-                isDestructive: false
             }
         ];
     },
@@ -179,28 +171,35 @@ module.exports = {
 
     renderDrawer: function(ctx) {
         var s = readState();
-        var rightTitle = s.remaining === 0 ? "Daily Goal Reached" : (s.remaining + " Cups Left");
-        var rightSubtitle = s.totalMl + " / " + (s.goal * s.cupSizeMl) + " ml today";
-        var footerNote = s.cupSizeMl + " ml per cup | Electrolytes: " + s.electrolytes + "/2";
+        var goalReached = s.remaining === 0;
+        var rightTitle = goalReached ? "Goal Reached" : (s.remaining + " Cups Left");
+        var rightSubtitle = s.totalMl + " / " + (s.goal * s.cupSizeMl) + " ml";
+        var footerNote = s.cupSizeMl + " ml per cup | Electrolytes " + s.electrolytes + "/2";
 
         return {
             type: "vstack",
-            spacing: 8,
+            spacing: 7,
             alignment: "leading",
             children: [
                 {
-                    type: "metricRing",
-                    value: String(s.cups),
-                    unit: "of " + s.goal,
-                    subtitle: Math.round(s.ratio * 100) + "% hydrated",
-                    progress: s.ratio,
-                    rightTitle: rightTitle,
-                    rightSubtitle: rightSubtitle
+                    type: "card",
+                    children: [
+                        {
+                            type: "metricRing",
+                            value: String(s.cups),
+                            unit: "of " + s.goal,
+                            subtitle: Math.round(s.ratio * 100) + "% hydrated",
+                            progress: s.ratio,
+                            rightTitle: rightTitle,
+                            rightSubtitle: rightSubtitle,
+                            tone: goalReached ? "success" : "accent"
+                        }
+                    ]
                 },
                 {
                     type: "barChart",
                     bars: buildWeeklyBars(s.ratio),
-                    height: 40
+                    height: 30
                 },
                 {
                     type: "buttonRow",
@@ -252,8 +251,7 @@ module.exports = {
                 state: s.cups >= s.goal ? "ongoing" : "normal",
                 gaugeRatio: s.ratio,
                 gaugeStyle: "solid",
-                showsRowFill: true,
-                tintColorHex: "#0A84FF"
+                showsRowFill: true
             },
             {
                 id: SUB_ELECTROLYTES,
@@ -264,8 +262,7 @@ module.exports = {
                 state: "normal",
                 gaugeRatio: clamp(s.electrolytes / 2, 0, 1),
                 gaugeStyle: "solid",
-                showsRowFill: true,
-                tintColorHex: "#30D158"
+                showsRowFill: true
             },
             {
                 id: SUB_WEEKLY,
@@ -276,8 +273,7 @@ module.exports = {
                 state: "normal",
                 gaugeRatio: avg,
                 gaugeStyle: "solid",
-                showsRowFill: true,
-                tintColorHex: "#5E5CE6"
+                showsRowFill: true
             }
         ];
     },
@@ -348,13 +344,16 @@ module.exports = {
             if (visible.indexOf(item.id) !== -1) {
                 continue;
             }
+            var rowTone = item.id === SUB_ELECTROLYTES
+                ? "success"
+                : (item.id === SUB_WEEKLY ? "neutral" : "accent");
             children.push({
                 type: "progressRow",
                 title: item.title,
                 subtitle: item.subtitle,
                 trailing: item.badge,
                 progress: item.gaugeRatio || 0,
-                colorHex: item.tintColorHex,
+                tone: rowTone,
                 actionId: item.id === SUB_ELECTROLYTES ? "add-electrolyte" : "add-cup"
             });
         }
