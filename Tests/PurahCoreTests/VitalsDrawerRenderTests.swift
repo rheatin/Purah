@@ -146,6 +146,79 @@ struct VitalsDrawerRenderTests {
         let ioBitmap = try render(io, named: "io.png")
         #expect(inkPixelCount(ioBitmap) > 500)
 
+        state.dashboardTab = .processes
+        let processSamples = [
+            ProcessInfoItem(
+                id: 101,
+                name: "Xcode",
+                cpuPercent: 42.6,
+                memoryPercent: 3.4,
+                memoryMB: 1_840,
+                networkDownBytesPerSecond: 820_000,
+                networkUpBytesPerSecond: 120_000,
+                diskReadBytesPerSecond: 4_200_000,
+                diskWriteBytesPerSecond: 910_000,
+                energyWatts: 1.8
+            ),
+            ProcessInfoItem(
+                id: 202,
+                name: "WindowServer",
+                cpuPercent: 18.2,
+                memoryPercent: 1.1,
+                memoryMB: 620,
+                networkDownBytesPerSecond: 0,
+                networkUpBytesPerSecond: 0,
+                diskReadBytesPerSecond: 40_000,
+                diskWriteBytesPerSecond: 90_000,
+                energyWatts: 0.7
+            ),
+            ProcessInfoItem(
+                id: 303,
+                name: "Purah",
+                cpuPercent: 8.4,
+                memoryPercent: 0.8,
+                memoryMB: 430,
+                networkDownBytesPerSecond: 12_000,
+                networkUpBytesPerSecond: 2_400,
+                diskReadBytesPerSecond: 12_000,
+                diskWriteBytesPerSecond: 18_000,
+                energyWatts: 0.2
+            ),
+            ProcessInfoItem(
+                id: 404,
+                name: "Safari",
+                cpuPercent: 6.1,
+                memoryPercent: 2.2,
+                memoryMB: 1_120,
+                networkDownBytesPerSecond: 2_300_000,
+                networkUpBytesPerSecond: 240_000,
+                diskReadBytesPerSecond: 20_000,
+                diskWriteBytesPerSecond: 30_000,
+                energyWatts: 0.4
+            ),
+            ProcessInfoItem(
+                id: 505,
+                name: "Terminal",
+                cpuPercent: 2.3,
+                memoryPercent: 0.4,
+                memoryMB: 180,
+                networkDownBytesPerSecond: 0,
+                networkUpBytesPerSecond: 18_000,
+                diskReadBytesPerSecond: 80_000,
+                diskWriteBytesPerSecond: 42_000,
+                energyWatts: 0.1
+            )
+        ]
+        let processes = HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: service,
+            historyOverride: [:],
+            processesOverride: processSamples
+        )
+        let processesBitmap = try render(processes, named: "processes.png")
+        #expect(inkPixelCount(processesBitmap) > 500)
+
         state.dashboardTab = .overview
         let shortOverview = HardwareVitalsDrawerView(
             state: state,

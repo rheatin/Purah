@@ -35,8 +35,8 @@ public enum VitalsProcessListBudget {
     /// One row is a name line (11.5), a 2.5pt bar, 2pt of spacing and 7pt of
     /// vertical padding, plus the 5pt gap to the next row.
     public static let rowPitch: CGFloat = 28
-    /// The tab's title row and its spacing above the first row.
-    public static let headerHeight: CGFloat = 24
+    /// The tab's title/sort row and its spacing above the first row.
+    public static let headerHeight: CGFloat = 28
 
     /// Rows the height holds, never fewer than `minimum` and never more than
     /// the processes that exist.

@@ -23,9 +23,11 @@ public final class VitalsPluginState: Sendable {
     /// Which metric the Processes inspector sorts and draws. Like
     /// `headerMetric`, this is a control selection, not disposable view state.
     public var processSortMetric: ProcessSortMetric
-    /// The range each charted band remembers. "Never chosen" resolves to the
-    /// default one-hour view; the Overview always reads 30 s directly.
-    public private(set) var metricScopes: [VitalsMetricType: VitalsTimeScope]
+    /// One range per dashboard. A tab compares several metrics against the
+    /// same window, so the range belongs to the page, not to each band.
+    /// "Never chosen" resolves to the default one-hour view; the Overview
+    /// always reads 30 s directly.
+    public private(set) var dashboardScopes: [VitalsDashboardTab: VitalsTimeScope]
     public let storage: any PurahPluginStorage
     public let vitalsService: HardwareVitalsService
 
@@ -79,24 +81,53 @@ public final class VitalsPluginState: Sendable {
         storage.set(metric.rawValue, forKey: "processSortMetric")
     }
 
-    public func scope(for metric: VitalsMetricType) -> VitalsTimeScope {
-        metricScopes[metric] ?? .hour1
+    public func scope(for tab: VitalsDashboardTab) -> VitalsTimeScope {
+        switch tab {
+        case .overview, .processes:
+            return .realTime30s
+        case .compute, .io, .power:
+            return dashboardScopes[tab] ?? .hour1
+        }
     }
 
-    public func setScope(_ scope: VitalsTimeScope, for metric: VitalsMetricType) {
-        metricScopes[metric] = scope
+    public func setScope(_ scope: VitalsTimeScope, for tab: VitalsDashboardTab) {
+        switch tab {
+        case .overview, .processes:
+            return
+        case .compute, .io, .power:
+            dashboardScopes[tab] = scope
+        }
         persistScopes()
     }
 
+    /// A metric reads the window of the page it lives on. The stepped chips
+    /// still call this shape, and they must follow the same page-wide choice
+    /// as the composite drawer.
+    public func scope(for metric: VitalsMetricType) -> VitalsTimeScope {
+        scope(for: Self.dashboardTab(for: metric))
+    }
+
+    public func setScope(_ scope: VitalsTimeScope, for metric: VitalsMetricType) {
+        setScope(scope, for: Self.dashboardTab(for: metric))
+    }
+
     private func persistScopes() {
-        // Persist raw strings, one entry at a time. Decoding a typed enum map
+        // Persist raw strings, one page at a time. Decoding a typed enum map
         // fails whole if a single stored value predates a range rename, which
-        // silently resets every metric's choice. A string map can drop just
-        // the entry that no longer resolves.
+        // silently resets every page's choice. A string map can drop just the
+        // entry that no longer resolves.
         let encoded = Dictionary(
-            uniqueKeysWithValues: metricScopes.map { ($0.key.rawValue, $0.value.rawValue) }
+            uniqueKeysWithValues: dashboardScopes.map { ($0.key.rawValue, $0.value.rawValue) }
         )
-        storage.setCodable(encoded, forKey: "metricScopes")
+        storage.setCodable(encoded, forKey: "dashboardScopes")
+    }
+
+    static func dashboardTab(for metric: VitalsMetricType) -> VitalsDashboardTab {
+        switch metric {
+        case .cpu, .gpu, .ram: return .compute
+        case .network, .disk: return .io
+        case .power: return .power
+        }
     }
 
     public init(
@@ -162,7 +193,7 @@ public final class VitalsPluginState: Sendable {
             resolvedStorage.set(clampedLimit, forKey: "maxRailMetrics")
         }
         self.thresholds = resolvedStorage.codable(forKey: "thresholds", as: VitalsColorThresholds.self) ?? VitalsColorThresholds()
-        self.metricScopes = Self.loadScopes(from: resolvedStorage)
+        self.dashboardScopes = Self.loadScopes(from: resolvedStorage)
     }
 
     public func history(for metric: VitalsMetricType) -> [VitalsHistoryPoint] {
@@ -219,23 +250,44 @@ public final class VitalsPluginState: Sendable {
         if let thresh = storage.codable(forKey: "thresholds", as: VitalsColorThresholds.self) {
             self.thresholds = thresh
         }
-        self.metricScopes = Self.loadScopes(from: storage)
+        self.dashboardScopes = Self.loadScopes(from: storage)
         refreshRailPowerVisibility()
     }
 
-    /// Reads the remembered ranges tolerantly, dropping only entries whose
-    /// metric or range no longer resolves.
+    /// Reads the remembered page ranges tolerantly. Tables written before the
+    /// range moved from each metric to each page stored `metricScopes`; lift
+    /// the first remembered metric on a page into that page's range.
     private static func loadScopes(
         from storage: any PurahPluginStorage
-    ) -> [VitalsMetricType: VitalsTimeScope] {
-        if let raw = storage.codable(forKey: "metricScopes", as: [String: String].self) {
+    ) -> [VitalsDashboardTab: VitalsTimeScope] {
+        if let raw = storage.codable(forKey: "dashboardScopes", as: [String: String].self) {
             return Dictionary(
                 uniqueKeysWithValues: raw.compactMap { key, value in
+                    guard let tab = VitalsDashboardTab(rawValue: key),
+                          let scope = VitalsTimeScope(rawValue: value) else { return nil }
+                    return (tab, scope)
+                }
+            )
+        }
+        if let legacy = storage.codable(forKey: "metricScopes", as: [String: String].self) {
+            let scopes: [VitalsMetricType: VitalsTimeScope] = Dictionary(
+                uniqueKeysWithValues: legacy.compactMap { key, value in
                     guard let metric = VitalsMetricType(rawValue: key),
                           let scope = VitalsTimeScope(rawValue: value) else { return nil }
                     return (metric, scope)
                 }
             )
+            var migrated: [VitalsDashboardTab: VitalsTimeScope] = [:]
+            for (tab, metrics) in [
+                VitalsDashboardTab.compute: [VitalsMetricType.cpu, .gpu, .ram],
+                .io: [.network, .disk],
+                .power: [.power]
+            ] {
+                if let scope = metrics.compactMap({ scopes[$0] }).first {
+                    migrated[tab] = scope
+                }
+            }
+            return migrated
         }
         return [:]
     }

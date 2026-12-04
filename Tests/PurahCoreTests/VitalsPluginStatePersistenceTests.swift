@@ -140,8 +140,8 @@ struct VitalsPluginStatePersistenceTests {
         }
     }
 
-    @Test("Each metric's chosen range persists independently")
-    func testScopePersistsPerMetric() throws {
+    @Test("Each page's chosen range persists, and metrics on one page share it")
+    func testScopePersistsPerPage() throws {
         let suite = TestDefaults.uniqueName("vitals_scope_persist")
         let (defaults, storage) = try makeStorage(suite: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -152,12 +152,15 @@ struct VitalsPluginStatePersistenceTests {
 
         let reloaded = VitalsPluginState(storage: storage)
         #expect(reloaded.scope(for: .gpu) == .hours12)
+        #expect(reloaded.scope(for: .cpu) == .hours12)
+        #expect(reloaded.scope(for: .ram) == .hours12)
         #expect(reloaded.scope(for: .network) == .minutes5)
-        #expect(reloaded.scope(for: .cpu) == .hour1)
+        #expect(reloaded.scope(for: .disk) == .minutes5)
+        #expect(reloaded.scope(for: VitalsDashboardTab.power) == .hour1)
     }
 
-    @Test("One unknown range does not reset every remembered range")
-    func testUnknownScopeKeepsOtherMetrics() throws {
+    @Test("A legacy map migrates one range per page and drops unknown keys")
+    func testLegacyScopeMapMigratesPerPage() throws {
         let suite = TestDefaults.uniqueName("vitals_scope_unknown")
         let (defaults, storage) = try makeStorage(suite: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -169,7 +172,8 @@ struct VitalsPluginStatePersistenceTests {
 
         let state = VitalsPluginState(storage: storage)
         #expect(state.scope(for: .cpu) == .minutes5)
-        #expect(state.scope(for: .gpu) == .hour1)
+        #expect(state.scope(for: .gpu) == .minutes5)
+        #expect(state.scope(for: .network) == .hour1)
     }
 
     @Test("A scope map written by an earlier build still loads")
@@ -188,7 +192,7 @@ struct VitalsPluginStatePersistenceTests {
 
         let state = VitalsPluginState(storage: storage)
         #expect(state.scope(for: .cpu) == .hours12)
-        #expect(state.scope(for: .ram) == .realTime30s)
+        #expect(state.scope(for: .ram) == .hours12)
     }
 
     @Test("Sampling defaults to one second and is written back")
