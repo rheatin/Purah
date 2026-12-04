@@ -741,4 +741,109 @@ struct JSPluginRuntimeTests {
         #expect(validated.entryScriptURL.lastPathComponent == "index.js")
         #expect(validated.manifest.id == "com.test.js.nested")
     }
+
+    // MARK: - 8. Real-Disk Example Verification (Examples/PurahExampleJSPlugin)
+
+    private static var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // PurahCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // repo root
+    }
+
+    @Test("Loads real-disk Examples/PurahExampleJSPlugin, executes actions, persists state, and renders cleanly across Liquid Native and Daylight Paper")
+    func testRealDiskExampleJSPluginEndToEnd() throws {
+        let exampleDir = Self.repoRoot.appendingPathComponent("Examples/PurahExampleJSPlugin", isDirectory: true)
+        #expect(JSPluginLoader.isJSPluginDirectory(exampleDir))
+
+        let pkg = try JSPluginLoader.validatePackage(at: exampleDir)
+        #expect(pkg.manifest.id == "com.example.js.hydration")
+        #expect(pkg.manifest.defaultDecomposed == false)
+        #expect(pkg.manifest.minimumDrawerHeight == 180.0)
+        #expect(pkg.manifest.preferredDrawerHeight == 280.0)
+        #expect(pkg.manifest.defaultDrawerWidth == 290.0)
+        #expect(pkg.manifest.isCommunity == true)
+        #expect(pkg.manifest.category == .lightweight)
+
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("js_example_disk"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        var toasts: [String] = []
+        store.onToast = { msg, _ in toasts.append(msg) }
+
+        let loader = JSPluginLoader(userDefaults: defaults)
+        let plugin = try loader.loadPlugin(from: exampleDir)
+        defer { loader.unloadPlugin(id: plugin.manifest.id) }
+
+        let ctx = makeContext(for: plugin, store: store, visibleSubItemIds: ["com.example.js.hydration-water"])
+        let payload = PurahABIContextPayload.from(context: ctx)
+
+        // Non-empty drawer, stepped items, header controls, and settings schema
+        let initialDrawer = try #require(plugin.sandbox.renderNode("renderDrawer", contextPayload: payload))
+        if case .vstack(_, _, let children) = initialDrawer {
+            #expect(children.count == 4)
+        } else {
+            Issue.record("Expected vstack root from Examples/PurahExampleJSPlugin renderDrawer")
+        }
+
+        let stepped = plugin.steppedItems(context: ctx)
+        #expect(stepped.count == 3)
+        #expect(stepped[0].showsRowFill == true)
+        #expect(stepped[0].badge == "0/8")
+
+        let rowAccessory = try #require(plugin.makeSteppedRowAccessory(subItemId: stepped[0].id, context: ctx))
+        #expect(NSHostingView(rootView: rowAccessory).fittingSize.width > 0)
+
+        let overview = try #require(plugin.makeOverviewDrawerContent(context: ctx))
+        #expect(NSHostingView(rootView: overview.frame(width: 260)).fittingSize.height > 20)
+
+        let sections = plugin.settingsSections(store: store)
+        #expect(!sections.isEmpty)
+        #expect(sections[0].items.count == 3)
+
+        #expect(plugin.headerAccessory(context: ctx)?.text == "0 ml")
+        #expect(plugin.headerTrailingItems(context: ctx).map(\.id) == ["quick-cup", "reset-day"])
+
+        // Action execution updates railBarDescriptor and persists to isolated defaults
+        plugin.performAction("add-cup", context: ctx)
+        plugin.onHeaderAction(actionId: "quick-cup", context: ctx)
+        #expect(toasts.count == 2)
+        #expect(plugin.headerAccessory(context: ctx)?.text == "500 ml")
+
+        if case .gauge(let segments, _, _, let a11y) = plugin.railBarDescriptor(context: ctx) {
+            #expect(segments.count == 1)
+            #expect(abs(segments[0].ratio - 0.25) < 0.0001)
+            #expect(a11y == "2 of 8 cups")
+        } else {
+            Issue.record("Expected .gauge railBarDescriptor after add-cup actions")
+        }
+
+        // Setting change updates goal and rail ratio (2 / 4 = 0.50)
+        plugin.onSettingChanged(key: "dailyGoal", value: "4", store: store)
+        if case .gauge(let segments, _, _, let a11y) = plugin.railBarDescriptor(context: ctx) {
+            #expect(abs(segments[0].ratio - 0.5) < 0.0001)
+            #expect(a11y == "2 of 4 cups")
+        } else {
+            Issue.record("Expected updated .gauge railBarDescriptor after dailyGoal change")
+        }
+
+        // Clean NSHostingView rendering across Liquid Native and Daylight Paper
+        let savedThemeId = ThemeManager.shared.activeThemePackId
+        defer { ThemeManager.shared.selectThemePack(id: savedThemeId) }
+
+        for themeId in [BuiltInThemePacks.liquidNative.id, BuiltInThemePacks.daylightPaper.id] {
+            ThemeManager.shared.selectThemePack(id: themeId)
+            let themedCtx = makeContext(for: plugin, store: store)
+            let drawerView = plugin.makeDrawerView(context: themedCtx).frame(width: 290)
+            let hosting = NSHostingView(rootView: drawerView)
+            #expect(hosting.fittingSize.width > 0)
+            #expect(hosting.fittingSize.height > 100)
+            #expect(plugin.runtimeState == .ready)
+        }
+
+        // Persistence across fresh sandbox on the same isolated defaults
+        loader.unloadPlugin(id: plugin.manifest.id)
+        let reloaded = try loader.loadPlugin(from: exampleDir)
+        defer { loader.unloadPlugin(id: reloaded.manifest.id) }
+        #expect(reloaded.headerAccessory(context: makeContext(for: reloaded, store: store))?.text == "500 ml")
+    }
 }

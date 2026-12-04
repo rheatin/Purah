@@ -1,32 +1,57 @@
-# Project Purah - 插件开发权威指南 (Plugin Development Guide)
+# Project Purah 插件开发指南
 
-欢迎为 **Project Purah (macOS Magnetic Edge Rails & Ambient Ergonomic Kernel)** 开发插件！
-Purah 采用模块化、解耦且强类型安全的插件架构，允许开发者（以及独立运行的 AI Coding Agent）在不修改核心布局引擎、甚至完全无需访问 Purah 宿主源码仓库的前提下，构建具备原生物理质感、全面自动适配内置主题与市场/自定义主题、高帧率动效与严密沙盒隔离的边轨小组件与抽屉卡片。
+无需修改宿主布局引擎，也无需克隆 Purah 源码仓库，即可为 Project Purah 开发边轨小组件与抽屉卡片。Purah 提供三条插件开发轨道，请按插件的功能边界选择最轻量的运行时。
 
 ---
 
-## 0. 给 AI Agent 的零上下文独立开发契约 (Zero-Context AI Agent Quick-Bootstrap Contract)
+## 0. 轨道选择与快速上手
 
-如果你是一个运行在**完全独立仓库**中的 Coding Agent，手里**没有任何 Purah 宿主源码**，仅靠本指南与单文件 `PurahExternalPluginSDK.swift`，请严格按以下步骤在一次尝试内交付 100% 合格的 Purah 插件：
+编写代码前先确定轨道。除非插件必须调用底层 macOS 框架、绘制自定义 AppKit/Metal 视图或需要超过 10 Hz 的连续动画，否则默认选择 Track 1。
 
-### Step 1 — 原封不动定位并拷贝 `PurahExternalPluginSDK.swift`（无需宿主仓库）
-按以下优先级查找官方 SDK 单文件：
-1. **标准安装路径（首选）**：
+### 三轨架构决策对照表
+
+| 维度 | Track 1：JavaScript 轻量插件（默认首选，覆盖 80% 到 90% 市场插件） | Track 2：原生 Swift C-ABI 插件（重型系统能力与自定义渲染） | Track 3：宿主内置插件（仅限核心维护者） |
+| :--- | :--- | :--- | :--- |
+| **包形态** | 包含 `manifest.json` 与 `main.js`（或 `index.js` / 自定义相对路径 `entry`）的目录 | 独立 Swift 6 Package（`Package.swift` `.dynamic` 动态库）或已编译 `.dylib`，并原样包含 `PurahExternalPluginSDK.swift` | 位于 `Sources/PurahUI/Plugins/BuiltIn/` 的宿主 Swift 源码 |
+| **职责与适用场景** | 环境指标、饮水与习惯追踪、番茄钟计时器、GitHub PR/CI 监控、天气、汇率、服务状态检查、快捷启动器、轻量任务与笔记助手 | 终端模拟器（PTY）、CoreAudio 音频可视化、SMC/IOKit 硬件遥测、系统拖放会话、富文本或 Markdown 编辑器、自定义 Metal/Canvas 渲染、直接调用 macOS 原生框架 | 随 `Purah.app` 打包分发的官方核心 Pod |
+| **边界（不适用场景）** | 不可直接调用 CoreAudio、IOKit、SMC、PTY、Metal、自定义 AppKit 视图，也不适合超过 10 Hz 的连续动画 | 简单指标或表单类工具（使用 Track 1 可免编译、零重启热更新） | 任何第三方插件或独立仓库 |
+| **编译要求** | 零编译，无需安装 Xcode 或 Swift 工具链 | `swift build -c release`（或由 **Dev: Load Package...** 自动后台编译） | 重新编译整个 Purah 宿主应用（`./build.sh` 或 `swift build`） |
+| **安装、重载与卸载** | 秒级热安装、零重启 **Reload**、即时热卸载。每个插件运行在独立的 `JavaScriptCore` `JSVirtualMachine` 与 `JSContext` 中 | 首次安装通过 `dlopen` 热挂载。更新当前进程已驻留的 `.dylib` 时，使用一键 **Restart & Load** | 需重新构建并重启 `Purah.app` |
+| **崩溃隔离** | 未捕获的 JS 异常由 `JSContext.exceptionHandler` 拦截，在抽屉内渲染错误卡片并提供 **Retry** 按钮，不会拖垮宿主 | 进程内原生二进制代码，非法指针或未捕获陷阱会导致宿主退出 | 进程内宿主原生代码 |
+| **主题自动适配** | 100% 原生 SwiftUI 渲染（`PurahDeclarativeNode` + `PurahSurfaceTokens`），无需写 CSS 或任何主题判断代码即可自动适配所有内置主题、Purah-Market 主题与 `.purahtheme` 包 | 通过 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`、`context.theme` 与 `purahUpdateContext` 适配 | 直接使用内部 `PurahSurfaceTokens`、`ThemeManager` 与 UI 组件库 |
+| **官方示例** | `Examples/PurahExampleJSPlugin/` | `Examples/PurahExamplePlugin/` | `Sources/PurahUI/Plugins/BuiltIn/` |
+
+### Track 1 快速上手（JavaScript 轻量插件）
+
+1. 新建目录并放入 `manifest.json` 与 `main.js`（目录内不要包含 `Package.swift`）。
+2. 通过 `module.exports`、`globalThis.purahPlugin` 或全局函数导出 `renderDrawer(ctx)`，按需补充 `railBarState`、`onAction`、`steppedItems`、`settingsSchema` 等钩子。
+3. 打开 Purah 设置（`Cmd + ,`），进入 **Market (Plugins)**，点击 **Dev: Load Package...** 并选中该目录。
+4. 修改 `main.js` 后，在已安装插件卡片上点击 **Reload** 即可零重启生效。完整规范见第 3 节。
+
+### Track 2 快速上手（原生 Swift C-ABI 插件）
+
+如果你的插件位于独立仓库且需要 Swift 6、SwiftUI、AppKit、Metal 或底层 macOS 系统框架：
+
+#### Step 1：原样拷贝 `PurahExternalPluginSDK.swift`
+
+按以下顺序查找官方单文件 SDK：
+1. 标准安装路径：
    `/Applications/Purah.app/Contents/Resources/PluginSDK/PurahExternalPluginSDK.swift`
-2. **任意安装路径回退（Spotlight Bundle ID 查找）**：
+2. 任意安装路径回退（通过 Spotlight Bundle ID 查找）：
    ```bash
    APP_PATH=$(mdfind "kMDItemCFBundleIdentifier == 'com.rheatin.purah'" | head -n 1)
    cp -p "$APP_PATH/Contents/Resources/PluginSDK/PurahExternalPluginSDK.swift" Sources/<YourPluginTarget>/
-   # 亦同步内置于 Bundle 资源内：
+   # 亦内置于 PurahUI 资源包内：
    # "$APP_PATH/Contents/Resources/Purah_PurahUI.bundle/Contents/Resources/Resources/PurahExternalPluginSDK.swift"
    ```
-3. **如果你当前就在 Purah 主仓库内**：
+3. 位于 Purah 主仓库内时：
    `Sources/PurahUI/Resources/PurahExternalPluginSDK.swift`
 
-> **铁律**：将 `PurahExternalPluginSDK.swift` **逐字原样**拷入你的 Target 目录 `Sources/<YourPluginTarget>/PurahExternalPluginSDK.swift`。**绝对不要手写简化、删改或重新声明 SDK 内的任何结构体、桥接符号或触觉原语**。
+> **铁律**：将 `PurahExternalPluginSDK.swift` 逐字原样拷入 `Sources/<YourPluginTarget>/PurahExternalPluginSDK.swift`，不得删改、裁剪或重新声明其中的结构体、桥接符号或触觉表面原语。
 
-### Step 2 — 规范的独立 `Package.swift`
-外部插件是零外部依赖的 Swift 6 `.dynamic` 动态库，仅链接 Apple 原生系统框架（`SwiftUI`、`AppKit`、`Foundation`、`Observation`）：
+#### Step 2：配置零外部依赖的 `Package.swift`
+
+外部原生插件编译为 Swift 6 `.dynamic` 动态库，仅链接 Apple 原生系统框架（`SwiftUI`、`AppKit`、`Foundation`、`Observation`）：
 
 ```swift
 // swift-tools-version: 6.0
@@ -47,61 +72,51 @@ let package = Package(
     targets: [
         .target(
             name: "MyPurahPlugin",
-            dependencies: [] // 严禁引入 PurahCore / PurahUI 等宿主包依赖
+            dependencies: [] // 严禁引入 PurahCore 或 PurahUI 依赖
         )
     ]
 )
 ```
 
-### Step 3 — 架构路径决策（默认必选 C-ABI 桥接）
-- **独立外部仓库 / 第三方开发者 / 自主 Agent（默认）**：**必须使用 Zero-Dependency C-ABI Bridge（`@_cdecl` + `PurahExternalPluginSDK.swift`）**。宿主通过 `Dev: Load Package...` 编译该 Swift Package 并用 `dlopen` 挂载你的 `.dylib`。
-- **宿主内置路径（`PurahPodPlugin` Swift 协议）**：**仅限**直接向 Purah 主仓库 `Sources/PurahUI/Plugins/BuiltIn/` 提交代码的内部贡献者。独立仓库永远不要尝试 `import PurahCore` 或 `import PurahUI`。
+独立仓库严禁 `import PurahCore` 或 `import PurahUI`。这两个模块仅供 Track 3 宿主内置插件在 `Sources/PurahUI/Plugins/BuiltIn/` 下使用。
 
 ---
 
 ## 1. 架构总览与核心设计原则
 
 Purah 由三大解耦模块构成：
-- **`PurahCore`**：基础数据模型、人机工程学自动排版 (`PurahWorkspaceStore.resolvedPhysicalLayout` + `SpringConstraintSolver`)、系统服务与独立存储 (`ScopedPluginStorage`)。
-- **`PurahUI`**：SwiftUI 视图体系、插件协议 (`PurahPodPlugin`)、运行时上下文 (`PurahPluginContext`)、主题引擎 (`PurahThemePack` / `PurahSurfaceTokens`) 与动态加载器 (`PluginDynamicLoader`)。
-- **`PurahApp`**：AppKit 窗口生命周期 (`AmbientRailWindow`)、高灵敏边缘监视器 (`EdgeMouseMonitor`) 与多屏协调器。
+- **`PurahCore`**：基础数据模型（`PurahPluginManifest`、`PurahDeclarativeNode`）、人机工程学自动排版（`PurahWorkspaceStore.resolvedPhysicalLayout` 与 `SpringConstraintSolver`）、系统服务与独立存储（`ScopedPluginStorage`）。
+- **`PurahUI`**：SwiftUI 视图体系、插件协议（`PurahPodPlugin`）、运行时上下文（`PurahPluginContext`）、主题引擎（`PurahThemePack` 与 `PurahSurfaceTokens`）、JavaScript 运行时（`JSPluginSandbox`、`JSPluginLoader`、`JSBackedPodPlugin`、`PurahDeclarativeViewRenderer`）与原生动态加载器（`PluginDynamicLoader`）。
+- **`PurahApp`**：AppKit 窗口生命周期（`AmbientRailWindow`）、边缘监视器（`EdgeMouseMonitor`）与多屏协调器。
 
-### 核心设计守则 (Golden Rules)：
-1. **Swift 6 并发安全**：所有 UI 与状态类型均标注 `@MainActor`，跨任务边界遵循 `Sendable`。
-2. **宿主独占边轨与卡片外壳法则 (Host-Owned Rail & Chrome Rule - 铁律)**：
-   - **严禁插件自绘 8pt 边缘轨条**：屏幕边缘的 8pt 物理轨条（无论复合模式还是分档芯片模式）100% 由宿主 (`PurahUI`) 绘制，严禁在轨条上渲染任何自定义 `NSView`、文字或图标！插件仅通过数据模型描述轨条状态（内置插件返回 `PurahRailBarDescriptor`，外部 C-ABI 插件返回 `purahRailBarStateJSON` 与 `purahSteppedItemsJSON`）。
-   - **严禁插件自绘卡片背景、顶栏或图钉/齿轮按钮**：无论是复合抽屉卡片、分档单行芯片卡，还是 `+N more` 合并总览卡，其外层背景（`.liquidDrawerBackground`）、贴轨形状、标题栏、图标块以及右侧的齿轮/图钉按钮（`PurahDrawerHeaderTools`）均 100% 由宿主绘制。插件只提供**纯主体内容视图**，并通过声明式 JSON（`purahHeaderAccessoryJSON` / `purahHeaderTrailingItemsJSON`）注入顶栏徽标或工具按钮。
-   - **严禁绕过触觉主题引擎**：插件内部禁止使用 `.ultraThinMaterial`、`.regularMaterial`、`.thinMaterial`、`.thickMaterial`、`.glassEffect` 或私自堆叠阴影。一切内部卡片、输入槽、按键必须使用 SDK 原语 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`。
-3. **宿主几何边界与最小高度不裁剪法则 (Host Clamping & Non-Clipping Invariant)**：
-   - 复合抽屉在清单中声明的 `minimumDrawerHeight` 会被宿主强制钳制在 **`>= 120.0` pt** 的人机工学下限；`preferredDrawerHeight` 必须严格大于 `minimumDrawerHeight`（宿主会强制至少 `+24.0` pt 展开区间，**绝不要把两者设成相等**）。
-   - 宿主通过 `PurahClampedPluginContainerView`（开启 `clipsToBounds = true` 与自适应零边框翻转 `NSScrollView`）将外部插件的 `NSHostingView` 严格限制在 `slotHeight` 扣除顶栏和内边距后的安全区域内：你的视图在 `minimumDrawerHeight` 下**绝对不能**出现按钮被截断、文字重叠或被迫顶翻顶栏的问题。普通变长列表和 `+N more` 总览内容推荐直接返回纯 `VStack`（由宿主统一提供滚动与裁剪）；若布局需要固定顶/底操作栏并做局部滚动，也可以安全使用 `ScrollView(.vertical)`（宿主会自动检测内层垂直 `NSScrollView` 并交出精确视口高度，避免双层滚动冲突），切勿写死超过 `minimumDrawerHeight` 的固定高度。
-4. **物理共面等高法则 (Co-Planar Rule)**：单卡片抽屉在滑出时，高度必须与母体轨条像素级等高 (`drawerHeight == barHeight`)，杜绝视觉脱节。
-5. **默认合并法则 (Default Composite Principle)**：拆解始终是显式可选的。所有插件在全新安装时默认应处于复合抽屉模式（省略 `defaultDecomposed` 或设为 `false`），仅当插件天生以多条并行芯片为核心体验时才在清单显式声明 `"defaultDecomposed": true`。用户在 Live Rail Sculptor (`⌃⌥E`) 或设置中的切换由宿主持久化，永远优先于清单默认值。
-6. **命名空间隔离持久化法则**：独立插件若使用 `UserDefaults.standard`，所有键名**必须**带插件唯一前缀（`purah.plugin.<pluginId>.<key>`）；大文件、缓存与附件必须写入 `context.storageDirectoryPath`（即 `~/Library/Application Support/Purah/Plugins/<pluginId>/`），严禁将大二进制数据塞入 `UserDefaults`。
+### 核心设计守则
 
-### 双轨开发模式对照表 (Two Development Tracks)
-
-| 维度 | 模式 A：独立外部插件开发（第三方 / AI Agent 默认首选） | 模式 B：宿主内置插件开发（仅限 Purah 仓库核心贡献者） |
-| :--- | :--- | :--- |
-| **适用人群** | 第三方开发者、社区创作者、独立仓库 AI Agent | Purah 核心维护者、官方深度内置功能研发 |
-| **工程依赖** | **完全零宿主依赖**，无需克隆 Purah 主仓库，仅依赖 `SwiftUI`、`AppKit`、`Observation` | 强依赖 `PurahCore` 与 `PurahUI` 模块 |
-| **开发方式** | 新建独立 Swift Package（`.dynamic` library），拷入单文件 `PurahExternalPluginSDK.swift` | 在 Purah 源码树 `Sources/PurahUI/Plugins/BuiltIn/` 下新增 Swift 文件 |
-| **接入契约** | `@_cdecl` C-ABI 导出符号 + `PurahExternalContext` + `PurahHostBridge.shared` | 实现 `PurahPodPlugin` 与 `PurahPodCapabilityProvider` 协议 |
-| **主题与触觉适配** | 直接使用 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton` 及 `context.theme` + `purahUpdateContext` 实时刷新 | 直接使用内部组件 `PurahSurfaceTokens`、`PurahRecessedWell`、`PurahAdaptiveTierDrawer`、`PurahSettingsControls` 等 |
-| **调试与热载** | 打开 Purah 设置面板点击 **`Dev: Load Package...`**，自动编译、签名验证与挂载 | 重新构建运行整个 Purah 宿主应用（`./build.sh` 或 Xcode） |
-| **分发形式** | 编译为 `.dylib` 动态库或分发独立 Swift Package 源码仓库 | 合并入主分支并跟随宿主版本打包分发 |
+1. **Swift 6 并发安全（Track 2 与 Track 3）**：所有 UI 与状态类型标注 `@MainActor`，跨任务载荷遵循 `Sendable`。
+2. **宿主独占边轨与卡片外壳法则**：
+   - **严禁插件自绘 8pt 边缘轨条**：屏幕边缘的 8pt 物理轨条（复合模式与分档芯片模式）100% 由宿主（`PurahUI`）绘制。插件通过数据模型描述轨条状态（Track 1 导出 `railBarState` 与 `steppedItems`，Track 2 导出 `purahRailBarStateJSON` 与 `purahSteppedItemsJSON`，Track 3 实现 `PurahRailBarDescriptor`）。
+   - **严禁插件自绘卡片背景、顶栏或图钉/齿轮按钮**：抽屉外层背景（`.liquidDrawerBackground`）、贴轨形状、标题栏、图标块与右侧齿轮/图钉按钮（`PurahDrawerHeaderTools`）均由宿主绘制。插件只提供主体内容，并通过声明式描述（`headerAccessory` / `headerTrailingItems`）扩展顶栏。
+   - **严禁绕过触觉主题引擎**：Track 1 输出 `PurahDeclarativeNode` JSON，由宿主经 `PurahSurfaceTokens` 原生渲染。Track 2 禁止使用 `.ultraThinMaterial`、`.regularMaterial`、`.thinMaterial`、`.thickMaterial`、`.glassEffect` 或私自堆叠外阴影，必须使用 `PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`。
+3. **宿主几何边界与最小高度不裁剪法则**：
+   - 宿主会将清单中的 `minimumDrawerHeight` 钳制在 `>= 120.0` pt；`preferredDrawerHeight` 必须严格大于 `minimumDrawerHeight`（宿主保底 `+24.0` pt，绝不要设成相等）。
+   - 宿主将插件主体严格限制在 `slotHeight` 扣除顶栏与内边距后的安全区域内。视图在 `minimumDrawerHeight` 下不能出现按钮截断或文字重叠。Track 2 普通变长列表与 `+N more` 总览建议直接返回纯 `VStack`（由 `PurahClampedPluginContainerView` 统一提供滚动），需要固定顶/底栏时可使用 `ScrollView(.vertical)`。
+4. **物理共面等高法则**：单卡片抽屉从屏幕边缘滑出时，高度与母体轨条严格相等（`drawerHeight == barHeight`）。
+5. **默认合并法则**：拆解始终为可选状态。除非插件核心形态本身就是多条并行芯片，否则省略 `defaultDecomposed` 或设为 `false`。用户在 Live Rail Sculptor（`⌃⌥E`）或设置中的切换由宿主持久化，永远优先于清单默认值。
+6. **命名空间隔离持久化法则**：Track 1 通过 `purah.storage` 读写，底层自动隔离在 `ScopedPluginStorage`（键名前缀 `purah.plugin.<pluginId>.`）。Track 2 若使用 `UserDefaults.standard`，所有键名必须带 `purah.plugin.<pluginId>.` 前缀，大文件与缓存写入 `context.storageDirectoryPath`（`~/Library/Application Support/Purah/Plugins/<pluginId>/`）。
 
 ---
 
 ## 2. 插件元数据清单 (`PurahPluginManifest`)
 
-每个插件必须提供静态清单（外部 C-ABI 插件通过 `@_cdecl("purahPluginManifestJSON")` 返回 JSON 字符串，内置插件提供 `nonisolated var manifest: PurahPluginManifest`）：
+每个插件必须提供静态清单：
+- Track 1（JavaScript）：插件根目录下的 `manifest.json` 文件。
+- Track 2（原生 Swift C-ABI）：由 `@_cdecl("purahPluginManifestJSON")` 返回的 UTF-8 JSON 字符串。
+- Track 3（宿主内置）：实现 `nonisolated var manifest: PurahPluginManifest`。
 
 ```swift
 public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
-    public let id: String                        // 唯一 ID（1~64 字符，仅限 A-Z a-z 0-9 . _ -，不得以 . 开头、不得包含 .. 或 /，推荐反向域名如 "com.myorg.pomodoro"）
+    public let id: String                        // 唯一 ID（1~64 字符，仅限 A-Z a-z 0-9 . _ -，不得以 . 开头、不得包含 .. 或 /）
     public var displayName: String               // 界面显示名称
-    public var systemIcon: String                // SF Symbols 图标名，如 "flame.fill"
+    public var systemIcon: String                // SF Symbols 图标名，如 "drop.fill"
     public var author: String                    // 作者或组织名
     public var version: String                   // 语义化版本号，如 "1.0.0"
     public var description: String               // 插件功能简述
@@ -109,27 +124,28 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     public var preferredZone: ZoneType           // 人体工学分区："glance"（上部速览）、"goldenAction"（中部黄金）、"quickFlick"（下部快弹）
     public var ergonomicWeight: Double           // 弹性排版权重，通常在 20.0 ~ 50.0 之间
     public var minLengthRatio: Double            // 沿屏幕全高最小预留比例，如 0.15
-    public var defaultColorHex: String           // 品牌特征色十六进制，如 "#FF6B6B"
+    public var defaultColorHex: String           // 品牌特征色十六进制，如 "#0A84FF"
     public var defaultDrawerWidth: Double        // 抽屉展开宽度（标准卡片推荐 260~320pt，终端等超宽工具可设 520pt）
     public var category: PluginFootprintCategory // "Lightweight" | "System Service" | "Heavy / Metal GPU"
-    public var permissions: [PluginPermission]   // 所需系统权限数组（见下表）
+    public var permissions: [PluginPermission]   // 所需系统权限数组
     public var website: String?                  // 可选主页 URL
     public var tags: [String]                    // 搜索与分类标签数组
     public var isCommunity: Bool                 // 第三方/社区插件设为 true
     public var downloadUrl: String?              // 可选下载地址
     public var minimumDrawerHeight: Double?      // 复合抽屉最小高度（宿主强制下限 >= 120.0pt）
     public var preferredDrawerHeight: Double?    // 复合抽屉悬停展开首选高度（必须 > minimumDrawerHeight，宿主保底 +24.0pt）
-    public var defaultDecomposed: Bool?          // 是否默认以分档芯片模式启动（需同时导出 purahSteppedItemsJSON）
-    public var pollingInterval: Double?          // 宿主代管定时轮询间隔（秒，需同时导出 purahOnPollingTick）
+    public var defaultDecomposed: Bool?          // 是否默认以分档芯片模式启动（需同时导出 steppedItems / purahSteppedItemsJSON）
+    public var pollingInterval: Double?          // 宿主代管定时轮询间隔（秒，需同时导出 onPollingTick / purahOnPollingTick）
     public var usesAI: Bool                      // 是否允许调用宿主 AI 助理（默认 false）
     public var supportsAlerts: Bool              // 是否会触发 Pod 边缘提醒（默认 false）
     public var alertStyle: PluginAlertStyle?     // 默认边缘提醒风格："breathingBeacon" | "sonarWave" | "subtleGlow"
+    public var entry: String?                    // Track 1 可选相对入口脚本路径（如 "main.js" 或 "src/index.js"）
 }
 ```
 
-### 清单 JSON 字段与枚举速查表（供 `purahPluginManifestJSON` 使用）
+### 清单 JSON 字段与枚举速查表
 
-| JSON 字段 | 类型 | 合法字符串值 / 约束 |
+| JSON 字段 | 类型 | 合法字符串值与约束 |
 | :--- | :--- | :--- |
 | `id` | `String` (**必填**) | `1...64` 字符，仅限 `A-Za-z0-9._-`，不得以 `.` 开头或含 `..`/`/`，不得与内置 ID（`vitals`, `scripts`, `terminal`, `notes`, `shelf`, `music`, `calendar`, `todo`, `clipboard`, `ai`）或已加载插件重名 |
 | `displayName` | `String` (**必填**) | UI 展示名称 |
@@ -148,14 +164,202 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
 | `minimumDrawerHeight` | `Double?` (可选) | 必须 `>= 120.0`（低于 120 会被宿主钳制到 120.0） |
 | `preferredDrawerHeight` | `Double?` (可选) | 必须严格大于 `minimumDrawerHeight`（建议 `>= minimumDrawerHeight + 60`，宿主保底 `+24.0`） |
 | `defaultDecomposed` | `Bool?` (可选) | `true` \| `false`（缺省等价 `false`，即遵循默认合并法则） |
-| `pollingInterval` | `Double?` (可选) | 宿主代管轮询周期（秒），需导出 `purahOnPollingTick` |
-| `usesAI` | `Bool` (可选，默认 `false`) | 调用 `PurahHostBridge.shared.askAI` 前必须设为 `true` |
+| `pollingInterval` | `Double?` (可选) | 宿主代管轮询周期（秒），需导出 `onPollingTick`（Track 1）或 `purahOnPollingTick`（Track 2） |
+| `usesAI` | `Bool` (可选，默认 `false`) | Track 2 调用 `PurahHostBridge.shared.askAI` 前必须设为 `true` |
 | `supportsAlerts` | `Bool` (可选，默认 `false`) | 声明后才会出现在设置的单 Pod 提醒通道列表中 |
 | `alertStyle` | `String?` (可选) | `"breathingBeacon"` \| `"sonarWave"` \| `"subtleGlow"` |
+| `entry` | `String?` (可选，仅 Track 1) | 插件目录内的相对入口脚本路径（如 `"main.js"` 或 `"src/index.js"`）。省略时 `JSPluginLoader` 依次查找 `main.js` 与 `index.js`。拒绝绝对路径、`..`、`\`、`~` 以及指向目录外的符号链接 |
 
 ---
 
-## 3. 外部插件 ABI v3 触觉表面与多主题自动适配指南（核心必读）
+## 3. Track 1：JavaScript 轻量插件开发指南
+
+Track 1 插件运行在基于 Apple 原生 `JavaScriptCore` 构建的 `JSPluginSandbox` 中。每个插件拥有独立的 `JSVirtualMachine` 与 `JSContext`，全局变量与堆内存彼此完全隔离。
+
+Track 1 不返回 HTML 或 CSS，而是返回符合 `PurahDeclarativeNode` 结构的普通 JavaScript 对象。`JSBackedPodPlugin` 解码节点树后交给 `PurahDeclarativeViewRenderer`，全部通过 `PurahSurfaceTokens` 与 `ThemeManager.shared.palette` 渲染为 100% 原生 SwiftUI 视图。所有内置主题（`Liquid Native`、`Sheikah Slate`、`Daylight Paper`、`Tactile Studio`）、Purah-Market 市场主题及自定义 `.purahtheme` 主题包均会自动生效，无需手写样式或主题分支。
+
+### 3.1 目录结构
+
+一个 Track 1 插件只需两个文件：
+
+```text
+MyHydrationPlugin/
+├── manifest.json   # 必填：符合 PurahPluginManifest 规范的清单
+└── main.js         # 入口脚本（也支持 index.js 或 manifest.entry 指定的相对路径）
+```
+
+`JSPluginLoader.isJSPluginDirectory(_:)` 将「包含 `manifest.json` 且不包含 `Package.swift`」的目录识别为 Track 1 插件。`JSPluginLoader.validatePackage(at:)` 会在加载边界执行以下校验：
+- `manifest.json` 必须能解码为合法的 `PurahPluginManifest`。
+- `manifest.id` 必须通过 `PurahPluginFileStorage.isValidPluginId(_:)`，且不能与内置插件或已加载插件重名。
+- 若声明了 `manifest.entry`，路径必须位于插件目录内部，禁止以 `/` 或 `~` 开头，禁止包含 `\` 或 `..` 路径段。
+- 禁止通过符号链接逃逸到插件目录外部。
+
+### 3.2 最小可运行示例
+
+完整实战范例（含分档芯片、行内操作按钮、总览去重、顶栏工具栏与声明式设置）请直接参考仓库中的 `Examples/PurahExampleJSPlugin/manifest.json` 与 `Examples/PurahExampleJSPlugin/main.js`。
+
+最小 `manifest.json`：
+
+```json
+{
+  "id": "com.example.js.hydration",
+  "displayName": "Hydration Pulse",
+  "systemIcon": "drop.fill",
+  "author": "Purah Community",
+  "version": "1.0.0",
+  "description": "Daily hydration gauge and quick cup counter",
+  "defaultEdge": "right",
+  "preferredZone": "glance",
+  "ergonomicWeight": 28.0,
+  "minLengthRatio": 0.14,
+  "defaultColorHex": "#0A84FF",
+  "defaultDrawerWidth": 290.0,
+  "category": "Lightweight",
+  "permissions": [],
+  "tags": ["Hydration", "Habit", "JavaScript"],
+  "isCommunity": true,
+  "minimumDrawerHeight": 180.0,
+  "preferredDrawerHeight": 280.0,
+  "defaultDecomposed": false,
+  "entry": "main.js"
+}
+```
+
+最小 `main.js`：
+
+```javascript
+function getCups() {
+    var value = purah.storage.get("cups");
+    return typeof value === "number" ? value : 0;
+}
+
+module.exports = {
+    railBarState: function(ctx) {
+        var cups = getCups();
+        return {
+            style: "gauge",
+            ratio: Math.min(1.0, cups / 8.0),
+            accessibilityValueLabel: cups + " of 8 cups"
+        };
+    },
+
+    renderDrawer: function(ctx) {
+        var cups = getCups();
+        return {
+            type: "vstack",
+            spacing: 8,
+            children: [
+                {
+                    type: "metricRing",
+                    value: String(cups),
+                    unit: "of 8",
+                    progress: Math.min(1.0, cups / 8.0),
+                    rightTitle: "Daily Hydration",
+                    rightSubtitle: (cups * 250) + " ml logged"
+                },
+                {
+                    type: "buttonRow",
+                    items: [
+                        { id: "add-cup", title: "+1 Cup", systemIcon: "drop.fill", style: "accent", help: "Log one cup" },
+                        { id: "reset-day", title: "Reset", style: "ghost", help: "Reset count" }
+                    ]
+                }
+            ]
+        };
+    },
+
+    onAction: function(actionId, ctx) {
+        if (actionId === "add-cup") {
+            var next = getCups() + 1;
+            purah.storage.set("cups", next);
+            purah.haptic("alignment");
+            purah.toast("Logged cup " + next);
+            purah.refresh();
+        } else if (actionId === "reset-day") {
+            purah.storage.set("cups", 0);
+            purah.haptic("levelChange");
+            purah.refresh();
+        }
+    }
+};
+```
+
+`JSPluginSandbox` 按以下优先级解析导出函数：
+1. `module.exports.<hookName>`（推荐）
+2. `globalThis.purahPlugin.<hookName>`
+3. 顶层全局 `function <hookName>(...)`
+
+### 3.3 `purah.*` 宿主 API 全表
+
+`JSPluginSandbox` 会自动向每个插件的 `JSContext` 注入 `purah` 与 `console` 全局对象：
+
+| 宿主 API | 参数 | 返回值 | 行为说明 |
+| :--- | :--- | :--- | :--- |
+| `purah.storage.get(key)` | `key: string` | JSON 解析值、原始 `string` 或 `null` | 从 `ScopedPluginStorage`（`purah.plugin.<pluginId>.<key>`）读取；优先 `JSON.parse`，失败则回退原始字符串 |
+| `purah.storage.set(key, value)` | `key: string`, `value: any` | `void` | 使用 `JSON.stringify` 写入 `ScopedPluginStorage`；传入 `null` 或 `undefined` 等价于删除该键 |
+| `purah.storage.remove(key)` | `key: string` | `void` | 从 `ScopedPluginStorage` 删除指定键 |
+| `purah.toast(message)` | `message: string` | `void` | 显示宿主轻提示 Toast |
+| `purah.warning(message)` | `message: string` | `void` | 显示宿主告警 Toast |
+| `purah.haptic(type)` | `type?: "alignment" \| "levelChange"` | `void` | 触发宿主触觉反馈（默认 `"alignment"`） |
+| `purah.refresh()` | 无 | `void` | 递增 `JSBackedPodPlugin.renderRevision` 并失效布局缓存，立即重绘抽屉、顶栏与轨条 |
+| `purah.openSettings()` | 无 | `void` | 打开该插件在 Purah 设置中的专属页面 |
+| `purah.dismiss()` | 无 | `void` | 当 Pod 未被图钉固定时，关闭当前抽屉 |
+| `purah.log(message)` | `message: string` | `void` | 通过 `DiagnosticLogger.shared` 在 `JSPlugin.<pluginId>` 分类下输出日志 |
+| `console.log` / `warn` / `error` | `...args` | `void` | 将参数格式化后转发至 `DiagnosticLogger.shared`（`JSPlugin.<pluginId>`） |
+
+### 3.4 导出钩子函数全表
+
+钩子接收的 `ctx` 为对应 `PurahABIContextPayload` 的普通对象（含 `pluginId`、`edge`、`railWidth`、`slotHeight`、`drawerWidth`、`isExpanded`、`isPinned`、`isDark`、`accentColorHex`、`storageDirectoryPath`、`visibleSubItemIds`、`isDecomposed`、`paletteStyle`、`primaryAccentHex`、`borderColorHex`、`grantedPermissions`、`theme`）。带额外参数的钩子中，额外参数排在 `ctx` 之前。
+
+| 导出钩子名 | 签名 | 返回类型 | 用途 |
+| :--- | :--- | :--- | :--- |
+| `renderDrawer` | `(ctx)` | `PurahDeclarativeNode` 对象 | 返回复合抽屉主体节点树，由 `PurahDeclarativeViewRenderer` 原生渲染 |
+| `onAction` | `(actionId, ctx)` | `void` | 响应 `button`、`buttonRow` 或带 `actionId` 的 `progressRow` 点击。宿主在调用后自动递增 `renderRevision` 并失效布局缓存 |
+| `railBarState` | `(ctx)` | `PurahABIRailBarState` 对象 | 描述复合模式 8pt 轨条状态（`style`: `"solid"` \| `"gauge"` \| `"segmented"`、`colorHex`、`hasContent`、`isGradient`、`ratio`、`isAlerting`、`segments`、`minimumVisibleFill`、`accessibilityValueLabel`） |
+| `headerAccessory` | `(ctx)` | `PurahHeaderAccessoryDescriptor` 对象 | 渲染标题右侧徽标或下拉菜单（`text`、`systemIcon`、`colorHex`、`isSelected`、`isEmphasized`、`menuOptions`） |
+| `headerTrailingItems` | `(ctx)` | `PurahHeaderTrailingItem` 数组 | 在齿轮与图钉左侧添加 20x20pt 工具按钮或菜单（`id`、`systemIcon`、`help`、`colorHex`、`isActive`、`isEmphasized`、`isDestructive`、`menuOptions`） |
+| `onHeaderAction` | `(actionId, ctx)` | `void` | 响应顶栏下拉菜单项或工具按钮点击 |
+| `steppedItems` | `(ctx)` | `PurahABISubItem` 数组 | 导出此钩子即启用分档芯片模式（`id`、`title`、`subtitle`、`systemIcon`、`badge`、`state`、`gaugeRatio`、`gaugeStyle`、`gaugeValue`、`showsRowFill`、`tintColorHex`、`isPinned`） |
+| `decomposedPolicy` | `(ctx)` | `PurahABIDecomposedPolicy` 对象 | 加载时读取一次，配置分档排版策略（`maxRailItems`、`minChipHeight`、`maxChipHeight`、`spacing`、`overflowStrategy`） |
+| `renderSteppedRowAccessory` | `(subItemId, ctx)` | `PurahDeclarativeNode` 对象 | 分档单行芯片右侧的内联操作视图（位于齿轮/图钉左侧） |
+| `renderSteppedBody` | `(subItemId, ctx)` | `PurahDeclarativeNode` 对象 | 芯片拉高至剩余主体高度 `>= 48pt` 时显示的渐进主体，严禁重复绘制图标、标题或徽标 |
+| `renderOverview` | `(ctx)` | `PurahDeclarativeNode` 对象 | `+N more` 合并总览抽屉内容，必须排除 `ctx.visibleSubItemIds` 中的子项 |
+| `settingsSchema` | `(ctx)` | `PurahPluginSettingSection` 数组 | 声明 Layer 2 原生设置卡片（支持 `toggle`、`segmented`、`pills`、`slider`、`stepper`、`button`、`info`） |
+| `onSettingChanged` | `(key, value, ctx)` | `void` | 声明式设置项变更回调，`value` 始终以字符串形式传入（如 `"true"`、`"false"`、`"8"`） |
+| `onRailTap` | `(subItemId, ctx)` | `boolean` | 8pt 轨条点击回调（复合模式下 `subItemId` 为 `null`）。返回 `true` 抑制宿主默认展开与震动，返回 `false` 保留默认行为 |
+| `onMount` | `()` | `void` | Pod 挂载到边轨时调用 |
+| `onUnmount` | `()` | `void` | Pod 从边轨卸载时调用 |
+| `onPollingTick` | `(ctx)` | `void` | 宿主代管定时回调，需在 `manifest.json` 声明 `pollingInterval > 0` |
+| `dynamicBarColorHex` | `(ctx)` | `"#RRGGBB"` 字符串或 `null` | 动态覆盖轨条颜色；导出后自动启用 `usesAdaptiveTelemetryColor` |
+| `dynamicAccentColorHex` | `(ctx)` | `"#RRGGBB"` 字符串或 `null` | 动态覆盖 Pod 强调色 |
+
+### 3.5 `PurahDeclarativeNode` JSON 节点规范全表
+
+每个节点必须包含扁平的 `"type"` 字段。未知类型或缺失必填字段会在边界静默返回 `nil`（fail-closed），不会破坏 SwiftUI 视图状态。
+
+| `type` | 必填字段 | 可选字段与合法值 | 宿主原生渲染行为 |
+| :--- | :--- | :--- | :--- |
+| `"vstack"` | `children: [Node]` | `spacing: number`（默认 `8`）、`alignment: "leading" \| "center" \| "trailing"`（默认 `"leading"`） | 垂直 SwiftUI `VStack` |
+| `"hstack"` | `children: [Node]` | `spacing: number`（默认 `8`）、`alignment: "top" \| "center" \| "bottom"`（默认 `"center"`） | 水平 SwiftUI `HStack` |
+| `"card"` | `children: [Node]` | `title: string`、`subtitle: string` | 使用 `tokens.cardFill`、`tokens.cardBorder`、`tokens.geometry.cardRadius` 与 `tokens.uppercaseSectionLabels` 渲染的内部卡片 |
+| `"text"` | `text: string` | `style: "title" \| "headline" \| "body" \| "caption" \| "mono" \| "metric"`（默认 `"body"`）、`colorHex: "#RRGGBB"`、`lineLimit: integer` | 主题适配字体（`tokens.displayFont` / `bodyFont` / `monoFont`）与自适应对比度墨色 |
+| `"badge"` | `text: string` | `colorHex: "#RRGGBB"` | 按深浅模式自动调整透明度的胶囊徽标 |
+| `"metricRing"` | `value: string`、`progress: number`（`0.0..1.0`） | `unit: string`、`subtitle: string`、`rightTitle: string`、`rightSubtitle: string`、`colorHex: "#RRGGBB"` | 左侧 54pt 圆形进度环配右侧标题与副标题 |
+| `"barChart"` | `bars: [{ id, label, ratio, isHighlighted?, colorHex? }]` | `height: number`（默认 `48`，下限 `24`） | 等宽竖向柱状图，轨道使用 `tokens.recessedWellFill` |
+| `"progressRow"` | `title: string`、`progress: number`（`0.0..1.0`） | `subtitle: string`、`trailing: string`、`colorHex: "#RRGGBB"`、`actionId: string` | 带标签的水平进度条；填写 `actionId` 时整行变为可点击按钮并派发 `onAction(actionId, ctx)` |
+| `"button"` | `id: string`、`title: string` | `systemIcon: string`、`subtitle: string`、`style: "standard" \| "accent" \| "destructive" \| "ghost"`（默认 `"standard"`）、`colorHex: "#RRGGBB"`、`help: string` | 占满宽度的触觉按钮，点击派发 `onAction(id, ctx)` |
+| `"buttonRow"` | `items: [{ id, title, systemIcon?, subtitle?, style?, colorHex?, help? }]` | 无 | 等宽水平按钮行（间距 6pt） |
+| `"divider"` | 无 | 无 | 使用 `tokens.hairlineBorder` 与 `tokens.geometry.borderWidth` 的细分割线 |
+| `"spacer"` | 无 | `minLength: number` | SwiftUI `Spacer(minLength:)` |
+
+### 3.6 崩溃隔离与零重启热重载
+
+- **运行时错误边界**：任意钩子抛出未捕获异常时，`JSPluginSandbox` 会将错误信息与行号记录到 `lastError`，并将 `runtimeState` 切换为 `.error(message)`。`PurahDeclarativeViewRenderer` 在抽屉内渲染 **Plugin Runtime Error** 卡片与 **Retry** 按钮（初始加载时的语法或启动异常需点击 **Reload** 重新加载后清除）。
+- **零重启热重载**：修改磁盘上的 `main.js` 或 `manifest.json` 后，在 **Market (Plugins)** 的已安装卡片上点击 **Reload**（或再次通过 **Dev: Load Package...** 选中同一目录）。`JSPluginLoader.reloadPlugin` 会卸载旧 Pod、调用旧 `JSPluginSandbox.invalidate()` 释放 `JSContext` 与 `JSVirtualMachine`，并在同一进程内重新读取文件并挂载新实例。
+
+---
+
+## 4. Track 2：外部插件 ABI v3 触觉表面与多主题自动适配指南（核心必读）
 
 Purah 默认内置 **4 套官方主题**（另有官方示例主题 `obsidian-mono` 托管于 [`Purah-Market`](https://github.com/rheatin/Purah-Market)），同时支持用户导入自定义 **`.purahtheme` / `.purahtheme/`** 主题包：
 
@@ -172,7 +376,7 @@ Purah 默认内置 **4 套官方主题**（另有官方示例主题 `obsidian-mo
 1. 宿主已经 100% 接管了**抽屉外层背景（`.liquidDrawerBackground`）**、**8pt 边缘轨条**与**抽屉顶栏**。
 2. 对于抽屉主体内部，插件只需要通过 `PurahExternalPluginSDK.swift` 提供的 **3 个空间语义原语** 来表达「凸起 (`+Z`)」、「凹陷 (`-Z`)」、「按键 (`Keycap`)」，并读取 `context.theme` (`PurahExternalThemeTokens`) 中的语义化颜色与字体令牌，就能**零修改自动适配全部内置主题、Purah-Market 市场主题及所有未来 `.purahtheme` / `.purahtheme/` 主题包**！
 
-### 3.1 SDK 三大触觉表面原语
+### 4.1 SDK 三大触觉表面原语
 
 1. **凸起信息卡 (`+Z`) — `PurahExternalElevatedCard`**
    ```swift
@@ -212,7 +416,7 @@ Purah 默认内置 **4 套官方主题**（另有官方示例主题 `obsidian-mo
    ```
    - 自动使用 `theme?.controlElevatedFill`、`theme?.controlRadius` 与 `resolvedSurfaceSpec.kinematics`（按压缩放/位移、悬停描边增强、多层按键阴影与描边栈），并自动尊重系统 `accessibilityReduceMotion` 开关。
 
-### 3.2 `PurahExternalThemeTokens` 与 `PurahExternalContext` 精确签名
+### 4.2 `PurahExternalThemeTokens` 与 `PurahExternalContext` 精确签名
 
 以下定义**逐字对应** `PurahExternalPluginSDK.swift`（ABI v3 向下兼容 v1/v2）：
 
@@ -314,7 +518,7 @@ public struct PurahExternalContext: Codable, Sendable {
 }
 ```
 
-### 3.3 核心实时响应模式：`purahUpdateContext` + `@Observable` 会话容器（必学！）
+### 4.3 核心实时响应模式：`purahUpdateContext` + `@Observable` 会话容器（必学！）
 
 宿主在以下时刻不会销毁重建你的 `NSHostingView`，而是通过 `@_cdecl("purahUpdateContext")` 将最新 `PurahExternalContext` 推入已有视图：
 - 用户在设置里**实时切换主题**（内置或市场/自定义主题）或切换**浅色/深色外观**；
@@ -379,9 +583,9 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 
 ---
 
-## 4. 完整 C-ABI 符号规范与 JSON 契约（模式 A：独立外部插件）
+## 5. Track 2：完整 C-ABI 符号规范与 JSON 契约
 
-### 4.1 C-ABI 导出符号全表（`PluginDynamicLoader` 通过 `dlsym` 发现）
+### 5.1 C-ABI 导出符号全表（`PluginDynamicLoader` 通过 `dlsym` 发现）
 
 | C-ABI 导出符号名 | 函数签名 | 必须 / 可选 | 作用与调度时机 |
 | :--- | :--- | :--- | :--- |
@@ -415,7 +619,7 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 > 1. 凡是返回静态 C 字符串（如 ABI 版本、清单 JSON、固定色值）的函数，请使用 Swift 6 线程安全的 `PurahCStringPool.internStatic(_:)`；返回动态 JSON 的函数请使用 `.toCString()` / `.encodeListToCString(...)`（底层由 `PurahCStringPool.publishTransient(_:)` 64 槽环形缓冲区托管）。**绝不要返回 `withCString { ... }` 闭包内部的局部悬垂指针，也不要依赖 `(str as NSString).utf8String` 的 autorelease 生命周期**！
 > 2. 凡是在 `purahUpdateContext` 中读取 `viewPtr` 时，**必须**使用 `Unmanaged<NSView>.fromOpaque(viewPtr).takeUnretainedValue()`（绝不要 `takeRetainedValue()`，否则会导致 ARC 双重释放崩溃）。
 
-### 4.2 数据驱动轨条与分档芯片 Wire 模型 (`PurahExternalPluginSDK.swift`)
+### 5.2 数据驱动轨条与分档芯片 Wire 模型 (`PurahExternalPluginSDK.swift`)
 
 #### 1. 复合轨条状态 (`PurahExternalRailBarState` -> `purahRailBarStateJSON`)
 ```swift
@@ -467,7 +671,7 @@ PurahExternalDecomposedPolicy(
 ).toCString()
 ```
 
-### 4.3 宿主双向通信桥 (`PurahHostBridge.shared`) 与 AI 调用
+### 5.3 宿主双向通信桥 (`PurahHostBridge.shared`) 与 AI 调用
 
 `PurahExternalPluginSDK.swift` 已自动导出 `purahSetHostActionBridge`，插件直接调用 `PurahHostBridge.shared`：
 - `expand(pluginId:)` / `dismiss(pluginId:)` / `togglePin(pluginId:)`
@@ -483,7 +687,7 @@ PurahExternalDecomposedPolicy(
 3. `privacy: "localOnly"` 仅当用户配置了本机端侧模型（Apple Intelligence）时才会放行；若配置的是远端或 CLI Agent，宿主**直接拒绝**而绝不静默外发。`<think>` 推理标签会在返回前自动剥离。
 4. 严禁在 SwiftUI `body` 中调用 `askAI`，必须由明确的交互事件触发。
 
-### 4.4 声明式顶栏与 3 层设置体系 (C-ABI 版)
+### 5.4 声明式顶栏与 3 层设置体系 (C-ABI 版)
 
 #### 声明式顶栏 (`purahHeaderAccessoryJSON` & `purahHeaderTrailingItemsJSON` & `purahOnHeaderAction`)
 ```
@@ -498,13 +702,13 @@ PurahExternalDecomposedPolicy(
 2. **Layer 2（声明式 Schema — 推荐零 UI 代码）**：导出 `purahSettingsSchemaJSON`（返回 `[PurahExternalSettingSection]`，支持 `.toggle`, `.segmented`, `.pills`, `.slider`, `.stepper`, `.button`, `.info`）和 `purahOnSettingChanged(contextJSON, key, value)`。
 3. **Layer 3（SDK 自定义设置视图）**：若需要更丰富交互，导出 `purahCreateSettingsViewWithContext`，并使用 SDK 提供的 `PurahExternalSettingsCard`、`PurahExternalSettingToggleRow`、`PurahExternalSettingPillPickerRow`、`PurahExternalSettingSliderRow`、`PurahExternalSettingStepperRow`、`PurahExternalSettingActionRow`。
 
-### 4.5 系统权限与签名说明
+### 5.5 系统权限与签名说明
 - **TCC 权限模型**：由于 macOS 将所有 TCC 授权归属于宿主 App (`com.rheatin.purah`)，外部 `.dylib` 不能自行弹窗申请权限。插件在清单 `"permissions"` 中声明所需能力后，用户可在 **系统 → 权限** 面板授予；运行时通过 `context.grantedPermissions` 判断是否已获授权。
 - **代码签名与 Hardened Runtime**：Purah 宿主在 `Purah.entitlements` 中已配置 `com.apple.security.cs.disable-library-validation` 以支持本地 `Dev: Load Package...` 加载未绑定 Team ID 的插件动态库；但加载器仍通过 `SecStaticCodeCheckValidity` 校验二进制完整性（`swift build -c release` 在 Apple Silicon macOS 上会自动生成合法 ad-hoc 签名，切勿剥离签名）。
 
 ---
 
-## 5. 完整可编译外部插件实战范例 (`Examples/PurahExamplePlugin`)
+## 6. Track 2：完整可编译外部插件实战范例 (`Examples/PurahExamplePlugin`)
 
 以下代码与仓库内置 `Examples/PurahExamplePlugin/Sources/PurahExamplePlugin/PurahExamplePlugin.swift` 保持同步，完整展示了 **ABI v3 参数化触觉原语 (`PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`) + `purahUpdateContext` 实时主题响应 + `PurahCStringPool` 线程安全导出 + 声明式轨条/顶栏 + 分档芯片与渐进披露主体 + 总览去重**：
 
@@ -767,22 +971,31 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 
 ---
 
-## 6. 本地开发与热重载工作流 (Local Development & Hot Reload)
+## 7. 本地开发与热重载工作流
 
-1. 新建独立目录与 `Package.swift`（`.library(..., type: .dynamic, ...)`），拷贝 `PurahExternalPluginSDK.swift`（原样勿改）并编写你的插件源文件。
-2. 打开 Purah 设置 (`Cmd + ,`) → **Market (Plugins)** → 点击右上角 **`Dev: Load Package...`**，选择包含 `Package.swift` 的目录或已编译的 `.dylib`。
-3. Purah 自动在后台执行 `swift build -c release`、验证签名完整性与 ABI 版本、通过 `dlopen` 挂载至边缘轨条。
-4. 修改源码后，点击右上角 **`Rebuild`** 重新编译。（注：若同一路径 `.dylib` 已在本进程内 `dlopen` 驻留，macOS 会返回缓存镜像，按提示重启 Purah 即可载入新编译的二进制镜像。）
+### Track 1（JavaScript 轻量插件，零重启）
 
-> **只认代码，不认清单**：`Dev: Load Package...` 只接受含 `Package.swift` 的目录或 `.dylib` 文件，单独的 `manifest.json` 会被拒绝。
+1. 新建插件目录，放入 `manifest.json` 与 `main.js`（或 `index.js` / `manifest.entry` 指定的相对路径），目录内不要包含 `Package.swift`。
+2. 打开 Purah 设置（`Cmd + ,`），进入 **Market (Plugins)**，点击 **Dev: Load Package...** 并选择该目录。
+3. 在审核弹窗中确认安装，插件会立即挂载至边缘轨条，无需重启 Purah。
+4. 编辑磁盘上的 `main.js` 或 `manifest.json` 后，点击已安装卡片上的 **Reload**（或再次通过 **Dev: Load Package...** 选中同一目录）。`JSPluginLoader.reloadPlugin` 会销毁旧的 `JSContext` 并在同一进程内热重载新代码，全程零重启。
+
+### Track 2（原生 Swift C-ABI 插件）
+
+1. 新建独立目录与 `Package.swift`（`.library(..., type: .dynamic, ...)`），原样拷贝 `PurahExternalPluginSDK.swift` 并编写插件源码。
+2. 打开 Purah 设置（`Cmd + ,`），进入 **Market (Plugins)**，点击 **Dev: Load Package...** 并选择包含 `Package.swift` 的目录或已编译的 `.dylib`。
+3. Purah 在后台执行 `swift build -c release`、校验代码签名与 ABI 版本，并通过 `dlopen` 挂载至边缘轨条。
+4. 修改源码后点击卡片上的 **Rebuild / Update**。若同一路径的 `.dylib` 已在本进程内 `dlopen` 驻留，macOS 会保留已映射镜像；此时按提示点击一键 **Restart & Load** 即可载入新编译的二进制镜像。
+
+> **只认代码，不认空清单**：**Dev: Load Package...** 接受 JavaScript 插件目录（`manifest.json` + 入口脚本）、Swift Package 目录（`Package.swift`）或已编译的 `.dylib`。仅含 `manifest.json` 而无脚本或 Swift Package 的目录会被拒绝。
 
 ---
 
-## 7. 模式 B：宿主内置插件开发参考 (`PurahPodPlugin` — 仅限 Purah 仓库内部)
+## 8. Track 3：宿主内置插件开发参考 (`PurahPodPlugin`，仅限 Purah 仓库内部)
 
-> ⚠️ **仅适用于直接在 Purah 主仓库内贡献内置模块的开发者**；第三方独立插件请忽略本节，直接使用第 0~6 节的 C-ABI 方案。
+> **仅适用于直接在 Purah 主仓库内贡献内置模块的开发者**。第三方独立插件请使用 Track 1（第 3 节）或 Track 2（第 4 至 6 节）。
 
-### 7.1 核心协议 (`PurahPodPlugin`)
+### 8.1 核心协议 (`PurahPodPlugin`)
 ```swift
 @MainActor
 public enum PurahRailBarDescriptor {
@@ -813,11 +1026,20 @@ public enum PurahRailBarDescriptor {
 
 ---
 
-## 8. AI Agent 交付前自检清单与验证命令 (14-Item Pre-Delivery Verification Checklist)
+## 9. AI Agent 交付前自检清单与验证命令
 
-任何独立 Coding Agent 在汇报外部插件开发完成前，**必须**在插件仓库根目录依次执行以下验证命令并逐项核对 14 条清单：
+### 9.1 Track 1（JavaScript 插件）交付核查清单
 
-### 8.1 必跑终端自检命令
+交付 Track 1 JavaScript 插件前，逐项核对：
+1. **[ ] 目录布局合法**：包含 `manifest.json` 与入口脚本（`main.js`、`index.js` 或相对路径 `manifest.entry`），不含 `Package.swift`，且无指向目录外的符号链接。
+2. **[ ] 清单字段合法且无碰撞**：`id` 满足 `^[A-Za-z0-9._-]{1,64}$` 且不与内置 ID 冲突；`minimumDrawerHeight >= 120.0` 且 `preferredDrawerHeight >= minimumDrawerHeight + 24.0`。
+3. **[ ] 声明式节点合法**：`renderDrawer`、`renderSteppedRowAccessory`、`renderSteppedBody` 与 `renderOverview` 返回的每个节点都属于 12 种 `PurahDeclarativeNode` 类型且包含全部必填字段。
+4. **[ ] 持久化与刷新闭环**：交互状态通过 `purah.storage.set` 写入隔离存储，变更后调用 `purah.refresh()`（或依赖 `onAction` / `onHeaderAction` / `onSettingChanged` 的自动版本递增）。
+5. **[ ] 无异常加载与多主题渲染**：通过 `JSPluginLoader` 或 **Dev: Load Package...** 加载后 `runtimeState == .ready`，在浅色与深色主题下均可正常渲染。
+
+### 9.2 Track 2（原生 Swift C-ABI）必跑终端自检命令
+
+独立 Coding Agent 在汇报 Track 2 原生外部插件开发完成前，必须在插件仓库根目录依次执行以下验证命令并逐项核对 14 条清单：
 
 ```bash
 # 1. Release 零警告/零错误编译（若在沙盒外环境可省略 --disable-sandbox）
@@ -834,7 +1056,7 @@ grep -rnE "PurahExternalElevatedCard|PurahExternalRecessedField|PurahExternalTac
 codesign -dv --verbose=2 .build/release/lib*.dylib
 ```
 
-### 8.2 14 项交付核查清单 (全部打勾方可交付)
+### 9.3 Track 2（原生 Swift C-ABI）14 项交付核查清单
 
 1. **[ ] SDK 原样拷贝**：`PurahExternalPluginSDK.swift` 从 `Purah.app` 或官方仓库**逐字原样拷贝**至 `Sources/<Target>/PurahExternalPluginSDK.swift`，未删改任何类型与符号。
 2. **[ ] Package 类型正确**：`Package.swift` 声明 `.library(name: "<Target>", type: .dynamic, targets: ["<Target>"])`、`platforms: [.macOS(.v14)]` 且 `dependencies: []`（零外部包依赖）。

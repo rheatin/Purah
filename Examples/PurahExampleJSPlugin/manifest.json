@@ -1,0 +1,22 @@
+{
+  "id": "com.example.js.hydration",
+  "displayName": "Hydration Pulse",
+  "systemIcon": "drop.fill",
+  "author": "Purah Community",
+  "version": "1.0.0",
+  "description": "Lightweight JavaScript example plugin: daily hydration gauge, weekly trend, and quick cup logging",
+  "defaultEdge": "right",
+  "preferredZone": "glance",
+  "ergonomicWeight": 28.0,
+  "minLengthRatio": 0.14,
+  "defaultColorHex": "#0A84FF",
+  "defaultDrawerWidth": 290.0,
+  "category": "Lightweight",
+  "permissions": [],
+  "tags": ["Hydration", "Habit", "JavaScript", "Lightweight"],
+  "isCommunity": true,
+  "minimumDrawerHeight": 180.0,
+  "preferredDrawerHeight": 280.0,
+  "defaultDecomposed": false,
+  "entry": "main.js"
+}
