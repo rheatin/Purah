@@ -2661,20 +2661,16 @@ public struct HardwareVitalsDrawerView: View {
         let metric = state.processSortMetric
         let contentHeight = max(availableHeight - 14, 0)
         let processes = processesOverride ?? metrics.topProcesses
-        // The list is sized by the drawer, not the other way round: as many
-        // rows as the height really holds, never fewer than twelve, and never
-        // more processes than exist.
+        // The drawer decides whether the list scrolls; the scroll view itself
+        // is lazy so all 500+ sampled processes are reachable without building
+        // every row up front.
         let rowsThatFit = VitalsProcessListBudget.rowsThatFit(available: contentHeight)
-        let rowCount = VitalsProcessListBudget.visibleRowCount(
-            available: contentHeight,
-            total: processes.count
-        )
         let visibleRows = ProcessInspectorRanking.ranked(
             processes,
             by: metric,
-            limit: rowCount
+            limit: processes.count
         )
-        let needsScroll = visibleRows.count > rowsThatFit
+        let needsScroll = processes.count > rowsThatFit
 
         // The bar is a relative ranking inside the visible list; the number
         // carries the absolute truth. A zero value stays a zero-width bar.
@@ -2719,7 +2715,7 @@ public struct HardwareVitalsDrawerView: View {
                     processEmptyState(tint: tint)
                 } else if needsScroll {
                     PurahScrollableBody {
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             processRows(
                                 visibleRows,
                                 metric: metric,
