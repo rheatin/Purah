@@ -25,13 +25,22 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         let storageRevision: UInt64
         let errorRevision: UInt64
         let themeRevision: UInt64
+        let appearanceMode: AppAppearanceMode
+        let isDark: Bool
+        let forceMonochromePods: Bool
         let edge: MountEdge
         let railWidth: CGFloat
         let slotHeight: CGFloat
         let drawerWidth: CGFloat
         let isExpanded: Bool
         let isPinned: Bool
+        let isDecomposed: Bool
+        let accentColor: Color
+        let paletteStyle: AppThemeStyle
+        let palettePrimaryAccent: Color
+        let paletteBorderColor: Color
         let visibleSubItemIds: Set<String>
+        let grantedPermissions: [String]
     }
 
     @ObservationIgnored private var railBarCache: (key: QueryCacheKey, value: PurahRailBarDescriptor)?
@@ -40,18 +49,36 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     @ObservationIgnored private var steppedItemsCache: (key: QueryCacheKey, value: [PurahPluginSubItem])?
 
     private func makeQueryCacheKey(context: PurahPluginContext) -> QueryCacheKey {
-        QueryCacheKey(
+        let theme = ThemeManager.shared
+        let grantedPermissions: [String]
+        if manifest.permissions.isEmpty {
+            grantedPermissions = []
+        } else {
+            grantedPermissions = manifest.permissions
+                .filter { PermissionManager.shared.status(for: $0).isGranted }
+                .map(\.rawValue)
+        }
+        return QueryCacheKey(
             renderRevision: renderRevision,
             storageRevision: sandbox.storageMutationRevision,
             errorRevision: sandbox.errorRevision,
-            themeRevision: ThemeManager.shared.packStore.stateRevision,
+            themeRevision: theme.packStore.stateRevision,
+            appearanceMode: theme.appearanceMode,
+            isDark: PurahABIContextPayload.resolvedIsDark(),
+            forceMonochromePods: theme.forceMonochromePods,
             edge: context.edge,
             railWidth: context.railWidth,
             slotHeight: context.slotHeight,
             drawerWidth: context.drawerWidth,
             isExpanded: context.isExpanded,
             isPinned: context.isPinned,
-            visibleSubItemIds: context.visibleSubItemIds
+            isDecomposed: context.store.isPodDecomposed(context.pod.id),
+            accentColor: context.accentColor,
+            paletteStyle: context.palette.style,
+            palettePrimaryAccent: context.palette.primaryAccent,
+            paletteBorderColor: context.palette.borderColor,
+            visibleSubItemIds: context.visibleSubItemIds,
+            grantedPermissions: grantedPermissions
         )
     }
 
@@ -499,6 +526,7 @@ private struct JSDeclarativeSurfaceView: View {
         let _ = plugin.renderRevision
         let _ = ThemeManager.shared.activeThemePackId
         let _ = ThemeManager.shared.packStore.stateRevision
+        let _ = ThemeManager.shared.appearanceMode
         let _ = ThemeManager.shared.forceMonochromePods
         let _ = colorScheme
 

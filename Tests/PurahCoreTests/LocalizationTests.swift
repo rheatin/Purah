@@ -497,4 +497,19 @@ struct LocalizationTests {
         #expect(reloaded.formatted("calendar.eventCount", int: 4).contains("4"))
         #expect(reloaded.formatted("hud.railsFrozen", string: "⌥⇥").contains("⌥⇥"))
     }
+
+    @Test("System locale change notification bumps observable localeRevision synchronously on main actor")
+    @MainActor
+    func testLocaleChangeNotificationBumpsRevision() {
+        let suiteName = "purah.test.l10n.notify.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let loc = LocalizationManager(userDefaults: defaults)
+        loc.currentLanguage = .system
+        let before = loc.localeRevision
+
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        #expect(loc.localeRevision == before + 1)
+    }
 }

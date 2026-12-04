@@ -51,6 +51,10 @@ public final class LocalizationManager {
         }
     }
 
+    /// Observable counter bumped on `NSLocale.currentLocaleDidChangeNotification`
+    /// so SwiftUI views observing `.system` language re-evaluate immediately.
+    public private(set) var localeRevision: UInt64 = 0
+
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
         let resolvedSystem = Self.detectSystemLanguage()
@@ -72,10 +76,11 @@ public final class LocalizationManager {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 self.cachedSystemLanguage = Self.detectSystemLanguage()
                 self.refreshActiveTable()
+                self.localeRevision &+= 1
             }
         }
     }
@@ -103,12 +108,14 @@ public final class LocalizationManager {
     }
 
     public var resolvedLanguage: AppLanguage {
+        _ = localeRevision
         let selected = currentLanguage
         return selected == .system ? cachedSystemLanguage : selected
     }
 
     public func localized(_ key: String) -> String {
         _ = currentLanguage
+        _ = localeRevision
         if let val = activeTable[key] {
             return val
         }

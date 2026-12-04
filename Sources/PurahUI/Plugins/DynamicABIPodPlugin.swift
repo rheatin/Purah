@@ -606,8 +606,28 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     }
 
     @MainActor
+    public static func resolvedIsDark() -> Bool {
+        let theme = ThemeManager.shared
+        if let fixed = theme.activeThemePack.fixedAppearanceMode {
+            return fixed == .dark
+        }
+        switch theme.appearanceMode {
+        case .dark:
+            return true
+        case .light:
+            return false
+        case .system:
+            let name = NSApplication.shared.effectiveAppearance.name
+            return name == .darkAqua
+                || name == .vibrantDark
+                || name == .accessibilityHighContrastDarkAqua
+                || name == .accessibilityHighContrastVibrantDark
+        }
+    }
+
+    @MainActor
     public static func from(context: PurahPluginContext) -> PurahABIContextPayload {
-        let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let isDark = resolvedIsDark()
         let hex = context.accentColor.toHex() ?? "#00D1FF"
         let storagePath = PurahPluginFileStorage(pluginId: context.pod.id).rootDirectory.path
         return PurahABIContextPayload(
@@ -641,7 +661,7 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
 
     @MainActor
     public static func from(store: PurahWorkspaceStore, pluginId: String) -> PurahABIContextPayload {
-        let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let isDark = resolvedIsDark()
         let pod = store.pods.first(where: { $0.id == pluginId })
         let edgeStr = (pod?.edge ?? .right) == .left ? "left" : "right"
         let hex = ThemeManager.shared.resolvedPodHex(for: pluginId, store: store, isDark: isDark)
@@ -673,7 +693,7 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     /// absent so the plugin's decoder sees the shape it expects.
     @MainActor
     public static func forLoadTime(pluginId: String) -> PurahABIContextPayload {
-        let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let isDark = resolvedIsDark()
         return PurahABIContextPayload(
             pluginId: pluginId,
             edge: "right",

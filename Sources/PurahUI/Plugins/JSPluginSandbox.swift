@@ -135,15 +135,17 @@ public final class JSPluginSandbox {
 
     public func hasExport(_ name: String) -> Bool {
         guard !isInvalidated, !didFailInitialLoad else { return false }
-        if let cached = exportAvailability[name] {
-            return cached
+        if exportAvailability[name] == true {
+            return true
         }
         guard let fn = cachedHasExportInvoker ?? context?.objectForKeyedSubscript("__purahHas"),
               !fn.isUndefined else {
             return false
         }
         let available = fn.call(withArguments: [name])?.toBool() ?? false
-        exportAvailability[name] = available
+        if available {
+            exportAvailability[name] = true
+        }
         return available
     }
 

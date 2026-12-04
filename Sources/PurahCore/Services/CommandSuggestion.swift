@@ -48,6 +48,16 @@ public enum CommandRiskClassifier {
     /// Wrapper verbs that forward execution to the next command word.
     static let wrapperCommands: Set<String> = [
         "env", "command", "exec", "nohup", "time", "nice",
+        "timeout", "xargs", "watch", "caffeinate",
+    ]
+
+    /// Wrapper short/long options that consume the following token as an argument.
+    private static let wrapperValueFlags: [String: Set<String>] = [
+        "nice": ["-n"],
+        "timeout": ["-s", "-k", "--signal", "--kill-after"],
+        "xargs": ["-i", "-j", "-l", "-n", "-p", "-d", "-e", "-s", "-a"],
+        "watch": ["-n", "--interval"],
+        "caffeinate": ["-t", "-w"],
     ]
 
     /// Substrings that make an otherwise ordinary command dangerous.
@@ -77,6 +87,10 @@ public enum CommandRiskClassifier {
         // the person cannot read what is about to run. The interpreter is
         // reached through a path more often than by bare name (`| /bin/sh`,
         // `| env bash`), so an optional directory prefix is allowed.
+        // Stripping backslashes on unquoted text is strictly monotonic toward
+        // safety: every check using `unescapedUnquoted` can only escalate to
+        // `.dangerous`, so removing `\` catches obfuscation like `| \sh` and
+        // can never downgrade a dangerous command to `.safe`.
         let unescapedUnquoted = unquoted.replacingOccurrences(of: "\\", with: "")
         if unescapedUnquoted.range(
             of: #"\|\s*(sudo\s+)?(env\s+)?([^\s|;&]*/)?(sh|bash|zsh)\b"#,
@@ -127,7 +141,17 @@ public enum CommandRiskClassifier {
                 let base = (tok as NSString).lastPathComponent
                 if wrapperCommands.contains(base) {
                     idx += 1
+                    let valueFlags = wrapperValueFlags[base] ?? []
                     while idx < tokens.count && tokens[idx].hasPrefix("-") {
+                        let flag = tokens[idx]
+                        idx += 1
+                        if flag == "--" { break }
+                        if valueFlags.contains(flag), idx < tokens.count {
+                            idx += 1
+                        }
+                    }
+                    // `timeout` always takes a mandatory duration token before the target command.
+                    if base == "timeout", idx < tokens.count, !tokens[idx].hasPrefix("-") {
                         idx += 1
                     }
                     continue
