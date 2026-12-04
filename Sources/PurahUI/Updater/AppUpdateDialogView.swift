@@ -186,6 +186,11 @@ public struct AppUpdateDialogView: View {
                     .frame(maxWidth: .infinity, minHeight: 140)
                 }
             }
+            // The dialog has a fixed window height so it does not jump while
+            // the updater moves between states. Let the status area absorb
+            // that height: the answer stays centered and the footer stays on
+            // the bottom edge instead of floating above a dead band.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider()
 
@@ -264,8 +269,8 @@ public struct AppUpdateDialogView: View {
         .frame(
             minWidth: 480,
             maxWidth: 480,
-            minHeight: 0,
-            maxHeight: .infinity,
+            minHeight: 440,
+            maxHeight: 440,
             alignment: .top
         )
         .liquidDrawerBackground(
