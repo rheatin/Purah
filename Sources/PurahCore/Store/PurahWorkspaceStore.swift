@@ -129,14 +129,6 @@ public enum OnboardingRigPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public enum OnboardingTarget: Equatable, Sendable {
-    case none
-    case dockButton(podId: String, edge: MountEdge)
-    case railPods(Set<String>)
-    case railBand(MountEdge, pods: Set<String>)
-    case guidePanel
-}
-
 @Observable
 @MainActor
 public final class PurahWorkspaceStore {
@@ -161,7 +153,10 @@ public final class PurahWorkspaceStore {
     public var hoveredPodId: String? = nil
     @ObservationIgnored private var pendingHoverPodId: String? = nil
     public var isDrawerPinned: Bool = false
-    public var pinnedDrawerItemIds: Set<String> = []
+    @ObservationIgnored private var pinnedRevision: UInt64 = 0
+    public var pinnedDrawerItemIds: Set<String> = [] {
+        didSet { pinnedRevision &+= 1 }
+    }
     public var isDraggingFromDrawer: Bool = false
     public var isDynamicBreathingEnabled: Bool = true {
         didSet { invalidateLayoutCache() }
@@ -190,11 +185,7 @@ public final class PurahWorkspaceStore {
     public var isOnboardingGuideShowingAmbientRail: Bool {
         isOnboardingGuideActive && onboardingStep == .feelTheEdge
     }
-    public var onboardingTarget: OnboardingTarget { .none }
-    public var onboardingCalloutTarget: OnboardingCalloutTarget? = nil
-    public func publishOnboardingCalloutTarget(_ target: OnboardingCalloutTarget?, owner: String, step: OnboardingGuideStep) {}
 
-    public var onboardingDidToggleDecompose: Bool = false
     public var onboardingDidCreateStack: Bool = false
     public var onboardingDidCreatePage: Bool = false
     public var onboardingDidSwitchPage: Bool = false
@@ -1078,12 +1069,9 @@ public final class PurahWorkspaceStore {
             onboardingGateProgress = 1.0
             onboardingGateCurrentValue = onboardingGateTargetValue
         }
-        if isOnboardingGuideActive && onboardingStep == .coreGrammar {
-            if onboardingActiveGrammarSubstep == "breathing" {
-                onboardingBreathingHoveredPods.insert(podId)
-            } else if onboardingActiveGrammarSubstep == "decompose" {
-                onboardingDidToggleDecompose = true
-            }
+        if isOnboardingGuideActive && onboardingStep == .coreGrammar,
+           onboardingActiveGrammarSubstep == "breathing" {
+            onboardingBreathingHoveredPods.insert(podId)
         }
         // Opening the drawer is the acknowledgment. It used to be hover, which
         // was the same moment in almost every case (hovering the rail opens the
@@ -2405,12 +2393,44 @@ public final class PurahWorkspaceStore {
         return Double(required / avail)
     }
 
+    private struct BreathingCacheKey: Equatable {
+        let revision: UInt64
+        let height: Double
+        let isDynamicBreathingEnabled: Bool
+        let isSculptingRails: Bool
+        let page: Int
+    }
+
+    private struct BreathingCacheEntry {
+        let key: BreathingCacheKey
+        let isActive: Bool
+    }
+
+    @ObservationIgnored
+    private var cachedBreathingStates: [MountEdge: BreathingCacheEntry] = [:]
+
     public func isBreathingActive(for edge: MountEdge, totalHeight: Double? = nil) -> Bool {
         guard (!isLiveRailEditingMode || isRehearsingBreathingInSculptor) && isDynamicBreathingEnabled else { return false }
         let refH = totalHeight ?? lastKnownTotalHeight[edge] ?? max(Double(availableScreenHeight(for: edge)), 600.0)
+        let isSculptingRails = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
+        let curRailPage = currentRailPage(for: edge)
+        let cacheKey = BreathingCacheKey(
+            revision: layoutRevision,
+            height: (refH * 2.0).rounded() / 2.0,
+            isDynamicBreathingEnabled: isDynamicBreathingEnabled,
+            isSculptingRails: isSculptingRails,
+            page: curRailPage
+        )
+        if let cached = cachedBreathingStates[edge], cached.key == cacheKey {
+            return cached.isActive
+        }
+
         let pages = paginatedPods(for: edge, totalHeight: refH)
-        guard !pages.isEmpty else { return false }
-        let curPage = min(max(currentRailPage(for: edge), 0), pages.count - 1)
+        guard !pages.isEmpty else {
+            cachedBreathingStates[edge] = BreathingCacheEntry(key: cacheKey, isActive: false)
+            return false
+        }
+        let curPage = min(max(curRailPage, 0), pages.count - 1)
         let pagePods = pages[curPage]
         let clusters = clusterPods(pagePods)
         let safeTop = pages.count > 1 ? 48.0 : 16.0
@@ -2420,7 +2440,6 @@ public final class PurahWorkspaceStore {
         let totalClusterGaps = Double(max(clusters.count - 1, 0)) * clusterGap
         let netAvailable = max(availableH - totalClusterGaps, Double(clusters.count) * 24.0)
 
-        let isSculptingRails = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
         let clusterMinFloors: [Double] = clusters.map { cluster in
             if cluster.count == 1 {
                 let pod = cluster[0]
@@ -2431,7 +2450,9 @@ public final class PurahWorkspaceStore {
             }
         }
         let sumMinRequired = clusterMinFloors.reduce(0.0, +)
-        return sumMinRequired > netAvailable
+        let active = sumMinRequired > netAvailable
+        cachedBreathingStates[edge] = BreathingCacheEntry(key: cacheKey, isActive: active)
+        return active
     }
 
     @ObservationIgnored
@@ -2595,9 +2616,6 @@ public final class PurahWorkspaceStore {
 
     public func paginatedPods(for edge: MountEdge, totalHeight: Double) -> [[SlotPod]] {
         lastKnownTotalHeight[edge] = totalHeight
-        let enabledPods = pods.filter { $0.edge == edge && $0.isEnabled }
-        guard !enabledPods.isEmpty else { return [] }
-
         let isSculpting = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
         let key = PaginationCacheKey(
             revision: layoutRevision,
@@ -2609,6 +2627,12 @@ public final class PurahWorkspaceStore {
         if let cached = cachedPaginatedPods[edge],
            cached.key == key {
             return cached.pages
+        }
+
+        let enabledPods = pods.filter { $0.edge == edge && $0.isEnabled }
+        guard !enabledPods.isEmpty else {
+            cachedPaginatedPods[edge] = PaginationCacheEntry(key: key, pages: [])
+            return []
         }
 
         var allEdgePods = enabledPods
@@ -2712,7 +2736,7 @@ public final class PurahWorkspaceStore {
         let hoveredPodId: String?
         let activePodId: String?
         let activeItemId: String?
-        let pinnedIds: Set<String>
+        let pinnedRevision: UInt64
         let page: Int
     }
 
@@ -2734,6 +2758,7 @@ public final class PurahWorkspaceStore {
         layoutRevision &+= 1
         cachedResolvedLayouts.removeAll()
         cachedPaginatedPods.removeAll()
+        cachedBreathingStates.removeAll()
     }
 
     public func recalculateLayout() {
@@ -2801,10 +2826,6 @@ public final class PurahWorkspaceStore {
 
     public func resolvedPhysicalLayout(for edge: MountEdge, totalHeight: Double) -> [ResolvedPodLayoutItem] {
         lastKnownTotalHeight[edge] = totalHeight
-        let allEdgePods = pods.filter { $0.edge == edge && $0.isEnabled }
-            .sorted { $0.range.start < $1.range.start }
-        guard !allEdgePods.isEmpty else { return [] }
-
         let curPage = currentRailPage(for: edge)
         let isSculptingRails = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
         let key = LayoutCacheKey(
@@ -2815,7 +2836,7 @@ public final class PurahWorkspaceStore {
             hoveredPodId: hoveredPodId,
             activePodId: activeDrawerPodId,
             activeItemId: activeDrawerItemId,
-            pinnedIds: pinnedDrawerItemIds,
+            pinnedRevision: pinnedRevision,
             page: curPage
         )
 
@@ -2825,7 +2846,10 @@ public final class PurahWorkspaceStore {
         }
 
         let pages = paginatedPods(for: edge, totalHeight: totalHeight)
-        guard !pages.isEmpty else { return [] }
+        guard !pages.isEmpty else {
+            cachedResolvedLayouts[edge] = LayoutCacheEntry(key: key, items: [])
+            return []
+        }
 
         let pageIdx = min(max(curPage, 0), pages.count - 1)
         let pagePods = pages[pageIdx]
@@ -4368,7 +4392,6 @@ public final class PurahWorkspaceStore {
         userPodsSnapshotBeforeRehearsal = nil
         userDynamicFlagBeforeRehearsal = nil
         isUsingTemporaryDemoSandbox = false
-        onboardingDidToggleDecompose = false
         onboardingDidCreateStack = false
         onboardingDidCreatePage = false
         onboardingDidSwitchPage = false
@@ -4585,7 +4608,6 @@ public final class PurahWorkspaceStore {
         // capability provider owns its own state mutation, persistence, and
         // chip auto-fitting without hardcoded podId switches in the store.
         provider?.setDecomposed(next, store: self)
-        onboardingDidToggleDecompose = true
         _ = triggerControlHaptic(.alignment)
         invalidateLayoutCache()
         savePersistentState()

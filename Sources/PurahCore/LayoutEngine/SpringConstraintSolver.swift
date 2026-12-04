@@ -28,6 +28,10 @@ public enum SpringConstraintSolver {
             return pod.minLength
         }
 
+        guard newRange.start.isFinite, newRange.length.isFinite else {
+            return allPods
+        }
+
         let isResizingOnly = abs(newRange.start - edgePods[targetIndex].range.start) < 0.0001
         let targetMinLength = effectiveMin(for: edgePods[targetIndex])
 
@@ -49,11 +53,9 @@ public enum SpringConstraintSolver {
         let absoluteMinStart = bounds.lowerBound + minSpaceAbove
         let absoluteMaxEnd = bounds.upperBound - minSpaceBelow
 
-        // The pods' minimums do not fit on this rail at all — a page carrying
-        // more pods than it has room for. No clamp is correct: clamping lands
-        // the target at start 1.0 with length 0, which the store then persists.
-        // Refusing the drag leaves the layout exactly as it was.
-        guard absoluteMinStart <= absoluteMaxEnd else { return allPods }
+        // The pods' minimums (including target's own minimum length) must fit on
+        // this rail; otherwise refuse the drag and keep the existing layout.
+        guard absoluteMinStart + targetMinLength <= absoluteMaxEnd + 1e-9 else { return allPods }
 
         var clampedStart = edgePods[targetIndex].range.start
         var clampedLength = newRange.length
@@ -67,8 +69,9 @@ public enum SpringConstraintSolver {
                 clampedStart = max(absoluteMaxEnd - clampedLength, absoluteMinStart)
             }
         } else {
-            // Unidirectional bottom resize: top coordinate anchored, downward stretch cannot push successors past minimums
-            clampedStart = edgePods[targetIndex].range.start
+            // Unidirectional bottom resize: top coordinate anchored unless already past feasible start
+            let maxFeasibleStart = max(absoluteMaxEnd - targetMinLength, absoluteMinStart)
+            clampedStart = min(max(edgePods[targetIndex].range.start, absoluteMinStart), maxFeasibleStart)
             let maxAllowedLength = max(absoluteMaxEnd - clampedStart, targetMinLength)
             clampedLength = min(max(newRange.length, targetMinLength), maxAllowedLength)
         }

@@ -45,12 +45,27 @@ public enum CommandRiskClassifier {
         "trash", "unlink", "eval",
     ]
 
+    /// Wrapper verbs that forward execution to the next command word.
+    static let wrapperCommands: Set<String> = [
+        "env", "command", "exec", "nohup", "time", "nice",
+        "timeout", "xargs", "watch", "caffeinate",
+    ]
+
+    /// Wrapper short/long options that consume the following token as an argument.
+    private static let wrapperValueFlags: [String: Set<String>] = [
+        "nice": ["-n"],
+        "timeout": ["-s", "-k", "--signal", "--kill-after"],
+        "xargs": ["-i", "-j", "-l", "-n", "-p", "-d", "-e", "-s", "-a"],
+        "watch": ["-n", "--interval"],
+        "caffeinate": ["-t", "-w"],
+    ]
+
     /// Substrings that make an otherwise ordinary command dangerous.
     static let dangerousSubstrings = [
         "git push --force", "git push -f", "git reset --hard",
         "drop database", "drop table", "truncate table",
         ":(){", "csrutil disable", "launchctl unload /system",
-        "> /dev/sd", "> /dev/disk", "dd of=/dev/",
+        "> /dev/sd", ">/dev/sd", "> /dev/disk", ">/dev/disk", "dd of=/dev/",
     ]
 
     /// Targets that turn a delete into an unrecoverable one.
@@ -72,7 +87,12 @@ public enum CommandRiskClassifier {
         // the person cannot read what is about to run. The interpreter is
         // reached through a path more often than by bare name (`| /bin/sh`,
         // `| env bash`), so an optional directory prefix is allowed.
-        if unquoted.range(
+        // Stripping backslashes on unquoted text is strictly monotonic toward
+        // safety: every check using `unescapedUnquoted` can only escalate to
+        // `.dangerous`, so removing `\` catches obfuscation like `| \sh` and
+        // can never downgrade a dangerous command to `.safe`.
+        let unescapedUnquoted = unquoted.replacingOccurrences(of: "\\", with: "")
+        if unescapedUnquoted.range(
             of: #"\|\s*(sudo\s+)?(env\s+)?([^\s|;&]*/)?(sh|bash|zsh)\b"#,
             options: .regularExpression
         ) != nil {
@@ -80,7 +100,7 @@ public enum CommandRiskClassifier {
         }
         // Quoted text is a search pattern or a message, not syntax: judging the
         // raw string made `grep -r "git push --force" .` come back dangerous.
-        if dangerousSubstrings.contains(where: { unquoted.contains($0) }) {
+        if dangerousSubstrings.contains(where: { unescapedUnquoted.contains($0) }) {
             return .dangerous
         }
 
@@ -88,7 +108,7 @@ public enum CommandRiskClassifier {
         // and `bash <(curl …)` run it with none. Text fetched at run time cannot
         // be read before it runs, so a substitution or backtick starting with a
         // downloader is judged the same as `curl … | sh`.
-        if unquoted.range(
+        if unescapedUnquoted.range(
             of: #"(\$\(|<\(|`)\s*(sudo\s+)?(env\s+)?([^\s)`;|&]*/)?(curl|wget)\b"#,
             options: .regularExpression
         ) != nil {
@@ -104,57 +124,94 @@ public enum CommandRiskClassifier {
             return .dangerous
         }
 
-        // Quotes can hide a rootish target from the unquoted segment scan:
-        // `rm -rf "/"`, and `cd /tmp && rm -rf "/"` puts it in the second segment.
-        for rawSegment in normalised.split(whereSeparator: { ";|&\n()".contains($0) }) {
-            let words = rawSegment.split(separator: " ").map {
-                String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            }
-            let arguments = words.drop { $0.contains("=") }
-            if arguments.first == "rm", arguments.dropFirst().contains(where: { rootishTargets.contains($0) }) {
-                return .dangerous
-            }
-        }
-
         var sawCaution = false
-        // `;`, `&&`, `||` and `|` each start a new command, and each has to be
-        // judged on its own: the first word is the only one that is a verb.
-        for segment in unquoted.split(whereSeparator: { ";|&\n()".contains($0) }) {
-            let words = segment.split(separator: " ").map(String.init)
-            let arguments = words.drop { $0.contains("=") }
-            guard let head = arguments.first else { continue }
+        // Judge each command segment independently. Split on shell separators
+        // outside quotes so quoted pipes (`grep -E "sh|bash"`) stay intact, then
+        // unescape/unquote each token to stop obfuscated verbs (`"sudo"`, `s\udo`,
+        // `/usr/bin/sudo`, `env sudo`, `sh "-c"`).
+        for rawSegment in Self.splitUnquotedSegments(normalised) {
+            let tokens = Self.shellWords(rawSegment)
+            var idx = 0
+            while idx < tokens.count {
+                let tok = tokens[idx]
+                if tok.contains("=") && !tok.hasPrefix("-") {
+                    idx += 1
+                    continue
+                }
+                let base = (tok as NSString).lastPathComponent
+                if wrapperCommands.contains(base) {
+                    idx += 1
+                    let valueFlags = wrapperValueFlags[base] ?? []
+                    while idx < tokens.count && tokens[idx].hasPrefix("-") {
+                        let flag = tokens[idx]
+                        idx += 1
+                        if flag == "--" { break }
+                        if valueFlags.contains(flag), idx < tokens.count {
+                            idx += 1
+                        }
+                    }
+                    // `timeout` always takes a mandatory duration token before the target command.
+                    if base == "timeout", idx < tokens.count, !tokens[idx].hasPrefix("-") {
+                        idx += 1
+                    }
+                    continue
+                }
+                break
+            }
+            guard idx < tokens.count else { continue }
 
-            // `sh -c "…"` runs whatever is in the quotes; the strip above removed it.
-            // The interpreter may be reached by path (`/bin/sh`) or carry its
-            // flag in a cluster (`zsh -lc`).
+            let head = tokens[idx]
             let headName = (head as NSString).lastPathComponent
+            let args = tokens[(idx + 1)...]
+
             if ["sh", "bash", "zsh"].contains(headName),
-               arguments.dropFirst().contains(where: {
+               args.contains(where: {
                    $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("c")
                }) {
                 return .dangerous
             }
-            if dangerousCommands.contains(head) { return .dangerous }
-            if head == "rm", arguments.dropFirst().contains(where: { rootishTargets.contains($0) }) {
+            if dangerousCommands.contains(headName) { return .dangerous }
+            if headName == "rm", args.contains(where: { rootishTargets.contains($0) }) {
                 return .dangerous
             }
-            if cautionCommands.contains(head) { sawCaution = true }
+            if headName == "git" {
+                let argList = Array(args)
+                if argList.contains("push") && (argList.contains("-f") || argList.contains("--force")) {
+                    return .dangerous
+                }
+                if argList.contains("reset") && argList.contains("--hard") {
+                    return .dangerous
+                }
+            }
+            if cautionCommands.contains(headName) { sawCaution = true }
         }
 
         // Unquoted, for the same reason the segments are: a commit message
         // that mentions `-rf` is not a recursive delete.
-        if unquoted.contains("--force") || unquoted.contains(" -rf") {
+        if unescapedUnquoted.contains("--force") || unescapedUnquoted.contains(" -rf") {
             sawCaution = true
         }
         return sawCaution ? .caution : .safe
     }
 
-    /// Drops `'…'` and `"…"` spans, so a quoted pipe or flag cannot be read as
-    /// syntax.
+    /// Drops `'…'` and `"…"` spans, honoring `\` escapes inside double quotes
+    /// and outside quotes so `echo "\"" && sudo reboot` never desynchronizes.
     static func strippingQuotes(_ text: String) -> String {
         var result = ""
         var quote: Character?
+        var escaped = false
         for character in text {
+            if escaped {
+                escaped = false
+                if quote == nil {
+                    result.append(character)
+                }
+                continue
+            }
+            if character == "\\" && quote != "'" {
+                escaped = true
+                continue
+            }
             if let current = quote {
                 if character == current { quote = nil }
                 continue
@@ -166,6 +223,101 @@ public enum CommandRiskClassifier {
             result.append(character)
         }
         return result
+    }
+
+    /// Splits a command string on `;`, `|`, `&`, `\n`, `(`, `)` outside quotes.
+    private static func splitUnquotedSegments(_ text: String) -> [String] {
+        var segments: [String] = []
+        var current = ""
+        var quote: Character?
+        var escaped = false
+        for ch in text {
+            if escaped {
+                escaped = false
+                current.append(ch)
+                continue
+            }
+            if ch == "\\" && quote != "'" {
+                escaped = true
+                current.append(ch)
+                continue
+            }
+            if let q = quote {
+                if ch == q { quote = nil }
+                current.append(ch)
+                continue
+            }
+            if ch == "\"" || ch == "'" {
+                quote = ch
+                current.append(ch)
+                continue
+            }
+            if ";|&\n()".contains(ch) {
+                if !current.trimmingCharacters(in: .whitespaces).isEmpty {
+                    segments.append(current)
+                }
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.trimmingCharacters(in: .whitespaces).isEmpty {
+            segments.append(current)
+        }
+        return segments
+    }
+
+    /// Tokenizes a single shell segment, stripping inline quotes and backslash escapes
+    /// from each word so `"sudo"`, `s\udo`, `s"u"do`, and `"-c"` resolve to the actual
+    /// executable token the shell runs.
+    private static func shellWords(_ segment: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var inToken = false
+        var quote: Character?
+        var escaped = false
+
+        for ch in segment {
+            if escaped {
+                escaped = false
+                current.append(ch)
+                inToken = true
+                continue
+            }
+            if ch == "\\" && quote != "'" {
+                escaped = true
+                inToken = true
+                continue
+            }
+            if let q = quote {
+                if ch == q {
+                    quote = nil
+                } else {
+                    current.append(ch)
+                }
+                inToken = true
+                continue
+            }
+            if ch == "\"" || ch == "'" {
+                quote = ch
+                inToken = true
+                continue
+            }
+            if ch == " " {
+                if inToken {
+                    words.append(current)
+                    current = ""
+                    inToken = false
+                }
+            } else {
+                current.append(ch)
+                inToken = true
+            }
+        }
+        if inToken {
+            words.append(current)
+        }
+        return words
     }
 }
 

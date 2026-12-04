@@ -41,37 +41,32 @@ public enum PurahSteppedCardMetrics {
     /// The card keeps the chip's height. `minChipHeight` only applies when the
     /// rail has squeezed the chip below its own ergonomic floor.
     public static func cardHeight(slotHeight: CGFloat, minChipHeight: CGFloat) -> CGFloat {
-        max(slotHeight, minChipHeight)
+        let safeSlot = slotHeight.isFinite ? max(slotHeight, 0.0) : 0.0
+        let safeMin = minChipHeight.isFinite ? max(minChipHeight, 0.0) : 0.0
+        return max(safeSlot, safeMin)
     }
 
-    /// One factor for every dimension in the row (type, icon block, spacing),
-    /// so the row can never stretch unevenly. Capped low (1.15) on purpose: the
-    /// card's width does not grow with its height, so every extra point of type
-    /// is a character the title no longer fits. Past the cap the extra height
-    /// goes to the body instead.
     public static func rowScale(cardHeight: CGFloat) -> CGFloat {
-        min(max(1.0 + (cardHeight - 40.0) / 160.0, 0.92), 1.15)
+        guard cardHeight.isFinite else { return 1.0 }
+        return min(max(1.0 + (cardHeight - 40.0) / 160.0, 0.92), 1.15)
     }
 
-    /// The row the host draws. Never taller than the card it sits in.
     public static func rowHeight(cardHeight: CGFloat) -> CGFloat {
-        min(baseRowHeight * rowScale(cardHeight: cardHeight),
-            max(cardHeight - verticalPadding * 2, 0))
+        let safeHeight = cardHeight.isFinite ? max(cardHeight, 0.0) : 0.0
+        return min(baseRowHeight * rowScale(cardHeight: safeHeight),
+            max(safeHeight - verticalPadding * 2, 0))
     }
 
-    /// Content height the plugin body is given. Zero is allowed: a
-    /// minimum-size chip is its row and nothing else.
     public static func bodyHeight(cardHeight: CGFloat) -> CGFloat {
-        let inner = max(cardHeight - verticalPadding * 2, 0)
-        let row = rowHeight(cardHeight: cardHeight)
-        // No gap when there is no body: a squeezed chip is all row.
+        let safeHeight = cardHeight.isFinite ? max(cardHeight, 0.0) : 0.0
+        let inner = max(safeHeight - verticalPadding * 2, 0)
+        let row = rowHeight(cardHeight: safeHeight)
         return max(inner - row - (inner > row ? rowGap : 0), 0)
     }
 
-    /// Keeps an expanded card on screen: never past the bottom inset, never
-    /// above the top safe band.
     public static func verticalShift(itemTop: CGFloat, cardHeight: CGFloat, screenHeight: CGFloat) -> CGFloat {
-        let bottomOverflow = max(itemTop + cardHeight - (screenHeight - 12.0), 0.0)
+        guard itemTop.isFinite, cardHeight.isFinite, screenHeight.isFinite else { return 0.0 }
+        let bottomOverflow = max(itemTop + max(cardHeight, 0.0) - (screenHeight - 12.0), 0.0)
         let roomAbove = max(itemTop - 16.0, 0.0)
         return min(bottomOverflow, roomAbove)
     }
@@ -152,22 +147,25 @@ public struct PurahDecomposedPolicy: Sendable, Codable, Equatable {
         isDynamicAccordion: Bool
     ) -> DecomposedSubItemLayout {
         let safeSpan = spanHeight.isFinite ? max(spanHeight, 0.0) : 0.0
+        let safeRawCount = max(rawCount, 0)
         let minChip = safeMinChipHeight
         let spacing = safeSpacing
         let denominator = minChip + spacing
-        let capacity: CGFloat = denominator > 0 && denominator.isFinite
-            ? (safeSpan + spacing) / denominator
-            : 0.0
-        // Clamp the floating-point capacity before converting to Int: a huge
-        // finite spanHeight would otherwise overflow `Int(capacity)` and trap.
         let safeLimit = max(min(maxRailItems, 1_000_000), 1)
+        let numerator = safeSpan + spacing
+        let capacity: CGFloat
+        if denominator > 0 && denominator.isFinite {
+            capacity = numerator.isFinite ? (numerator / denominator) : CGFloat(safeLimit)
+        } else {
+            capacity = 0.0
+        }
         let clampedCapacity = capacity.isFinite
             ? min(max(capacity, 0.0), CGFloat(safeLimit))
-            : 0.0
+            : CGFloat(safeLimit)
         let maxAllowed = isDynamicAccordion
             ? safeLimit
             : max(Int(clampedCapacity), 1)
-        let count = min(rawCount, maxAllowed)
+        let count = min(safeRawCount, maxAllowed)
         let safeCount = max(count, 1)
         let totalSpacing = spacing * CGFloat(safeCount - 1)
         let effectiveMinChipH: CGFloat = isDynamicAccordion ? 6.0 : minChip

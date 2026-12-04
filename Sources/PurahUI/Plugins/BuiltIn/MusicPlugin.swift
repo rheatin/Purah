@@ -3,45 +3,6 @@ import AppKit
 import PurahCore
 import UniformTypeIdentifiers
 
-public struct MusicRailBarContainerView: View {
-    public let state: MusicPluginState
-    public let store: PurahWorkspaceStore
-    public let slotHeight: CGFloat
-    public let railWidth: CGFloat
-
-    public init(state: MusicPluginState, store: PurahWorkspaceStore, slotHeight: CGFloat, railWidth: CGFloat) {
-        self.state = state
-        self.store = store
-        self.slotHeight = slotHeight
-        self.railWidth = railWidth
-    }
-
-    public var body: some View {
-        let storeTrack = store._musicTrack
-        let liveTrack = storeTrack.isPlaying ? storeTrack : (!storeTrack.title.isEmpty ? storeTrack : state.track)
-        let hasTrack = !liveTrack.title.isEmpty
-        // No track, no transport: a dormant amp is not a play button.
-        let isPlaying = hasTrack
-            && (storeTrack.isPlaying || state.isPlaying || (state.currentAudioLevel > 0.008))
-
-        WaveMeterAmbientView(
-            style: state.railStyle,
-            subStyle: state.dynamicSubStyle,
-            track: liveTrack,
-            progress: liveTrack.calculatedProgress,
-            samples: hasTrack ? liveTrack.waveformSamples : [],
-            isPlaying: isPlaying,
-            isAnimated: hasTrack && state.isWaveformAnimationEnabled,
-            height: slotHeight,
-            barWidth: railWidth
-        )
-        .frame(width: railWidth, height: slotHeight)
-        .onAppear {
-            state.syncAudioLatencyOffset()
-        }
-    }
-}
-
 // MARK: - Music Plugin
 public struct MusicPlugin: PurahPodPlugin {
     public nonisolated let manifest = PurahPluginManifest(
