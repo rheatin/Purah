@@ -73,13 +73,13 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
         }
         .padding(2)
         .frame(height: height)
-        .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous)
-                .fill(tokens.controlFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous)
-                .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        // A tab rail is a slot cut into the surface, not a raised plate. The
+        // theme's recessed-well chrome keeps it in the same material family as
+        // the drawer (Liquid's translucent HUD glass especially) instead of
+        // stamping a solid `controlFill` block with a bright hairline on top.
+        .purahRecessedWell(
+            cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2,
+            accentColor: tint
         )
     }
 }
