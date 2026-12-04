@@ -3,7 +3,7 @@ import Testing
 import Foundation
 @testable import PurahCore
 
-@Suite("Localization Engine Tests")
+@Suite("Localization Engine Tests", .serialized)
 @MainActor
 struct LocalizationTests {
     @Test("Translates keys to English correctly")

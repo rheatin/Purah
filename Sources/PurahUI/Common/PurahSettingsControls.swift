@@ -445,6 +445,7 @@ public struct PurahSettingToggleRow: View {
                 .labelsHidden()
                 .tint(tokens.primaryAccent)
                 .purahRowAccessibility(title, detail: subtitle)
+                .help(subtitle ?? title)
         }
     }
 }
