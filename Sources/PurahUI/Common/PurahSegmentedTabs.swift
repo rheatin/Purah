@@ -73,13 +73,6 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
         }
         .padding(2)
         .frame(height: height)
-        .background(PurahTabRailChrome.shape(tokens).fill(PurahTabRailChrome.fill(tokens)))
-        .overlay(
-            PurahTabRailChrome.shape(tokens)
-                .strokeBorder(
-                    PurahTabRailChrome.border(tokens),
-                    lineWidth: PurahTabRailChrome.borderWidth
-                )
-        )
+        .purahTabRailPlate(tokens)
     }
 }

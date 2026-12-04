@@ -398,27 +398,16 @@ public struct PurahHeaderGroup<Content: View>: View {
 
     public var body: some View {
         let tokens = self.tokens
-        let shape = PurahTabRailChrome.shape(tokens)
 
         HStack(spacing: PurahHeaderMetrics.groupSpacing) {
             content
         }
         .padding(showsSurface ? 2 : 0)
-        .background(
-            shape.fill(showsSurface ? PurahTabRailChrome.fill(tokens) : Color.clear)
-        )
-        .overlay(
-            Group {
-                if showsSurface {
-                    shape
-                        .strokeBorder(
-                            PurahTabRailChrome.border(tokens),
-                            lineWidth: PurahTabRailChrome.borderWidth
-                        )
-                    .allowsHitTesting(false)
-                }
+        .background {
+            if showsSurface {
+                Color.clear.purahTabRailPlate(tokens)
             }
-        )
+        }
     }
 }
 
