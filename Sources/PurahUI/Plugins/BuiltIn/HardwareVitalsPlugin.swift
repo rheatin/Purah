@@ -63,6 +63,7 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         PurahHeaderAccessoryDescriptor.menu(
             text: headerMetricValue,
             systemIcon: state.headerMetric.systemIcon,
+            colorHex: headerAccentHex(),
             options: VitalsMetricType.allCases.map { metric in
                 PurahHeaderMenuOption(
                     id: Self.headerMetricActionId(for: metric),
@@ -75,14 +76,30 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
     }
 
     public func headerTrailingItems(context: PurahPluginContext) -> [PurahHeaderTrailingItem] {
-        VitalsDashboardTab.allCases.map { tab in
+        // Navigation chrome follows the theme accent. The pod's dynamic accent
+        // is its health colour (green/yellow/red), which is the rail gauge's
+        // job; tinting the tabs and the metric pill with it made a healthy
+        // Vitals header read green inside a blue Liquid drawer.
+        let accentHex = headerAccentHex()
+        return VitalsDashboardTab.allCases.map { tab in
             PurahHeaderTrailingItem.button(
                 id: Self.headerTabActionId(for: tab),
                 systemIcon: tab.icon,
                 help: tab.title,
+                colorHex: accentHex,
                 isActive: state.dashboardTab == tab
             )
         }
+    }
+
+    /// The exact accent the drawer chrome uses. `palette.primaryAccent` follows
+    /// `Color.accentColor` for system-semantic themes, which is close to but
+    /// not always the variant accent the Vitals tiles are painted with.
+    private func headerAccentHex() -> String? {
+        let systemScheme: ColorScheme = NSApp?.effectiveAppearance
+            .bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        let scheme = ThemeManager.shared.effectiveColorScheme(fallback: systemScheme)
+        return ThemeManager.shared.surfaceTokens(for: scheme).primaryAccent.toHex()
     }
 
     public func onHeaderAction(actionId: String, context: PurahPluginContext) {

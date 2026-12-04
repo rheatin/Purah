@@ -642,12 +642,7 @@ public struct HardwareVitalsDrawerView: View {
                     case .processes:
                         processesTabContent(
                             metrics: metrics,
-                            availableHeight: max(proxy.size.height - 12, 0),
-                            cpuColor: cpuColor,
-                            ramColor: ramColor,
-                            netColor: netColor,
-                            diskColor: diskColor,
-                            powerColor: powerColor
+                            availableHeight: max(proxy.size.height - 12, 0)
                         )
                     }
                 }
@@ -910,12 +905,7 @@ public struct HardwareVitalsDrawerView: View {
                 processListSection(
                     metrics: metrics,
                     height: split.list,
-                    metric: .cpu,
-                    cpuColor: cpuColor,
-                    ramColor: ramColor,
-                    netColor: netColor,
-                    diskColor: diskColor,
-                    powerColor: powerColor
+                    metric: .cpu
                 )
             }
         }
@@ -1734,12 +1724,7 @@ public struct HardwareVitalsDrawerView: View {
                 processListSection(
                     metrics: metrics,
                     height: split.list,
-                    metric: .cpu,
-                    cpuColor: cpuColor,
-                    ramColor: ramColor,
-                    netColor: netColor,
-                    diskColor: diskColor,
-                    powerColor: powerColor
+                    metric: .cpu
                 )
             }
         }
@@ -2079,12 +2064,7 @@ public struct HardwareVitalsDrawerView: View {
                 processListSection(
                     metrics: metrics,
                     height: split.list,
-                    metric: .network,
-                    cpuColor: cpuColor,
-                    ramColor: ramColor,
-                    netColor: netColor,
-                    diskColor: diskColor,
-                    powerColor: powerColor
+                    metric: .network
                 )
             }
         }
@@ -2344,12 +2324,7 @@ public struct HardwareVitalsDrawerView: View {
                 processListSection(
                     metrics: metrics,
                     height: split.list,
-                    metric: .power,
-                    cpuColor: cpuColor,
-                    ramColor: ramColor,
-                    netColor: netColor,
-                    diskColor: diskColor,
-                    powerColor: powerColor
+                    metric: .power
                 )
             }
         }
@@ -2681,12 +2656,7 @@ public struct HardwareVitalsDrawerView: View {
     // MARK: - Tab: Processes
     private func processesTabContent(
         metrics: HardwareVitalsInfo,
-        availableHeight: CGFloat,
-        cpuColor: Color,
-        ramColor: Color,
-        netColor: Color,
-        diskColor: Color,
-        powerColor: Color
+        availableHeight: CGFloat
     ) -> some View {
         let metric = state.processSortMetric
         let contentHeight = max(availableHeight - 14, 0)
@@ -2710,7 +2680,7 @@ public struct HardwareVitalsDrawerView: View {
         // carries the absolute truth. A zero value stays a zero-width bar.
         let largest = visibleRows.map { metric.value(for: $0) }.max() ?? 0
         let scale = max(largest, 0.000_001)
-        let tint = processIdentityColor(for: metric).adaptiveInk(for: colorScheme)
+        let tint = processAccent
         let segments: [PurahSegmentedTabs<ProcessSortMetric>.Segment] =
             ProcessSortMetric.allCases.map { candidate in
                 .init(candidate, title: candidate.title)
@@ -2753,27 +2723,20 @@ public struct HardwareVitalsDrawerView: View {
                             processRows(
                                 visibleRows,
                                 metric: metric,
-                                scale: scale,
-                                cpuColor: cpuColor,
-                                ramColor: ramColor,
-                                netColor: netColor,
-                                diskColor: diskColor,
-                                powerColor: powerColor
+                                scale: scale
                             )
                         }
                     }
-                    .frame(height: CGFloat(rowsThatFit) * VitalsProcessListBudget.rowPitch)
+                    // The scroll view owns every point the header leaves over.
+                    // Sizing it to `rowsThatFit * rowPitch` instead left the
+                    // remainder of the card as dead space below the last row.
+                    .frame(maxHeight: .infinity)
                 } else {
                     VStack(spacing: 0) {
                         processRows(
                             visibleRows,
                             metric: metric,
-                            scale: scale,
-                            cpuColor: cpuColor,
-                            ramColor: ramColor,
-                            netColor: netColor,
-                            diskColor: diskColor,
-                            powerColor: powerColor
+                            scale: scale
                         )
                     }
                     Spacer(minLength: 0)
@@ -2783,7 +2746,10 @@ public struct HardwareVitalsDrawerView: View {
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minHeight: max(availableHeight, 0), alignment: .top)
+        // A fixed height, not a minimum: the tile lives inside a scroll view,
+        // so a minimum would let the tile stretch while its content stayed at
+        // its natural height, leaving a void at the bottom of the card.
+        .frame(height: max(availableHeight, 0), alignment: .top)
     }
 
     private func processEmptyState(tint: Color) -> some View {
@@ -2802,12 +2768,7 @@ public struct HardwareVitalsDrawerView: View {
     private func processRows(
         _ rows: [ProcessInfoItem],
         metric: ProcessSortMetric,
-        scale: Double,
-        cpuColor: Color,
-        ramColor: Color,
-        netColor: Color,
-        diskColor: Color,
-        powerColor: Color
+        scale: Double
     ) -> some View {
         ForEach(Array(rows.enumerated()), id: \.element.id) { index, proc in
             if index > 0 {
@@ -2821,11 +2782,6 @@ public struct HardwareVitalsDrawerView: View {
                 rank: index + 1,
                 metric: metric,
                 scale: scale,
-                cpuColor: cpuColor,
-                ramColor: ramColor,
-                netColor: netColor,
-                diskColor: diskColor,
-                powerColor: powerColor,
                 isHovered: hoveredProcessID == proc.id
             )
             .onHover { hovering in
@@ -2844,12 +2800,7 @@ public struct HardwareVitalsDrawerView: View {
     private func processListSection(
         metrics: HardwareVitalsInfo,
         height: CGFloat,
-        metric: ProcessSortMetric,
-        cpuColor: Color,
-        ramColor: Color,
-        netColor: Color,
-        diskColor: Color,
-        powerColor: Color
+        metric: ProcessSortMetric
     ) -> some View {
         let rows = VitalsProcessListBudget.rowsThatFit(available: max(height - 12, 0))
         let processes = processesOverride ?? metrics.topProcesses
@@ -2861,7 +2812,7 @@ public struct HardwareVitalsDrawerView: View {
         let largest = visibleRows.map { metric.value(for: $0) }.max() ?? 0
         let scale = max(largest, 0.000_001)
 
-        let tint = processIdentityColor(for: metric).adaptiveInk(for: colorScheme)
+        let tint = processAccent
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
@@ -2912,12 +2863,7 @@ public struct HardwareVitalsDrawerView: View {
                     processRows(
                         visibleRows,
                         metric: metric,
-                        scale: scale,
-                        cpuColor: cpuColor,
-                        ramColor: ramColor,
-                        netColor: netColor,
-                        diskColor: diskColor,
-                        powerColor: powerColor
+                        scale: scale
                     )
                 }
                 Spacer(minLength: 0)
@@ -2934,28 +2880,14 @@ public struct HardwareVitalsDrawerView: View {
         rank: Int,
         metric: ProcessSortMetric,
         scale: Double,
-        cpuColor: Color,
-        ramColor: Color,
-        netColor: Color,
-        diskColor: Color,
-        powerColor: Color,
         isHovered: Bool
     ) -> some View {
         let alarmColor = processAlarmColor(proc, metric: metric)
-        let statusColor = alarmColor ?? processBaseColor(
-            metric: metric,
-            cpuColor: cpuColor,
-            ramColor: ramColor,
-            netColor: netColor,
-            diskColor: diskColor,
-            powerColor: powerColor
-        )
+        let statusColor = alarmColor ?? processAccent
         let split = processBarSplit(for: proc, metric: metric)
-        let splitColors = processBarSplitColors(
-            metric: metric,
-            netColor: netColor,
-            diskColor: diskColor
-        )
+        let splitColors: (Color, Color)? = split == nil
+            ? nil
+            : (processAccent, processSecondaryAccent)
         return HStack(spacing: 6) {
             Text(String(format: "%02d", rank))
                 .font(.system(size: 7.5, weight: .medium, design: .monospaced))
@@ -3110,36 +3042,18 @@ public struct HardwareVitalsDrawerView: View {
         return nil
     }
 
-    private func processBaseColor(
-        metric: ProcessSortMetric,
-        cpuColor: Color,
-        ramColor: Color,
-        netColor: Color,
-        diskColor: Color,
-        powerColor: Color
-    ) -> Color {
-        switch metric {
-        case .cpu:
-            return cpuColor
-        case .memory:
-            return ramColor
-        case .network:
-            return netColor
-        case .disk:
-            return diskColor
-        case .power:
-            return powerColor
-        }
+    /// The process table is chrome, not an instrument: its bars and dots take
+    /// the theme's accent instead of the fixed CPU/GPU/RAM identity hues, so a
+    /// green NET sort in a blue-accent theme no longer fights the chrome.
+    /// Threshold breaches still override with the warning/danger colours.
+    private var processAccent: Color {
+        tokens.primaryAccent.adaptiveInk(for: colorScheme)
     }
 
-    private func processIdentityColor(for metric: ProcessSortMetric) -> Color {
-        switch metric {
-        case .cpu: return VitalsColorResolver.cpuIdentity
-        case .memory: return VitalsColorResolver.ramIdentity
-        case .network: return VitalsColorResolver.networkIdentity
-        case .disk: return VitalsColorResolver.diskIdentity
-        case .power: return VitalsColorResolver.powerIdentity
-        }
+    /// The second half of a down/up or read/write split, kept in the theme's
+    /// secondary ink so the two directions stay legible without a third hue.
+    private var processSecondaryAccent: Color {
+        tokens.hudSecondaryInk.adaptiveInk(for: colorScheme)
     }
 
     private func processBarSplit(
@@ -3157,21 +3071,6 @@ public struct HardwareVitalsDrawerView: View {
                 process.diskReadBytesPerSecond,
                 process.diskWriteBytesPerSecond
             )
-        case .cpu, .memory, .power:
-            return nil
-        }
-    }
-
-    private func processBarSplitColors(
-        metric: ProcessSortMetric,
-        netColor: Color,
-        diskColor: Color
-    ) -> (Color, Color)? {
-        switch metric {
-        case .network:
-            return (netColor, tokens.primaryAccent)
-        case .disk:
-            return (diskColor, tokens.warningAccent)
         case .cpu, .memory, .power:
             return nil
         }

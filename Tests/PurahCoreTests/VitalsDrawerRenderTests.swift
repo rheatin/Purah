@@ -219,6 +219,44 @@ struct VitalsDrawerRenderTests {
         let processesBitmap = try render(processes, named: "processes.png")
         #expect(inkPixelCount(processesBitmap) > 500)
 
+        // A long list must fill the card, not stop at the last whole row and
+        // leave the rest of the card as a void. The bottom band is where the
+        // old `rowsThatFit * rowPitch` frame went blank.
+        let manyProcesses = (0..<120).map { index -> ProcessInfoItem in
+            let source = processSamples[index % processSamples.count]
+            return ProcessInfoItem(
+                id: source.id + Int32(index * 10),
+                name: "\(source.name)-\(index)",
+                cpuPercent: max(0.1, source.cpuPercent - Double(index) * 0.3),
+                memoryPercent: source.memoryPercent,
+                memoryMB: source.memoryMB,
+                networkDownBytesPerSecond: source.networkDownBytesPerSecond,
+                networkUpBytesPerSecond: source.networkUpBytesPerSecond,
+                diskReadBytesPerSecond: source.diskReadBytesPerSecond,
+                diskWriteBytesPerSecond: source.diskWriteBytesPerSecond,
+                energyWatts: source.energyWatts
+            )
+        }
+        let longProcesses = HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: service,
+            historyOverride: [:],
+            processesOverride: manyProcesses
+        )
+        let longProcessesBitmap = try render(longProcesses, named: "processes-long.png")
+        #expect(inkPixelCount(longProcessesBitmap) > 500)
+        let bottomBand = CGRect(
+            x: 20,
+            y: size.height - 30,
+            width: size.width - 40,
+            height: 28
+        )
+        #expect(
+            inkPixelCount(longProcessesBitmap, in: bottomBand) > 100,
+            "the process list should fill the card down to its bottom edge"
+        )
+
         state.dashboardTab = .overview
         let shortOverview = HardwareVitalsDrawerView(
             state: state,
@@ -287,9 +325,29 @@ struct VitalsDrawerRenderTests {
     }
 
     private func inkPixelCount(_ bitmap: NSBitmapImageRep) -> Int {
+        inkPixelCount(bitmap, in: nil)
+    }
+
+    private func inkPixelCount(_ bitmap: NSBitmapImageRep, in rect: CGRect?) -> Int {
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: bitmap.pixelsWide,
+            height: bitmap.pixelsHigh
+        )
+        let scale = CGFloat(bitmap.pixelsWide) / size.width
+        let pixelRect = rect.map {
+            CGRect(
+                x: $0.minX * scale,
+                y: $0.minY * scale,
+                width: $0.width * scale,
+                height: $0.height * scale
+            ).integral
+        } ?? bounds
+
         var count = 0
-        for y in 0..<bitmap.pixelsHigh {
-            for x in 0..<bitmap.pixelsWide {
+        for y in Int(pixelRect.minY)..<Int(pixelRect.maxY) {
+            for x in Int(pixelRect.minX)..<Int(pixelRect.maxX) {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
                     continue
                 }
