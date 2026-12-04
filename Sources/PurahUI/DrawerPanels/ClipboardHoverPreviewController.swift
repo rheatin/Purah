@@ -624,10 +624,17 @@ public final class ClipboardHoverPreviewController {
         }
         targetPanel.orderFrontRegardless()
 
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.16
-            context.allowsImplicitAnimation = true
-            targetPanel.animator().alphaValue = 1.0
+        if isInteractive {
+            // A pinned preview is a direct response to a click. Fading it in
+            // makes the panel briefly untouchable and lets a busy main thread
+            // leave it at alpha 0; show it at full opacity immediately.
+            targetPanel.alphaValue = 1.0
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                context.allowsImplicitAnimation = true
+                targetPanel.animator().alphaValue = 1.0
+            }
         }
     }
 
