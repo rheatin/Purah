@@ -972,6 +972,7 @@ extension LocalizationTables {
         "marketplace.rebuild": "Rebuild",
         "marketplace.devLoad": "Dev: Load Package...",
         "marketplace.loadNotice": "Plugin Load Notice",
+        "marketplace.restartAndLoad": "Restart & Load",
         "marketplace.noMatches": "No plugins match the current search",
         "marketplace.sandboxedUI": "Sandboxed UI",
         "marketplace.confirm": "Confirm",

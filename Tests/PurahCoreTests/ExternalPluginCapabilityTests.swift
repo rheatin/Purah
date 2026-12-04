@@ -805,6 +805,40 @@ struct ExternalPluginCapabilityTests {
         )
     }
 
+    @Test("Pending post-restart external plugin load persists to isolated defaults and consumes once to prevent loops")
+    @MainActor
+    func testPendingRestartLoadPersistsAndConsumesOnce() {
+        let suite = TestDefaults.uniqueName("test_pending_restart_load")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let loader = PluginDynamicLoader(userDefaults: defaults)
+        #expect(loader.consumePendingLoadOnNextLaunch() == nil)
+
+        loader.schedulePendingLoadOnNextLaunch(
+            dylibPath: "/tmp/plugins/libHydrationTracker.dylib",
+            packagePath: "/tmp/plugins/hydration-tracker"
+        )
+
+        // Fresh loader instance (simulating next app launch) consumes it exactly once.
+        let relaunchedLoader = PluginDynamicLoader(userDefaults: defaults)
+        let consumed = relaunchedLoader.consumePendingLoadOnNextLaunch()
+        #expect(consumed == PendingExternalPluginLoad(
+            dylibPath: "/tmp/plugins/libHydrationTracker.dylib",
+            packagePath: "/tmp/plugins/hydration-tracker"
+        ))
+        #expect(relaunchedLoader.consumePendingLoadOnNextLaunch() == nil)
+
+        // Verify relaunch script waits on current PID and safely quotes paths with spaces/apostrophes.
+        let script = PluginDynamicLoader.relaunchShellScript(
+            pid: 4242,
+            bundlePath: "/Applications/Purah's Build/Purah.app"
+        )
+        #expect(script.contains("pid=4242"))
+        #expect(script.contains("kill -0 \"$pid\""))
+        #expect(script.contains("open '/Applications/Purah'\\''s Build/Purah.app'"))
+    }
+
     // MARK: - Hover-only alert acknowledgment
 
     /// Hover is now the only acknowledgment path: activating a drawer quiets

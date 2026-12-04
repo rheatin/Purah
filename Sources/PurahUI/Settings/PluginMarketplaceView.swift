@@ -59,6 +59,7 @@ public struct PluginMarketplaceView: View {
     @State private var feedbackBanner: String? = nil
     @State private var sideloadError: String? = nil
     @State private var showSideloadAlert: Bool = false
+    @State private var pendingRestartLoad: PendingExternalPluginLoad? = nil
     @State private var isCompiling: Bool = false
     @State private var activeDevPackageURL: URL? = nil
     @State private var fallbackSegment: PurahMarketSegment = .pods
@@ -218,7 +219,25 @@ public struct PluginMarketplaceView: View {
             }
         }
         .alert(isPresented: $showSideloadAlert) {
-            Alert(
+            if let pending = pendingRestartLoad {
+                return Alert(
+                    title: Text("marketplace.loadNotice".localized),
+                    message: Text(sideloadError ?? "An unexpected event occurred during plugin loading."),
+                    primaryButton: .default(Text("marketplace.restartAndLoad".localized)) {
+                        PluginDynamicLoader.shared.schedulePendingLoadOnNextLaunch(
+                            dylibPath: pending.dylibPath,
+                            packagePath: pending.packagePath
+                        )
+                        store.savePersistentState()
+                        pendingRestartLoad = nil
+                        PluginDynamicLoader.relaunchApplication()
+                    },
+                    secondaryButton: .cancel {
+                        pendingRestartLoad = nil
+                    }
+                )
+            }
+            return Alert(
                 title: Text("marketplace.loadNotice".localized),
                 message: Text(sideloadError ?? "An unexpected event occurred during plugin loading."),
                 dismissButton: .default(Text("OK"))
@@ -1196,6 +1215,14 @@ public struct PluginMarketplaceView: View {
                     activeModal = .stagedReview(StagedPluginReview(plugin: plugin, dylibURL: dylibURL, packageDir: selectedURL))
                 } else {
                     isCompiling = false
+                    if let restartPath = PluginJITCompiler.shared.lastRestartRequiredDylibPath {
+                        pendingRestartLoad = PendingExternalPluginLoad(
+                            dylibPath: restartPath,
+                            packagePath: selectedURL.path
+                        )
+                    } else {
+                        pendingRestartLoad = nil
+                    }
                     sideloadError = PluginJITCompiler.shared.lastCompilationError ?? "Failed to compile package at \(selectedURL.path)"
                     showSideloadAlert = true
                 }
@@ -1205,8 +1232,22 @@ public struct PluginMarketplaceView: View {
                     isCompiling = false
                     feedbackBanner = nil
                     activeModal = .stagedReview(StagedPluginReview(plugin: plugin, dylibURL: selectedURL, packageDir: nil))
+                } catch let err as PluginDynamicLoadError {
+                    isCompiling = false
+                    if case .restartRequired(let restartPath) = err {
+                        pendingRestartLoad = PendingExternalPluginLoad(
+                            dylibPath: restartPath,
+                            packagePath: nil
+                        )
+                        sideloadError = err.localizedDescription
+                    } else {
+                        pendingRestartLoad = nil
+                        sideloadError = "Failed to load dynamic library:\n\(err.localizedDescription)"
+                    }
+                    showSideloadAlert = true
                 } catch {
                     isCompiling = false
+                    pendingRestartLoad = nil
                     sideloadError = "Failed to load dynamic library:\n\(error.localizedDescription)"
                     showSideloadAlert = true
                 }
@@ -1231,8 +1272,22 @@ public struct PluginMarketplaceView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                     feedbackBanner = nil
                 }
+            } catch let err as PluginDynamicLoadError {
+                isCompiling = false
+                if case .restartRequired(let restartPath) = err {
+                    pendingRestartLoad = PendingExternalPluginLoad(
+                        dylibPath: restartPath,
+                        packagePath: packagePath
+                    )
+                    sideloadError = err.localizedDescription
+                } else {
+                    pendingRestartLoad = nil
+                    sideloadError = "Failed to rebuild plugin:\n\(err.localizedDescription)"
+                }
+                showSideloadAlert = true
             } catch {
                 isCompiling = false
+                pendingRestartLoad = nil
                 sideloadError = "Failed to rebuild plugin:\n\(error.localizedDescription)"
                 showSideloadAlert = true
             }

@@ -612,6 +612,7 @@ extension LocalizationTables {
         "marketplace.rebuild": "重建",
         "marketplace.devLoad": "開發：載入套件…",
         "marketplace.loadNotice": "外掛載入提示",
+        "marketplace.restartAndLoad": "重新啟動並載入",
         "marketplace.noMatches": "沒有外掛符合目前搜尋",
         "marketplace.sandboxedUI": "沙盒 UI",
         "marketplace.confirm": "確認",

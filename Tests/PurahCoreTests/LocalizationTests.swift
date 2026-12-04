@@ -174,7 +174,8 @@ struct LocalizationTests {
             // +2: market.theme.compilingPackage and market.theme.customRendererBadge for Track 2 theme packages.
             // +1: music.dynamicWave.powerNotice explaining CoreAudio + WindowServer resource usage.
             // +3: podPage.displayMode / .composite / .stepped for localized Rail Display Mode picker.
-            .traditionalChinese: 1134
+            // +1: marketplace.restartAndLoad for one-click relaunch on resident dylib replacement.
+            .traditionalChinese: 1135
         ]
 
         for (language, expected) in pinnedCoverage {

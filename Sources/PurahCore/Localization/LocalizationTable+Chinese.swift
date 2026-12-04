@@ -972,6 +972,7 @@ extension LocalizationTables {
         "marketplace.rebuild": "重建",
         "marketplace.devLoad": "开发：载入包…",
         "marketplace.loadNotice": "插件载入提示",
+        "marketplace.restartAndLoad": "重启并加载",
         "marketplace.noMatches": "没有插件匹配当前搜索",
         "marketplace.sandboxedUI": "沙盒 UI",
         "marketplace.confirm": "确认",

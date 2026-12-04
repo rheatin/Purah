@@ -170,16 +170,28 @@ public final class PluginJITCompiler {
         return dylib
     }
 
+    /// Set when `compileAndLoadForReview` built a `.dylib` whose path was
+    /// already mapped in this process (`PluginDynamicLoadError.restartRequired`).
+    public private(set) var lastRestartRequiredDylibPath: String? = nil
+
     /// Compiles and loads a local Swift Package for security review without activating it.
     public func compileAndLoadForReview(
         packageDir: URL,
         configuration: String = "release"
     ) async -> (dylibURL: URL, plugin: any PurahPodPlugin)? {
         lastCompilationError = nil
+        lastRestartRequiredDylibPath = nil
         do {
             let dylib = try await compilePackage(packageDir: packageDir, configuration: configuration)
             let plugin = try PluginDynamicLoader.shared.loadPlugin(from: dylib)
             return (dylib, plugin)
+        } catch let err as PluginDynamicLoadError {
+            if case .restartRequired(let path) = err {
+                lastRestartRequiredDylibPath = path
+            }
+            lastCompilationError = err.localizedDescription
+            DiagnosticLogger.shared.warn("Plugin", "compileAndLoadForReview failed for \(packageDir.path): \(err.localizedDescription)")
+            return nil
         } catch {
             lastCompilationError = error.localizedDescription
             DiagnosticLogger.shared.warn("Plugin", "compileAndLoadForReview failed for \(packageDir.path): \(error.localizedDescription)")
@@ -212,6 +224,9 @@ public final class PluginJITCompiler {
         configuration: String = "release"
     ) async throws -> any PurahPodPlugin {
         guard let (dylib, plugin) = await compileAndLoadForReview(packageDir: packageDir, configuration: configuration) else {
+            if let restartPath = lastRestartRequiredDylibPath {
+                throw PluginDynamicLoadError.restartRequired(restartPath)
+            }
             throw PluginDynamicLoadError.compilationFailed(
                 lastCompilationError ?? "Failed to compile or load package at \(packageDir.path)"
             )

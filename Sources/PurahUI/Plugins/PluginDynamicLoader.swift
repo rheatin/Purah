@@ -69,6 +69,16 @@ public enum PurahPluginABI {
     }
 }
 
+public struct PendingExternalPluginLoad: Codable, Equatable, Sendable {
+    public let dylibPath: String
+    public let packagePath: String?
+
+    public init(dylibPath: String, packagePath: String? = nil) {
+        self.dylibPath = dylibPath
+        self.packagePath = packagePath
+    }
+}
+
 // MARK: - Dynamic Plugin Loader Service
 @MainActor
 public final class PluginDynamicLoader {
@@ -104,6 +114,7 @@ public final class PluginDynamicLoader {
     private var installedPackagePaths: [String: String] = [:]
     private let installedPathsKey = "purah.dynamicPluginPaths"
     private let installedPackagePathsKey = "purah.dynamicPluginPackagePaths"
+    private let pendingLoadKey = "purah.pendingDynamicPluginLoad"
     private let userDefaults: UserDefaults
 
     /// Last stepped items each dynamic plugin reported. The layout engine needs
@@ -148,6 +159,59 @@ public final class PluginDynamicLoader {
 
     public var installedPluginPaths: [String: String] { installedDylibPaths }
 
+    /// Queues a rebuilt `.dylib` (and optional package directory) to be loaded
+    /// automatically on the next launch after a restart replaces the resident image.
+    public func schedulePendingLoadOnNextLaunch(dylibPath: String, packagePath: String? = nil) {
+        let pending = PendingExternalPluginLoad(dylibPath: dylibPath, packagePath: packagePath)
+        if let data = try? JSONEncoder().encode(pending) {
+            userDefaults.set(data, forKey: pendingLoadKey)
+        }
+    }
+
+    /// Consumes and clears any pending post-restart plugin load so a broken dylib
+    /// can never trap Purah in a relaunch/load loop.
+    public func consumePendingLoadOnNextLaunch() -> PendingExternalPluginLoad? {
+        guard let data = userDefaults.data(forKey: pendingLoadKey) else { return nil }
+        userDefaults.removeObject(forKey: pendingLoadKey)
+        return try? JSONDecoder().decode(PendingExternalPluginLoad.self, from: data)
+    }
+
+    /// Shell script that waits briefly for the current PID to release the single-instance
+    /// lock, then relaunches the app bundle cleanly.
+    public static func relaunchShellScript(pid: Int32, bundlePath: String) -> String {
+        let escaped = bundlePath.replacingOccurrences(of: "'", with: "'\\''")
+        return """
+        pid=\(pid)
+        i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 80 ]; do
+            sleep 0.05
+            i=$((i + 1))
+        done
+        open '\(escaped)'
+        """
+    }
+
+    /// Gracefully terminates the running Purah process and relaunches it once the
+    /// current PID exits so freshly rebuilt external `.dylib` images load cleanly.
+    public static func relaunchApplication(bundleURL: URL = Bundle.main.bundleURL) {
+        let script = relaunchShellScript(
+            pid: ProcessInfo.processInfo.processIdentifier,
+            bundlePath: bundleURL.path
+        )
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", script]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            NSApp.terminate(nil)
+        } catch {
+            DiagnosticLogger.shared.warn("Plugin", "Failed to schedule relaunch: \(error.localizedDescription)")
+        }
+    }
+
     /// Re-loads every persisted external plugin and re-registers it.
     ///
     /// Runs after `PluginRegistry.bindStore`, so the registry already knows
@@ -157,7 +221,8 @@ public final class PluginDynamicLoader {
     /// orphan prune will clean up its pod, which is the correct outcome for a
     /// plugin the developer deleted.
     public func restoreInstalledPlugins(into store: PurahWorkspaceStore) {
-        guard !installedDylibPaths.isEmpty else { return }
+        let pendingLoad = consumePendingLoadOnNextLaunch()
+        guard !installedDylibPaths.isEmpty || pendingLoad != nil else { return }
         var didRestore = false
 
         for (pluginId, path) in installedDylibPaths {
@@ -180,6 +245,31 @@ public final class PluginDynamicLoader {
                 // not silently uninstall the developer's plugin. The pod is
                 // pruned this launch and comes back when the build is fixed.
                 DiagnosticLogger.shared.warn("Plugin", "External plugin failed to restore: \(pluginId) — \(error.localizedDescription)")
+            }
+        }
+
+        if let pendingLoad, FileManager.default.fileExists(atPath: pendingLoad.dylibPath) {
+            let pendingCanonical = URL(fileURLWithPath: pendingLoad.dylibPath).resolvingSymlinksInPath().path
+            let alreadyRestored = loadedDylibPaths.values.contains {
+                URL(fileURLWithPath: $0).resolvingSymlinksInPath().path == pendingCanonical
+            }
+            if !alreadyRestored {
+                do {
+                    let plugin = try loadPlugin(from: URL(fileURLWithPath: pendingLoad.dylibPath))
+                    rememberInstalled(
+                        path: pendingLoad.dylibPath,
+                        packagePath: pendingLoad.packagePath,
+                        for: plugin.manifest.id
+                    )
+                    PluginRegistry.shared.register(plugin, store: store)
+                    if !store.marketManager.isInstalled(id: plugin.manifest.id) {
+                        store.marketManager.install(id: plugin.manifest.id)
+                    }
+                    didRestore = true
+                    DiagnosticLogger.shared.info("Plugin", "Loaded pending post-restart plugin: \(plugin.manifest.id)")
+                } catch {
+                    DiagnosticLogger.shared.warn("Plugin", "Pending post-restart plugin failed to load: \(pendingLoad.dylibPath) — \(error.localizedDescription)")
+                }
             }
         }
 
