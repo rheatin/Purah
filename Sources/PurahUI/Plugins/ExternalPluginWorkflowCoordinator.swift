@@ -25,6 +25,15 @@ public final class ExternalPluginWorkflowCoordinator {
         guard let targetStore else {
             throw PluginDynamicLoadError.fileNotFound("PurahWorkspaceStore")
         }
+        if JSPluginLoader.isJSPluginDirectory(packageURL) {
+            let validated = try JSPluginLoader.validatePackage(at: packageURL)
+            if JSPluginLoader.shared.isJSPlugin(id: validated.manifest.id) {
+                return try JSPluginLoader.shared.reloadPlugin(id: validated.manifest.id, store: targetStore)
+            }
+            let plugin = try JSPluginLoader.shared.loadPlugin(from: packageURL, allowReplaceExisting: true)
+            JSPluginLoader.shared.activateReviewedPlugin(plugin, store: targetStore)
+            return plugin
+        }
         return try await PluginJITCompiler.shared.buildAndLoad(packageDir: packageURL, store: targetStore)
     }
 
@@ -32,15 +41,24 @@ public final class ExternalPluginWorkflowCoordinator {
         _ staged: StagedPluginReview,
         store: PurahWorkspaceStore
     ) {
+        if staged.isJavaScriptPlugin, let jsPlugin = staged.plugin as? JSBackedPodPlugin {
+            JSPluginLoader.shared.activateReviewedPlugin(jsPlugin, store: store)
+            return
+        }
+        guard let dylibURL = staged.dylibURL else { return }
         PluginJITCompiler.shared.activateReviewedPlugin(
             staged.plugin,
-            dylibURL: staged.dylibURL,
+            dylibURL: dylibURL,
             packageDir: staged.packageDir,
             store: store
         )
     }
 
     public func cancelStagedReview(_ staged: StagedPluginReview) {
-        PluginDynamicLoader.shared.unloadPlugin(id: staged.manifest.id)
+        if staged.isJavaScriptPlugin {
+            JSPluginLoader.shared.unloadPlugin(id: staged.manifest.id)
+        } else {
+            PluginDynamicLoader.shared.unloadPlugin(id: staged.manifest.id)
+        }
     }
 }

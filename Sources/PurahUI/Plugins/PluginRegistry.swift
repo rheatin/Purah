@@ -117,6 +117,7 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
 
     public func unregister(id: String, store: PurahWorkspaceStore? = nil) {
         let isDynamicallyLoaded = PluginDynamicLoader.shared.isDynamicallyLoaded(id: id)
+        let isJSPlugin = JSPluginLoader.shared.isJSPlugin(id: id)
         stopPolling(for: id)
         PluginDynamicLoader.shared.forgetInstalled(pluginId: id)
         PluginDynamicLoader.shared.unloadPlugin(id: id)
@@ -129,10 +130,14 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
                 mountedPluginIds.remove(id)
             }
         }
+        if isJSPlugin {
+            JSPluginLoader.shared.forgetInstalled(pluginId: id)
+            JSPluginLoader.shared.unloadPlugin(id: id)
+        }
         // A built-in implementation stays in the catalog so the market can
-        // install it again in this session. A dynamic implementation is tied
-        // to the mapped image we just retired, so its catalog entry must go.
-        if isDynamicallyLoaded {
+        // install it again in this session. A dynamic or JS implementation is
+        // tied to the runtime we just retired, so its catalog entry must go.
+        if isDynamicallyLoaded || isJSPlugin {
             unregisterCatalog(id: id)
         }
     }

@@ -35,6 +35,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         // ends with the orphan prune, and a plugin that has not been restored
         // yet looks exactly like one that was uninstalled.
         PluginDynamicLoader.shared.restoreInstalledPlugins(into: store)
+        JSPluginLoader.shared.restoreInstalledPlugins(into: store)
         PluginRegistry.shared.bindStore(store)
         TransientHUDController.shared.store = store
 

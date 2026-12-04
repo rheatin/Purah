@@ -223,6 +223,20 @@ public struct PurahPluginSettingSection: Identifiable, Codable, Sendable, Equata
         self.items = items
     }
 
+    enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, icon, iconColorHex, items
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+        icon = try container.decodeIfPresent(String.self, forKey: .icon) ?? "gearshape.fill"
+        iconColorHex = try container.decodeIfPresent(String.self, forKey: .iconColorHex)
+        items = try container.decodeIfPresent([PurahPluginSettingItem].self, forKey: .items) ?? []
+    }
+
     public static func decodeList(_ json: String) -> [PurahPluginSettingSection] {
         guard let data = json.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([PurahPluginSettingSection].self, from: data)) ?? []
