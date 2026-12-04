@@ -223,8 +223,12 @@ public struct HardwareVitalsDrawerView: View {
     private let batteryStateOverride: [VitalsHistoryPoint]?
     /// Test seam for a hovered column in the Compute bands.
     private let columnHoverPreviews: [VitalsMetricType: Int]
+    /// Test seam for the process table, which otherwise needs a live kernel
+    /// sample to render a row.
+    private let processesOverride: [ProcessInfoItem]?
     @State private var overviewHover: VitalsOverviewHover?
     @State private var hoveredBatteryCell: Int?
+    @State private var hoveredProcessID: Int32?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -251,6 +255,7 @@ public struct HardwareVitalsDrawerView: View {
         self.renderNow = nil
         self.batteryStateOverride = nil
         self.columnHoverPreviews = [:]
+        self.processesOverride = nil
     }
 
     /// Test seam: a drawer reads one service instance, so a probe-injected
@@ -270,6 +275,7 @@ public struct HardwareVitalsDrawerView: View {
         self.renderNow = nil
         self.batteryStateOverride = nil
         self.columnHoverPreviews = [:]
+        self.processesOverride = nil
     }
 
     /// Test seam for render harnesses that need a fixed curve (for example a
@@ -283,7 +289,8 @@ public struct HardwareVitalsDrawerView: View {
         batteryHoverPreview: Int? = nil,
         renderNow: Date? = nil,
         batteryStateOverride: [VitalsHistoryPoint]? = nil,
-        columnHoverPreviews: [VitalsMetricType: Int] = [:]
+        columnHoverPreviews: [VitalsMetricType: Int] = [:],
+        processesOverride: [ProcessInfoItem]? = nil
     ) {
         self.state = state
         self.store = store
@@ -294,6 +301,7 @@ public struct HardwareVitalsDrawerView: View {
         self.renderNow = renderNow
         self.batteryStateOverride = batteryStateOverride
         self.columnHoverPreviews = columnHoverPreviews
+        self.processesOverride = processesOverride
     }
 
     private func columnBuckets(
@@ -361,11 +369,11 @@ public struct HardwareVitalsDrawerView: View {
         return detail.isEmpty ? range : "\(detail) · \(range)"
     }
 
-    private func cycleScope(_ metric: VitalsMetricType) {
+    private func cycleScope(for tab: VitalsDashboardTab) {
         let all = VitalsTimeScope.allCases
-        let current = state.scope(for: metric)
+        let current = state.scope(for: tab)
         guard let index = all.firstIndex(of: current) else { return }
-        state.setScope(all[(index + 1) % all.count], for: metric)
+        state.setScope(all[(index + 1) % all.count], for: tab)
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
     }
 
@@ -907,6 +915,8 @@ public struct HardwareVitalsDrawerView: View {
     /// The gap between bento tiles. The drawer card is 12pt, so 6pt of gap and
     /// an 8pt tile radius keep the nested corners concentric.
     private static let vitalsTileGap: CGFloat = 6
+    /// The page-wide time-window control above the instruments.
+    private static let scopeControlHeight: CGFloat = 18
     /// The two cell rows, the network band, the machine-facts grid and the
     /// three gaps between them: what the tab draws before the process list
     /// starts.
@@ -1402,6 +1412,32 @@ public struct HardwareVitalsDrawerView: View {
         }
     }
 
+    /// One time window per dashboard, drawn above the instruments so the
+    /// choice is explicit. A click on any band still cycles the same page
+    /// value, but the chart is no longer the only place the choice lives.
+    private func vitalsScopeRow(
+        for tab: VitalsDashboardTab,
+        tint: Color
+    ) -> some View {
+        let segments: [PurahSegmentedTabs<VitalsTimeScope>.Segment] =
+            VitalsTimeScope.allCases.map { scope in
+                .init(scope, title: scope.displayName)
+            }
+
+        return PurahSegmentedTabs(
+            segments: segments,
+            selection: state.scope(for: tab),
+            tint: tint,
+            height: Self.scopeControlHeight,
+            minSegmentWidth: 28
+        ) { scope in
+            state.setScope(scope, for: tab)
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        }
+        .help("vitals.scope.cycleHint".localized)
+        .frame(height: Self.scopeControlHeight)
+    }
+
     private func vitalsLegend(_ items: [(String, String, Color)]) -> some View {
         HStack(spacing: 9) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -1505,11 +1541,9 @@ public struct HardwareVitalsDrawerView: View {
             : String(format: "%.0f M", metrics.gpuMemoryInUseMB)
         let swapUsedGB = metrics.memorySwapUsedMB / 1024.0
         let swapTotalGB = metrics.memorySwapTotalMB / 1024.0
-        let cpuScope = state.scope(for: .cpu)
-        let gpuScope = state.scope(for: .gpu)
-        let ramScope = state.scope(for: .ram)
-        let cpuBuckets = columnBuckets(.cpu, scope: cpuScope)
-        let gpuBuckets = columnBuckets(.gpu, scope: gpuScope)
+        let scope = state.scope(for: .compute)
+        let cpuBuckets = columnBuckets(.cpu, scope: scope)
+        let gpuBuckets = columnBuckets(.gpu, scope: scope)
         // The three bands draw at their natural height; the drawer's surplus
         // belongs to the process list below them.
         let split = VitalsTabLayout.split(
@@ -1518,22 +1552,27 @@ public struct HardwareVitalsDrawerView: View {
         )
 
         let instruments = VStack(spacing: Self.vitalsTileGap) {
+            vitalsScopeRow(
+                for: .compute,
+                tint: VitalsColorResolver.cpuIdentity.adaptiveInk(for: colorScheme)
+            )
+
             vitalsTile(tint: cpuColor) {
                 VitalsMetricColumnBand(
                     metric: .cpu,
                     title: "CPU",
-                    detail: detailWithRange(cpuDetail, metric: .cpu, scope: cpuScope),
-                    rangeLabel: VitalsColumnFormatting.duration(cpuScope.durationSeconds),
+                    detail: detailWithRange(cpuDetail, metric: .cpu, scope: scope),
+                    rangeLabel: VitalsColumnFormatting.duration(scope.durationSeconds),
                     liveValue: "\(Int(metrics.cpuUsage * 100))%",
                     tint: cpuColor,
                     columnTint: VitalsColorResolver.identityColor(for: .cpu),
                     buckets: cpuBuckets,
                     domain: .percentage,
-                    scope: cpuScope,
+                    scope: scope,
                     thresholds: effectiveThresholds,
                     nowLabel: "vitals.range.now".localized,
                     liveFooter: nil,
-                    rangeFooter: rangeFooter(.cpu, scope: cpuScope),
+                    rangeFooter: rangeFooter(.cpu, scope: scope),
                     valueFormatter: { "\(Int(($0 * 100).rounded()))%" },
                     plotMinHeight: 20,
                     plotMaxHeight: nil,
@@ -1566,7 +1605,7 @@ public struct HardwareVitalsDrawerView: View {
                             ])
                         }
                     ),
-                    onCycle: { cycleScope(.cpu) },
+                    onCycle: { cycleScope(for: .compute) },
                     collapsesWhenEmpty: true,
                     showsFooter: false,
                     previewHoveredIndex: columnHoverPreviews[.cpu]
@@ -1581,18 +1620,18 @@ public struct HardwareVitalsDrawerView: View {
                 VitalsMetricColumnBand(
                     metric: .gpu,
                     title: "GPU",
-                    detail: detailWithRange(gpuDetail, metric: .gpu, scope: gpuScope),
-                    rangeLabel: VitalsColumnFormatting.duration(gpuScope.durationSeconds),
+                    detail: detailWithRange(gpuDetail, metric: .gpu, scope: scope),
+                    rangeLabel: VitalsColumnFormatting.duration(scope.durationSeconds),
                     liveValue: "\(Int(metrics.gpuUsage * 100))%",
                     tint: gpuColor,
                     columnTint: VitalsColorResolver.identityColor(for: .gpu),
                     buckets: gpuBuckets,
                     domain: .percentage,
-                    scope: gpuScope,
+                    scope: scope,
                     thresholds: effectiveThresholds,
                     nowLabel: "vitals.range.now".localized,
                     liveFooter: nil,
-                    rangeFooter: rangeFooter(.gpu, scope: gpuScope),
+                    rangeFooter: rangeFooter(.gpu, scope: scope),
                     valueFormatter: { "\(Int(($0 * 100).rounded()))%" },
                     plotMinHeight: 30,
                     plotMaxHeight: nil,
@@ -1613,7 +1652,7 @@ public struct HardwareVitalsDrawerView: View {
                             ])
                         }
                     ),
-                    onCycle: { cycleScope(.gpu) },
+                    onCycle: { cycleScope(for: .compute) },
                     previewHoveredIndex: columnHoverPreviews[.gpu]
                 )
                 .padding(.horizontal, 10)
@@ -1632,19 +1671,19 @@ public struct HardwareVitalsDrawerView: View {
                             compactGB(metrics.memoryTotalGB)
                         ),
                         metric: .ram,
-                        scope: ramScope
+                        scope: scope
                     ),
-                    rangeLabel: VitalsColumnFormatting.duration(ramScope.durationSeconds),
+                    rangeLabel: VitalsColumnFormatting.duration(scope.durationSeconds),
                     liveValue: "\(Int(metrics.memoryUsage * 100))%",
                     tint: ramColor,
                     columnTint: VitalsColorResolver.identityColor(for: .ram),
-                    buckets: columnBuckets(.ram, scope: ramScope),
+                    buckets: columnBuckets(.ram, scope: scope),
                     domain: .percentage,
-                    scope: ramScope,
+                    scope: scope,
                     thresholds: effectiveThresholds,
                     nowLabel: "vitals.range.now".localized,
                     liveFooter: ramFooter(metrics, usedGB: swapUsedGB, totalGB: swapTotalGB),
-                    rangeFooter: rangeFooter(.ram, scope: ramScope),
+                    rangeFooter: rangeFooter(.ram, scope: scope),
                     valueFormatter: { "\(Int(($0 * 100).rounded()))%" },
                     plotMinHeight: 32,
                     plotMaxHeight: nil,
@@ -1666,7 +1705,7 @@ public struct HardwareVitalsDrawerView: View {
                             ])
                         }
                     ),
-                    onCycle: { cycleScope(.ram) },
+                    onCycle: { cycleScope(for: .compute) },
                     previewHoveredIndex: columnHoverPreviews[.ram]
                 )
                 .padding(.horizontal, 10)
@@ -1700,12 +1739,13 @@ public struct HardwareVitalsDrawerView: View {
     private static let cpuBandNaturalHeight: CGFloat = 180
     private static let gpuBandNaturalHeight: CGFloat = 127
     private static let ramBandNaturalHeight: CGFloat = 115
-    /// Three bands and the two gaps between their tiles.
+    /// The range control, three bands and the three gaps between them.
     private static let computeContentNaturalHeight: CGFloat =
-        cpuBandNaturalHeight
+        scopeControlHeight
+        + cpuBandNaturalHeight
         + gpuBandNaturalHeight
         + ramBandNaturalHeight
-        + vitalsTileGap * 2
+        + vitalsTileGap * 3
 
     /// A temperature history under a metric band: it borrows the band's own
     /// buckets, so every column is exactly as wide as the plot above it.
@@ -1893,12 +1933,11 @@ public struct HardwareVitalsDrawerView: View {
         let writeColor = Color.primary.opacity(0.5)
         let usedGB = max(metrics.diskTotalGB - metrics.diskFreeGB, 0)
         let usedRatio = metrics.diskTotalGB > 0 ? usedGB / metrics.diskTotalGB : 0
-        let netScope = state.scope(for: .network)
-        let diskScope = state.scope(for: .disk)
-        let downBuckets = columnBuckets(.network, scope: netScope)
-        let upBuckets = columnBuckets(.networkUp, scope: netScope)
-        let readBuckets = columnBuckets(.diskRead, scope: diskScope)
-        let writeBuckets = columnBuckets(.diskWrite, scope: diskScope)
+        let scope = state.scope(for: .io)
+        let downBuckets = columnBuckets(.network, scope: scope)
+        let upBuckets = columnBuckets(.networkUp, scope: scope)
+        let readBuckets = columnBuckets(.diskRead, scope: scope)
+        let writeBuckets = columnBuckets(.diskWrite, scope: scope)
         // Both rows in a band share one log domain, so a quiet upload is not
         // stretched to the height of a busy download.
         let netDomain = throughputDomain([downBuckets, upBuckets])
@@ -1912,6 +1951,11 @@ public struct HardwareVitalsDrawerView: View {
         )
 
         let instruments = VStack(spacing: Self.vitalsTileGap) {
+            vitalsScopeRow(
+                for: .io,
+                tint: VitalsColorResolver.networkIdentity.adaptiveInk(for: colorScheme)
+            )
+
             vitalsTile(tint: netColor) {
                 VitalsThroughputBand(
                     metric: .network,
@@ -1919,7 +1963,7 @@ public struct HardwareVitalsDrawerView: View {
                     detail: detailWithRange(
                         "\(metrics.networkInterfaceName) · \(metrics.localIPAddress)",
                         metric: .network,
-                        scope: netScope
+                        scope: scope
                     ),
                     headerValue: formatSpeed(
                         metrics.networkDownSpeed + metrics.networkUpSpeed
@@ -1942,13 +1986,13 @@ public struct HardwareVitalsDrawerView: View {
                         )
                     ],
                     domain: netDomain,
-                    scope: netScope,
+                    scope: scope,
                     thresholds: effectiveThresholds,
                     nowLabel: "vitals.range.now".localized,
                     rangeFooter: "",
                     valueFormatter: rateFormatter,
                     extra: nil,
-                    onCycle: { cycleScope(.network) }
+                    onCycle: { cycleScope(for: .io) }
                 )
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -1968,7 +2012,7 @@ public struct HardwareVitalsDrawerView: View {
                     detail: detailWithRange(
                         "vitals.disk.bootDiskOnly".localized,
                         metric: .disk,
-                        scope: diskScope
+                        scope: scope
                     ),
                     headerValue: "\(Int((usedRatio * 100).rounded()))%",
                     tint: diskColor,
@@ -1989,7 +2033,7 @@ public struct HardwareVitalsDrawerView: View {
                         )
                     ],
                     domain: diskDomain,
-                    scope: diskScope,
+                    scope: scope,
                     thresholds: effectiveThresholds,
                     nowLabel: "vitals.range.now".localized,
                     rangeFooter: "",
@@ -2007,7 +2051,7 @@ public struct HardwareVitalsDrawerView: View {
                             ])
                         }
                     ),
-                    onCycle: { cycleScope(.disk) }
+                    onCycle: { cycleScope(for: .io) }
                 )
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -2039,12 +2083,13 @@ public struct HardwareVitalsDrawerView: View {
     private static let networkBandNaturalHeight: CGFloat = 122
     private static let diskBandNaturalHeight: CGFloat = 148
     private static let wifiBandNaturalHeight: CGFloat = 72
-    /// Three bands and the two gaps between their tiles.
+    /// The range control, three bands and the three gaps between them.
     private static let ioContentNaturalHeight: CGFloat =
-        networkBandNaturalHeight
+        scopeControlHeight
+        + networkBandNaturalHeight
         + wifiBandNaturalHeight
         + diskBandNaturalHeight
-        + vitalsTileGap * 2
+        + vitalsTileGap * 3
 
     private func wifiBand(
         metrics: HardwareVitalsInfo,
@@ -2224,9 +2269,10 @@ public struct HardwareVitalsDrawerView: View {
         // The battery instruments are fixed: bars, the ribbon, the flow
         // columns and CAPACITY keep their natural height at every drawer
         // size. The extra height belongs to the energy process list.
-        let naturalContent = Self.batteryBandNaturalHeight
+        let naturalContent = Self.scopeControlHeight
+            + Self.batteryBandNaturalHeight
             + Self.powerDetailNaturalHeight
-            + Self.vitalsTileGap
+            + Self.vitalsTileGap * 2
             + (showsFlow
                 ? Self.powerFlowNaturalHeight + Self.vitalsTileGap
                 : 0)
@@ -2239,6 +2285,11 @@ public struct HardwareVitalsDrawerView: View {
         )
 
         let instruments = VStack(spacing: Self.vitalsTileGap) {
+            vitalsScopeRow(
+                for: .power,
+                tint: VitalsColorResolver.powerIdentity.adaptiveInk(for: colorScheme)
+            )
+
             vitalsTile(tint: powerColor) {
                 batteryBand(metrics: metrics, state: state, powerColor: powerColor)
                     .frame(height: Self.batteryBandNaturalHeight)
@@ -2302,7 +2353,7 @@ public struct HardwareVitalsDrawerView: View {
         state: BatteryState,
         powerColor: Color
     ) -> some View {
-        let scope = self.state.scope(for: .power)
+        let scope = self.state.scope(for: VitalsDashboardTab.power)
         let now = renderNow ?? Date()
         let ribbonCells = batteryRibbonCells(scope: scope, now: now)
         let hoveredCellIndex = hoveredBatteryCell ?? batteryHoverPreview
@@ -2332,7 +2383,7 @@ public struct HardwareVitalsDrawerView: View {
                 .frame(height: 7)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    cycleScope(.power)
+                    cycleScope(for: .power)
                 }
             VitalsStateRibbonLegend()
             HStack(spacing: 5) {
@@ -2616,7 +2667,6 @@ public struct HardwareVitalsDrawerView: View {
     }
 
     // MARK: - Tab: Processes
-    @ViewBuilder
     private func processesTabContent(
         metrics: HardwareVitalsInfo,
         availableHeight: CGFloat,
@@ -2627,16 +2677,18 @@ public struct HardwareVitalsDrawerView: View {
         powerColor: Color
     ) -> some View {
         let metric = state.processSortMetric
+        let contentHeight = max(availableHeight - 14, 0)
+        let processes = processesOverride ?? metrics.topProcesses
         // The list is sized by the drawer, not the other way round: as many
         // rows as the height really holds, never fewer than twelve, and never
         // more processes than exist.
-        let rowsThatFit = VitalsProcessListBudget.rowsThatFit(available: availableHeight)
+        let rowsThatFit = VitalsProcessListBudget.rowsThatFit(available: contentHeight)
         let rowCount = VitalsProcessListBudget.visibleRowCount(
-            available: availableHeight,
-            total: metrics.topProcesses.count
+            available: contentHeight,
+            total: processes.count
         )
         let visibleRows = ProcessInspectorRanking.ranked(
-            metrics.topProcesses,
+            processes,
             by: metric,
             limit: rowCount
         )
@@ -2646,43 +2698,48 @@ public struct HardwareVitalsDrawerView: View {
         // carries the absolute truth. A zero value stays a zero-width bar.
         let largest = visibleRows.map { metric.value(for: $0) }.max() ?? 0
         let scale = max(largest, 0.000_001)
-
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(String(format: "vitals.processInspector".localized, metrics.topProcesses.count))
-                    .font(tokens.bodyFont(size: 10.5, weight: .bold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer()
-                HStack(spacing: 2) {
-                    ForEach(ProcessSortMetric.allCases) { candidate in
-                        Button {
-                            state.setProcessSortMetric(candidate)
-                        } label: {
-                            Text(candidate.title)
-                                .font(.system(
-                                    size: 7.5,
-                                    weight: metric == candidate ? .bold : .medium,
-                                    design: .monospaced
-                                ))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1.5)
-                                .background(metric == candidate ? palette.primaryAccent.opacity(0.18) : Color.clear)
-                                .foregroundColor(metric == candidate ? palette.primaryAccent : .secondary)
-                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
+        let tint = processIdentityColor(for: metric).adaptiveInk(for: colorScheme)
+        let segments: [PurahSegmentedTabs<ProcessSortMetric>.Segment] =
+            ProcessSortMetric.allCases.map { candidate in
+                .init(candidate, title: candidate.title)
             }
 
-            if needsScroll {
-                PurahScrollableBody {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(visibleRows) { proc in
-                            processRow(
-                                proc,
+        return vitalsTile(tint: nil) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("vitals.topProcesses".localized)
+                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                            .foregroundColor(Color.primary.opacity(0.85))
+                            .lineLimit(1)
+                        Text(String(
+                            format: "vitals.process.summary".localized,
+                            processes.count,
+                            state.samplingIntervalSeconds
+                        ))
+                        .font(.system(size: 7.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    }
+
+                    PurahSegmentedTabs(
+                        segments: segments,
+                        selection: metric,
+                        tint: tint,
+                        height: Self.scopeControlHeight,
+                        minSegmentWidth: 24
+                    ) { candidate in
+                        state.setProcessSortMetric(candidate)
+                    }
+                }
+
+                if visibleRows.isEmpty {
+                    processEmptyState(tint: tint)
+                } else if needsScroll {
+                    PurahScrollableBody {
+                        VStack(spacing: 0) {
+                            processRows(
+                                visibleRows,
                                 metric: metric,
                                 scale: scale,
                                 cpuColor: cpuColor,
@@ -2693,20 +2750,77 @@ public struct HardwareVitalsDrawerView: View {
                             )
                         }
                     }
+                    .frame(height: CGFloat(rowsThatFit) * VitalsProcessListBudget.rowPitch)
+                } else {
+                    VStack(spacing: 0) {
+                        processRows(
+                            visibleRows,
+                            metric: metric,
+                            scale: scale,
+                            cpuColor: cpuColor,
+                            ramColor: ramColor,
+                            netColor: netColor,
+                            diskColor: diskColor,
+                            powerColor: powerColor
+                        )
+                    }
+                    Spacer(minLength: 0)
                 }
-                .frame(height: CGFloat(rowsThatFit) * VitalsProcessListBudget.rowPitch)
-            } else {
-                ForEach(visibleRows) { proc in
-                    processRow(
-                        proc,
-                        metric: metric,
-                        scale: scale,
-                        cpuColor: cpuColor,
-                        ramColor: ramColor,
-                        netColor: netColor,
-                        diskColor: diskColor,
-                        powerColor: powerColor
-                    )
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(minHeight: max(availableHeight, 0), alignment: .top)
+    }
+
+    private func processEmptyState(tint: Color) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(tint.opacity(0.7))
+            Text("vitals.process.empty".localized)
+                .font(tokens.bodyFont(size: 9, weight: .medium))
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func processRows(
+        _ rows: [ProcessInfoItem],
+        metric: ProcessSortMetric,
+        scale: Double,
+        cpuColor: Color,
+        ramColor: Color,
+        netColor: Color,
+        diskColor: Color,
+        powerColor: Color
+    ) -> some View {
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, proc in
+            if index > 0 {
+                Rectangle()
+                    .fill(tokens.cardBorder.opacity(0.55))
+                    .frame(height: 0.5)
+                    .padding(.leading, 22)
+            }
+            processRow(
+                proc,
+                rank: index + 1,
+                metric: metric,
+                scale: scale,
+                cpuColor: cpuColor,
+                ramColor: ramColor,
+                netColor: netColor,
+                diskColor: diskColor,
+                powerColor: powerColor,
+                isHovered: hoveredProcessID == proc.id
+            )
+            .onHover { hovering in
+                if hovering {
+                    hoveredProcessID = proc.id
+                } else if hoveredProcessID == proc.id {
+                    hoveredProcessID = nil
                 }
             }
         }
@@ -2726,55 +2840,65 @@ public struct HardwareVitalsDrawerView: View {
         powerColor: Color
     ) -> some View {
         let rows = VitalsProcessListBudget.rowsThatFit(available: max(height - 12, 0))
+        let processes = processesOverride ?? metrics.topProcesses
         let visibleRows = ProcessInspectorRanking.ranked(
-            metrics.topProcesses,
+            processes,
             by: metric,
             limit: rows
         )
         let largest = visibleRows.map { metric.value(for: $0) }.max() ?? 0
         let scale = max(largest, 0.000_001)
 
+        let tint = processIdentityColor(for: metric).adaptiveInk(for: colorScheme)
+
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
-                Text(String(
-                    format: "vitals.processInspector".localized,
-                    metrics.topProcesses.count
-                ))
-                .font(tokens.bodyFont(size: 9.5, weight: .bold))
-                .lineLimit(1)
-                .truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("vitals.topProcesses".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .bold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(String(
+                        format: "vitals.process.summary".localized,
+                        processes.count,
+                        state.samplingIntervalSeconds
+                    ))
+                    .font(.system(size: 7, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                }
 
                 Text(metric.title)
                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(palette.primaryAccent)
+                    .foregroundColor(tint)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(palette.primaryAccent.opacity(0.14))
+                    .background(tint.opacity(0.14))
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .fixedSize()
 
                 Spacer(minLength: 4)
 
                 Button {
-                    withAnimation { state.dashboardTab = .processes }
+                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                        state.dashboardTab = .processes
+                    }
                 } label: {
                     Text("vitals.viewAll".localized)
                         .font(.system(size: 8.5, weight: .medium))
-                        .foregroundColor(palette.primaryAccent)
+                        .foregroundColor(tint)
                         .fixedSize()
                 }
                 .buttonStyle(.plain)
             }
 
             if visibleRows.isEmpty {
-                Text("—")
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(.secondary)
-                Spacer(minLength: 0)
+                processEmptyState(tint: tint)
+                    .frame(maxHeight: .infinity)
             } else {
-                ForEach(visibleRows) { proc in
-                    processRow(
-                        proc,
+                VStack(spacing: 0) {
+                    processRows(
+                        visibleRows,
                         metric: metric,
                         scale: scale,
                         cpuColor: cpuColor,
@@ -2795,13 +2919,15 @@ public struct HardwareVitalsDrawerView: View {
 
     private func processRow(
         _ proc: ProcessInfoItem,
+        rank: Int,
         metric: ProcessSortMetric,
         scale: Double,
         cpuColor: Color,
         ramColor: Color,
         netColor: Color,
         diskColor: Color,
-        powerColor: Color
+        powerColor: Color,
+        isHovered: Bool
     ) -> some View {
         let alarmColor = processAlarmColor(proc, metric: metric)
         let statusColor = alarmColor ?? processBaseColor(
@@ -2819,6 +2945,11 @@ public struct HardwareVitalsDrawerView: View {
             diskColor: diskColor
         )
         return HStack(spacing: 6) {
+            Text(String(format: "%02d", rank))
+                .font(.system(size: 7.5, weight: .medium, design: .monospaced))
+                .foregroundColor(.secondary.opacity(0.65))
+                .frame(width: 16, alignment: .trailing)
+
             Circle()
                 .fill(statusColor)
                 .frame(width: 4.5, height: 4.5)
@@ -2894,21 +3025,31 @@ public struct HardwareVitalsDrawerView: View {
                 Button {
                     vitals.killProcess(pid: proc.id)
                 } label: {
-                    Text("vitals.kill".localized)
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1.5)
-                        .background(palette.dangerAccent.opacity(0.12))
-                        .foregroundColor(palette.dangerAccent)
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(
+                            isHovered
+                                ? palette.dangerAccent
+                                : tokens.hudSecondaryInk.opacity(0.45)
+                        )
+                        .padding(2)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.tactile)
+                .help("vitals.kill".localized)
+                .accessibilityLabel("vitals.kill".localized)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 5)
         .padding(.vertical, 3.5)
-        .background(Color.primary.opacity(0.025))
-        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+        .background(
+            RoundedRectangle(
+                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                style: .continuous
+            )
+            .fill(Color.primary.opacity(isHovered ? 0.055 : 0))
+        )
+        .contentShape(Rectangle())
     }
 
     private func processAlarmColor(
@@ -2976,6 +3117,16 @@ public struct HardwareVitalsDrawerView: View {
             return diskColor
         case .power:
             return powerColor
+        }
+    }
+
+    private func processIdentityColor(for metric: ProcessSortMetric) -> Color {
+        switch metric {
+        case .cpu: return VitalsColorResolver.cpuIdentity
+        case .memory: return VitalsColorResolver.ramIdentity
+        case .network: return VitalsColorResolver.networkIdentity
+        case .disk: return VitalsColorResolver.diskIdentity
+        case .power: return VitalsColorResolver.powerIdentity
         }
     }
 

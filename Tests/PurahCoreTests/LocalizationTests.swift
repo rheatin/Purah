@@ -159,6 +159,8 @@ struct LocalizationTests {
             // +10: Vitals gains its fan, Wi-Fi and overview machine-facts
             // labels; +1 for the channel label.
             // +1: the DISK band's size-free "boot disk" label.
+            // +2: the process page names its live summary and empty state;
+            // -1: the old Process Inspector heading folded into Top Processes.
             // +13: the rail callouts the sculptor strip draws during the guide
             // (decompose prompt and toggle, stack source/target/success badges,
             // page hints, empty-rail hint and dock drag hint). They had been
@@ -176,7 +178,7 @@ struct LocalizationTests {
             // +3: podPage.displayMode / .composite / .stepped for localized Rail Display Mode picker.
             // +1: marketplace.restartAndLoad for one-click relaunch on resident dylib replacement.
             // +1: permissions.signingIdentityChanged for the post-migration TCC re-prompt notice.
-            .traditionalChinese: 1136
+            .traditionalChinese: 1137
         ]
 
         for (language, expected) in pinnedCoverage {
