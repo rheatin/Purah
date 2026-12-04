@@ -13,8 +13,8 @@ Choose the right track before writing code. Use Track 1 by default unless your p
 | Dimension | Track 1: JavaScript Lightweight Plugin (Default, 80 to 90% of marketplace plugins) | Track 2: Native Swift C-ABI Plugin (Heavy system and custom rendering) | Track 3: Built-in Host Plugin (Core maintainers only) |
 | :--- | :--- | :--- | :--- |
 | **Package format** | Folder with `manifest.json` and `main.js` (or `index.js` or custom relative `entry`) | Standalone Swift 6 Package (`Package.swift` `.dynamic` library) or `.dylib` with verbatim `PurahExternalPluginSDK.swift` | Swift source inside `Sources/PurahUI/Plugins/BuiltIn/` |
-| **Responsibilities and best fit** | Ambient metrics, hydration and habit trackers, Pomodoro timers, GitHub PR and CI monitors, weather, exchange rates, server checks, quick launchers, lightweight task and note helpers | Terminal emulators (PTY), CoreAudio visualizers, SMC and IOKit hardware telemetry, system drag-and-drop sessions, rich text or Markdown editors, custom Metal or Canvas rendering, direct macOS framework integrations | Official core pods bundled inside `Purah.app` |
-| **Not suited for** | Direct CoreAudio, IOKit, SMC, PTY, Metal, custom AppKit views, or continuous animations above 10 Hz | Simple metrics or forms where zero-build hot reload is faster | Any third-party or standalone repository |
+| **Responsibilities and best fit** | Local stateful utilities, hydration and habit trackers, Pomodoro and focus timers, daily metric panels, lightweight checklists, local calculators, reference cards | Networked plugins (GitHub PR/CI, weather, exchange rates, service checks), host AI (`askAI`), URL/app launchers, terminal emulators (PTY), CoreAudio visualizers, SMC/IOKit telemetry, system drag-and-drop, rich text/Markdown editors, custom Metal/Canvas rendering | Official core pods bundled inside `Purah.app` |
+| **Not suited for** | Synchronous offline v1 sandbox: no `fetch`/`http` networking, no `openURL`/shell execution, no `askAI`, no inline text-input node, and no direct macOS frameworks or continuous animations above 10 Hz | Local stateful counters, timers, and dashboards where zero-build hot reload is faster | Any third-party or standalone repository |
 | **Compilation** | None. No Xcode or Swift toolchain required. | `swift build -c release` (or JIT build via **Dev: Load Package...**) | Full Purah host build (`./build.sh` or `swift build`) |
 | **Install, reload, and unload** | Instant hot-install, zero-restart **Reload**, and instant hot-uninstall. Each plugin runs in an isolated `JavaScriptCore` `JSVirtualMachine` and `JSContext`. | Fresh installs hot-load via `dlopen`. Updating a `.dylib` already loaded in the same process uses one-click **Restart & Load**. | Requires rebuilding and relaunching `Purah.app` |
 | **Crash isolation** | Uncaught JavaScript exceptions are captured by `JSContext.exceptionHandler` and render an in-drawer error card with a **Retry** button without crashing Purah. | Native in-process code; invalid pointers or uncaught traps crash the host. | Native in-process host code |
@@ -161,8 +161,12 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
 | `defaultDrawerWidth` | `Double` (Optional, default `260.0`) | Recommended `260.0 ... 520.0` |
 | `category` | `String` (Optional, default `"Lightweight"`) | `"Lightweight"` \| `"System Service"` \| `"Heavy / Metal GPU"` |
 | `permissions` | `[String]` (Optional, default `[]`) | `"Calendar"`, `"Reminders"`, `"Microphone"`, `"Apple Music"`, `"Shell Execution"`, `"Mach Telemetry"`, `"File System"`, `"Clipboard"` (unknown future names land in `unsupportedPermissions` without failing manifest load) |
-| `minimumDrawerHeight` | `Double?` (Optional) | Must be `>= 120.0` (values below 120 are clamped up to 120.0) |
-| `preferredDrawerHeight` | `Double?` (Optional) | Must be strictly `> minimumDrawerHeight` (recommended `>= minimumDrawerHeight + 60`; host enforces `>= +24.0`) |
+| `tags` | `[String]` (Optional, default `[]`) | Search and category tags (for example `["Habit", "JavaScript"]`) |
+| `isCommunity` | `Bool` (Optional, default `false`) | Set to `true` for third-party or community plugins |
+| `website` | `String?` (Optional) | Optional homepage or documentation URL |
+| `downloadUrl` | `String?` (Optional) | Optional release download URL |
+| `minimumDrawerHeight` | `Double?` (Optional, default `120.0`) | Must be `>= 120.0` (values below 120 are clamped up to `120.0`) |
+| `preferredDrawerHeight` | `Double?` (Optional, default `max(min * 1.5, min + 24.0)`) | Must be strictly `> minimumDrawerHeight` (recommended `>= minimumDrawerHeight + 60`; host enforces `>= +24.0`) |
 | `defaultDecomposed` | `Bool?` (Optional) | `true` \| `false` (omitted behaves as `false`) |
 | `pollingInterval` | `Double?` (Optional) | Host-managed timer interval in seconds (requires `onPollingTick` in Track 1 or `purahOnPollingTick` in Track 2) |
 | `usesAI` | `Bool` (Optional, default `false`) | Must be `true` to invoke `PurahHostBridge.shared.askAI` (Track 2) |
@@ -203,7 +207,7 @@ Minimal `manifest.json`:
 ```json
 {
   "id": "com.example.js.hydration",
-  "displayName": "Hydration Pulse",
+  "displayName": "Hydration",
   "systemIcon": "drop.fill",
   "author": "Purah Community",
   "version": "1.0.0",
@@ -219,7 +223,7 @@ Minimal `manifest.json`:
   "tags": ["Hydration", "Habit", "JavaScript"],
   "isCommunity": true,
   "minimumDrawerHeight": 180.0,
-  "preferredDrawerHeight": 280.0,
+  "preferredDrawerHeight": 260.0,
   "defaultDecomposed": false,
   "entry": "main.js"
 }
@@ -247,15 +251,21 @@ module.exports = {
         var cups = getCups();
         return {
             type: "vstack",
-            spacing: 8,
+            spacing: 7,
             children: [
                 {
-                    type: "metricRing",
-                    value: String(cups),
-                    unit: "of 8",
-                    progress: Math.min(1.0, cups / 8.0),
-                    rightTitle: "Daily Hydration",
-                    rightSubtitle: (cups * 250) + " ml logged"
+                    type: "card",
+                    children: [
+                        {
+                            type: "metricRing",
+                            value: String(cups),
+                            unit: "of 8",
+                            progress: Math.min(1.0, cups / 8.0),
+                            rightTitle: "Daily Hydration",
+                            rightSubtitle: (cups * 250) + " ml logged",
+                            tone: cups >= 8 ? "success" : "accent"
+                        }
+                    ]
                 },
                 {
                     type: "buttonRow",
@@ -307,33 +317,152 @@ module.exports = {
 | `purah.log(message)` | `message: string` | `void` | Logs an info entry under category `JSPlugin.<pluginId>` via `DiagnosticLogger.shared`. |
 | `console.log` / `warn` / `error` | `...args` | `void` | Formats arguments and forwards them to `DiagnosticLogger.shared` under `JSPlugin.<pluginId>`. |
 
+**Track 1 JavaScript runtime guarantees and limits**:
+- **Engine and single-file module rule**: Runs on Apple `JavaScriptCore` (ES6+/ES2020 syntax, `Date`, `JSON`, `Math`, `globalThis`, `module.exports`). CommonJS `require()` is **not** provided; keep plugin logic in the entry script or pre-bundle into `main.js`.
+- **Synchronous offline sandbox**: All hooks run synchronously. Track 1 v1 provides no `fetch`/`XMLHttpRequest`, no `setTimeout`, no `openURL`, no `askAI`, and no async `Promise` hooks. Use Track 2 if your plugin needs networking or system frameworks.
+- **State and storage lifecycle**: `purah.storage` is safe during top-level script evaluation and inside every hook, serializing any JSON-compatible value with `JSON.stringify`/`JSON.parse`. Top-level JS variables persist across hook calls within the same sandbox until **Reload** or unmount tears down the `JSContext`.
+
 ### 3.4 Exported hook functions reference
 
-Every hook receives a plain JavaScript `ctx` object matching `PurahABIContextPayload` (`pluginId`, `edge`, `railWidth`, `slotHeight`, `drawerWidth`, `isExpanded`, `isPinned`, `isDark`, `accentColorHex`, `storageDirectoryPath`, `visibleSubItemIds`, `isDecomposed`, `paletteStyle`, `primaryAccentHex`, `borderColorHex`, `grantedPermissions`, `theme`). Hooks that take extra parameters receive those parameters before `ctx`.
+Every hook receives a plain JavaScript `ctx` object matching `PurahABIContextPayload` (extra parameters precede `ctx`). Common `ctx` fields and types:
+- `pluginId: string`, `edge: "left" | "right"`, `railWidth: number`, `slotHeight: number`, `drawerWidth: number`
+- `isExpanded: boolean`, `isPinned: boolean`, `isDark: boolean`, `isDecomposed: boolean`
+- `accentColorHex: string`, `primaryAccentHex: string`, `borderColorHex: string`, `paletteStyle: string`
+- `storageDirectoryPath: string`, `visibleSubItemIds: string[]` (currently visible stepped sub-item IDs, may be empty), `grantedPermissions: string[]`, `theme: object | null`
 
-| Exported hook | Signature | Return type | Purpose |
+| Exported hook | Signature | Return type | Purpose and refresh behavior |
 | :--- | :--- | :--- | :--- |
-| `renderDrawer` | `(ctx)` | `PurahDeclarativeNode` object | Composite drawer body rendered natively by `PurahDeclarativeViewRenderer`. |
-| `onAction` | `(actionId, ctx)` | `void` | Handles taps from `button`, `buttonRow`, and clickable `progressRow` nodes. The host automatically bumps `renderRevision` and invalidates layout afterward. |
-| `railBarState` | `(ctx)` | `PurahABIRailBarState` object | Describes the 8pt composite rail bar (`style`: `"solid"` \| `"gauge"` \| `"segmented"`, `colorHex`, `hasContent`, `isGradient`, `ratio`, `isAlerting`, `segments`, `minimumVisibleFill`, `accessibilityValueLabel`). |
-| `headerAccessory` | `(ctx)` | `PurahHeaderAccessoryDescriptor` object | Renders a badge or dropdown menu beside the drawer title (`text`, `systemIcon`, `colorHex`, `isSelected`, `isEmphasized`, `menuOptions`). |
-| `headerTrailingItems` | `(ctx)` | Array of `PurahHeaderTrailingItem` | Adds trailing 20x20pt header buttons or menus to the left of gear and pin (`id`, `systemIcon`, `help`, `colorHex`, `isActive`, `isEmphasized`, `isDestructive`, `menuOptions`). |
-| `onHeaderAction` | `(actionId, ctx)` | `void` | Handles clicks on header menu options or trailing header buttons. |
-| `steppedItems` | `(ctx)` | Array of `PurahABISubItem` | Exporting this function enables stepped chips mode (`id`, `title`, `subtitle`, `systemIcon`, `badge`, `state`, `gaugeRatio`, `gaugeStyle`, `gaugeValue`, `showsRowFill`, `tintColorHex`, `isPinned`). |
-| `decomposedPolicy` | `(ctx)` | `PurahABIDecomposedPolicy` object | Read once when the plugin loads (`maxRailItems`, `minChipHeight`, `maxChipHeight`, `spacing`, `overflowStrategy`). |
-| `renderSteppedRowAccessory` | `(subItemId, ctx)` | `PurahDeclarativeNode` object | Inline control placed to the left of gear and pin on a stepped chip row. |
-| `renderSteppedBody` | `(subItemId, ctx)` | `PurahDeclarativeNode` object | Progressive-disclosure body rendered beneath a stepped chip when stretched to at least 48pt body height. Do not repeat the chip icon, title, or badge. |
-| `renderOverview` | `(ctx)` | `PurahDeclarativeNode` object | Body for the `+N more` merged overview drawer. Exclude every ID in `ctx.visibleSubItemIds`. |
-| `settingsSchema` | `(ctx)` | Array of `PurahPluginSettingSection` | Renders native Layer 2 settings cards (`toggle`, `segmented`, `pills`, `slider`, `stepper`, `button`, `info`). |
-| `onSettingChanged` | `(key, value, ctx)` | `void` | Invoked when a Layer 2 setting changes. `value` is always passed as a string (for example `"true"`, `"false"`, `"8"`). |
-| `onRailTap` | `(subItemId, ctx)` | `boolean` | Handles taps on the 8pt rail bar (`subItemId` is `null` in composite mode). Return `true` to suppress the host's default expand and haptic; return `false` to keep default behavior. |
+| `renderDrawer` | `(ctx)` | `PurahDeclarativeNode \| null` | Composite drawer body rendered natively by `PurahDeclarativeViewRenderer`, automatically wrapped in `PurahScrollableBody`. |
+| `onAction` | `(actionId, ctx)` | `void` | Handles clicks from `button`, `buttonRow`, and clickable `progressRow` nodes across `renderDrawer`, `renderSteppedRowAccessory`, `renderSteppedBody`, and `renderOverview`. The host bumps `renderRevision` and invalidates layout afterward. |
+| `railBarState` | `(ctx)` | `PurahABIRailBarState \| null` | Describes the 8pt composite rail bar (Section 3.5.1). Set `isAlerting: true` with `manifest.supportsAlerts: true` to trigger edge alerts. |
+| `headerAccessory` | `(ctx)` | `PurahHeaderAccessoryDescriptor \| null` | Renders a badge or dropdown menu beside the drawer title (Section 3.5.2). Return `null` to hide. |
+| `headerTrailingItems` | `(ctx)` | `PurahHeaderTrailingItem[]` | Adds trailing 20x20pt header buttons or menus to the left of gear and pin (Section 3.5.3). |
+| `onHeaderAction` | `(actionId, ctx)` | `void` | Handles clicks on `headerTrailingItems` buttons and `menuOptions` items (receives that button's or option's `id`). Automatically refreshes UI afterward. |
+| `steppedItems` | `(ctx)` | `PurahABISubItem[]` | Exporting this function enables stepped chips mode (Section 3.5.4). Setting a chip's `state` to `"alerting"` triggers edge alerts. |
+| `decomposedPolicy` | `(ctx)` | `PurahABIDecomposedPolicy \| null` | Read once when the plugin loads to configure stepped layout rules (Section 3.5.5). |
+| `renderSteppedRowAccessory` | `(subItemId, ctx)` | `PurahDeclarativeNode \| null` | Inline control to the left of gear and pin on a stepped chip row. Return `null` to omit for a given `subItemId`. |
+| `renderSteppedBody` | `(subItemId, ctx)` | `PurahDeclarativeNode \| null` | Progressive-disclosure body rendered beneath a stepped chip when stretched to at least 48pt body height (wrapped in `PurahScrollableBody`). Return `null` to omit. Do not repeat the chip icon, title, or badge. |
+| `renderOverview` | `(ctx)` | `PurahDeclarativeNode \| null` | Body for the `+N more` merged overview drawer (wrapped in `PurahScrollableBody`). Exclude every ID in `ctx.visibleSubItemIds` and draw no second header. |
+| `settingsSchema` | `(ctx)` | `PurahPluginSettingSection[]` | Declares native Layer 2 settings cards supporting 7 control types (Section 3.5.6). |
+| `onSettingChanged` | `(key, value, ctx)` | `void` | Invoked when a Layer 2 setting changes (`key` is `item.id`, `value` is always a string: `"true"`/`"false"` for `toggle`, number string for `slider`/`stepper`, selected `option.id` for `segmented`/`pills`, `"pressed"` for `button`). The host does **not** persist settings automatically; write the value to `purah.storage` and echo it back from `settingsSchema(ctx)`. Automatically refreshes and rebuilds windows afterward. |
+| `onRailTap` | `(subItemId, ctx)` | `boolean` | Handles taps on the 8pt rail bar (`subItemId` is `null` in composite mode). Return `true` to suppress the host's default expand and haptic; return `false` to keep default behavior. Automatically bumps `renderRevision`. |
 | `onMount` | `()` | `void` | Called when the pod mounts on a rail. |
 | `onUnmount` | `()` | `void` | Called when the pod unmounts. |
-| `onPollingTick` | `(ctx)` | `void` | Host-managed periodic tick. Requires `"pollingInterval"` (`> 0`) in `manifest.json`. |
-| `dynamicBarColorHex` | `(ctx)` | `"#RRGGBB"` string or `null` | Dynamic rail bar color override. Exporting this enables `usesAdaptiveTelemetryColor`. |
-| `dynamicAccentColorHex` | `(ctx)` | `"#RRGGBB"` string or `null` | Dynamic accent color override for the pod. |
+| `onPollingTick` | `(ctx)` | `void` | Host-managed periodic tick driven by `manifest.pollingInterval > 0` (seconds; use `1.0` for countdowns or `>= 10.0` for coarse metrics). Runs whenever the pod is enabled, **even while the drawer is collapsed**, and automatically bumps `renderRevision` after each tick. |
+| `dynamicBarColorHex` | `(ctx)` | `"#RRGGBB" \| null` | Dynamic rail bar color override. Exporting this enables `usesAdaptiveTelemetryColor`. |
+| `dynamicAccentColorHex` | `(ctx)` | `"#RRGGBB" \| null` | Dynamic accent color override for the pod (honored when monochrome mode is off and no user custom pod color is set). |
 
-### 3.5 `PurahDeclarativeNode` JSON reference
+### 3.5 Track 1 non-node hook JSON contracts (Authoritative reference)
+
+The host decodes all non-node payloads with Swift `Codable`. Property names must match exactly (wrong or missing required keys decode silently to `nil` or `[]`).
+
+#### 3.5.1 `railBarState` (`PurahABIRailBarState`)
+
+| Field | Type | Required | Notes |
+| :--- | :--- | :--- | :--- |
+| `style` | `"solid" \| "gauge" \| "segmented"` | Optional (default `"solid"`) | `"solid"` renders a solid bar; `"gauge"` / `"segmented"` (or supplying `ratio`/`segments`) renders a filled gauge bar. |
+| `ratio` | `number` (`0.0...1.0`) | Optional | Single-segment gauge fill ratio (alternative to `segments`). |
+| `segments` | `Array<{ id: string, ratio: number, colorHex?: string, isAlerting?: boolean }>` | Optional | Multi-segment gauge; omit `colorHex` to follow the active theme accent. |
+| `colorHex` | `"#RRGGBB"` | Optional | Omit to follow the active theme accent. |
+| `hasContent` | `boolean` | Optional (default `true`) | Controls filled vs hollow state in `"solid"` mode. |
+| `isGradient` | `boolean` | Optional (default `false`) | Enables gradient fill in `"solid"` mode. |
+| `isAlerting` | `boolean` | Optional (default `false`) | Set `true` with `manifest.supportsAlerts: true` to trigger edge alerts. |
+| `minimumVisibleFill` | `number` | Optional (default `4.0`) | Minimum visible bar fill height in points. |
+| `accessibilityValueLabel` | `string` | Optional | VoiceOver value string (for example `"2 of 8 cups"`). |
+
+#### 3.5.2 `headerAccessory` (`PurahHeaderAccessoryDescriptor`) and `menuOptions` (`PurahHeaderMenuOption`)
+
+Without `menuOptions`, `headerAccessory` renders as a read-only pill badge. With `menuOptions`, it renders as a dropdown menu and calls `onHeaderAction(option.id, ctx)` when an option is selected. Return `null` to hide the accessory.
+
+- Top-level fields: `text: string` (**required**, keep `<= 10` chars), `systemIcon?: string`, `colorHex?: string`, `isSelected?: boolean` (default `false`), `isEmphasized?: boolean` (default `false`), `menuOptions?: PurahHeaderMenuOption[]`.
+- **Exact `PurahHeaderMenuOption` fields** (note `isDisabled`, **not** `isDestructive`):
+  `{ id: string, title: string, systemIcon?: string, isSelected?: boolean, isDisabled?: boolean }`.
+
+```javascript
+headerAccessory: function(ctx) {
+    return {
+        text: "25m",
+        systemIcon: "timer",
+        isSelected: false,
+        menuOptions: [
+            { id: "preset:25", title: "Classic (25m)", systemIcon: "flame.fill", isSelected: true, isDisabled: false },
+            { id: "preset:50", title: "Deep Work (50m)", systemIcon: "scope", isSelected: false, isDisabled: false }
+        ]
+    };
+}
+```
+
+#### 3.5.3 `headerTrailingItems` (`PurahHeaderTrailingItem[]`)
+
+Fields per item: `id: string` (**required**), `systemIcon: string` (**required**), `help: string` (**required**, tooltip text), `colorHex?: string`, `isActive?: boolean` (default `false`), `isEmphasized?: boolean` (default `false`), `isDestructive?: boolean` (default `false`), `menuOptions?: PurahHeaderMenuOption[]`. Plain buttons invoke `onHeaderAction(item.id, ctx)`; menu items invoke `onHeaderAction(option.id, ctx)`.
+
+#### 3.5.4 `steppedItems` (`PurahABISubItem[]`)
+
+| Field | Type | Required | Default and behavior |
+| :--- | :--- | :--- | :--- |
+| `id` | `string` | **Required** | Unique sub-item ID passed as `subItemId` to `renderSteppedRowAccessory` and `renderSteppedBody`. |
+| `title` | `string` | **Required** | Primary chip label. |
+| `subtitle` | `string` | Optional | Secondary compact line beneath the title. |
+| `systemIcon` | `string` | Optional | Defaults to `"circle.fill"`. |
+| `badge` | `string` | Optional | Short trailing pill on standard chips (for example `"3/8"`). |
+| `state` | `"normal" \| "ongoing" \| "alerting" \| "inactive" \| "running"` | Optional | Defaults to `"normal"`; `"alerting"` activates edge alerts. |
+| `gaugeRatio` | `number` (`0.0...1.0`) | Optional | Rail bar fill ratio; also controls row fill width when `showsRowFill: true` and `gaugeStyle: "solid"`. |
+| `gaugeStyle` | `"solid" \| "segmented" \| "wave" \| "none"` | Optional | Defaults to `"none"`; set `"solid"` for filled gauges and row fills. |
+| `gaugeValue` | `string` | Optional | Trailing monospaced readout (for example `"25:00"` or `"75%"`) rendered when `showsRowFill: true && gaugeStyle: "solid"`. |
+| `showsRowFill` | `boolean` | Optional | Defaults to `false`; set `true` with `gaugeStyle: "solid"` for a horizontal progress-band row style. |
+| `tintColorHex` | `"#RRGGBB"` | Optional | **Recommended to omit** so stepped chips automatically inherit the active theme accent. |
+| `isPinned` | `boolean` | Optional | Defaults to `false`; pin state is owned by the host, so normally omit. |
+
+#### 3.5.5 `decomposedPolicy` (`PurahABIDecomposedPolicy`)
+
+- `maxRailItems: number` (**required**, for example `3` or `4`; items beyond this count fold into `+N more`)
+- `minChipHeight: number` (**required**, minimum chip height in pt, recommended `36...56`)
+- `maxChipHeight: number` (**required**, maximum chip height in pt, recommended `160...185`)
+- `spacing: number` (**required**, gap between chips in pt, recommended `2.5`)
+- `overflowStrategy?: "smartFold" | "truncate" | "compactScale"` (defaults to `"smartFold"`, generating the `+N more` chip)
+
+#### 3.5.6 `settingsSchema` (`PurahPluginSettingSection[]`) (Layer 2 Settings contract)
+
+`settingsSchema(ctx)` returns an array of `PurahPluginSettingSection` objects:
+- **Section fields**: `id: string` (**required**), `title: string` (**required**), `subtitle?: string`, `icon?: string` (default `"gearshape.fill"`), `iconColorHex?: string`, `items: PurahPluginSettingItem[]` (default `[]`).
+- **Common item fields**: `id: string` (**required**, passed as `key` to `onSettingChanged`, **not** named `key`), `title: string` (**required**), `subtitle?: string`, `type: string` (**required**).
+- **Exact typed value fields for all 7 control types** (never use a generic `value` key):
+
+| `type` | Required / value field | Options and bounds | `value` passed to `onSettingChanged(key, value, ctx)` |
+| :--- | :--- | :--- | :--- |
+| `"toggle"` | `boolValue: boolean` | None | `"true"` or `"false"` |
+| `"segmented"` | `stringValue: string`, `options: [{ id, title }]` | Option keys must be `id` and `title` (**not** `value`/`label`) | Selected `option.id` |
+| `"pills"` | `stringValue: string`, `options: [{ id, title }]` | Optional `badgeText: string` | Selected `option.id` |
+| `"slider"` | `doubleValue: number` | `minValue: number` (default `0`), `maxValue: number` (default `100`), `step: number` (default `1`), `badgeText?: string` | Number string (for example `"25.0"`) |
+| `"stepper"` | `doubleValue: number` | `minValue: number` (default `0`), `maxValue: number` (default `10000`), `step: number` (default `1`), `badgeText?: string` | Number string (for example `"6.0"`) |
+| `"button"` | `buttonTitle?: string` (defaults to `title`) | `systemIcon?: string`, `role?: "default" \| "accent" \| "destructive"` | `"pressed"` |
+| `"info"` | `stringValue: string` (trailing read-only text) | `systemIcon?: string` | None (read-only) |
+
+Complete 7-control example:
+
+```javascript
+settingsSchema: function(ctx) {
+    return [
+        {
+            id: "general",
+            title: "Focus Settings",
+            subtitle: "Stored in isolated plugin storage",
+            icon: "timer",
+            items: [
+                { id: "autoBreak", title: "Auto Start Break", subtitle: "Begin break after sprint", type: "toggle", boolValue: true },
+                { id: "mode", title: "Timer Mode", type: "segmented", stringValue: "pomodoro", options: [{ id: "pomodoro", title: "Pomodoro" }, { id: "deep", title: "Deep" }] },
+                { id: "duration", title: "Sprint Length", type: "pills", stringValue: "25", badgeText: "25m", options: [{ id: "15", title: "15m" }, { id: "25", title: "25m" }, { id: "50", title: "50m" }] },
+                { id: "dailyGoal", title: "Daily Goal", type: "stepper", doubleValue: 6, minValue: 2, maxValue: 12, step: 1, badgeText: "6 sprints" },
+                { id: "alertVolume", title: "Break Ratio", type: "slider", doubleValue: 20, minValue: 5, maxValue: 50, step: 5, badgeText: "20%" },
+                { id: "resetStats", title: "Reset Today", subtitle: "Clear completed count", type: "button", buttonTitle: "Reset", systemIcon: "arrow.counterclockwise", role: "destructive" },
+                { id: "versionInfo", title: "Runtime", type: "info", stringValue: "Track 1 JS", systemIcon: "bolt.fill" }
+            ]
+        }
+    ];
+}
+```
+
+### 3.6 `PurahDeclarativeNode` JSON reference
 
 Every node object requires a flat `"type"` string discriminator. Malformed payloads or unknown `"type"` values fail closed (`PurahDeclarativeNode.decode` returns `nil`) without crashing SwiftUI.
 
@@ -352,7 +481,13 @@ Every node object requires a flat `"type"` string discriminator. Malformed paylo
 | `"divider"` | None | None | Hairline separator using `tokens.hairlineBorder` and `tokens.geometry.borderWidth`. |
 | `"spacer"` | None | `minLength: number` | SwiftUI `Spacer(minLength:)`. |
 
-### 3.6 Height budget, scrolling contract, and theme-first styling (Essential)
+**Node rendering notes**:
+- **Icon-only buttons**: `button` accepts an empty `title: ""` paired with `systemIcon` and `help`, which is ideal for compact inline controls in `renderSteppedRowAccessory`.
+- **`metricRing` layout**: The 46pt ring displays `value` and `unit` inside; the right column stacks `rightTitle`, monospaced `rightSubtitle`, and theme-tinted `subtitle`.
+- **Density and clamping**: `barChart.bars[].ratio` is clamped to `0.0...1.0` (keep `5-7` bars max in a 260-300pt drawer); keep `buttonRow` to `2-3` items; omitting `lineLimit` on `text` allows multi-line wrapping.
+- **No inline text input**: Track 1 v1 has no inline text-field node; use `settingsSchema` for configuration or Track 2 for text editors.
+
+### 3.7 Height budget, scrolling contract, and theme-first styling (Essential)
 
 1. **Co-planar height budget and mandatory scrollability (Composite, Stepped, and `+N more`)**:
    - Purah enforces physical co-planar bezel sliding (`drawerHeight == barHeight`) and clips cards to their rail slot height.
@@ -366,7 +501,7 @@ Every node object requires a flat `"type"` string discriminator. Malformed paylo
    - Omit color fields to inherit the active theme's `tokens.primaryAccent` (automatically honoring user custom pod colors and monochrome mode). Use semantic `tone` (`"accent"`, `"success"`, `"warning"`, `"danger"`, `"neutral"`) for state distinction, and reserve `colorHex` strictly for user-owned external data categories.
    - Group primary content inside `card` nodes so `.liquidCardBackground()`, `TactileKeycapButtonStyle`, and `.purahRecessedWell()` deliver authentic per-theme materials, grain, shadows, and custom chrome.
 
-### 3.7 Crash isolation and zero-restart hot reload
+### 3.8 Crash isolation and zero-restart hot reload
 
 - **Runtime error boundary**: If a hook throws an uncaught JavaScript exception, `JSPluginSandbox` records the message and line number in `lastError` and switches `runtimeState` to `.error(message)`. `PurahDeclarativeViewRenderer` renders an in-drawer **Plugin Runtime Error** card with the message and a **Retry** button (initial script syntax or boot errors stay latched until **Reload**).
 - **Zero-restart hot reload**: Edit `main.js` or `manifest.json` on disk and click **Reload** on the plugin card in **Market (Plugins)** (or re-select the folder via **Dev: Load Package...**). `JSPluginLoader.reloadPlugin` unmounts the pod, calls `invalidate()` on the old `JSPluginSandbox` to drop its `JSContext` and `JSVirtualMachine`, reads the updated files from disk, and re-mounts the fresh pod in the same process.
@@ -1004,15 +1139,22 @@ Built-in plugins conform to `PurahPodPlugin` (`Sources/PurahUI/Plugins/PurahPodP
 
 ## 9. Agent pre-delivery self-verification checklist
 
-### 9.1 Track 1 (JavaScript plugin) checklist
+### 9.1 Track 1 (JavaScript plugin) checklist and offline verification
 
-Before delivering a Track 1 JavaScript plugin, confirm each item:
-1. **[ ] Valid folder layout**: Contains `manifest.json` and its entry script (`main.js`, `index.js`, or relative `manifest.entry`), with no `Package.swift` and no symlinks escaping the folder.
-2. **[ ] Valid manifest and header budget**: `id` matches `^[A-Za-z0-9._-]{1,64}$` with no collision against built-in IDs; `minimumDrawerHeight >= 120.0` and `preferredDrawerHeight >= minimumDrawerHeight + 24.0`; `displayName`, `headerAccessory`, and `headerTrailingItems` fit without truncating the title to `...`.
-3. **[ ] Valid declarative nodes**: Every node returned by `renderDrawer`, `renderSteppedRowAccessory`, `renderSteppedBody`, and `renderOverview` uses one of the 12 `PurahDeclarativeNode` types and includes all required fields.
+Run a quick offline check from your plugin folder before loading:
+
+```bash
+python3 -m json.tool manifest.json >/dev/null && echo "PASS: manifest.json valid JSON"
+node --check main.js && echo "PASS: main.js valid JS syntax"
+```
+
+Then confirm each item:
+1. **[ ] Valid folder layout**: Contains `manifest.json` and its entry script (`main.js`, `index.js`, or relative `manifest.entry`), with no `Package.swift`, no `require()`, and no symlinks escaping the folder.
+2. **[ ] Valid manifest and header budget**: `id` matches `^[A-Za-z0-9._-]{1,64}$` with no collision against built-in IDs; `minimumDrawerHeight >= 120.0` and `preferredDrawerHeight >= minimumDrawerHeight + 24.0`; `displayName <= 14` chars, `headerAccessory`, and `headerTrailingItems` fit without truncating the title to `...`.
+3. **[ ] Exact node and non-node wire contracts**: `renderDrawer`, `renderSteppedRowAccessory`, `renderSteppedBody`, and `renderOverview` use only the 12 `PurahDeclarativeNode` types; `settingsSchema` uses `id`, `boolValue`/`stringValue`/`doubleValue`, `minValue`/`maxValue`/`badgeText`, and `options: [{ id, title }]`; `menuOptions` uses `isDisabled` (not `isDestructive`).
 4. **[ ] Height budget and scrollability**: Primary actions stay visible at default height, and overflowing content scrolls smoothly in composite, stepped body, and `+N more` overview modes without unreachable clipped controls.
 5. **[ ] Theme-first styling**: Primary controls and `steppedItems` avoid hardcoded `colorHex` or `tintColorHex` (omit color or use semantic `tone`), and switching across **Liquid Native**, **Sheikah Slate**, **Daylight Paper**, and **Tactile Studio** updates materials and accents live.
-6. **[ ] State persistence and refresh**: User actions store state with `purah.storage.set` and call `purah.refresh()` (or rely on `onAction` / `onHeaderAction` / `onSettingChanged` automatic revision bumps).
+6. **[ ] State persistence and refresh**: User actions and `onSettingChanged` persist values via `purah.storage.set` and reflect them back in `settingsSchema(ctx)` and view hooks.
 7. **[ ] Clean load and zero-restart reload**: Loading via `JSPluginLoader` or **Dev: Load Package...** leaves `runtimeState == .ready`, and editing `main.js` followed by **Reload** updates live without restarting Purah.
 
 ### 9.2 Track 2 (Native Swift C-ABI) mandatory shell commands
