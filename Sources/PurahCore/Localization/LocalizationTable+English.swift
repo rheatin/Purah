@@ -834,6 +834,7 @@ extension LocalizationTables {
         "permissions.unsupported": "%@ declares “%@”, which this version cannot grant. Update Purah to enable it.",
         "permissions.status.title": "Privacy Authorization Status",
         "permissions.grantAll": "Grant All Permissions",
+        "permissions.signingIdentityChanged": "Purah's signing certificate changed, so macOS will ask once more for Calendar and Reminders. Grant them again and future updates will keep them.",
         "permissions.status.ready": "Ready",
         "permissions.status.denied": "Denied",
         "permissions.requestedBy": "Requested by:",

@@ -221,6 +221,13 @@ SIGNING_IDENTITY="$(purah_resolve_signing_identity)"
 SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
 ENTITLEMENTS="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/Sources/PurahApp/Resources/Purah.entitlements"
 
+# Refuse to build with an identity that is not the one every shipped release
+# uses. TCC binds grants to this certificate; drifting to another one (or to
+# ad-hoc) resets Calendar/Reminders for every existing user on update.
+if ! purah_require_pinned_identity "$REPO_ROOT" "$SIGNING_IDENTITY"; then
+    exit 1
+fi
+
 HARDENED_ARGS=()
 ENTITLEMENTS_ARGS=()
 if [ "$SIGNING_IDENTITY" != "-" ]; then

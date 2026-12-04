@@ -175,7 +175,8 @@ struct LocalizationTests {
             // +1: music.dynamicWave.powerNotice explaining CoreAudio + WindowServer resource usage.
             // +3: podPage.displayMode / .composite / .stepped for localized Rail Display Mode picker.
             // +1: marketplace.restartAndLoad for one-click relaunch on resident dylib replacement.
-            .traditionalChinese: 1135
+            // +1: permissions.signingIdentityChanged for the post-migration TCC re-prompt notice.
+            .traditionalChinese: 1136
         ]
 
         for (language, expected) in pinnedCoverage {

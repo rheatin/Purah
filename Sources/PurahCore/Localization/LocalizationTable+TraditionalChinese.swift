@@ -491,6 +491,7 @@ extension LocalizationTables {
         "lifecycle.uncleanExit": "上次 Purah 沒有正常結束。診斷日誌在 設定 → 診斷。",
         "permissions.status.title": "隱私授權狀態",
         "permissions.grantAll": "授予全部權限",
+        "permissions.signingIdentityChanged": "Purah 的簽名憑證已更換，macOS 會再詢問一次行事曆與提醒事項權限。重新授權後，之後的更新不會再詢問。",
         "permissions.status.ready": "就緒",
         "permissions.status.denied": "已拒絕",
         "permissions.requestedBy": "請求方：",

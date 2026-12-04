@@ -155,6 +155,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
         }
 
+        // Builds up to v0.9.1 were ad-hoc signed, so macOS keyed their TCC
+        // grants to the cdhash. The first certificate-signed release looks like
+        // a new app and re-prompts once. Nothing can carry the grant across,
+        // but the person can be told why — otherwise the prompt reads as a bug.
+        announceSigningIdentityChangeIfNeeded()
+
         // A run that never reached `applicationWillTerminate` left its marker
         // behind: a crash, a force quit, or a power loss. There is no crash
         // reporter, so this sentence — and the diagnostic log it points at —
@@ -187,6 +193,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             DispatchQueue.main.async {
                 self.store.startInteractiveOnboarding(clearAllPods: false)
             }
+        }
+    }
+
+    private func announceSigningIdentityChangeIfNeeded() {
+        guard !PurahWorkspaceStore.isTestingEnvironment else { return }
+        let defaults = UserDefaults.standard
+        let hasRunBefore = defaults.bool(forKey: "purah.hasCompletedOnboarding")
+        let outcome = SigningIdentityChangeNotice.noteLaunch(
+            currentFingerprint: CodeSigning.certificateFingerprint(ofBundleAt: Bundle.main.bundleURL),
+            hasRunBefore: hasRunBefore,
+            defaults: defaults
+        )
+        guard outcome != .none else { return }
+        DiagnosticLogger.shared.info("Lifecycle", "Signing identity changed: \(outcome.rawValue)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            TransientHUDController.shared.showWarning(
+                message: "permissions.signingIdentityChanged".localized,
+                icon: "key.fill",
+                playsSound: false,
+                durationSeconds: 6
+            )
         }
     }
 
@@ -360,12 +387,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 self?.updaterWindow?.close()
             }
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 480, height: 380),
-                styleMask: [.titled, .closable],
+                contentRect: NSRect(x: 0, y: 0, width: 480, height: 440),
+                styleMask: [.titled, .closable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
             window.title = "updater.title".localized
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+            window.backgroundColor = .clear
+            window.isOpaque = false
             window.center()
             window.contentView = NSHostingView(rootView: updateView)
             window.isReleasedWhenClosed = false

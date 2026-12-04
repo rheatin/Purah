@@ -8,3 +8,7 @@ DerivedData/
 .DS_Store
 .vscode/
 .claude/
+
+# Local marketing/demo capture harnesses; not part of the app build.
+scripts/demo/
+scripts/xhs-livephoto/

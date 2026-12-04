@@ -1,0 +1,16 @@
+# Pinned code-signing identity for Purah.
+#
+# macOS keys every TCC grant (Calendar, Reminders, Microphone) to the app's
+# designated requirement. For an ad-hoc build that requirement is the cdhash,
+# which changes on every rebuild, so every update re-prompts. For a
+# certificate-signed build it is the leaf certificate, which does not.
+#
+# Every release and every in-place update must therefore be signed by this
+# exact certificate. Changing the value below is a deliberate migration that
+# resets every existing user's permissions once; `build.sh` and `release.sh`
+# refuse to sign with anything else, and the installer refuses to swap in a
+# bundle signed by a different certificate.
+#
+# SHA-1 of the DER-encoded leaf certificate (the same digest
+# `security find-identity -v -p codesigning` prints).
+PURAH_SIGNING_FINGERPRINT=db64b7e20ff13c3b0a4ca3b3ddce3826707155c9

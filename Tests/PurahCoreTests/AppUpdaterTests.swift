@@ -537,6 +537,14 @@ struct AppUpdaterTests {
         }
     }
 
+    @Test("Ad-hoc bundles report no signing certificate")
+    func testCertificateFingerprintIsNilForAdHoc() {
+        // The test binary is ad-hoc signed, so there is no leaf certificate.
+        // An empty fingerprint tells the installer "no identity to preserve",
+        // which is what keeps the migration update working.
+        #expect(CodeSigning.certificateFingerprint(ofBundleAt: Bundle.main.bundleURL) == nil)
+    }
+
     @Test("24-hour periodic scheduler respects live auto-check toggle and wake due window")
     func testPeriodicSchedulerToggleAndDueWindow() async throws {
         let suite = TestDefaults.uniqueName("updater_periodic")

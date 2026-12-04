@@ -20,7 +20,8 @@ import Foundation
 ///    one back if that fails.
 public enum UpdateInstallScript {
 
-    /// Arguments, in order: pid, archive, target, expected team id, script path
+    /// Arguments, in order: pid, archive, target, expected team id, expected
+    /// certificate fingerprint (empty for an ad-hoc build), script path
     /// (bash's `$0`).
     ///
     /// - Parameters:
@@ -37,6 +38,7 @@ public enum UpdateInstallScript {
         ARCHIVE="$2"
         TARGET="$3"
         EXPECTED_TEAM_ID="$4"
+        EXPECTED_CERT_FINGERPRINT="$5"
         SCRIPT_SELF="$0"
         MARKER=\(marker)
         WORK_ROOT=\(root)
@@ -92,6 +94,29 @@ public enum UpdateInstallScript {
         # 4. Integrity: the bundle matches its own signature.
         if ! /usr/bin/codesign --verify --deep --strict "$NEW_APP" > /dev/null 2>&1; then
             abandon "The downloaded app could not be verified."
+        fi
+
+        # 4b. Identity continuity.
+        #
+        # macOS keys Calendar/Reminders grants to the signing certificate. If a
+        # certificate-signed build is replaced by one signed with a different
+        # certificate (or by an ad-hoc build), every user is re-prompted even
+        # though the update "succeeded". An empty EXPECTED_CERT_FINGERPRINT
+        # means the running build is ad-hoc, so there is no identity to
+        # preserve and this check cannot apply.
+        if [[ -n "$EXPECTED_CERT_FINGERPRINT" ]]; then
+            CERT_DIR=$(mktemp -d "$WORK_ROOT/purah_cert.XXXXXX") || abandon "Could not create a workspace to verify the update signature."
+            (
+                cd "$CERT_DIR" && /usr/bin/codesign -d --extract-certificates "$NEW_APP" > /dev/null 2>&1
+            )
+            ACTUAL_CERT_FINGERPRINT=""
+            if [[ -f "$CERT_DIR/codesign0" ]]; then
+                ACTUAL_CERT_FINGERPRINT=$(/usr/bin/shasum -a 1 "$CERT_DIR/codesign0" | /usr/bin/awk '{print $1}')
+            fi
+            /bin/rm -rf "$CERT_DIR"
+            if [[ "$ACTUAL_CERT_FINGERPRINT" != "$EXPECTED_CERT_FINGERPRINT" ]]; then
+                abandon "The downloaded app was signed by a different certificate (${ACTUAL_CERT_FINGERPRINT:-none}, expected ${EXPECTED_CERT_FINGERPRINT}). Installing it would reset Calendar and Reminders permissions."
+            fi
         fi
 
         # 5. Publisher, when this build knows one.

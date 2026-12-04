@@ -94,6 +94,38 @@ The plumbing is already here:
 One-time cost when you do switch: calendar and reminders prompts appear exactly
 once more, because the designated requirement changes identity.
 
+### The signing identity is pinned, and the scripts enforce it
+
+`SigningIdentity.lock` holds the SHA-1 of the one certificate every artifact
+must use (`Purah Local` today). `build.sh` and `release.sh` both call
+`purah_require_pinned_identity` and exit when the resolved identity is ad-hoc or
+a different certificate — including `release.sh` without `--publish`, because a
+local DMG replaces an installed app just as surely as a published one.
+
+Rules for a release machine:
+
+- Import and retain the certificate named in `SigningIdentity.lock`. Never
+  delete it from the login keychain; a release signed after its removal falls
+  back to ad-hoc and resets every user's grants.
+- Keep the private key exportable and backed up. Losing it means a fleet-wide
+  identity change, which is the migration below.
+- Never ship `--allow-unsigned` for a public release. It still has to clear the
+  pinned gate; changing the identity needs `PURAH_ALLOW_IDENTITY_CHANGE=1`,
+  which is a deliberate fleet migration and nothing else.
+- The in-app installer independently compares the downloaded bundle's leaf
+  certificate with the running build's and refuses the swap on a mismatch
+  (`UpdateInstallScript` step 4b). It is the last line of defence for a user who
+  updates outside the release pipeline.
+
+### One-time migration for existing ad-hoc users
+
+Builds up to and including v0.9.1 were ad-hoc signed, so their designated
+requirement is the cdhash. The first certificate-signed release therefore looks
+like a different app to macOS and Calendar/Reminders prompt **once** more. That
+cannot be avoided from the app side — TCC will not transfer a grant between
+designated requirements. After that first update, every later release uses the
+same certificate and the prompts do not return.
+
 ---
 
 ## 3. Release runbook
@@ -109,10 +141,10 @@ Both environment variables are optional. Without them the build is signed with
 the local `Purah Local` identity (provisioned once via
 `./scripts/setup-local-signing.sh`) and is not notarized.
 
-`release.sh --publish` refuses to run unless a valid signing identity resolves
-(pass `--allow-unsigned` to override intentionally), the tree is clean, the
-branch is `main`, and local `main` contains `origin/main` — a release tagged from
-an unmerged branch ships assets that do not match the commit its tag points at.
+`release.sh --publish` refuses to run unless the **pinned** signing identity
+resolves (see §2), the tree is clean, the branch is `main`, and local `main`
+contains `origin/main` — a release tagged from an unmerged branch ships assets
+that do not match the commit its tag points at.
 
 The DMG carries `Install Purah.command` and `Read Me.txt` from `packaging/`.
 The script is what makes an unnotarized build openable: it copies the app into
@@ -125,7 +157,8 @@ Signing decides what the in-app updater can do:
 |---|---|---|
 | Developer ID + notarized | Installs in place and relaunches | The download's Team ID and Gatekeeper verdict can both be checked |
 | Developer ID only | Installs in place | The download is matched against the published SHA-256; the publisher is known, the app is not notarized |
-| Self-signed / ad-hoc | Installs in place; the dialog says the publisher cannot be proven | There is no Team ID to compare, so the SHA-256 is the whole guarantee |
+| Self-signed (pinned certificate) | Installs in place; the installer also requires the same leaf certificate | The SHA-256 gates the download; the certificate match keeps TCC grants |
+| Ad-hoc (legacy only) | Installs in place; the dialog says the publisher cannot be proven | There is no Team ID or certificate to compare, so the SHA-256 is the whole guarantee |
 
 ---
 

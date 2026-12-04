@@ -834,6 +834,7 @@ extension LocalizationTables {
         "permissions.unsupported": "%@ 声明了「%@」，当前版本无法授予。更新 Purah 后即可启用。",
         "permissions.status.title": "隐私授权状态",
         "permissions.grantAll": "授予全部权限",
+        "permissions.signingIdentityChanged": "Purah 的签名证书已更换，macOS 会再询问一次日历与提醒事项权限。重新授权后，之后的更新不会再询问。",
         "permissions.status.ready": "就绪",
         "permissions.status.denied": "已拒绝",
         "permissions.requestedBy": "请求方：",

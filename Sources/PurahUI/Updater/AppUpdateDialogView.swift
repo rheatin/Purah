@@ -258,9 +258,22 @@ public struct AppUpdateDialogView: View {
                 }
             }
         }
-        .padding(20)
-        .frame(width: 460)
-        .liquidDrawerBackground(shape: dialogShape, accentColor: tokens.primaryAccent)
+        .padding(.horizontal, 20)
+        .padding(.top, 32)
+        .padding(.bottom, 20)
+        .frame(
+            minWidth: 480,
+            maxWidth: 480,
+            minHeight: 0,
+            maxHeight: .infinity,
+            alignment: .top
+        )
+        .liquidDrawerBackground(
+            shape: dialogShape,
+            accentColor: tokens.primaryAccent,
+            includesOuterShadow: false
+        )
+        .ignoresSafeArea(.container, edges: .top)
         .task {
             // Opening the dialog *is* the request to check. The menu item
             // starts one too; `checkForUpdates` ignores a second call while

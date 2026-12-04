@@ -40,7 +40,9 @@ ${BOLD}Options:${RESET}
       --skip-tag, --no-tag        Do not auto-bump version or create/push git tags
       --skip-tests                Skip test execution before packaging
       --publish                   Publish to GitHub Releases via gh CLI
-      --allow-unsigned            Allow --publish without a signing identity (resets TCC grants)
+      --allow-unsigned            Allow --publish without a signing identity. Requires
+                                  PURAH_ALLOW_IDENTITY_CHANGE=1: an ad-hoc release resets
+                                  every user's Calendar/Reminders grants.
       --notes <text>              Specify release notes string
       --notes-file <file>         Specify release notes file path
   -h, --help                      Show this help message
@@ -152,7 +154,7 @@ require_publish_prerequisites() {
         echo -e "${YELLOW}   Calendar/Reminders TCC permissions on update.${RESET}" >&2
         echo -e "   Provision a local identity:  ${BOLD}./scripts/setup-local-signing.sh${RESET}" >&2
         echo -e "   Or specify an identity:      ${BOLD}PURAH_SIGN_IDENTITY=\"...\" ./release.sh --publish${RESET}" >&2
-        echo -e "   Or override intentionally:   ${BOLD}./release.sh --publish --allow-unsigned${RESET}" >&2
+        echo -e "   Or migrate deliberately:    ${BOLD}PURAH_ALLOW_IDENTITY_CHANGE=1 ./release.sh --publish --allow-unsigned${RESET}" >&2
         exit 1
     fi
 
@@ -192,6 +194,20 @@ require_publish_prerequisites() {
 
 if [ "$PUBLISH" = true ]; then
     require_publish_prerequisites
+fi
+
+# Every artifact this script produces replaces an installed app, so it must be
+# signed by the pinned certificate even when it is not published. A local
+# `./release.sh` with the wrong identity would otherwise produce a build whose
+# update resets the user's TCC grants.
+RELEASE_SIGN_IDENTITY="$(purah_resolve_signing_identity)"
+if ! purah_require_pinned_identity "$REPO_ROOT" "$RELEASE_SIGN_IDENTITY"; then
+    if [ "$ALLOW_UNSIGNED" = true ]; then
+        echo -e "${YELLOW}   --allow-unsigned only skips the \"no identity\" check; it does not${RESET}" >&2
+        echo -e "${YELLOW}   permit a different certificate. A fleet migration needs:${RESET}" >&2
+        echo -e "   ${BOLD}PURAH_ALLOW_IDENTITY_CHANGE=1 ./release.sh --publish --allow-unsigned${RESET}" >&2
+    fi
+    exit 1
 fi
 
 # 1. Resolve version
@@ -291,7 +307,7 @@ fi
 # configured once. Without it we still produce artifacts, but we say plainly
 # that they are not distributable instead of shipping something that fails on
 # the user's machine.
-SIGN_IDENTITY="$(purah_resolve_signing_identity)"
+SIGN_IDENTITY="$RELEASE_SIGN_IDENTITY"
 NOTARY_PROFILE="${PURAH_NOTARY_PROFILE:-}"
 
 if [ -n "$SIGN_IDENTITY" ]; then

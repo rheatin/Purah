@@ -112,6 +112,7 @@ struct UpdateInstallScriptTests {
     private func assertFailure(
         _ scenario: FailureScenario,
         teamID: String,
+        certificateFingerprint: String = "",
         in root: URL,
         sourceLocation: SourceLocation = #_sourceLocation
     ) throws {
@@ -125,6 +126,7 @@ struct UpdateInstallScriptTests {
             scenario.archive.path,
             target.path,
             teamID,
+            certificateFingerprint,
         ])
 
         #expect(status != 0, "the script must not report success", sourceLocation: sourceLocation)
@@ -262,7 +264,7 @@ struct UpdateInstallScriptTests {
         let script = try writeScript(marker: marker.path, workRoot: root.path, into: root)
 
         let status = run([
-            script.path, "999999", archive.path, target.path, "",
+            script.path, "999999", archive.path, target.path, "", "",
         ])
 
         #expect(status == 0, "an ad-hoc build must be able to replace itself")
@@ -299,6 +301,184 @@ struct UpdateInstallScriptTests {
             ),
             teamID: "TEAM123456", in: root
         )
+    }
+
+    // MARK: - Certificate continuity
+    //
+    // macOS keys Calendar/Reminders grants to the leaf certificate. The script
+    // must refuse a swap that would change it, and must keep working for
+    // ad-hoc builds, which have no certificate to preserve.
+
+    @Test("A certificate-signed build refuses a replacement signed by another certificate")
+    func testCertificateMismatchRejected() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // A skipped fixture would make this test assert nothing, so build it
+        // for real. `codesign --verify` checks integrity, not trust, so the
+        // certificate does not need to be added to the trust settings.
+        let bundle = try #require(try makeSelfSignedBundle(in: root),
+                                  "could not create a certificate-signed fixture")
+        let archive = try makeZip(named: "signed.zip", containing: bundle, in: root)
+
+        // The running build's certificate is a different one, so installing
+        // would re-prompt Calendar/Reminders and must be refused.
+        try assertFailure(
+            FailureScenario(
+                archive: archive,
+                expectedReasonFragment: "different certificate"
+            ),
+            teamID: "",
+            certificateFingerprint: "db64b7e20ff13c3b0a4ca3b3ddce3826707155c9",
+            in: root
+        )
+    }
+
+    @Test("An ad-hoc replacement fails certificate continuity when one is expected")
+    func testAdHocReplacementFailsCertificateContinuity() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (bundle, signedAdHoc) = try makeAdHocSignedBundle(in: root)
+        guard signedAdHoc else { return }
+        let archive = try makeZip(named: "adhoc.zip", containing: bundle, in: root)
+
+        try assertFailure(
+            FailureScenario(
+                archive: archive,
+                expectedReasonFragment: "different certificate"
+            ),
+            teamID: "",
+            certificateFingerprint: "db64b7e20ff13c3b0a4ca3b3ddce3826707155c9",
+            in: root
+        )
+    }
+
+    @Test("An empty expected fingerprint skips certificate continuity")
+    func testEmptyFingerprintSkipsCertificateContinuity() throws {
+        // The migration path: the running build is ad-hoc, so there is no
+        // identity to preserve and the swap must still succeed.
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (bundle, signedAdHoc) = try makeAdHocSignedBundle(in: root)
+        guard signedAdHoc else { return }
+        let archive = try makeZip(named: "adhoc.zip", containing: bundle, in: root)
+
+        let target = try makeFakeBundle(named: "Purah.app", in: root, payload: "original")
+        let marker = root.appendingPathComponent("marker.txt")
+        let script = try writeScript(marker: marker.path, workRoot: root.path, into: root)
+
+        let status = run([
+            script.path, "999999", archive.path, target.path, "", "",
+        ])
+
+        #expect(status == 0)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    @Test("A replacement signed by the expected certificate is accepted")
+    func testMatchingCertificateAccepted() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bundle = try #require(try makeSelfSignedBundle(in: root),
+                                  "could not create a certificate-signed fixture")
+        let fingerprint = try #require(CodeSigning.certificateFingerprint(ofBundleAt: bundle))
+        let archive = try makeZip(named: "signed.zip", containing: bundle, in: root)
+
+        let target = try makeFakeBundle(named: "Purah.app", in: root, payload: "original")
+        let marker = root.appendingPathComponent("marker.txt")
+        let script = try writeScript(marker: marker.path, workRoot: root.path, into: root)
+
+        let status = run([
+            script.path, "999999", archive.path, target.path, "", fingerprint,
+        ])
+
+        #expect(status == 0, "the same certificate must be allowed to update itself")
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    /// Signs a fixture with a throwaway self-signed certificate in a private
+    /// keychain. Returns nil when the machine has no usable `openssl`/`codesign`.
+    ///
+    /// The certificate is deliberately *not* added to the trust settings:
+    /// `codesign --verify` checks the seal, not the trust chain, and
+    /// `add-trusted-cert` needs an interactive keychain that CI does not have.
+    private func makeSelfSignedBundle(in root: URL) throws -> URL? {
+        let work = root.appendingPathComponent("self-signed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let keychain = work.appendingPathComponent("test.keychain-db").path
+        let password = "purah-test"
+
+        func runTool(_ path: String, _ arguments: [String]) -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do { try process.run() } catch { return -1 }
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+
+        guard runTool("/usr/bin/security", ["create-keychain", "-p", password, keychain]) == 0,
+              runTool("/usr/bin/security", ["set-keychain-settings", "-lut", "21600", keychain]) == 0,
+              runTool("/usr/bin/security", ["unlock-keychain", "-p", password, keychain]) == 0 else {
+            return nil
+        }
+
+        let key = work.appendingPathComponent("key.pem").path
+        let certificate = work.appendingPathComponent("cert.pem").path
+        let bundlePath = work.appendingPathComponent("Purah.app").path
+        guard runTool("/usr/bin/openssl", [
+            "req", "-x509", "-newkey", "rsa:2048", "-keyout", key, "-out", certificate,
+            "-days", "2", "-nodes", "-subj", "/CN=Purah Test Signer",
+            "-addext", "keyUsage=critical,digitalSignature",
+            "-addext", "extendedKeyUsage=critical,codeSigning",
+        ]) == 0 else { return nil }
+
+        let p12 = work.appendingPathComponent("id.p12").path
+        guard runTool("/usr/bin/openssl", [
+            "pkcs12", "-export", "-inkey", key, "-in", certificate,
+            "-out", p12, "-passout", "pass:\(password)",
+            "-macalg", "sha1",
+            "-keypbe", "PBE-SHA1-3DES",
+            "-certpbe", "PBE-SHA1-3DES",
+        ]) == 0,
+            runTool("/usr/bin/security", [
+                "import", p12, "-k", keychain, "-P", password, "-T", "/usr/bin/codesign",
+            ]) == 0 else {
+            return nil
+        }
+
+        let bundle = try makeFakeBundle(named: "Purah.app", in: work, payload: "replacement")
+        let info = bundle.appendingPathComponent("Contents/Info.plist")
+        try """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>CFBundleExecutable</key><string>Purah</string>
+            <key>CFBundleIdentifier</key><string>com.purah.test.selfsigned</string>
+            <key>CFBundleName</key><string>Purah</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>9.9.9</string>
+            <key>CFBundleVersion</key><string>1</string>
+        </dict>
+        </plist>
+        """.write(to: info, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: bundle.appendingPathComponent("Contents/MacOS/Purah").path
+        )
+
+        guard runTool("/usr/bin/codesign", [
+            "--force", "--deep", "--sign", "Purah Test Signer",
+            "--keychain", keychain, "--timestamp=none", bundlePath,
+        ]) == 0 else { return nil }
+
+        return CodeSigning.certificateFingerprint(ofBundleAt: bundle) != nil ? bundle : nil
     }
 
     /// A `Purah.app` fixture that `codesign --verify` accepts. Returns whether

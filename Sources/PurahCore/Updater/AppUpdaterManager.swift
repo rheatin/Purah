@@ -1,5 +1,6 @@
 // Sources/PurahCore/Updater/AppUpdaterManager.swift
 import Foundation
+import CryptoKit
 import AppKit
 import Observation
 
@@ -286,6 +287,52 @@ public enum CodeSigning {
             return value.isEmpty || value == "not set" ? nil : value
         }
         return nil
+    }
+
+    /// SHA-1 of the leaf signing certificate, matching
+    /// `security find-identity -v -p codesigning`.
+    ///
+    /// This is the identity TCC binds grants to. The installer compares it
+    /// against the running build's own certificate so an update can never
+    /// silently replace a certificate-signed app with one signed by a
+    /// different certificate (which would re-prompt for Calendar/Reminders).
+    ///
+    /// `nil` for an ad-hoc build, which has no certificate at all.
+    public static func certificateFingerprint(ofBundleAt url: URL) -> String? {
+        guard let executablePath = ProcessLaunchSanitizer.executablePath("/usr/bin/codesign") else {
+            return nil
+        }
+        let workDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-cert-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executablePath)
+        process.arguments = ProcessLaunchSanitizer.argumentList([
+            "-d", "--extract-certificates", url.path
+        ])
+        process.currentDirectoryURL = workDir
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+
+        let certificateURL = workDir.appendingPathComponent("codesign0")
+        guard let data = try? Data(contentsOf: certificateURL), !data.isEmpty else {
+            return nil
+        }
+        let digest = Insecure.SHA1.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -909,6 +956,7 @@ public final class AppUpdaterManager {
         // Empty for an ad-hoc build, which the script reads as "no publisher to
         // compare against" rather than "no verification".
         let teamID = expectedTeamIdentifier ?? ""
+        let certificateFingerprint = CodeSigning.certificateFingerprint(ofBundleAt: bundleURL) ?? ""
         let currentBundleURL = bundleURL
         let currentPID = ProcessInfo.processInfo.processIdentifier
 
@@ -936,7 +984,8 @@ public final class AppUpdaterManager {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = ProcessLaunchSanitizer.argumentList([
-            scriptURL.path, "\(currentPID)", archiveURL.path, currentBundleURL.path, teamID
+            scriptURL.path, "\(currentPID)", archiveURL.path, currentBundleURL.path, teamID,
+            certificateFingerprint
         ])
 
         // Quitting when the installer never started would leave the user with
