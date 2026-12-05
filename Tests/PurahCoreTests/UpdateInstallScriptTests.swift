@@ -17,7 +17,7 @@ import Foundation
 ///
 /// The success branch needs a Developer ID-signed, notarized replacement, which
 /// no test machine has; it is covered by the failure paths around it.
-@Suite("Update Install Script")
+@Suite("Update Install Script", .serialized)
 struct UpdateInstallScriptTests {
 
     /// Scratch directory per test, cleaned up on exit.
@@ -410,47 +410,150 @@ struct UpdateInstallScriptTests {
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         let keychain = work.appendingPathComponent("test.keychain-db").path
         let password = "purah-test"
+        var log: [String] = []
 
-        func runTool(_ path: String, _ arguments: [String]) -> Int32 {
+        func captureTool(_ path: String, _ arguments: [String]) -> (status: Int32, output: String) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
             process.arguments = arguments
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            do { try process.run() } catch { return -1 }
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            do {
+                try process.run()
+            } catch {
+                log.append("\(path) \(arguments.first ?? "") could not launch: \(error)")
+                return (-1, "")
+            }
             process.waitUntilExit()
-            return process.terminationStatus
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let output = String(data: data, encoding: .utf8) ?? ""
+            if process.terminationStatus != 0 {
+                log.append(
+                    "\(path) \(arguments.first ?? "") exited \(process.terminationStatus): \(output)"
+                )
+            }
+            return (process.terminationStatus, output)
+        }
+
+        func runTool(_ path: String, _ arguments: [String]) -> Int32 {
+            captureTool(path, arguments).status
+        }
+
+        let (listStatus, listOutput) = captureTool("/usr/bin/security", ["list-keychains", "-d", "user"])
+        guard listStatus == 0 else {
+            print("SELF_SIGNED_FIXTURE_FAILED: \(log.joined(separator: "\n"))")
+            return nil
+        }
+        let originalKeychains = listOutput
+            .split(separator: "\n")
+            .map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            }
+            .filter { !$0.isEmpty }
+        var didChangeSearchList = false
+        defer {
+            if didChangeSearchList {
+                _ = runTool(
+                    "/usr/bin/security",
+                    ["list-keychains", "-d", "user", "-s"] + originalKeychains
+                )
+            }
         }
 
         guard runTool("/usr/bin/security", ["create-keychain", "-p", password, keychain]) == 0,
               runTool("/usr/bin/security", ["set-keychain-settings", "-lut", "21600", keychain]) == 0,
               runTool("/usr/bin/security", ["unlock-keychain", "-p", password, keychain]) == 0 else {
+            print("SELF_SIGNED_FIXTURE_FAILED: \(log.joined(separator: "\n"))")
             return nil
         }
 
         let key = work.appendingPathComponent("key.pem").path
         let certificate = work.appendingPathComponent("cert.pem").path
         let bundlePath = work.appendingPathComponent("Purah.app").path
+        // `-addext` is not available in every LibreSSL build that ships on
+        // macOS runners. A config file is accepted by both LibreSSL and
+        // OpenSSL and keeps the certificate usable for code signing.
+        let config = work.appendingPathComponent("openssl.cnf")
+        try """
+        [ req ]
+        distinguished_name = req_distinguished_name
+        x509_extensions = codesign
+        prompt = no
+
+        [ req_distinguished_name ]
+        CN = Purah Test Signer
+
+        [ codesign ]
+        keyUsage = critical, digitalSignature
+        extendedKeyUsage = critical, codeSigning
+        basicConstraints = critical, CA:FALSE
+        """.write(to: config, atomically: true, encoding: .utf8)
         guard runTool("/usr/bin/openssl", [
             "req", "-x509", "-newkey", "rsa:2048", "-keyout", key, "-out", certificate,
-            "-days", "2", "-nodes", "-subj", "/CN=Purah Test Signer",
-            "-addext", "keyUsage=critical,digitalSignature",
-            "-addext", "extendedKeyUsage=critical,codeSigning",
-        ]) == 0 else { return nil }
-
-        let p12 = work.appendingPathComponent("id.p12").path
-        guard runTool("/usr/bin/openssl", [
-            "pkcs12", "-export", "-inkey", key, "-in", certificate,
-            "-out", p12, "-passout", "pass:\(password)",
-            "-macalg", "sha1",
-            "-keypbe", "PBE-SHA1-3DES",
-            "-certpbe", "PBE-SHA1-3DES",
-        ]) == 0,
-            runTool("/usr/bin/security", [
-                "import", p12, "-k", keychain, "-P", password, "-T", "/usr/bin/codesign",
-            ]) == 0 else {
+            "-days", "2", "-nodes", "-config", config.path,
+        ]) == 0 else {
+            print("SELF_SIGNED_FIXTURE_FAILED: \(log.joined(separator: "\n"))")
             return nil
         }
+
+        let p12 = work.appendingPathComponent("id.p12").path
+        let exportAttempts: [[String]] = [
+            [
+                "pkcs12", "-export", "-inkey", key, "-in", certificate,
+                "-out", p12, "-passout", "pass:\(password)",
+                "-macalg", "sha1",
+                "-keypbe", "PBE-SHA1-3DES",
+                "-certpbe", "PBE-SHA1-3DES",
+            ],
+            [
+                "pkcs12", "-export", "-inkey", key, "-in", certificate,
+                "-out", p12, "-passout", "pass:\(password)", "-legacy",
+            ],
+            [
+                "pkcs12", "-export", "-inkey", key, "-in", certificate,
+                "-out", p12, "-passout", "pass:\(password)",
+            ],
+        ]
+        var exported = false
+        for arguments in exportAttempts {
+            if runTool("/usr/bin/openssl", arguments) == 0 {
+                exported = true
+                break
+            }
+            try? FileManager.default.removeItem(atPath: p12)
+        }
+        guard exported else {
+            print("SELF_SIGNED_FIXTURE_FAILED: \(log.joined(separator: "\n"))")
+            return nil
+        }
+
+        guard runTool("/usr/bin/security", [
+            "import", p12, "-k", keychain, "-P", password,
+            "-T", "/usr/bin/codesign", "-A",
+        ]) == 0 else {
+            print("SELF_SIGNED_FIXTURE_FAILED: \(log.joined(separator: "\n"))")
+            return nil
+        }
+        // A key imported without its partition list is visible to
+        // `security find-identity` but `codesign` cannot use it without a
+        // GUI prompt, which a CI runner can never answer.
+        _ = runTool("/usr/bin/security", [
+            "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
+            "-s", "-k", password, keychain,
+        ])
+        // macOS 15's `codesign --keychain` still requires the keychain to be
+        // on the user's search list. Add it only for the signing call and put
+        // the original list back before returning, including every failure path.
+        guard runTool(
+            "/usr/bin/security",
+            ["list-keychains", "-d", "user", "-s", keychain] + originalKeychains
+        ) == 0 else {
+            print("SELF_SIGNED_FIXTURE_FAILED: \(log.joined(separator: "\n"))")
+            return nil
+        }
+        didChangeSearchList = true
 
         let bundle = try makeFakeBundle(named: "Purah.app", in: work, payload: "replacement")
         let info = bundle.appendingPathComponent("Contents/Info.plist")
@@ -476,9 +579,16 @@ struct UpdateInstallScriptTests {
         guard runTool("/usr/bin/codesign", [
             "--force", "--deep", "--sign", "Purah Test Signer",
             "--keychain", keychain, "--timestamp=none", bundlePath,
-        ]) == 0 else { return nil }
+        ]) == 0 else {
+            print("SELF_SIGNED_FIXTURE_FAILED: \(log.joined(separator: "\n"))")
+            return nil
+        }
 
-        return CodeSigning.certificateFingerprint(ofBundleAt: bundle) != nil ? bundle : nil
+        let fingerprint = CodeSigning.certificateFingerprint(ofBundleAt: bundle)
+        if fingerprint == nil {
+            print("SELF_SIGNED_FIXTURE_FAILED: certificate fingerprint was nil after signing")
+        }
+        return fingerprint != nil ? bundle : nil
     }
 
     /// A `Purah.app` fixture that `codesign --verify` accepts. Returns whether

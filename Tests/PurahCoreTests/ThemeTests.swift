@@ -734,7 +734,6 @@ struct ThemeTests {
         store._calendarEvents = state.events
 
         let size = CGSize(width: 340, height: 320)
-        let appearance = try #require(NSAppearance(named: .darkAqua))
         let view = CalendarDrawerView(state: state, store: store)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .background(Color(hex: "#0E1219"))
@@ -743,50 +742,23 @@ struct ThemeTests {
 
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(origin: .zero, size: size)
-        hosting.appearance = appearance
-
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.appearance = appearance
-        window.contentView = hosting
-        window.layoutIfNeeded()
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-        hosting.layoutSubtreeIfNeeded()
-        defer { window.orderOut(nil) }
 
         #expect(hosting.fittingSize.width <= size.width + 0.5)
 
-        let pixelW = Int(size.width)
-        let pixelH = Int(size.height)
-        let rep = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixelW,
-            pixelsHigh: pixelH,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ))
-        rep.size = size
-        appearance.performAsCurrentDrawingAppearance {
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        }
+        let rep = try PurahTestRasterizer.render(view, size: size, isDark: true)
+        let pixelW = rep.pixelsWide
 
-        // Measure the horizontal span of the solid `#5EB0F2` Join capsule inside the top nextUpRow band (y: 0..<95).
+        // Measure the horizontal span of the solid `#5EB0F2` Join capsule inside the top nextUpRow band (y: 0..<95pt).
         // When crushed to `[📹 :]` the capsule was ~24pt wide; uncompressed `[📹 Join]` is >= 44pt wide.
-        let targetBlue = try #require(HexColor.parse("#5EB0F2"))
+        // The rasterizer renders at 2x, so scan the same region in pixels and compare against 88px.
+        // Resolve the same accent the drawer uses. `podColor` follows the
+        // effective app appearance, so CI may be in the light variant even
+        // though the view environment is dark.
+        let expectedPillHex = try #require(ThemeManager.shared.palette.podColor(for: "calendar").toHex())
+        let targetBlue = try #require(HexColor.parse(expectedPillHex))
         var maxPillWidth = 0
-        for y in 0..<95 {
+        for y in 0..<190 {
             var rowMinX: Int?
             var rowMaxX: Int?
             for x in (pixelW / 2)..<pixelW {
@@ -803,6 +775,6 @@ struct ThemeTests {
                 maxPillWidth = max(maxPillWidth, maxX - minX + 1)
             }
         }
-        #expect(maxPillWidth >= 44, "nextUpRow Join capsule was crushed horizontally (width=\(maxPillWidth)pt)")
+        #expect(maxPillWidth >= 88, "nextUpRow Join capsule was crushed horizontally (width=\(maxPillWidth)px)")
     }
 }
