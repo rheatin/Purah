@@ -67,7 +67,6 @@ public final class ThemePackStore: Sendable {
 
     public static let activeThemePackIdKey = "purah.activeThemePackId"
     public static let forceMonochromePodsKey = "purah.forceMonochromePods"
-    public static let themePackOverridesKey = "purah.themePackOverrides"
     public static let liquidNativeId = "liquid-native"
     public static let maxThemePackBytes = 2_000_000
     public static let maxThemeBundleBytes = 20_000_000
@@ -78,7 +77,6 @@ public final class ThemePackStore: Sendable {
     public private(set) var importedPacks: [PurahThemePack] = [] {
         didSet { cachedSortedPacks = nil }
     }
-    public private(set) var overridesByThemeId: [String: PurahThemeUserOverride] = [:]
     public var activeThemePackId: String
     public var forceMonochromePods: Bool
     public private(set) var stateRevision: UInt64 = 0
@@ -100,7 +98,6 @@ public final class ThemePackStore: Sendable {
         self.importedPacks = initialImportedPacks
         self.activeThemePackId = defaults.string(forKey: Self.activeThemePackIdKey) ?? Self.liquidNativeId
         self.forceMonochromePods = defaults.bool(forKey: Self.forceMonochromePodsKey)
-        self.overridesByThemeId = Self.loadOverrides(from: defaults)
         if initialImportedPacks.isEmpty {
             reloadImportedThemes()
         }
@@ -229,73 +226,12 @@ public final class ThemePackStore: Sendable {
             return cached
         }
         let base = rawPack(for: id) ?? BuiltInThemePacks.liquidNative
-        let resolved: PurahThemePack
-        if let override = overridesByThemeId[base.id], !override.isEmpty {
-            resolved = override.applying(to: base)
-        } else {
-            resolved = base
-        }
-        resolvedPacks[id] = resolved
-        return resolved
+        resolvedPacks[id] = base
+        return base
     }
 
     public var activeThemePack: PurahThemePack {
         resolvedPack(for: activeThemePackId)
-    }
-
-    public func overrides(for themeId: String) -> PurahThemeUserOverride {
-        overridesByThemeId[themeId] ?? PurahThemeUserOverride()
-    }
-
-    public func hasOverrides(for themeId: String) -> Bool {
-        guard let entry = overridesByThemeId[themeId] else { return false }
-        return !entry.isEmpty
-    }
-
-    public func overrideValue(for key: PurahThemeSettingKey, themeId: String, isDark: Bool) -> Double {
-        let base = rawPack(for: themeId) ?? BuiltInThemePacks.liquidNative
-        return overrides(for: themeId).value(for: key, in: base, isDark: isDark)
-    }
-
-    public func setOverride(_ value: Double?, for key: PurahThemeSettingKey, themeId: String) {
-        var entry = overridesByThemeId[themeId] ?? PurahThemeUserOverride()
-        if let value, value.isFinite {
-            entry.values[key] = value
-        } else {
-            entry.values.removeValue(forKey: key)
-        }
-        if entry.isEmpty {
-            overridesByThemeId.removeValue(forKey: themeId)
-        } else {
-            overridesByThemeId[themeId] = entry
-        }
-        persistOverrides()
-        bumpStateRevision()
-    }
-
-    public func resetOverrides(for themeId: String) {
-        guard overridesByThemeId.removeValue(forKey: themeId) != nil else { return }
-        persistOverrides()
-        bumpStateRevision()
-    }
-
-    private static func loadOverrides(from defaults: UserDefaults) -> [String: PurahThemeUserOverride] {
-        guard let data = defaults.data(forKey: Self.themePackOverridesKey),
-              let decoded = try? JSONDecoder().decode([String: PurahThemeUserOverride].self, from: data) else {
-            return [:]
-        }
-        return decoded.filter { !$0.value.isEmpty }
-    }
-
-    private func persistOverrides() {
-        let nonEmpty = overridesByThemeId.filter { !$0.value.isEmpty }
-        if nonEmpty.isEmpty {
-            userDefaults.removeObject(forKey: Self.themePackOverridesKey)
-            return
-        }
-        if let data = try? JSONEncoder().encode(nonEmpty) {
-            userDefaults.set(data, forKey: Self.themePackOverridesKey)
-        }
     }
 
     private func bumpStateRevision() {
@@ -428,7 +364,6 @@ public final class ThemePackStore: Sendable {
         bundleDirectoriesByThemeId.removeValue(forKey: id)
         itemURLsByThemeId.removeValue(forKey: id)
         importedPacks.removeAll { $0.id == id }
-        resetOverrides(for: id)
         if activeThemePackId == id {
             setActiveThemePack(id: Self.liquidNativeId)
         }
@@ -579,7 +514,6 @@ public final class ThemePackStore: Sendable {
         reloadImportedThemes()
         activeThemePackId = userDefaults.string(forKey: Self.activeThemePackIdKey) ?? Self.liquidNativeId
         forceMonochromePods = userDefaults.bool(forKey: Self.forceMonochromePodsKey)
-        overridesByThemeId = Self.loadOverrides(from: userDefaults)
         normalizeActiveThemePackIdIfNeeded()
         bumpStateRevision()
     }

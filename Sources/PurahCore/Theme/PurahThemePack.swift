@@ -353,7 +353,6 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     public var physics: PurahThemeSurfacePhysics
     public var surfaceSpec: PurahThemeSurfaceSpec?
     public var bundledFonts: [String]?
-    public var customizableSettings: [PurahThemeSettingDescriptor]?
     public var dark: PurahThemeVariant?
     public var light: PurahThemeVariant?
     public var isBuiltIn: Bool
@@ -362,7 +361,7 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, author, version, summary
         case materialPreset, borderStyle, typographyStyle, podAccentPolicy, geometry
-        case typography, physics, surfaceSpec, bundledFonts, customizableSettings
+        case typography, physics, surfaceSpec, bundledFonts
         case dark, light
         case usesSystemSemanticPalette
     }
@@ -383,7 +382,6 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         physics: PurahThemeSurfacePhysics? = nil,
         surfaceSpec: PurahThemeSurfaceSpec? = nil,
         bundledFonts: [String]? = nil,
-        customizableSettings: [PurahThemeSettingDescriptor]? = nil,
         dark: PurahThemeVariant?,
         light: PurahThemeVariant?,
         isBuiltIn: Bool = false,
@@ -404,7 +402,6 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         self.physics = physics ?? PurahThemeSurfacePhysics.defaultPhysics(for: materialPreset)
         self.surfaceSpec = surfaceSpec
         self.bundledFonts = bundledFonts
-        self.customizableSettings = customizableSettings
         self.dark = dark
         self.light = light
         self.isBuiltIn = isBuiltIn
@@ -431,7 +428,6 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
                 ?? PurahThemeSurfacePhysics.defaultPhysics(for: decodedMaterialPreset),
             surfaceSpec: try container.decodeIfPresent(PurahThemeSurfaceSpec.self, forKey: .surfaceSpec),
             bundledFonts: try container.decodeIfPresent([String].self, forKey: .bundledFonts),
-            customizableSettings: try container.decodeIfPresent([PurahThemeSettingDescriptor].self, forKey: .customizableSettings),
             dark: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .dark),
             light: try container.decodeIfPresent(PurahThemeVariant.self, forKey: .light),
             isBuiltIn: false,
@@ -459,7 +455,6 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
         try container.encode(physics, forKey: .physics)
         try container.encodeIfPresent(surfaceSpec, forKey: .surfaceSpec)
         try container.encodeIfPresent(bundledFonts, forKey: .bundledFonts)
-        try container.encodeIfPresent(customizableSettings, forKey: .customizableSettings)
         try container.encodeIfPresent(dark, forKey: .dark)
         try container.encodeIfPresent(light, forKey: .light)
         try container.encode(usesSystemSemanticPalette, forKey: .usesSystemSemanticPalette)
@@ -467,15 +462,13 @@ public struct PurahThemePack: Identifiable, Codable, Sendable, Equatable {
 
     /// Returns the orthogonal `PurahThemeSurfaceSpec` for this theme pack, using any
     /// explicitly authored `surfaceSpec` or deterministically synthesizing one from legacy
-    /// `(materialPreset, borderStyle, geometry, physics)`, and optionally applying user
-    /// tactility overrides.
-    public func resolvedSurfaceSpec(override: PurahThemeUserOverride? = nil) -> PurahThemeSurfaceSpec {
-        let overriddenPack = override.map { $0.applying(to: self) } ?? self
-        return overriddenPack.surfaceSpec ?? PurahThemeSurfaceSpec.synthesized(
-            materialPreset: overriddenPack.materialPreset,
-            borderStyle: overriddenPack.borderStyle,
-            geometry: overriddenPack.geometry,
-            physics: overriddenPack.physics
+    /// `(materialPreset, borderStyle, geometry, physics)`.
+    public func resolvedSurfaceSpec() -> PurahThemeSurfaceSpec {
+        surfaceSpec ?? PurahThemeSurfaceSpec.synthesized(
+            materialPreset: materialPreset,
+            borderStyle: borderStyle,
+            geometry: geometry,
+            physics: physics
         )
     }
 

@@ -1178,16 +1178,5 @@ extension LocalizationTables {
         "general.appearance.dark": "Dark",
         "general.appearance.light": "Light",
         "general.appearance.lockedByTheme": "Locked by current single-mode theme",
-        "theme.tactility.title": "Material & Tactility",
-        "theme.tactility.subtitle": "Fine-tune the active theme's physical light, edge, tint, depth, and grain. These controls apply to every theme.",
-        "theme.tactility.reset": "Reset to Theme Default",
-        "theme.tactility.grainIntensity": "Texture Grain",
-        "theme.tactility.topLightSheen": "Top Highlight",
-        "theme.tactility.elevatedSpecular": "Edge Highlight",
-        "theme.tactility.recessedShadow": "Inset Depth",
-        "theme.tactility.drawerFillOpacity": "Panel Tint",
-        "theme.tactility.auroraStrength": "Aurora Tint",
-        "theme.tactility.glowStrength": "Edge Glow",
-        "theme.tactility.borderWidth": "Stroke Width",
     ]
 }

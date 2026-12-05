@@ -1136,16 +1136,5 @@ extension LocalizationTables {
         "general.appearance.dark": "深色",
         "general.appearance.light": "淺色",
         "general.appearance.lockedByTheme": "目前單模態主題已固定外觀配色",
-        "theme.tactility.title": "材質與質感微調",
-        "theme.tactility.subtitle": "即時微調目前主題的光感、邊緣高光、面板染色、內陷深度與表面肌理。所有主題通用。",
-        "theme.tactility.reset": "恢復主題預設",
-        "theme.tactility.grainIntensity": "表面肌理",
-        "theme.tactility.topLightSheen": "頂部高光",
-        "theme.tactility.elevatedSpecular": "邊緣高光",
-        "theme.tactility.recessedShadow": "內陷深度",
-        "theme.tactility.drawerFillOpacity": "面板染色",
-        "theme.tactility.auroraStrength": "極光染色強度",
-        "theme.tactility.glowStrength": "邊緣輝光強度",
-        "theme.tactility.borderWidth": "描邊線寬",
     ]
 }

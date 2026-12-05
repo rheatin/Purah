@@ -170,7 +170,7 @@ struct LocalizationTests {
             // +1: the shelf's quota warning when starred files alone exceed it.
             // +35: external plugin marketplace scaffold and git install sheets.
             // +6: appearance mode settings card (System / Dark / Light).
-            // +11: Material & Tactility fine-tune sliders and reset controls.
+            // -11: the Material & Tactility fine-tune panel was retired.
             // +3: Theme IA section title, Switch in General link, and Installed badge.
             // +1: general.appearance.lockedByTheme for single-mode theme lock.
             // +2: market.theme.compilingPackage and market.theme.customRendererBadge for Track 2 theme packages.
@@ -178,7 +178,7 @@ struct LocalizationTests {
             // +3: podPage.displayMode / .composite / .stepped for localized Rail Display Mode picker.
             // +1: marketplace.restartAndLoad for one-click relaunch on resident dylib replacement.
             // +1: permissions.signingIdentityChanged for the post-migration TCC re-prompt notice.
-            .traditionalChinese: 1137
+            .traditionalChinese: 1126
         ]
 
         for (language, expected) in pinnedCoverage {

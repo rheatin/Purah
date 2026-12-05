@@ -11,7 +11,6 @@ public struct GeneralSettingsView: View {
 
     @State private var showingResetAlert = false
     @State private var showingOnboardingAlert = false
-    @State private var isTactilityExpanded = false
     @State private var statusMessage: String?
     @State private var isErrorMessage = false
     @Environment(\.colorScheme) private var colorScheme
@@ -29,19 +28,16 @@ public struct GeneralSettingsView: View {
         self.store = store
         self.onBrowseThemesInMarket = onBrowseThemesInMarket
         self.previewAppearanceCardOnly = false
-        _isTactilityExpanded = State(initialValue: false)
     }
 
     internal init(
         store: PurahWorkspaceStore,
         onBrowseThemesInMarket: (() -> Void)? = nil,
-        initialTactilityExpanded: Bool,
-        previewAppearanceCardOnly: Bool = false
+        previewAppearanceCardOnly: Bool
     ) {
         self.store = store
         self.onBrowseThemesInMarket = onBrowseThemesInMarket
         self.previewAppearanceCardOnly = previewAppearanceCardOnly
-        _isTactilityExpanded = State(initialValue: initialTactilityExpanded)
     }
 
     public var body: some View {
@@ -440,25 +436,6 @@ public struct GeneralSettingsView: View {
                 Divider()
 
                 monochromeToggleRow
-
-                Divider()
-
-                DisclosureGroup(isExpanded: $isTactilityExpanded) {
-                    PurahThemeTactilityEditorView(
-                        themePackId: theme.activeThemePack.id,
-                        showsCardChrome: false
-                    )
-                    .padding(.top, 8)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
-                        Text("theme.tactility.title".localized)
-                            .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                            .foregroundColor(tokens.hudPrimaryInk)
-                    }
-                }
             }
         }
     }
@@ -520,7 +497,6 @@ public struct GeneralSettingsView: View {
         )
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
         let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
-        let hasOverrides = theme.hasOverrides(for: pack.id)
         let hasCustomRenderer = theme.hasCustomRenderer(for: pack)
 
         Button {
@@ -550,16 +526,6 @@ public struct GeneralSettingsView: View {
                                     .help("market.theme.customRendererBadge".localized)
                             }
 
-                            if hasOverrides {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundColor(accentInk)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1.5)
-                                    .background(accentInk.opacity(0.12))
-                                    .clipShape(Capsule())
-                                    .help("theme.tactility.title".localized)
-                            }
                         }
 
                         Text(pack.summary.isEmpty ? pack.materialPreset.displayTitle : pack.summary)

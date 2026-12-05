@@ -92,7 +92,6 @@ Every slot renders through the same deterministic bottom-to-top compositing stac
 | `typography` | `PurahThemeTypography` | No | Font families, tracking, and section label casing. |
 | `surfaceSpec` | `PurahThemeSurfaceSpec` | **Strongly Recommended** | Complete orthogonal surface specification (optics, texture, shadow stacks, stroke stacks, press kinematics, rail bar finish, optional renderer binding). |
 | `bundledFonts` | `[String]` | No | Relative paths to fonts inside a `.purahtheme/` bundle (e.g. `["fonts/Display-Regular.otf"]`); supports `.ttf`, `.otf`, `.ttc`, `.otc`. |
-| `customizableSettings` | `[PurahThemeSettingDescriptor]` | No | Custom list of sliders exposed in Purah's Tactility Editor. |
 | `usesSystemSemanticPalette` | `Bool` | No | Default `false`. When `true` (used by built-in `liquid-native`), opts into dynamic macOS system semantic colors without theme-ID branching. |
 | `dark` | `PurahThemeVariant?` | At least one | Dark appearance palette & terminal colors. Omitting `light` locks the theme to Dark (`fixedAppearanceMode = .dark`). |
 | `light` | `PurahThemeVariant?` | At least one | Light appearance palette & terminal colors. Omitting `dark` locks the theme to Light (`fixedAppearanceMode = .light`). |
@@ -227,10 +226,6 @@ Controls the built-in finish on the 8pt edge rail strip:
 - `tickInterval` (`>= 0`, default `0.0` — `0` disables ticks)
 - `tickOpacity` (`0.0...1.0`, default `0.0`)
 - `innerPillowHighlightOpacity` (`0.0...1.0`, default `0.38`)
-
-#### 7) Customizable Tactility Sliders (`customizableSettings`: `[PurahThemeSettingDescriptor]`)
-Optional array of `{ key, title, minValue, maxValue, step }`. Valid `key` values:
-`"grainIntensity"`, `"topLightSheenStrength"`, `"elevatedSpecularStrength"`, `"recessedInnerShadowStrength"`, `"drawerFillOpacity"`, `"auroraStrength"`, `"glowStrength"`, `"borderWidth"`.
 
 ### 2.5 `.purahtheme/` Directory Bundle Structure & Security Limits
 
@@ -513,7 +508,7 @@ Every view creation and quantized update supplies a `PurahExternalSurfaceContext
 | `primaryInkColor` / `primaryInkHex` | `Color` / `String` | Active primary foreground ink. |
 | `surfaceFillColor` / `surfaceFillHex` | `Color` / `String` | Active slot base fill color. |
 | `borderColor` / `borderColorHex` | `Color` / `String` | Active baseline border color. |
-| `borderWidth` | `CGFloat` | Baseline stroke width (including any user Tactility Editor override). |
+| `borderWidth` | `CGFloat` | Baseline stroke width from the theme's geometry. |
 | `glowStrength` | `Double` | Effective glow intensity (`0.0...1.0`). |
 | `seed` | `UInt64` | Deterministic FNV-1a seed derived from `themeId:slot` for repeatable procedural variation. |
 | `params` | `[String: String]` | Custom key-value parameters forwarded verbatim from `surfaceSpec.renderer.params`. |

@@ -672,7 +672,7 @@ public struct PurahExternalContext: Codable, Sendable {
 
 宿主在以下时刻不会销毁重建你的 `NSHostingView`，而是通过 `@_cdecl("purahUpdateContext")` 将最新 `PurahExternalContext` 推入已有视图：
 - 用户在设置里**实时切换主题**（内置或市场/自定义主题）或切换**浅色/深色外观**；
-- 用户拖动**触觉物理滑杆（Tactility Sliders）**或修改插件强调色；
+- 用户修改插件强调色；
 - 抽屉展开/收起 (`isExpanded`)、图钉固定/取消 (`isPinned`)、或轨条高度/宽度改变 (`slotHeight` / `drawerWidth`)。
 
 如果你只在 `purahCreateDrawerViewWithContext` 时解码一次 `context`，抽屉打开期间切换主题将会**毫无反应**！正确做法是为每个 `NSHostingView` 绑定一个弱键控的 `@Observable` 会话对象：

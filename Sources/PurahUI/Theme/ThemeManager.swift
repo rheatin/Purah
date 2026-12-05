@@ -132,40 +132,6 @@ public final class ThemeManager {
         return colorScheme == .dark ? dark : light
     }
 
-    public func overrideValue(
-        for key: PurahThemeSettingKey,
-        themeId: String? = nil,
-        isDark: Bool
-    ) -> Double {
-        let targetId = themeId ?? activeThemePackId
-        return packStore.overrideValue(for: key, themeId: targetId, isDark: isDark)
-    }
-
-    public func hasOverrides(for themeId: String? = nil) -> Bool {
-        let targetId = themeId ?? activeThemePackId
-        return packStore.hasOverrides(for: targetId)
-    }
-
-    public func setOverride(
-        _ value: Double?,
-        for key: PurahThemeSettingKey,
-        themeId: String? = nil
-    ) {
-        let targetId = themeId ?? activeThemePackId
-        packStore.setOverride(value, for: key, themeId: targetId)
-        if targetId == activeThemePackId {
-            refreshThemeDependentViews()
-        }
-    }
-
-    public func resetOverrides(for themeId: String? = nil) {
-        let targetId = themeId ?? activeThemePackId
-        packStore.resetOverrides(for: targetId)
-        if targetId == activeThemePackId {
-            refreshThemeDependentViews()
-        }
-    }
-
     public var availableThemePacks: [PurahThemePack] {
         packStore.allPacks
     }

@@ -91,7 +91,6 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
 | `typography` | `PurahThemeTypography` | 否 | 自定义字体族、字距与标题大小写策略。 |
 | `surfaceSpec` | `PurahThemeSurfaceSpec` | **强烈推荐** | 正交表面物理规范（材质、纹理、阴影栈、描边栈、按压动力学、导轨工艺、可选自定义渲染器绑定）。 |
 | `bundledFonts` | `[String]` | 否 | `.purahtheme/` 目录包内的相对字体路径数组（如 `["fonts/Display-Regular.otf"]`），支持 `.ttf` / `.otf` / `.ttc` / `.otc`。 |
-| `customizableSettings` | `[PurahThemeSettingDescriptor]` | 否 | 自定义用户在「触感与材质微调器」中可见的滑块列表。 |
 | `usesSystemSemanticPalette` | `Bool` | 否 | 默认 `false`。设为 `true`（如内置 `liquid-native`）时，允许宿主使用 macOS 动态系统语义色，避免硬编码判断主题 ID。 |
 | `dark` | `PurahThemeVariant?` | 至少提供一个 | 深色模式配色与终端色板。若省略 `light`，主题会自动锁定为纯深色（`fixedAppearanceMode = .dark`）。 |
 | `light` | `PurahThemeVariant?` | 至少提供一个 | 浅色模式配色与终端色板。若省略 `dark`，主题会自动锁定为纯浅色（`fixedAppearanceMode = .light`）。 |
@@ -226,10 +225,6 @@ Purah 将所有界面表面抽象为 **5 个标准表面槽位 (`PurahThemeSurfa
 - `tickInterval`（`>= 0`，默认 `0.0`）：横向刻度间距（pt）；设为 `0` 关闭刻度。
 - `tickOpacity`（`0.0...1.0`，默认 `0.0`）：横向刻度线不透明度。
 - `innerPillowHighlightOpacity`（`0.0...1.0`，默认 `0.38`）：内部柔光枕形高光不透明度。
-
-#### 7) 自定义微调滑块 (`customizableSettings`: `[PurahThemeSettingDescriptor]`)
-若省略，宿主会自动展示 5 个默认滑块。你也可以显式指定数组，每个对象包含 `key`、`title`、`minValue`、`maxValue`、`step`。可用的 `key` 枚举值为：
-`"grainIntensity"`, `"topLightSheenStrength"`, `"elevatedSpecularStrength"`, `"recessedInnerShadowStrength"`, `"drawerFillOpacity"`, `"auroraStrength"`, `"glowStrength"`, `"borderWidth"`。
 
 ### 2.5 `.purahtheme/` 资源目录包结构与安全约束
 

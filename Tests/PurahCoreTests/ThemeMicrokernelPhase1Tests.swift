@@ -97,15 +97,13 @@ struct ThemeMicrokernelPhase1Tests {
         let revisionBefore = store.stateRevision
         #expect(store.resolvedPack(for: BuiltInThemePacks.liquidNative.id) == before)
 
-        store.setOverride(0.75, for: .drawerFillOpacity, themeId: BuiltInThemePacks.liquidNative.id)
+        store.reloadImportedThemes()
         #expect(store.stateRevision > revisionBefore)
-        #expect(store.resolvedPack(for: BuiltInThemePacks.liquidNative.id).dark?.drawerFillOpacity == 0.75)
-        store.resetOverrides(for: BuiltInThemePacks.liquidNative.id)
         #expect(store.resolvedPack(for: BuiltInThemePacks.liquidNative.id) == before)
     }
 
-    @Test("resolvedPack(for:) participates in Observation so views invalidate on override changes")
-    func testResolvedPackObservationTracksOverrides() {
+    @Test("resolvedPack(for:) participates in Observation so views invalidate on store changes")
+    func testResolvedPackObservationTracksStoreChanges() {
         let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_observation"))
         let store = makeStore(named: "observation", defaults: defaults)
         let flag = Phase1ObservationFlag()
@@ -117,12 +115,11 @@ struct ThemeMicrokernelPhase1Tests {
         }
 
         #expect(!flag.isSet)
-        store.setOverride(0.6, for: .drawerFillOpacity, themeId: BuiltInThemePacks.liquidNative.id)
+        store.setForceMonochromePods(true)
         #expect(flag.isSet)
-        #expect(store.resolvedPack(for: BuiltInThemePacks.liquidNative.id).dark?.drawerFillOpacity == 0.6)
     }
 
-    @Test("Theme and override mutations invalidate ThemeManager token cache")
+    @Test("Theme mutations invalidate ThemeManager token cache")
     func testSurfaceTokensCacheInvalidation() {
         let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_manager_cache"))
         let store = makeStore(named: "cache_invalidation", defaults: defaults)
@@ -134,19 +131,10 @@ struct ThemeMicrokernelPhase1Tests {
         #expect(darkBefore.isDark)
         #expect(!lightBefore.isDark)
 
-        manager.setOverride(0.85, for: .drawerFillOpacity, themeId: BuiltInThemePacks.liquidNative.id)
-        let darkAfterOverride = manager.surfaceTokens(for: .dark)
-        let lightAfterOverride = manager.surfaceTokens(for: .light)
-        #expect(darkAfterOverride.variant.drawerFillOpacity == 0.85)
-        #expect(lightAfterOverride.variant.drawerFillOpacity == 0.85)
-
-        manager.resetOverrides(for: BuiltInThemePacks.liquidNative.id)
-        #expect(manager.surfaceTokens(for: .dark).variant.drawerFillOpacity == darkBefore.variant.drawerFillOpacity)
-
         manager.selectThemePack(id: BuiltInThemePacks.sheikahSlate.id)
         let darkAfterThemeChange = manager.surfaceTokens(for: .dark)
         #expect(darkAfterThemeChange.themeId == BuiltInThemePacks.sheikahSlate.id)
-        #expect(darkAfterThemeChange.themePack != darkAfterOverride.themePack)
+        #expect(darkAfterThemeChange.themePack != darkBefore.themePack)
 
         // Verify PurahSurfaceTokens(colorScheme:) delegates directly to ThemeManager.shared without mutating global state.
         let sharedDark = ThemeManager.shared.surfaceTokens(for: .dark)

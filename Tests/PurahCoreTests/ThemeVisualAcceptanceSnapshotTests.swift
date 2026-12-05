@@ -1064,7 +1064,6 @@ struct ThemeVisualAcceptanceSnapshotTests {
             importedFixtureIDs.append(fixture.id)
         }
         defer {
-            theme.resetOverrides(for: "tactile-studio")
             theme.forceMonochromePods = originalMono
             theme.selectThemePack(id: originalId)
             for id in importedFixtureIDs {
@@ -1114,15 +1113,13 @@ struct ThemeVisualAcceptanceSnapshotTests {
             )
             generated.append(("04-elevation-polarity-closeup.png", polaritySize))
 
-            // 05: General Settings Appearance Section (2-column mini-stage selector + expanded tick-free fine-tune)
+            // 05: General Settings Appearance Section (2-column mini-stage selector)
             theme.selectThemePack(id: "tactile-studio")
-            theme.setOverride(0.62, for: .grainIntensity, themeId: "tactile-studio")
             let isolatedDefaults = TestDefaults.make(TestDefaults.uniqueName("acceptance_general_ui"))
             let isolatedStore = PurahWorkspaceStore(userDefaults: isolatedDefaults)
             let generalView = GeneralSettingsView(
                 store: isolatedStore,
                 onBrowseThemesInMarket: {},
-                initialTactilityExpanded: true,
                 previewAppearanceCardOnly: true
             )
             let generalSize = CGSize(width: 680, height: 960)
@@ -1134,9 +1131,9 @@ struct ThemeVisualAcceptanceSnapshotTests {
                 },
                 size: generalSize,
                 isDark: true,
-                to: dir.appendingPathComponent("05-general-theme-selector-and-finetune.png")
+                to: dir.appendingPathComponent("05-general-theme-selector.png")
             )
-            generated.append(("05-general-theme-selector-and-finetune.png", generalSize))
+            generated.append(("05-general-theme-selector.png", generalSize))
 
             // 06: Markdown Option C (InteractiveMarkdownPreviewView + PurahNotesNSTextView) + Fixed Blue Copy Pill
             let markdownSize = CGSize(width: 960, height: 540)
@@ -1147,7 +1144,6 @@ struct ThemeVisualAcceptanceSnapshotTests {
             generated.append(("06-markdown-option-c-and-copy-pill.png", markdownSize))
 
             // 07: Real Tight-Margin Clipboard Drawer in Tactile Studio Dark & Light (380x460 each, 796x500 board)
-            theme.resetOverrides(for: "tactile-studio")
             theme.selectThemePack(id: "tactile-studio")
             let clipboardBoardSize = CGSize(width: 796, height: 500)
             let clipboardPngURL = dir.appendingPathComponent("07-real-clipboard-drawer-tactile-studio.png")
@@ -1158,7 +1154,6 @@ struct ThemeVisualAcceptanceSnapshotTests {
             generated.append(("07-real-clipboard-drawer-tactile-studio.png", clipboardBoardSize))
 
             // 08: Calendar & Composite Gutters in Tactile Studio Dark & Light
-            theme.resetOverrides(for: "tactile-studio")
             theme.selectThemePack(id: "tactile-studio")
             let calTodoBoardSize = CGSize(width: 1470, height: 520)
             let calTodoPngURL = dir.appendingPathComponent("08-calendar-and-composite-gutters-tactile-studio.png")
@@ -1243,7 +1238,6 @@ struct ThemeVisualAcceptanceSnapshotTests {
         } else {
             // Representative lightweight 2x Retina PNG render (verifies full hosting + 2x bitmap + PNG encoding path)
             let specimenPack = BuiltInThemePacks.tactileStudio
-            theme.resetOverrides(for: specimenPack.id)
             theme.selectThemePack(id: specimenPack.id)
             let specimenSize = CGSize(width: 342, height: 396)
             let tempURL = FileManager.default.temporaryDirectory
@@ -1270,7 +1264,6 @@ struct ThemeVisualAcceptanceSnapshotTests {
 
             // Unconditional shadow-gutter non-clipping verification on real Tactile Studio
             // Dark & Light Clipboard and Calendar drawers (in-memory 2x Retina bitmaps).
-            theme.resetOverrides(for: "tactile-studio")
             theme.selectThemePack(id: "tactile-studio")
             let clipboardHalves = try await renderClipboardDrawerHalfBitmaps()
             for (label, rep) in clipboardHalves {

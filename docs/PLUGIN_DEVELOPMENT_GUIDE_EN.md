@@ -661,7 +661,7 @@ public struct PurahExternalContext: Codable, Sendable {
 
 ### 4.3 CRITICAL Live-Reactivity Pattern (`purahUpdateContext` + `@Observable` `PluginViewSession`)
 
-When the user switches themes, toggles Dark/Light mode, drags tactility sliders, pins/unpins a drawer, or resizes a pod while the drawer is open, the host does **NOT** recreate your `NSHostingView`. Instead, it pushes the updated `PurahExternalContext` JSON to `@_cdecl("purahUpdateContext")`.
+When the user switches themes, toggles Dark/Light mode, changes the plugin accent color, pins/unpins a drawer, or resizes a pod while the drawer is open, the host does **NOT** recreate your `NSHostingView`. Instead, it pushes the updated `PurahExternalContext` JSON to `@_cdecl("purahUpdateContext")`.
 
 Attach a weak-keyed `@Observable` session object to each `NSHostingView` so every context update re-renders SwiftUI **on the exact same frame** and releases automatically when the view dismantles:
 

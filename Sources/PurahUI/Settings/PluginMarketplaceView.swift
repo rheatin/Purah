@@ -711,7 +711,6 @@ public struct PluginMarketplaceView: View {
             pack: pack,
             isActive: ThemeManager.shared.activeThemePack.id == pack.id,
             isImported: ThemeManager.shared.importedThemePacks.contains { $0.id == pack.id },
-            hasOverrides: ThemeManager.shared.hasOverrides(for: pack.id),
             hasCustomRenderer: ThemeManager.shared.hasCustomRenderer(for: pack),
             confirmingDelete: confirmingDeleteThemeId == pack.id,
             onOpenGeneralThemes: onOpenGeneralThemes,
@@ -2484,7 +2483,6 @@ fileprivate struct ThemePackMarketCard: View {
     let pack: PurahThemePack
     let isActive: Bool
     let isImported: Bool
-    let hasOverrides: Bool
     let hasCustomRenderer: Bool
     let confirmingDelete: Bool
     let onOpenGeneralThemes: (() -> Void)?
@@ -2539,17 +2537,6 @@ fileprivate struct ThemePackMarketCard: View {
                 themeTag(pack.podAccentPolicy.displayLabel, color: tokens.hudSecondaryInk)
                 if hasCustomRenderer {
                     themeTag("market.theme.customRendererBadge".localized, color: accentInk)
-                }
-                if hasOverrides {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundColor(accentInk)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(accentInk.opacity(0.12))
-                        .clipShape(Capsule())
-                        .help("theme.tactility.title".localized)
-                        .accessibilityLabel("theme.tactility.title".localized)
                 }
                 Spacer()
             }

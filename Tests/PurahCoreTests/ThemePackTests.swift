@@ -473,85 +473,19 @@ struct ThemePackTests {
         #expect(decodedV1.physics == PurahThemeSurfacePhysics.defaultPhysics(for: .mattePaper))
     }
 
-    @Test("Non-destructive ThemePackStore user overrides persist, resolve live, and reset cleanly")
-    func testUserTactilityOverrides() throws {
-        let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_overrides"))
-        let store = try makeThemeStore(directoryName: "overrides", defaults: defaults)
-        // Import Obsidian Mono as a Purah-Market theme pack to verify overrides on market themes too
-        _ = try store.importThemePack(from: JSONEncoder().encode(BuiltInThemePacks.obsidianMono))
-        store.setActiveThemePack(id: "obsidian-mono")
-
-        let baseGrain = BuiltInThemePacks.obsidianMono.physics.grainIntensity
-        let baseOpacity = BuiltInThemePacks.obsidianMono.resolvedVariant(forDark: true).drawerFillOpacity
-
-        #expect(!store.hasOverrides(for: "obsidian-mono"))
-        #expect(store.resolvedPack(for: "obsidian-mono").physics.grainIntensity == baseGrain)
-
-        store.setOverride(0.92, for: .grainIntensity, themeId: "obsidian-mono")
-        store.setOverride(0.75, for: .drawerFillOpacity, themeId: "obsidian-mono")
-        store.setOverride(1.4, for: .borderWidth, themeId: "obsidian-mono")
-
-        #expect(store.hasOverrides(for: "obsidian-mono"))
-        let resolved = store.resolvedPack(for: "obsidian-mono")
-        #expect(resolved.physics.grainIntensity == 0.92)
-        // .opaqueMatte enforces a >= 0.82 opacity floor even if a lower value is stored
-        #expect(resolved.resolvedVariant(forDark: true).drawerFillOpacity == 0.82)
-        #expect(resolved.geometry.borderWidth == 1.4)
-
-        store.setOverride(0.89, for: .drawerFillOpacity, themeId: "obsidian-mono")
-        #expect(store.resolvedPack(for: "obsidian-mono").resolvedVariant(forDark: true).drawerFillOpacity == 0.89)
-        // Raw pack stays untouched
-        #expect(store.rawPack(for: "obsidian-mono")?.physics.grainIntensity == baseGrain)
-        #expect(store.rawPack(for: "obsidian-mono")?.resolvedVariant(forDark: true).drawerFillOpacity == baseOpacity)
-
-        // Persists across reload from UserDefaults
-        let reloaded = ThemePackStore(themesDirectory: store.themesDirectory, defaults: defaults)
-        #expect(reloaded.hasOverrides(for: "obsidian-mono"))
-        #expect(reloaded.activeThemePack.physics.grainIntensity == 0.92)
-
-        // Reset restores raw defaults
-        reloaded.resetOverrides(for: "obsidian-mono")
-        #expect(!reloaded.hasOverrides(for: "obsidian-mono"))
-        #expect(reloaded.activeThemePack.physics.grainIntensity == baseGrain)
-        #expect(reloaded.activeThemePack.resolvedVariant(forDark: true).drawerFillOpacity == baseOpacity)
-
-        // Default descriptors expose valid localization keys and .opaqueMatte opacity floor >= 0.82
-        let obsidianDescriptors = PurahThemeSettingDescriptor.defaultDescriptors(for: BuiltInThemePacks.obsidianMono)
-        #expect(obsidianDescriptors.allSatisfy { $0.title.hasPrefix("theme.tactility.") })
-        #expect(obsidianDescriptors.first { $0.key == .drawerFillOpacity }?.minValue == 0.82)
-
-        let liquidDescriptors = PurahThemeSettingDescriptor.defaultDescriptors(for: BuiltInThemePacks.liquidNative)
-        #expect(liquidDescriptors.first { $0.key == .drawerFillOpacity }?.minValue == 0.40)
-
-        let paperDescriptors = PurahThemeSettingDescriptor.defaultDescriptors(for: BuiltInThemePacks.daylightPaper)
-        #expect(paperDescriptors.first { $0.key == .drawerFillOpacity }?.minValue == 0.82)
-    }
-
     @Test("ThemeManager.shared under test is isolated and never mutates UserDefaults.standard")
     func testThemeManagerSharedNeverMutatesUserDefaultsStandard() {
         let standard = UserDefaults.standard
-        let preOverridesData = standard.data(forKey: ThemePackStore.themePackOverridesKey)
         let preActiveId = standard.string(forKey: ThemePackStore.activeThemePackIdKey)
 
         let manager = ThemeManager.shared
         let prevPackId = manager.activeThemePackId
-        let prevOverride = manager.overrideValue(for: .grainIntensity, themeId: "obsidian-mono", isDark: true)
-        let hadOverridesBefore = manager.hasOverrides(for: "obsidian-mono")
         defer {
-            if !hadOverridesBefore {
-                manager.resetOverrides(for: "obsidian-mono")
-            } else {
-                manager.setOverride(prevOverride, for: .grainIntensity, themeId: "obsidian-mono")
-            }
             manager.selectThemePack(id: prevPackId)
         }
 
         manager.selectThemePack(id: "sheikah-slate")
-        manager.setOverride(0.91, for: .grainIntensity, themeId: "obsidian-mono")
-        #expect(manager.hasOverrides(for: "obsidian-mono"))
-        manager.resetOverrides(for: "obsidian-mono")
 
-        #expect(standard.data(forKey: ThemePackStore.themePackOverridesKey) == preOverridesData)
         #expect(standard.string(forKey: ThemePackStore.activeThemePackIdKey) == preActiveId)
     }
 
@@ -689,49 +623,6 @@ struct ThemePackTests {
         #expect(decodedSpec.drawerStrokes.first?.dashPattern == [4, 2])
         #expect(decodedSpec.renderer?.chromeMode(for: .drawerContainer) == .replaceStroke)
         #expect(decodedSpec.renderer?.chromeMode(for: .railBar) == .augment)
-    }
-
-    @Test("User overrides scale PurahThemeSurfaceSpec consistently across direct and store-applied paths")
-    func testSurfaceSpecOverrideScaling() {
-        let base = BuiltInThemePacks.liquidNative
-        let override = PurahThemeUserOverride(values: [
-            .grainIntensity: 0.45,
-            .topLightSheenStrength: 0.88,
-            .elevatedSpecularStrength: 0.36,
-            .recessedInnerShadowStrength: 0.84,
-            .borderWidth: 1.6
-        ])
-
-        let directSpec = base.resolvedSurfaceSpec(override: override)
-        let appliedPack = override.applying(to: base)
-        let appliedSpec = appliedPack.resolvedSurfaceSpec()
-
-        #expect(directSpec == appliedSpec)
-        #expect(directSpec.texture.intensity == 0.45)
-        // Liquid Native starts with generator == .none; raising grainIntensity activates anisotropicLinear
-        #expect(directSpec.texture.generator == .anisotropicLinear)
-        #expect(directSpec.topLightSheenStrength == 0.88)
-
-        // Elevated specular scaled from 0.72 -> 0.36 (0.5x)
-        let baseCardSpec = base.resolvedSurfaceSpec().cardStrokes.first { $0.gradientMode == .topDownSpecular }!
-        let scaledCardSpec = directSpec.cardStrokes.first { $0.gradientMode == .topDownSpecular }!
-        #expect(abs(scaledCardSpec.primaryOpacity - (baseCardSpec.primaryOpacity * 0.5)) < 0.001)
-
-        // Recessed shadow scaled from 0.42 -> 0.84 (2.0x)
-        let baseWellShadow = base.resolvedSurfaceSpec().wellInnerShadows[0].opacity
-        let scaledWellShadow = directSpec.wellInnerShadows[0].opacity
-        #expect(abs(scaledWellShadow - min(1.0, baseWellShadow * 2.0)) < 0.001)
-
-        // Border width scaled from 0.8 -> 1.6 (2.0x)
-        let scaledDrawerBorder = directSpec.drawerStrokes.first { $0.colorRole == .border }!
-        #expect(abs(scaledDrawerBorder.width - 1.6) < 0.001)
-
-        // Zeroing specular suppresses specular opacity cleanly
-        let zeroSpec = BuiltInThemePacks.tactileStudio.resolvedSurfaceSpec(
-            override: PurahThemeUserOverride(values: [.elevatedSpecularStrength: 0.0])
-        )
-        let pillowSpecularShadow = zeroSpec.cardOuterShadows.first { $0.colorRole == .specularLight }!
-        #expect(pillowSpecularShadow.opacity == 0.0)
     }
 
     @Test("ThemePackStore loads .purahtheme directory bundles, resolves assets safely, and rejects traversal/symlinks")
