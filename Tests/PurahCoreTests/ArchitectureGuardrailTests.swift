@@ -235,6 +235,25 @@ struct ArchitectureGuardrailTests {
         #expect(section.contains(".help("), "PurahSettingToggleRow must wire hover tooltips")
     }
 
+    @Test("Updater dialog uses theme controls instead of system accent controls")
+    func testUpdaterDialogUsesThemeControls() throws {
+        let file = Self.repoRoot.appendingPathComponent("Sources/PurahUI/Updater/AppUpdateDialogView.swift")
+        let raw = try String(contentsOf: file, encoding: .utf8)
+        let codeOnly = raw
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+
+        #expect(!codeOnly.contains(".buttonStyle(.borderedProminent)"),
+                "Updater must not use the system blue prominent button; use TactileKeycapButtonStyle with theme tokens")
+        #expect(!codeOnly.contains(".toggleStyle(.checkbox)"),
+                "Updater must not use the system checkbox; use PurahCheckboxToggleStyle")
+        #expect(!codeOnly.contains(".foregroundColor(.accentColor)"),
+                "Updater must resolve accent ink through PurahSurfaceTokens")
+        #expect(codeOnly.contains("PurahCheckboxToggleStyle("))
+        #expect(codeOnly.contains("TactileKeycapButtonStyle"))
+    }
+
     @Test("Built-in plugin views do not add new hardcoded >=4pt corner radius literals (use PurahSurfaceTokens / PurahSettingsControls)")
     func testBuiltInPluginsCornerLiteralRatchet() throws {
         let regex = try NSRegularExpression(

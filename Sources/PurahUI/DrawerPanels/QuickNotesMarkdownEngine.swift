@@ -374,6 +374,9 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
         // 3. Italic (*italic*)
         if let italicRegex {
+            let italicNeedsSyntheticSlant = !typography
+                .tableCellFont(isHeader: isHeader, italic: true)
+                .fontDescriptor.symbolicTraits.contains(.italic)
             let matches = italicRegex.matches(in: attrString.string, range: NSRange(location: 0, length: (attrString.string as NSString).length))
             for match in matches.reversed() {
                 guard match.range.length >= 2 else { continue }
@@ -396,6 +399,9 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         let desc = existingFont.fontDescriptor.withSymbolicTraits(traits)
                         let newFont = NSFont(descriptor: desc, size: existingFont.pointSize) ?? NSFontManager.shared.convert(existingFont, toHaveTrait: .italicFontMask)
                         attrString.addAttribute(.font, value: newFont, range: subRange)
+                        if italicNeedsSyntheticSlant {
+                            attrString.addAttribute(.obliqueness, value: 0.16, range: subRange)
+                        }
                     }
                 }
 
@@ -422,7 +428,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         range: NSRange,
         fullString: NSString,
         typography: NotesEditorTypography = .default,
-        ink: NotesEditorInk = .system
+        ink: NotesEditorInk = .system,
+        isDark: Bool = true
     ) {
         guard range.length > 0 else { return }
 
@@ -430,10 +437,18 @@ public struct QuickNotesMarkdownHelper: Sendable {
         let keywordFont = typography.monoFont(sizeDelta: -0.5, weight: .semibold)
         let commentFont = typography.monoFont(sizeDelta: -0.5, italic: true)
 
-        let numberColor = NSColor(red: 0.82, green: 0.60, blue: 0.40, alpha: 1.0)
-        let functionColor = NSColor(red: 0.38, green: 0.69, blue: 0.94, alpha: 1.0)
-        let keywordColor = NSColor(red: 1.0, green: 0.47, blue: 0.78, alpha: 1.0)
-        let stringColor = NSColor(red: 0.60, green: 0.76, blue: 0.47, alpha: 1.0)
+        let numberColor = isDark
+            ? NSColor(red: 0.82, green: 0.60, blue: 0.40, alpha: 1.0)
+            : NSColor(red: 0.55, green: 0.30, blue: 0.06, alpha: 1.0)
+        let functionColor = isDark
+            ? NSColor(red: 0.38, green: 0.69, blue: 0.94, alpha: 1.0)
+            : NSColor(red: 0.08, green: 0.34, blue: 0.62, alpha: 1.0)
+        let keywordColor = isDark
+            ? NSColor(red: 1.0, green: 0.47, blue: 0.78, alpha: 1.0)
+            : NSColor(red: 0.62, green: 0.08, blue: 0.38, alpha: 1.0)
+        let stringColor = isDark
+            ? NSColor(red: 0.60, green: 0.76, blue: 0.47, alpha: 1.0)
+            : NSColor(red: 0.16, green: 0.42, blue: 0.12, alpha: 1.0)
         let commentColor = ink.secondary
 
         let searchString = fullString as String
@@ -484,14 +499,47 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
         // 5. Single-line Comments
         if let codeCommentRegex {
+            let commentNeedsSyntheticSlant = !commentFont.fontDescriptor.symbolicTraits.contains(.italic)
             let matches = codeCommentRegex.matches(in: searchString, range: range)
             for match in matches {
-                textStorage.addAttributes([
+                var attributes: [NSAttributedString.Key: Any] = [
                     .foregroundColor: commentColor,
                     .font: commentFont
-                ], range: match.range)
+                ]
+                if commentNeedsSyntheticSlant {
+                    attributes[.obliqueness] = 0.16
+                }
+                textStorage.addAttributes(attributes, range: match.range)
             }
         }
+    }
+
+    /// Returns the same syntax highlighting the live editor draws, as an
+    /// attributed string the read-only preview can render without duplicating
+    /// the regex rules.
+    @MainActor
+    public static func highlightedCode(
+        _ code: String,
+        typography: NotesEditorTypography,
+        ink: NotesEditorInk,
+        isDark: Bool = true
+    ) -> NSAttributedString {
+        let nsCode = code as NSString
+        let fullRange = NSRange(location: 0, length: nsCode.length)
+        let storage = NSTextStorage(string: code)
+        storage.setAttributes([
+            .font: typography.monoFont(sizeDelta: -0.5),
+            .foregroundColor: ink.primary
+        ], range: fullRange)
+        highlightCodeSyntax(
+            in: storage,
+            range: fullRange,
+            fullString: nsCode,
+            typography: typography,
+            ink: ink,
+            isDark: isDark
+        )
+        return NSAttributedString(attributedString: storage)
     }
 
     /// Parses structural fenced code blocks, contiguous table blocks, and horizontal rules across the Markdown document.
@@ -936,7 +984,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         accentColor: NSColor,
         selectedRange: NSRange? = nil,
         typography: NotesEditorTypography = .default,
-        ink: NotesEditorInk = .system
+        ink: NotesEditorInk = .system,
+        isDark: Bool = true
     ) {
         let string = textStorage.string
         let fullRange = NSRange(location: 0, length: (string as NSString).length)
@@ -1052,7 +1101,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     range: innerRange,
                     fullString: nsString,
                     typography: typography,
-                    ink: ink
+                    ink: ink,
+                    isDark: isDark
                 )
             }
 
@@ -1485,12 +1535,16 @@ public struct QuickNotesMarkdownHelper: Sendable {
         }
 
         if let italicRegex {
+            let italicNeedsSyntheticSlant = !italicFont.fontDescriptor.symbolicTraits.contains(.italic)
             let matches = italicRegex.matches(in: string, range: fullRange)
             for match in matches {
                 if intersectsInlineCode(match.range) {
                     continue
                 }
                 textStorage.addAttribute(.font, value: italicFont, range: match.range)
+                if italicNeedsSyntheticSlant {
+                    textStorage.addAttribute(.obliqueness, value: 0.16, range: match.range)
+                }
                 guard match.range.length >= 2 else { continue }
                 let lineRange = trimmedLineRange(for: match.range)
                 let openRange = NSRange(location: match.range.location, length: 1)

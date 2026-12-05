@@ -84,6 +84,16 @@ struct ThemeVisualSnapshotTests {
         return (store, todoState, notesState)
     }
 
+    private struct StaticManifestProvider: UpdateManifestProviding {
+        let release: AppReleaseInfo
+
+        func fetchLatestRelease() async throws -> (data: Data, statusCode: Int) {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return (try encoder.encode(release), 200)
+        }
+    }
+
     @ViewBuilder
     private func drawerShowcaseColumn(
         pack: PurahThemePack,
@@ -274,5 +284,121 @@ struct ThemeVisualSnapshotTests {
             isDark: true,
             to: dir.appendingPathComponent("09_notes_settings_dark_sheikah.png")
         )
+    }
+
+    @Test("Capture Updater dialog in Liquid Dark & Light when PURAH_CAPTURE_SNAPSHOTS=1")
+    func testCaptureUpdaterDialog() throws {
+        guard Self.shouldCapture else { return }
+
+        let dir = try outputDirectory()
+        let theme = ThemeManager.shared
+        let originalId = theme.activeThemePackId
+        defer { theme.selectThemePack(id: originalId) }
+        theme.selectThemePack(id: "liquid-native")
+
+        let release = AppReleaseInfo(
+            version: "0.9.5",
+            releaseDate: Date(),
+            releaseNotes: """
+            ## What's New
+            - Theme the updater dialog
+            - Reusable checkbox and keycap controls
+            """,
+            downloadURL: URL(string: "https://example.com/Purah-0.9.5.zip")!,
+            sha256: String(repeating: "a", count: 64)
+        )
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("updater_visual_qa"))
+        let updater = AppUpdaterManager(
+            currentVersion: "0.9.4",
+            manifestProvider: StaticManifestProvider(release: release),
+            expectedTeamIdentifier: "PURAHTEST",
+            defaults: defaults
+        )
+        updater.state = .updateAvailable(release)
+
+        try renderPNG(
+            AppUpdateDialogView(updater: updater, onClose: {}),
+            size: CGSize(width: 480, height: 440),
+            isDark: true,
+            to: dir.appendingPathComponent("10_updater_dark_liquid.png")
+        )
+        try renderPNG(
+            AppUpdateDialogView(updater: updater, onClose: {}),
+            size: CGSize(width: 480, height: 440),
+            isDark: false,
+            to: dir.appendingPathComponent("11_updater_light_liquid.png")
+        )
+    }
+
+    @Test("Capture Markdown emphasis in the preview and editor when PURAH_CAPTURE_SNAPSHOTS=1")
+    func testCaptureMarkdownEmphasis() throws {
+        guard Self.shouldCapture else { return }
+
+        let dir = try outputDirectory()
+        let theme = ThemeManager.shared
+        let originalId = theme.activeThemePackId
+        defer { theme.selectThemePack(id: originalId) }
+
+        let markdown = """
+        Normal text, **bold text**, *italic text*, and `inline code`.
+
+        > A quoted line should sit behind the accent rail.
+
+        - [ ] checklist item with **bold**
+        - [x] done item
+
+        ```zsh
+        # comment should be dim and slanted
+        export PATH="$HOME/.local/bin:$PATH"
+        eval "$(zoxide init zsh)"
+        ```
+        """
+
+        for (index, themeId) in ["liquid-native", "daylight-paper"].enumerated() {
+            theme.selectThemePack(id: themeId)
+            let isDark = themeId == "liquid-native"
+            let tokens = PurahSurfaceTokens(colorScheme: isDark ? .dark : .light)
+            let accent = tokens.primaryAccent
+            let typography = NotesEditorTypography.resolve(
+                tokens: tokens,
+                overrideFontFamily: nil,
+                bodySize: 11.5
+            )
+
+            try renderPNG(
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("PREVIEW")
+                        .font(tokens.monoFont(size: 8.5, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    InteractiveMarkdownPreviewView(
+                        markdown: markdown,
+                        fontSize: 11.5,
+                        accentColor: accent,
+                        showsScrollToBottomButton: false,
+                        onToggleChecklist: { _ in }
+                    )
+                    .frame(height: 180)
+
+                    if isDark {
+                        Text("EDITOR")
+                            .font(tokens.monoFont(size: 8.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                        NotesMarkdownEditorView(
+                            text: markdown,
+                            accentColor: accent,
+                            onTextChange: { _ in },
+                            typography: typography
+                        )
+                        .frame(height: 180)
+                    }
+                }
+                .padding(12)
+                .background(tokens.surface0)
+                .tint(accent),
+                size: CGSize(width: 460, height: 430),
+                isDark: isDark,
+                to: dir.appendingPathComponent("13_markdown_emphasis_\(index)_\(themeId).png")
+            )
+        }
     }
 }
