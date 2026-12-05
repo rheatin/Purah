@@ -184,6 +184,90 @@ public extension PurahHeaderMenuButton {
     }
 }
 
+/// A header control whose menu is the app's themed dropdown rather than the
+/// AppKit `Menu`. The chrome is identical to `PurahHeaderMenuButton`; only the
+/// list surface changes, so a header menu follows the active theme instead of
+/// drawing a system popup over it.
+public struct PurahHeaderDropdownButton: View {
+    private let entries: [PurahDropdownEntry]
+    private let helpText: String
+    private let tint: Color
+    private let isActive: Bool
+    private let isEmphasized: Bool
+    private let panelWidth: CGFloat
+    private let panelMaxHeight: CGFloat
+    private let label: AnyView
+
+    @State private var isHovered = false
+
+    public init<V: View>(
+        entries: [PurahDropdownEntry],
+        help: String,
+        tint: Color = .accentColor,
+        isActive: Bool = false,
+        isEmphasized: Bool = false,
+        panelWidth: CGFloat = 190,
+        panelMaxHeight: CGFloat = 300,
+        @ViewBuilder label: () -> V
+    ) {
+        self.entries = entries
+        self.helpText = help
+        self.tint = tint
+        self.isActive = isActive
+        self.isEmphasized = isEmphasized
+        self.panelWidth = panelWidth
+        self.panelMaxHeight = panelMaxHeight
+        self.label = AnyView(label())
+    }
+
+    public var body: some View {
+        PurahDropdown(
+            entries: entries,
+            presentation: .inline(),
+            panelWidth: panelWidth,
+            panelMaxHeight: panelMaxHeight
+        ) {
+            HeaderChrome(
+                tint: tint,
+                isActive: isActive,
+                isEmphasized: isEmphasized,
+                role: .normal,
+                isHovered: $isHovered
+            ) { label }
+        }
+        .fixedSize()
+        .onHover { isHovered = $0 }
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+}
+
+public extension PurahHeaderDropdownButton {
+    init(
+        systemImage: String,
+        entries: [PurahDropdownEntry],
+        help: String,
+        tint: Color = .accentColor,
+        isActive: Bool = false,
+        isEmphasized: Bool = false,
+        panelWidth: CGFloat = 190,
+        panelMaxHeight: CGFloat = 300
+    ) {
+        self.init(
+            entries: entries,
+            help: help,
+            tint: tint,
+            isActive: isActive,
+            isEmphasized: isEmphasized,
+            panelWidth: panelWidth,
+            panelMaxHeight: panelMaxHeight
+        ) {
+            Image(systemName: systemImage)
+                .font(.system(size: PurahHeaderMetrics.glyphSize, weight: .medium))
+        }
+    }
+}
+
 /// Background, colour and hit box shared by the button and the menu button.
 private struct HeaderChrome<Content: View>: View {
     let tint: Color
@@ -644,24 +728,12 @@ public struct PurahHostHeaderAccessoryView: View {
     public var body: some View {
         let tint = descriptor.colorHex.flatMap { Color(hex: $0) } ?? context.accentColor
         if let options = descriptor.menuOptions, !options.isEmpty {
-            Menu {
-                ForEach(options) { opt in
-                    Button {
-                        onAction(opt.id)
-                    } label: {
-                        HStack {
-                            if let icon = opt.systemIcon {
-                                Image(systemName: icon)
-                            }
-                            Text(opt.title)
-                            if opt.isSelected {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                    .disabled(opt.isDisabled)
-                }
-            } label: {
+            PurahDropdown(
+                entries: Self.entries(from: options, onAction: onAction),
+                presentation: .inline(),
+                panelWidth: 200,
+                panelMaxHeight: 280
+            ) {
                 PurahHeaderMenuLabel(
                     text: descriptor.text,
                     icon: descriptor.systemIcon,
@@ -669,7 +741,6 @@ public struct PurahHostHeaderAccessoryView: View {
                     isEmphasized: descriptor.isEmphasized
                 )
             }
-            .purahHeaderMenuStyle()
             .fixedSize()
         } else {
             let badge = PurahHeaderBadge(
@@ -688,6 +759,22 @@ public struct PurahHostHeaderAccessoryView: View {
             } else {
                 badge
             }
+        }
+    }
+
+    private static func entries(
+        from options: [PurahHeaderMenuOption],
+        onAction: @escaping (String) -> Void
+    ) -> [PurahDropdownEntry] {
+        options.map { opt in
+            .item(PurahDropdownItem(
+                id: opt.id,
+                title: opt.title,
+                systemImage: opt.systemIcon,
+                isSelected: opt.isSelected,
+                isDisabled: opt.isDisabled,
+                action: { onAction(opt.id) }
+            ))
         }
     }
 }
@@ -712,30 +799,25 @@ public struct PurahHostHeaderTrailingView: View {
             ForEach(items) { item in
                 let tint = item.colorHex.flatMap { Color(hex: $0) } ?? context.accentColor
                 if let options = item.menuOptions, !options.isEmpty {
-                    PurahHeaderMenuButton(
+                    PurahHeaderDropdownButton(
                         systemImage: item.systemIcon,
+                        entries: options.map { opt in
+                            .item(PurahDropdownItem(
+                                id: opt.id,
+                                title: opt.title,
+                                systemImage: opt.systemIcon,
+                                isSelected: opt.isSelected,
+                                isDisabled: opt.isDisabled,
+                                action: { onAction(opt.id) }
+                            ))
+                        },
                         help: item.help,
                         tint: tint,
                         isActive: item.isActive,
-                        isEmphasized: item.isEmphasized
-                    ) {
-                        ForEach(options) { opt in
-                            Button {
-                                onAction(opt.id)
-                            } label: {
-                                HStack {
-                                    if let icon = opt.systemIcon {
-                                        Image(systemName: icon)
-                                    }
-                                    Text(opt.title)
-                                    if opt.isSelected {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                            .disabled(opt.isDisabled)
-                        }
-                    }
+                        isEmphasized: item.isEmphasized,
+                        panelWidth: 190,
+                        panelMaxHeight: 280
+                    )
                 } else {
                     PurahHeaderButton(
                         systemImage: item.systemIcon,

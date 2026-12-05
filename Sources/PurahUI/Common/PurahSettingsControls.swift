@@ -255,22 +255,22 @@ public struct PurahThemedMenuPicker<T: Hashable>: View {
     }
 
     public var body: some View {
-        Menu {
-            ForEach(options, id: \.self) { option in
-                Button {
-                    withAnimation(PurahMotionPolicy.confirm) {
-                        selection = option
-                    }
-                } label: {
-                    HStack {
-                        Text(titleForOption(option))
-                        if selection == option {
-                            Image(systemName: "checkmark")
+        PurahDropdown(
+            entries: options.map { option in
+                .item(PurahDropdownItem(
+                    id: String(describing: option),
+                    title: titleForOption(option),
+                    isSelected: selection == option,
+                    action: {
+                        withAnimation(PurahMotionPolicy.confirm) {
+                            selection = option
                         }
                     }
-                }
-            }
-        } label: {
+                ))
+            },
+            presentation: .popover(),
+            panelWidth: 200
+        ) {
             HStack(spacing: 5) {
                 Text(titleForOption(selection))
                     .font(tokens.bodyFont(size: 11, weight: .medium))
@@ -295,18 +295,6 @@ public struct PurahThemedMenuPicker<T: Hashable>: View {
                     .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
             )
         }
-        // `.borderlessButton` drops the label's own background, which left the
-        // control looking like plain text with a stray chevron. `.button` with a
-        // plain button style draws the label verbatim, so every dropdown in the
-        // window is the same bordered field with one chevron of its own.
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        // No `.fixedSize()`: a field with a long value (the sensitivity preset
-        // names a dwell, a barrier and a buffer) then overflowed its row and
-        // hung past the card's trailing edge. Left to take the proposed width
-        // it hugs a short value and truncates a long one, so every field still
-        // ends on the same trailing line as the row it belongs to.
         .help(titleForOption(selection))
     }
 }

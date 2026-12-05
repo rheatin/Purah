@@ -145,16 +145,24 @@ public struct TerminalPluginSettingsView: View {
                         Text("terminal.fontFamily".localized)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
                         Spacer()
-                        Menu {
-                            ForEach(availableFonts, id: \.self) { fontName in
-                                Button(fontName) {
-                                    state.fontFamily = fontName
-                                    state.save()
-                                    store._terminalFontFamily = fontName
-                                    store.savePersistentState()
-                                }
-                            }
-                        } label: {
+                        PurahDropdown(
+                            entries: availableFonts.map { fontName in
+                                .item(PurahDropdownItem(
+                                    id: fontName,
+                                    title: fontName,
+                                    isSelected: state.fontFamily == fontName,
+                                    showsCheckmark: false,
+                                    action: {
+                                        state.fontFamily = fontName
+                                        state.save()
+                                        store._terminalFontFamily = fontName
+                                        store.savePersistentState()
+                                    }
+                                ))
+                            },
+                            presentation: .popover(),
+                            panelWidth: 220
+                        ) {
                             HStack(spacing: 5) {
                                 Text(state.fontFamily)
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -172,7 +180,6 @@ public struct TerminalPluginSettingsView: View {
                                     .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.8)
                             )
                         }
-                        .menuIndicator(.hidden)
                     }
 
                     Text("terminal.nerdFontNote".localized)

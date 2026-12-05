@@ -314,14 +314,10 @@ public extension PurahPodPlugin {
     var preferredPollingInterval: TimeInterval? { nil }
     func onPollingTick(store: PurahWorkspaceStore) async {}
 
+    /// Plugins contribute only what is specific to them. Configure, Pin and
+    /// Unmount are host chrome: every rail surface appends them after these
+    /// actions. A default Pin here made every context menu show it twice.
     func contextMenuActions(subItemId: String?, context: PurahPluginContext) -> [PurahMenuAction] {
-        let isPinned = context.isPinned
-        return [
-            PurahMenuAction(
-                title: isPinned ? "Unpin Drawer" : "Pin Drawer",
-                systemImage: isPinned ? "pin.slash.fill" : "pin.fill",
-                action: { context.togglePin() }
-            )
-        ]
+        []
     }
 }

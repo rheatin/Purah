@@ -549,16 +549,23 @@ public struct VisualLayoutSimulatorView: View {
                         }
 
                         if !availableToStack.isEmpty {
-                            Menu {
-                                ForEach(availableToStack) { candidate in
-                                    Button("Stack \(candidate.name) here") {
-                                        withAnimation(PurahMotionPolicy.surface) {
-                                            store.addPodToMajorGroup(podId: candidate.id, targetPodId: cluster[0].id)
-                                            store.triggerControlHaptic(.alignment)
+                            PurahDropdown(
+                                entries: availableToStack.map { candidate in
+                                    .item(PurahDropdownItem(
+                                        id: candidate.id,
+                                        title: "Stack \(candidate.name) here",
+                                        action: {
+                                            withAnimation(PurahMotionPolicy.surface) {
+                                                store.addPodToMajorGroup(podId: candidate.id, targetPodId: cluster[0].id)
+                                                store.triggerControlHaptic(.alignment)
+                                            }
                                         }
-                                    }
-                                }
-                            } label: {
+                                    ))
+                                },
+                                presentation: .popover(),
+                                panelWidth: 200,
+                                panelMaxHeight: 280
+                            ) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "plus.circle.fill")
                                         .font(.system(size: 8.5, weight: .semibold))
@@ -578,7 +585,6 @@ public struct VisualLayoutSimulatorView: View {
                                         .stroke(tokens.warningAccent.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                 )
                             }
-                            .menuStyle(.borderlessButton)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.top, 2)
                         }
@@ -690,27 +696,42 @@ public struct VisualLayoutSimulatorView: View {
         }
     }
 
-    @ViewBuilder
     private func assemblyPodPageControl(
         pod: SlotPod,
         maxExistingPage: Int,
         palette: ThemePalette
     ) -> some View {
-        Menu {
-            ForEach(0...max(maxExistingPage, 2), id: \.self) { pageIdx in
-                Button("Page \(pageIdx + 1)\(pod.pageIndex == pageIdx ? " ✓" : "")") {
+        let lastPage = max(maxExistingPage, 2)
+        var entries: [PurahDropdownEntry] = (0...lastPage).map { pageIndex in
+            .item(PurahDropdownItem(
+                id: "page-\(pageIndex)",
+                title: "Page \(pageIndex + 1)",
+                isSelected: pod.pageIndex == pageIndex,
+                action: {
                     withAnimation(PurahMotionPolicy.surface) {
-                        store.setPodPage(id: pod.id, pageIndex: pageIdx)
+                        store.setPodPage(id: pod.id, pageIndex: pageIndex)
                     }
                 }
-            }
-            Divider()
-            Button("+ New Page (P\(maxExistingPage + 2))") {
+            ))
+        }
+        entries.append(.separator("page-new"))
+        entries.append(.item(PurahDropdownItem(
+            id: "page-new-\(maxExistingPage + 1)",
+            title: "+ New Page (P\(maxExistingPage + 2))",
+            showsCheckmark: false,
+            action: {
                 withAnimation(PurahMotionPolicy.surface) {
                     store.setPodPage(id: pod.id, pageIndex: maxExistingPage + 1)
                 }
             }
-        } label: {
+        )))
+
+        return PurahDropdown(
+            entries: entries,
+            presentation: .popover(),
+            panelWidth: 160,
+            panelMaxHeight: 260
+        ) {
             HStack(spacing: 3) {
                 Image(systemName: "doc.text")
                     .font(.system(size: 8.5))
@@ -725,7 +746,6 @@ public struct VisualLayoutSimulatorView: View {
             .foregroundColor(palette.primaryAccent)
             .cornerRadius(5)
         }
-        .menuStyle(.borderlessButton)
         .fixedSize(horizontal: true, vertical: false)
         .help(String(format: "help.assignPage".localized, pod.name))
         .accessibilityLabel(String(format: "help.assignPage".localized, pod.name))
@@ -758,16 +778,23 @@ public struct VisualLayoutSimulatorView: View {
             .help(String(format: "help.unstackNamed".localized, pod.name))
             .accessibilityLabel(String(format: "help.unstackNamed".localized, pod.name))
         } else if !otherPods.isEmpty {
-            Menu {
-                ForEach(otherPods) { otherPod in
-                    Button("Stack with \(otherPod.name)") {
-                        withAnimation(PurahMotionPolicy.surface) {
-                            store.addPodToMajorGroup(podId: otherPod.id, targetPodId: pod.id)
-                            store.triggerControlHaptic(.alignment)
+            PurahDropdown(
+                entries: otherPods.map { otherPod in
+                    .item(PurahDropdownItem(
+                        id: otherPod.id,
+                        title: "Stack with \(otherPod.name)",
+                        action: {
+                            withAnimation(PurahMotionPolicy.surface) {
+                                store.addPodToMajorGroup(podId: otherPod.id, targetPodId: pod.id)
+                                store.triggerControlHaptic(.alignment)
+                            }
                         }
-                    }
-                }
-            } label: {
+                    ))
+                },
+                presentation: .popover(),
+                panelWidth: 190,
+                panelMaxHeight: 280
+            ) {
                 HStack(spacing: 3) {
                     Image(systemName: "square.stack.3d.up.fill")
                         .font(.system(size: 8.5, weight: .bold))
@@ -783,7 +810,6 @@ public struct VisualLayoutSimulatorView: View {
                 .foregroundColor(tokens.warningAccent)
                 .cornerRadius(5)
             }
-            .menuStyle(.borderlessButton)
             .fixedSize(horizontal: true, vertical: false)
             .help(String(format: "help.stackWithModule".localized, pod.name))
             .accessibilityLabel(String(format: "help.stackWithModule".localized, pod.name))
@@ -1289,27 +1315,13 @@ public struct VisualLayoutSimulatorView: View {
     @ViewBuilder
     private func addAppMenu(store: PurahWorkspaceStore, palette: ThemePalette) -> some View {
         let profiles = store.contextProfiles.profiles
-        let listed = Set(orderedWhitelistedApps(store: store))
-        let running = AppIdentity.runningAppCandidates()
         if !profiles.isEmpty {
-            Menu {
-                ForEach(running) { candidate in
-                    Menu(candidate.name) {
-                        ForEach(profiles) { profile in
-                            Button(profile.name) {
-                                addApp(candidate.bundleId, to: profile.id, store: store)
-                            }
-                        }
-                    }
-                    .disabled(listed.contains(candidate.bundleId))
-                }
-                if !running.isEmpty {
-                    Divider()
-                }
-                Button("layout.appProfile.chooseInstalled".localized) {
-                    chooseAppFromDisk(store: store)
-                }
-            } label: {
+            PurahDropdown(
+                entries: addAppEntries(store: store, profiles: profiles),
+                presentation: .popover(),
+                panelWidth: 210,
+                panelMaxHeight: 300
+            ) {
                 HStack(spacing: 4) {
                     Image(systemName: "plus.circle.fill")
                         .font(.system(size: 10.5))
@@ -1325,11 +1337,43 @@ public struct VisualLayoutSimulatorView: View {
                         .stroke(palette.borderColor.opacity(0.25), lineWidth: 1)
                 )
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.visible)
             .fixedSize()
             .accessibilityLabel("layout.appProfile.add".localized)
         }
+    }
+
+    private func addAppEntries(
+        store: PurahWorkspaceStore,
+        profiles: [ContextProfile]
+    ) -> [PurahDropdownEntry] {
+        let listed = Set(orderedWhitelistedApps(store: store))
+        let running = AppIdentity.runningAppCandidates()
+        var entries: [PurahDropdownEntry] = running.map { (candidate: AppCandidate) -> PurahDropdownEntry in
+            .item(PurahDropdownItem(
+                id: candidate.bundleId,
+                title: candidate.name,
+                isDisabled: listed.contains(candidate.bundleId),
+                showsCheckmark: false,
+                children: profiles.map { profile in
+                    .item(PurahDropdownItem(
+                        id: "\(candidate.bundleId)-\(profile.id)",
+                        title: profile.name,
+                        showsCheckmark: false,
+                        action: { addApp(candidate.bundleId, to: profile.id, store: store) }
+                    ))
+                }
+            ))
+        }
+        if !running.isEmpty {
+            entries.append(.separator("app-add-installed"))
+        }
+        entries.append(.item(PurahDropdownItem(
+            id: "app-add-installed",
+            title: "layout.appProfile.chooseInstalled".localized,
+            showsCheckmark: false,
+            action: { chooseAppFromDisk(store: store) }
+        )))
+        return entries
     }
 
     private func addApp(_ bundleId: String, to profileId: UUID, store: PurahWorkspaceStore) {

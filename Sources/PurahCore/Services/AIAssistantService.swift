@@ -44,7 +44,7 @@ public enum AIAssistantError: LocalizedError, Sendable {
         case .processExecutionFailed(let exitCode, let errorOutput):
             return "Process execution failed with exit code \(exitCode): \(errorOutput)"
         case .invalidResponse(let statusCode):
-            return "AI service returned unexpected HTTP status code \(statusCode)."
+            return AIRetryPolicy.message(for: statusCode)
         case .parsingError(let msg):
             return "Failed to parse AI stream response: \(msg)"
         }
@@ -553,6 +553,18 @@ public final class AIAssistantService {
         defer { isStreaming = false }
 
         DiagnosticLogger.shared.info("AI", "Request started: provider=\(provider.displayName), model=\(model ?? "default")")
+        // Providers that take the whole history (HTTP) fail at the endpoint
+        // once a long chat crosses the model's window. Trim here, where every
+        // provider goes through, so the newest turn and the system prompt
+        // always survive.
+        let systemPrompt = systemPromptOverride
+            ?? messages.last?.systemPromptOverride
+            ?? messages.last?.quickAction?.buildSystemPrompt(targetLanguage: targetLanguage)
+        let messages = AIContextBudget.fitting(
+            messages,
+            systemPrompt: systemPrompt,
+            provider: provider
+        )
         do {
             let result: String
             switch provider {
@@ -762,7 +774,7 @@ public final class AIAssistantService {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
 
-        var (bytes, response) = try await URLSession.shared.bytes(for: request)
+        var (bytes, response) = try await bytesWithRetry(request, allow404: true)
         // Only a model that the server does not know is healed, which OpenAI
         // reports as 404. A 400 covers a bad key and a malformed body too, and
         // retrying those with whatever model the server lists first made them
@@ -774,7 +786,7 @@ public final class AIAssistantService {
                 selectedModel = fallbackModel
                 bodyPayload["model"] = fallbackModel
                 request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
-                let retryResult = try await URLSession.shared.bytes(for: request)
+                let retryResult = try await bytesWithRetry(request)
                 bytes = retryResult.0
                 response = retryResult.1
             }
@@ -937,7 +949,7 @@ public final class AIAssistantService {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
 
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let (bytes, response) = try await bytesWithRetry(request)
         if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode >= 400 {
             throw AIAssistantError.invalidResponse(statusCode: httpResponse.statusCode)
         }
@@ -971,6 +983,37 @@ public final class AIAssistantService {
         onServedModel?(servedModel ?? selectedModel)
 
         return fullAccumulated
+    }
+
+    /// Sends a request and repeats it when the failure is transient.
+    ///
+    /// 429 and 5xx mean "later", not "never". Retrying them with backoff turns
+    /// a rate limit into a pause instead of a failed turn. Everything else is
+    /// the server's final answer, and repeating it would only delay the error.
+    private func bytesWithRetry(
+        _ request: URLRequest,
+        allow404: Bool = false
+    ) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        var attempt = 0
+        while true {
+            attempt += 1
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode >= 400 else {
+                return (bytes, response)
+            }
+            if allow404 && http.statusCode == 404 {
+                return (bytes, response)
+            }
+            guard AIRetryPolicy.shouldRetry(statusCode: http.statusCode, attempt: attempt) else {
+                throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
+            }
+            let delay = AIRetryPolicy.delay(
+                attempt: attempt,
+                retryAfter: http.value(forHTTPHeaderField: "Retry-After")
+            )
+            DiagnosticLogger.shared.warn("AI", "Retrying HTTP \(http.statusCode) in \(delay)s")
+            try await Task.sleep(for: .seconds(delay))
+        }
     }
 
     // MARK: - Local CLI Process Stream

@@ -2154,6 +2154,14 @@ public struct AIAssistantRoleWorkbenchView: View {
                     notes: draft.notes,
                     listTitle: container
                 )
+            case .note:
+                guard let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
+                    return "The Notes plugin is not available."
+                }
+                _ = notesPlugin.state.createNote(
+                    title: draft.title,
+                    content: draft.notes ?? ""
+                )
             }
         } catch {
             return error.localizedDescription

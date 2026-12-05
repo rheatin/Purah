@@ -105,14 +105,16 @@ struct TodoOverviewRow: View {
 
             Spacer(minLength: 4)
 
-            Menu {
-                dueDateMenuItems(for: todo.id)
-            } label: {
+            PurahDropdown(
+                entries: dueDateEntries(for: todo.id),
+                presentation: .inline(),
+                panelWidth: 170,
+                panelMaxHeight: 220
+            ) {
                 Image(systemName: todo.dueDate != nil ? "calendar.badge.clock" : "calendar")
                     .font(.system(size: 9.5))
                     .foregroundColor(todo.dueDate != nil ? effectiveColor : .secondary.opacity(0.65))
             }
-            .purahHeaderMenuStyle()
             .fixedSize()
             .help("help.setQuickDue".localized)
             .accessibilityLabel("help.setQuickDue".localized)
@@ -167,31 +169,45 @@ struct TodoOverviewRow: View {
         }
     }
 
-    @ViewBuilder
-    private func dueDateMenuItems(for todoId: String) -> some View {
-        Button("Due Today (18:00)") {
-            let target = TodoPluginState.dueTodayAt18()
-            state.setDueDate(id: todoId, date: target)
-            if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
-                store._todos[idx].dueDate = target
-            }
-            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-        }
-        Button("Due Tomorrow (09:00)") {
-            let target = TodoPluginState.dueTomorrowAt09()
-            state.setDueDate(id: todoId, date: target)
-            if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
-                store._todos[idx].dueDate = target
-            }
-            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-        }
-        Divider()
-        Button("Clear Due Date") {
-            state.setDueDate(id: todoId, date: nil)
-            if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
-                store._todos[idx].dueDate = nil
-            }
-        }
+    private func dueDateEntries(for todoId: String) -> [PurahDropdownEntry] {
+        let entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "due-today",
+                title: "Due Today (18:00)",
+                action: {
+                    let target = TodoPluginState.dueTodayAt18()
+                    state.setDueDate(id: todoId, date: target)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
+                        store._todos[idx].dueDate = target
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "due-tomorrow",
+                title: "Due Tomorrow (09:00)",
+                action: {
+                    let target = TodoPluginState.dueTomorrowAt09()
+                    state.setDueDate(id: todoId, date: target)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
+                        store._todos[idx].dueDate = target
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .separator("due-clear"),
+            .item(PurahDropdownItem(
+                id: "due-clear-date",
+                title: "Clear Due Date",
+                action: {
+                    state.setDueDate(id: todoId, date: nil)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
+                        store._todos[idx].dueDate = nil
+                    }
+                }
+            ))
+        ]
+        return entries
     }
 }
 

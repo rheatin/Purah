@@ -1499,18 +1499,24 @@ struct ClipboardFormatPills: View {
             // The encoders and the YAML/TOML pair do not earn a pill of their
             // own — they are still one click away.
             if all.count > shown.count {
-                Menu {
-                    ForEach(all, id: \.self) { action in
-                        Button(action.title) { apply(action) }
-                    }
-                } label: {
+                PurahDropdown(
+                    entries: all.map { action in
+                        .item(PurahDropdownItem(
+                            id: action.rawValue,
+                            title: action.title,
+                            action: { apply(action) }
+                        ))
+                    },
+                    presentation: .inline(expandsUpward: true),
+                    panelWidth: 180,
+                    panelMaxHeight: 260
+                ) {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 7.5, weight: .semibold))
                         .foregroundColor(tint)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
                 }
-                .purahHeaderMenuStyle()
                 .fixedSize()
                 .help("More conversions")
                 .accessibilityLabel("More conversions")

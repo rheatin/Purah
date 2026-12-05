@@ -85,37 +85,15 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         let attribution = headerAttribution()
         let answerAuthor = viewedAnswerAttribution(differingFrom: attribution.fullName)
         return AnyView(
-            Menu {
-                // What the menu below changes.
-                Button {} label: {
-                    Text(attribution.fullName)
-                }
-                .disabled(true)
-
-                // And what wrote what is on screen, when that is not the same
-                // thing. Both facts are true; only one of them is the setting.
-                if let answerAuthor {
-                    Button {} label: {
-                        Text(String(format: "ai.header.answerBy".localized, answerAuthor))
-                    }
-                    .disabled(true)
-                }
-
-                Divider()
-
-                ForEach(AIProviderKind.allCases) { provider in
-                    Button {
-                        state.selectedProvider = provider
-                    } label: {
-                        HStack {
-                            Label(provider.displayName, systemImage: provider.systemIcon)
-                            if state.selectedProvider == provider {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            } label: {
+            PurahDropdown(
+                entries: providerEntries(
+                    attribution: attribution,
+                    answerAuthor: answerAuthor
+                ),
+                presentation: .inline(),
+                panelWidth: 220,
+                panelMaxHeight: 240
+            ) {
                 PurahHeaderMenuLabel(
                     text: attribution.label,
                     icon: attribution.icon,
@@ -123,7 +101,6 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                     maxTextWidth: 112
                 )
             }
-            .purahHeaderMenuStyle()
             .fixedSize(horizontal: true, vertical: false)
             .help(answerAuthor.map { "\(attribution.fullName)\n" + String(format: "ai.header.answerBy".localized, $0) } ?? attribution.fullName)
             // A `Menu` lays out its label as three separate accessibility
@@ -135,6 +112,39 @@ public struct AIAssistantPlugin: PurahPodPlugin {
             .accessibilityLabel(attribution.fullName)
             .accessibilityAddTraits(.isButton)
         )
+    }
+
+    private func providerEntries(
+        attribution: (icon: String, label: String, fullName: String),
+        answerAuthor: String?
+    ) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "current-provider",
+                title: attribution.fullName,
+                isDisabled: true,
+                showsCheckmark: false
+            ))
+        ]
+        if let answerAuthor {
+            entries.append(.item(PurahDropdownItem(
+                id: "answer-author",
+                title: String(format: "ai.header.answerBy".localized, answerAuthor),
+                isDisabled: true,
+                showsCheckmark: false
+            )))
+        }
+        entries.append(.separator("provider-settings"))
+        entries.append(contentsOf: AIProviderKind.allCases.map { provider in
+            .item(PurahDropdownItem(
+                id: provider.rawValue,
+                title: provider.displayName,
+                systemImage: provider.systemIcon,
+                isSelected: state.selectedProvider == provider,
+                action: { state.selectedProvider = provider }
+            ))
+        })
+        return entries
     }
 
     /// What the header pill says, and the full text behind it: the provider the
@@ -429,7 +439,10 @@ public struct AIAssistantPluginSettingsView: View {
             // Card 3: Built-in Skills & MCP Servers
             skillsAndMCPServersCard
 
-            // Card 4: Session History & Retention
+            // Card 4: Workspace Context
+            workspaceContextCard
+
+            // Card 5: Session History & Retention
             sessionRetentionCard
         }
         .padding(10)
@@ -1188,13 +1201,19 @@ public struct AIAssistantPluginSettingsView: View {
                         .font(.system(size: 11))
                 }
 
-                Menu {
-                    ForEach(state.availableModels(for: provider), id: \.self) { modelId in
-                        Button(modelId) {
-                            text.wrappedValue = modelId
-                        }
-                    }
-                } label: {
+                PurahDropdown(
+                    entries: state.availableModels(for: provider).map { modelId in
+                        .item(PurahDropdownItem(
+                            id: modelId,
+                            title: modelId,
+                            isSelected: text.wrappedValue == modelId,
+                            showsCheckmark: false,
+                            action: { text.wrappedValue = modelId }
+                        ))
+                    },
+                    presentation: .popover(),
+                    panelWidth: 240
+                ) {
                     HStack(spacing: 3) {
                         Text("ai.settings.models".localized)
                             .font(.system(size: 10, weight: .medium))
@@ -1211,9 +1230,6 @@ public struct AIAssistantPluginSettingsView: View {
                     )
                     .foregroundColor(tokens.hudPrimaryInk)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize(horizontal: true, vertical: false)
                 .help("help.selectModel".localized)
                 .accessibilityLabel("help.selectModel".localized)
@@ -2193,6 +2209,57 @@ public struct AIAssistantPluginSettingsView: View {
     }
 
     // MARK: - Card 4: Session History & Retention
+    @ViewBuilder
+    private var workspaceContextCard: some View {
+        settingsSectionCard(
+            title: "ai.settings.context.title".localized,
+            subtitle: "ai.settings.context.subtitle".localized,
+            icon: "square.stack.3d.up.fill",
+            iconColor: palette.primaryAccent
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(AIContextSnapshot.Source.allCases) { source in
+                    HStack(spacing: 8) {
+                        Image(systemName: source.systemIcon)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(palette.primaryAccent)
+                            .frame(width: 16)
+
+                        Text(source.displayName)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+
+                        Spacer()
+
+                        Toggle("", isOn: Binding(
+                            get: { state.contextPreferences.isEnabled(source) },
+                            set: { enabled in
+                                var prefs = state.contextPreferences
+                                prefs.setEnabled(enabled, for: source)
+                                state.contextPreferences = prefs
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .accessibilityLabel(source.displayName)
+                    }
+                }
+
+                Text("ai.settings.context.privacyNote".localized)
+                    .font(.system(size: 9.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("ai.settings.context.scopeNote".localized)
+                    .font(.system(size: 9.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: - Card 5: Session History & Retention
     @ViewBuilder
     private var sessionRetentionCard: some View {
         settingsSectionCard(

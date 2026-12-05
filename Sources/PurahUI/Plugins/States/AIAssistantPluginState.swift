@@ -261,6 +261,70 @@ public final class AIAssistantPluginState: Sendable {
         return try await aiService.streamChat(request, onChunk: onChunk)
     }
 
+    /// Reads the enabled workspace sources into one prompt block.
+    ///
+    /// Collectors read the pod states the person can already see. Nothing is
+    /// fetched from the network, and a source that is switched off is never
+    /// touched, so "off" means the data does not leave its pod.
+    public func workspaceContextSnapshot(now: Date = Date()) -> AIContextSnapshot {
+        let prefs = contextPreferences
+        guard !prefs.enabledSources.isEmpty else {
+            return AIContextSnapshot(sections: [], generatedAt: now)
+        }
+
+        var calendarLines: [String]?
+        if prefs.isEnabled(.calendar),
+           let plugin = PluginRegistry.shared.plugin(for: "calendar") as? CalendarPlugin {
+            let (upcoming, _) = CalendarOrdering.splitByNow(plugin.state.events, now: now)
+            calendarLines = upcoming.prefix(8).map { event in
+                "\(event.startTime.formatted(date: .abbreviated, time: .shortened)) \(event.title) (\(event.calendarTitle))"
+            }
+        }
+
+        var reminderLines: [String]?
+        if prefs.isEnabled(.reminders),
+           let plugin = PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin {
+            reminderLines = plugin.state.incompleteTodos.prefix(10).map { todo in
+                if let due = todo.dueDate {
+                    return "\(todo.title) due \(due.formatted(date: .abbreviated, time: .shortened)) [\(todo.listTitle)]"
+                }
+                return "\(todo.title) [\(todo.listTitle)]"
+            }
+        }
+
+        var clipboardLines: [String]?
+        if prefs.isEnabled(.clipboard),
+           let plugin = PluginRegistry.shared.plugin(for: "clipboard") as? ClipboardPlugin {
+            clipboardLines = plugin.state.items.prefix(5).map(AIContextFormatter.clipboardLine)
+        }
+
+        var noteLines: [String]?
+        if prefs.isEnabled(.notes),
+           let plugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+            noteLines = plugin.state.documents.prefix(5).map(AIContextFormatter.noteLine)
+        }
+
+        var vitalLines: [String]?
+        if prefs.isEnabled(.vitals) {
+            let metrics = HardwareVitalsService.shared.metrics
+            vitalLines = [
+                "CPU \(Int(metrics.cpuUsage * 100))%, memory \(Int(metrics.memoryUsage * 100))% (\(String(format: "%.1f", metrics.memoryUsedGB)) of \(String(format: "%.1f", metrics.memoryTotalGB)) GB)",
+                "Disk free \(String(format: "%.1f", metrics.diskFreeGB)) GB of \(String(format: "%.1f", metrics.diskTotalGB)) GB",
+                "Battery \(metrics.batteryLevel)% \(metrics.isCharging ? "charging" : metrics.powerSource)"
+            ]
+        }
+
+        return AIContextBuilder.build(
+            preferences: prefs,
+            calendar: calendarLines,
+            reminders: reminderLines,
+            clipboard: clipboardLines,
+            notes: noteLines,
+            vitals: vitalLines,
+            now: now
+        )
+    }
+
     public var enabledActions: [AIQuickActionType] {
         didSet {
             storage.setCodable(enabledActions, forKey: "enabledActions")
@@ -302,6 +366,15 @@ public final class AIAssistantPluginState: Sendable {
     public var mcpServers: [AIMCPServerConfig] {
         didSet {
             storage.setCodable(mcpServers, forKey: "mcpServers")
+        }
+    }
+
+    /// Which workspace sources may be read into a prompt. Every source starts
+    /// off: the clipboard holds passwords, and a default that ships them to a
+    /// remote model is not one to make on the person's behalf.
+    public var contextPreferences: AIContextPreferences {
+        didSet {
+            storage.setCodable(contextPreferences, forKey: "contextPreferences")
         }
     }
 
@@ -880,6 +953,11 @@ public final class AIAssistantPluginState: Sendable {
             self.mcpServers = []
         }
 
+        self.contextPreferences = storage.codable(
+            forKey: "contextPreferences",
+            as: AIContextPreferences.self
+        ) ?? AIContextPreferences()
+
         if let storedModels = storage.codable(forKey: "fetchedModels", as: [String: [String]].self) {
             var loaded: [AIProviderKind: [String]] = [:]
             for (k, v) in storedModels {
@@ -1059,6 +1137,7 @@ public final class AIAssistantPluginState: Sendable {
         storage.set(polishTargetLanguage.rawValue, forKey: "polishTargetLanguage")
         storage.setCodable(skillConfig, forKey: "skillConfig")
         storage.setCodable(mcpServers, forKey: "mcpServers")
+        storage.setCodable(contextPreferences, forKey: "contextPreferences")
         storage.setCodable(rolePresets, forKey: "rolePresets")
         storage.setCodable(enabledActions, forKey: "enabledActions")
         var rawModels: [String: [String]] = [:]
@@ -1549,7 +1628,7 @@ public final class AIAssistantPluginState: Sendable {
             let body = skill.promptTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
             return body.isEmpty ? trigger : "\(trigger)\n\n\(body)"
         }
-        let enrichedPrompt: String
+        var enrichedPrompt: String
         let skillDirectories: [String]
         if skipFileEnrichment {
             enrichedPrompt = trimmed
@@ -1571,6 +1650,17 @@ public final class AIAssistantPluginState: Sendable {
             )
         }
         activeSkill = nil
+
+        // Transform roles return only the text they were given. Adding a
+        // calendar to a translate or polish request would either leak into the
+        // answer or be discarded, so those stay text-only. Ask and any custom
+        // non-transform role get the snapshot.
+        if AIContextInjection.shouldAttach(role: role, action: effectiveAction) {
+            let context = workspaceContextSnapshot().promptBlock()
+            if !context.isEmpty {
+                enrichedPrompt = context + "\n\n" + enrichedPrompt
+            }
+        }
 
         var effectivePromptOverride = customSystemPrompt ?? role?.systemPrompt ?? quickAction?.buildSystemPrompt()
         if customSystemPrompt == nil {

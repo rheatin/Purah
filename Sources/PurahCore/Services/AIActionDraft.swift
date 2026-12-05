@@ -8,12 +8,14 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
         case event
         case task
+        case note
     }
 
     public let id: UUID
     public var kind: Kind
     public var title: String
     /// Events: the start. Tasks: the due date. `nil` for a task with no date.
+    /// Notes ignore it.
     public var start: Date?
     /// Events only. `nil` means "one hour after start".
     public var end: Date?
@@ -132,11 +134,15 @@ public enum AIActionDraftParser {
         ```purah-action
         {"kind":"task","title":"…","start":"ISO-8601 due date or null","notes":"…","container":"list name or null"}
         ```
+        or, to save a note:
+        ```purah-action
+        {"kind":"note","title":"…","notes":"markdown body"}
+        ```
 
         Rules:
         1. Answer normally in prose first; the block is a proposal the person confirms, not the answer itself.
         2. Resolve relative dates ("明天", "周五下午三点", "next Tuesday") against the current date above.
-        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar.
+        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down.
         4. Never invent a calendar or list name; use null when the person does not name one.
         5. Omit the block entirely when the person is not asking for an entry.
         """
@@ -187,7 +193,13 @@ public enum AIActionDraftParser {
               let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { throw Failure.notJSON }
 
-        let kind = (envelope["kind"] as? String)?.lowercased() == "task" ? AIActionDraft.Kind.task : .event
+        let kind: AIActionDraft.Kind = {
+            switch (envelope["kind"] as? String)?.lowercased() {
+            case "task": return .task
+            case "note": return .note
+            default: return .event
+            }
+        }()
         let title = (envelope["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !title.isEmpty else { throw Failure.missingTitle }
 

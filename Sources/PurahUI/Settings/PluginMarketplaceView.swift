@@ -310,19 +310,26 @@ public struct PluginMarketplaceView: View {
                 Spacer(minLength: 8)
 
                 if selectedSegment == .themes {
-                    Menu {
-                        Button {
-                            importThemeFile()
-                        } label: {
-                            Label("market.theme.importFile".localized, systemImage: "doc.badge.plus")
-                        }
-
-                        Button {
-                            activeModal = .pasteThemeJSON
-                        } label: {
-                            Label("market.theme.pasteJSON".localized, systemImage: "doc.on.clipboard")
-                        }
-                    } label: {
+                    PurahDropdown(
+                        entries: [
+                            .item(PurahDropdownItem(
+                                id: "import-theme-file",
+                                title: "market.theme.importFile".localized,
+                                systemImage: "doc.badge.plus",
+                                showsCheckmark: false,
+                                action: importThemeFile
+                            )),
+                            .item(PurahDropdownItem(
+                                id: "paste-theme-json",
+                                title: "market.theme.pasteJSON".localized,
+                                systemImage: "doc.on.clipboard",
+                                showsCheckmark: false,
+                                action: { activeModal = .pasteThemeJSON }
+                            ))
+                        ],
+                        presentation: .popover(),
+                        panelWidth: 210
+                    ) {
                         HStack(spacing: 5) {
                             if isCompiling {
                                 ProgressView().controlSize(.mini)
@@ -345,9 +352,6 @@ public struct PluginMarketplaceView: View {
                                 .stroke(tokens.cardBorder, lineWidth: 1)
                         )
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
                     .disabled(isCompiling)
                     .accessibilityLabel("market.theme.import".localized)
                 } else if let devPkg = activeDevPackageURL {
@@ -381,27 +385,34 @@ public struct PluginMarketplaceView: View {
                 }
 
                 if selectedSegment != .themes {
-                    Menu {
-                        Button {
-                            activeModal = .scaffold
-                        } label: {
-                            Label("marketplace.newTemplate".localized, systemImage: "sparkles.rectangle.stack")
-                        }
-
-                        Button {
-                            activeModal = .gitInstall
-                        } label: {
-                            Label("marketplace.installFromGit".localized, systemImage: "arrow.down.doc")
-                        }
-
-                        Divider()
-
-                        Button {
-                            loadLocalPlugin()
-                        } label: {
-                            Label("marketplace.loadLocal".localized, systemImage: "folder.badge.gearshape")
-                        }
-                    } label: {
+                    PurahDropdown(
+                        entries: [
+                            .item(PurahDropdownItem(
+                                id: "new-plugin-template",
+                                title: "marketplace.newTemplate".localized,
+                                systemImage: "sparkles.rectangle.stack",
+                                showsCheckmark: false,
+                                action: { activeModal = .scaffold }
+                            )),
+                            .item(PurahDropdownItem(
+                                id: "install-from-git",
+                                title: "marketplace.installFromGit".localized,
+                                systemImage: "arrow.down.doc",
+                                showsCheckmark: false,
+                                action: { activeModal = .gitInstall }
+                            )),
+                            .separator("plugin-import"),
+                            .item(PurahDropdownItem(
+                                id: "load-local-plugin",
+                                title: "marketplace.loadLocal".localized,
+                                systemImage: "folder.badge.gearshape",
+                                showsCheckmark: false,
+                                action: loadLocalPlugin
+                            ))
+                        ],
+                        presentation: .popover(),
+                        panelWidth: 220
+                    ) {
                         HStack(spacing: 5) {
                             Image(systemName: "plus.circle.fill")
                                 .font(.system(size: 11, weight: .semibold))
@@ -423,9 +434,6 @@ public struct PluginMarketplaceView: View {
                                 .stroke(palette.borderColor.opacity(0.45), lineWidth: 1)
                         )
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
                     .disabled(isCompiling)
                     .help("marketplace.addPlugin".localized)
                     .accessibilityLabel("marketplace.addPlugin".localized)

@@ -67,6 +67,32 @@ struct PluginArchitectureTests {
         #expect(registry.allPlugins.count >= 9)
     }
 
+    @Test("Host chrome owns Pin, so plugins contribute no default Pin action")
+    func testDefaultContextMenuHasNoDuplicatePin() throws {
+        let registry = PluginRegistry.shared
+        let plugin = try #require(registry.plugin(for: "vitals"))
+        let store = PurahWorkspaceStore()
+        let pod = store.pods.first { $0.id == "vitals" } ?? store.pods[0]
+        let context = PurahPluginContext(
+            pod: pod,
+            edge: .left,
+            railWidth: 8.0,
+            slotHeight: 160.0,
+            drawerWidth: 400.0,
+            isExpanded: false,
+            isPinned: false,
+            accentColor: .blue,
+            palette: ThemeManager.shared.palette,
+            store: store,
+            requestExpand: {},
+            requestDismiss: {},
+            togglePin: {}
+        )
+
+        let actions = plugin.contextMenuActions(subItemId: nil, context: context)
+        #expect(actions.allSatisfy { !$0.title.localizedCaseInsensitiveContains("pin") })
+    }
+
     @Test("Custom plugin can be registered and unregistered with lifecycle callbacks")
     @MainActor
     func testCustomPluginRegistrationAndLifecycle() {
