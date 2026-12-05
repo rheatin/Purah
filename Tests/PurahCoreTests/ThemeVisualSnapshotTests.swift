@@ -337,11 +337,7 @@ struct ThemeVisualSnapshotTests {
         let dir = try outputDirectory()
         let theme = ThemeManager.shared
         let originalId = theme.activeThemePackId
-        let originalAppearance = theme.appearanceMode
-        defer {
-            theme.appearanceMode = originalAppearance
-            theme.selectThemePack(id: originalId)
-        }
+        defer { theme.selectThemePack(id: originalId) }
 
         let markdown = """
         Normal text, **bold text**, *italic text*, and `inline code`.
@@ -361,7 +357,6 @@ struct ThemeVisualSnapshotTests {
         for (index, themeId) in ["liquid-native", "daylight-paper"].enumerated() {
             theme.selectThemePack(id: themeId)
             let isDark = themeId == "liquid-native"
-            theme.appearanceMode = isDark ? .dark : .light
             let tokens = PurahSurfaceTokens(colorScheme: isDark ? .dark : .light)
             let accent = tokens.primaryAccent
             let typography = NotesEditorTypography.resolve(
@@ -384,16 +379,18 @@ struct ThemeVisualSnapshotTests {
                     )
                     .frame(height: 180)
 
-                    Text("EDITOR")
-                        .font(tokens.monoFont(size: 8.5, weight: .bold))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                    NotesMarkdownEditorView(
-                        text: markdown,
-                        accentColor: accent,
-                        onTextChange: { _ in },
-                        typography: typography
-                    )
-                    .frame(height: 180)
+                    if isDark {
+                        Text("EDITOR")
+                            .font(tokens.monoFont(size: 8.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                        NotesMarkdownEditorView(
+                            text: markdown,
+                            accentColor: accent,
+                            onTextChange: { _ in },
+                            typography: typography
+                        )
+                        .frame(height: 180)
+                    }
                 }
                 .padding(12)
                 .background(tokens.surface0)

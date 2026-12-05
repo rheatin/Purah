@@ -414,7 +414,10 @@ private struct PurahCheckboxToggleBody: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let shape = RoundedRectangle(
+            cornerRadius: min(4, CGFloat(tokens.geometry.controlRadius)),
+            style: .continuous
+        )
         let ink = tokens.primaryAccent.adaptiveInk(for: colorScheme)
 
         Button {
@@ -430,7 +433,7 @@ private struct PurahCheckboxToggleBody: View {
                         shape.strokeBorder(
                             configuration.isOn
                                 ? tokens.primaryAccent.opacity(0.9)
-                                : tokens.cardBorder,
+                                : tokens.hudSecondaryInk.opacity(0.55),
                             lineWidth: max(0.75, tokens.geometry.borderWidth)
                         )
                     )

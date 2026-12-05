@@ -428,7 +428,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         range: NSRange,
         fullString: NSString,
         typography: NotesEditorTypography = .default,
-        ink: NotesEditorInk = .system
+        ink: NotesEditorInk = .system,
+        isDark: Bool = true
     ) {
         guard range.length > 0 else { return }
 
@@ -436,10 +437,18 @@ public struct QuickNotesMarkdownHelper: Sendable {
         let keywordFont = typography.monoFont(sizeDelta: -0.5, weight: .semibold)
         let commentFont = typography.monoFont(sizeDelta: -0.5, italic: true)
 
-        let numberColor = NSColor(red: 0.82, green: 0.60, blue: 0.40, alpha: 1.0)
-        let functionColor = NSColor(red: 0.38, green: 0.69, blue: 0.94, alpha: 1.0)
-        let keywordColor = NSColor(red: 1.0, green: 0.47, blue: 0.78, alpha: 1.0)
-        let stringColor = NSColor(red: 0.60, green: 0.76, blue: 0.47, alpha: 1.0)
+        let numberColor = isDark
+            ? NSColor(red: 0.82, green: 0.60, blue: 0.40, alpha: 1.0)
+            : NSColor(red: 0.55, green: 0.30, blue: 0.06, alpha: 1.0)
+        let functionColor = isDark
+            ? NSColor(red: 0.38, green: 0.69, blue: 0.94, alpha: 1.0)
+            : NSColor(red: 0.08, green: 0.34, blue: 0.62, alpha: 1.0)
+        let keywordColor = isDark
+            ? NSColor(red: 1.0, green: 0.47, blue: 0.78, alpha: 1.0)
+            : NSColor(red: 0.62, green: 0.08, blue: 0.38, alpha: 1.0)
+        let stringColor = isDark
+            ? NSColor(red: 0.60, green: 0.76, blue: 0.47, alpha: 1.0)
+            : NSColor(red: 0.16, green: 0.42, blue: 0.12, alpha: 1.0)
         let commentColor = ink.secondary
 
         let searchString = fullString as String
@@ -512,7 +521,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
     public static func highlightedCode(
         _ code: String,
         typography: NotesEditorTypography,
-        ink: NotesEditorInk
+        ink: NotesEditorInk,
+        isDark: Bool = true
     ) -> NSAttributedString {
         let nsCode = code as NSString
         let fullRange = NSRange(location: 0, length: nsCode.length)
@@ -526,7 +536,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
             range: fullRange,
             fullString: nsCode,
             typography: typography,
-            ink: ink
+            ink: ink,
+            isDark: isDark
         )
         return NSAttributedString(attributedString: storage)
     }
@@ -973,7 +984,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         accentColor: NSColor,
         selectedRange: NSRange? = nil,
         typography: NotesEditorTypography = .default,
-        ink: NotesEditorInk = .system
+        ink: NotesEditorInk = .system,
+        isDark: Bool = true
     ) {
         let string = textStorage.string
         let fullRange = NSRange(location: 0, length: (string as NSString).length)
@@ -1089,7 +1101,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     range: innerRange,
                     fullString: nsString,
                     typography: typography,
-                    ink: ink
+                    ink: ink,
+                    isDark: isDark
                 )
             }
 

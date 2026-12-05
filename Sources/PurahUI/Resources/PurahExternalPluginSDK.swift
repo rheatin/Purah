@@ -438,6 +438,53 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
         default: return .default
         }
     }
+
+    public func displayFont(size: CGFloat, weight: Font.Weight = .bold) -> Font {
+        resolvedFont(
+            family: displayFontFamily ?? bodyFontFamily,
+            size: size,
+            weight: weight,
+            design: fontDesign
+        )
+    }
+
+    public func bodyFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        resolvedFont(
+            family: bodyFontFamily ?? displayFontFamily,
+            size: size,
+            weight: weight,
+            design: fontDesign
+        )
+    }
+
+    public func monoFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        resolvedFont(
+            family: monoFontFamily,
+            size: size,
+            weight: weight,
+            design: .monospaced
+        )
+    }
+
+    private func resolvedFont(
+        family: String?,
+        size: CGFloat,
+        weight: Font.Weight,
+        design: Font.Design
+    ) -> Font {
+        if let family, !family.isEmpty, Self.isFontAvailable(family) {
+            return .custom(family, size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight, design: design)
+    }
+
+    private static func isFontAvailable(_ name: String) -> Bool {
+        NSFont(name: name, size: 12) != nil
+            || NSFont(
+                descriptor: NSFontDescriptor(fontAttributes: [.family: name]),
+                size: 12
+            ) != nil
+    }
 }
 
 public struct PurahExternalContext: Codable, Sendable {
@@ -1035,12 +1082,16 @@ public struct PurahExternalSettingsCard<Content: View>: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 12, weight: .bold, design: design))
+                        .font(theme?.displayFont(size: 12, weight: .bold)
+                              ?? .system(size: 12, weight: .bold, design: design))
+                        .tracking(CGFloat(theme?.titleTracking ?? 0))
+                        .textCase(theme?.uppercaseSectionLabels == true ? .uppercase : nil)
                         .foregroundColor(ink)
 
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 9.5))
+                            .font(theme?.bodyFont(size: 9.5)
+                                  ?? .system(size: 9.5, design: design))
                             .foregroundColor(secondary)
                     }
                 }
@@ -1089,12 +1140,14 @@ public struct PurahExternalSettingToggleRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium, design: design))
+                    .font(theme?.bodyFont(size: 11.5, weight: .medium)
+                          ?? .system(size: 11.5, weight: .medium, design: design))
                     .foregroundColor(ink)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption2)
+                        .font(theme?.bodyFont(size: 9.5)
+                              ?? .system(size: 9.5, design: design))
                         .foregroundColor(secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1148,12 +1201,14 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .medium, design: design))
+                        .font(theme?.bodyFont(size: 11.5, weight: .medium)
+                              ?? .system(size: 11.5, weight: .medium, design: design))
                         .foregroundColor(ink)
 
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.caption2)
+                            .font(theme?.bodyFont(size: 9.5)
+                                  ?? .system(size: 9.5, design: design))
                             .foregroundColor(secondary)
                     }
                 }
@@ -1162,7 +1217,8 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
 
                 if let badge = badgeText, !badge.isEmpty {
                     Text(badge)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(theme?.monoFont(size: 10, weight: .bold)
+                              ?? .system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(accent)
                 }
             }
@@ -1177,7 +1233,8 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
                             }
                         } label: {
                             Text(titleForOption(opt))
-                                .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: design))
+                                .font(theme?.bodyFont(size: 10, weight: isSelected ? .bold : .medium)
+                                      ?? .system(size: 10, weight: isSelected ? .bold : .medium, design: design))
                                 .foregroundColor(isSelected ? purahContrastInk(on: accent) : ink)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -1235,12 +1292,14 @@ public struct PurahExternalSettingSliderRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .medium, design: design))
+                        .font(theme?.bodyFont(size: 11.5, weight: .medium)
+                              ?? .system(size: 11.5, weight: .medium, design: design))
                         .foregroundColor(ink)
 
                     if let sub = subtitle {
                         Text(sub)
-                            .font(.caption2)
+                            .font(theme?.bodyFont(size: 9.5)
+                                  ?? .system(size: 9.5, design: design))
                             .foregroundColor(secondary)
                     }
                 }
@@ -1248,7 +1307,8 @@ public struct PurahExternalSettingSliderRow: View {
                 Spacer()
 
                 Text(valueBadgeText)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(theme?.monoFont(size: 10.5, weight: .semibold)
+                          ?? .system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundColor(accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2.5)
@@ -1298,12 +1358,14 @@ public struct PurahExternalSettingStepperRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium, design: design))
+                    .font(theme?.bodyFont(size: 11.5, weight: .medium)
+                          ?? .system(size: 11.5, weight: .medium, design: design))
                     .foregroundColor(ink)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption2)
+                        .font(theme?.bodyFont(size: 9.5)
+                              ?? .system(size: 9.5, design: design))
                         .foregroundColor(secondary)
                 }
             }
@@ -1313,7 +1375,8 @@ public struct PurahExternalSettingStepperRow: View {
             HStack(spacing: 8) {
                 if let badge = badgeText, !badge.isEmpty {
                     Text(badge)
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .font(theme?.monoFont(size: 11, weight: .bold)
+                              ?? .system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(accent)
                 }
 
@@ -1362,12 +1425,14 @@ public struct PurahExternalSettingActionRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium, design: design))
+                    .font(theme?.bodyFont(size: 11.5, weight: .medium)
+                          ?? .system(size: 11.5, weight: .medium, design: design))
                     .foregroundColor(ink)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption2)
+                        .font(theme?.bodyFont(size: 9.5)
+                              ?? .system(size: 9.5, design: design))
                         .foregroundColor(secondary)
                 }
             }
@@ -1381,7 +1446,8 @@ public struct PurahExternalSettingActionRow: View {
                             .font(.system(size: 10, weight: .semibold))
                     }
                     Text(buttonTitle)
-                        .font(.system(size: 10.5, weight: .semibold, design: design))
+                        .font(theme?.bodyFont(size: 10.5, weight: .semibold)
+                              ?? .system(size: 10.5, weight: .semibold, design: design))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)

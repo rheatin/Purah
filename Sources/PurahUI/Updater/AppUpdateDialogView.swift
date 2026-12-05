@@ -214,11 +214,11 @@ public struct AppUpdateDialogView: View {
 
                 Spacer()
 
-                secondaryActionButton("Close", action: onClose)
+                secondaryActionButton("updater.button.close".localized, action: onClose)
 
                 switch updater.state {
                 case .updateAvailable(let release):
-                    primaryActionButton("Update & Restart") {
+                    primaryActionButton("updater.button.updateRestart".localized) {
                         Task {
                             await updater.downloadAndInstall(release: release)
                         }
@@ -295,7 +295,7 @@ public struct AppUpdateDialogView: View {
         Button(action: action) {
             Text(title)
                 .font(tokens.bodyFont(size: 10.5, weight: .semibold))
-                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                .foregroundColor(tokens.hudPrimaryInk)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
         }

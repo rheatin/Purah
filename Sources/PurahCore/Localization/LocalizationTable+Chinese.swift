@@ -520,6 +520,8 @@ extension LocalizationTables {
         "updater.upToDate": "已经是最新版本！Purah Pad 运行在最新系统内核。",
         "updater.newVersion": "发现 Purah Pad 全新版本！",
         "updater.button.check": "检查更新",
+        "updater.button.close": "关闭",
+        "updater.button.updateRestart": "更新并重启",
 
         // 声音与触控板反馈
         "sensory.toastSound.title": "Toast 声音通知",
