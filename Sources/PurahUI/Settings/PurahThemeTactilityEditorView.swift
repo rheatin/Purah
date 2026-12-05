@@ -57,7 +57,7 @@ public struct PurahThemeTactilityEditorView: View {
 
                     Text("theme.tactility.subtitle".localized)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -90,6 +90,8 @@ public struct PurahThemeTactilityEditorView: View {
 
             Divider()
                 .background(tokens.hairlineBorder.opacity(0.5))
+
+            PurahThemeMiniStageView(pack: resolvedPack)
 
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(descriptors, id: \.key) { descriptor in

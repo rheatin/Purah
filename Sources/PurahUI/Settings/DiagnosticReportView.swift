@@ -146,7 +146,7 @@ public struct DiagnosticReportView: View {
                     .foregroundColor(tokens.hudPrimaryInk)
                 Text("system.subtitle".localized)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
 
             Spacer(minLength: 12)
@@ -279,7 +279,7 @@ public struct DiagnosticReportView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             }
 
             ScrollView(.vertical, showsIndicators: true) {
@@ -287,14 +287,14 @@ public struct DiagnosticReportView: View {
                     if logEntries.isEmpty {
                         Text("diagnostics.empty".localized)
                             .font(.caption.monospaced())
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .padding(8)
                     } else {
                         ForEach(logEntries) { entry in
                             HStack(alignment: .top, spacing: 6) {
                                 Text(Self.timeFormatter.string(from: entry.timestamp))
                                     .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
 
                                 Text(entry.level.rawValue)
                                     .font(.system(size: 8, weight: .bold, design: .monospaced))
@@ -306,11 +306,11 @@ public struct DiagnosticReportView: View {
 
                                 Text("[\(entry.category)]")
                                     .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
 
                                 Text(entry.message)
                                     .font(.system(size: 9, design: .monospaced))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(tokens.hudPrimaryInk)
 
                                 Spacer()
                             }
@@ -321,7 +321,7 @@ public struct DiagnosticReportView: View {
                 .padding(8)
             }
             .frame(height: 220)
-            .background(Color.primary.opacity(0.03))
+            .background(tokens.hudPrimaryInk.opacity(0.03))
             .cornerRadius(8)
         }
         .cardSurface(palette: palette)
@@ -349,7 +349,7 @@ public struct DiagnosticReportView: View {
         HStack(spacing: 8) {
             Text(key)
                 .font(.system(size: 11, design: .rounded))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: 12)

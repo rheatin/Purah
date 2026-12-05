@@ -134,7 +134,7 @@ public struct PurahItemCardModifier: ViewModifier {
     private func baseFill(tokens: PurahSurfaceTokens) -> Color {
         if tokens.isDark {
             if tokens.surfaceSpec.backdropMode == .hudGlass {
-                return Color.primary.opacity(0.035)
+                return tokens.hudPrimaryInk.opacity(0.035)
             }
             return tokens.surfaceSpec.cardInnerShadows.isEmpty ? tokens.controlFill : tokens.cardFill
         } else {

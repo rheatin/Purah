@@ -135,36 +135,48 @@ public struct ThemePalette: Sendable {
             })
         }
 
+        // `usesSystemSemanticPalette` declares one capability only: the pack
+        // wants the macOS accent color as its primary tint. Every surface,
+        // border, and ink still comes from the pack's own tokens, so the
+        // legacy `palette.*` consumers cannot drift away from the theme.
+        let lightTokens = PurahSurfaceTokens(themePack: pack, colorScheme: .light)
+        let darkTokens = PurahSurfaceTokens(themePack: pack, colorScheme: .dark)
+
+        func tokenColor(_ keyPath: KeyPath<PurahSurfaceTokens, Color>) -> Color {
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark: Bool
+                switch pack.fixedAppearanceMode {
+                case .dark:
+                    isDark = true
+                case .light:
+                    isDark = false
+                case .system, nil:
+                    isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                }
+                let tokens = isDark ? darkTokens : lightTokens
+                return NSColor(tokens[keyPath: keyPath])
+            })
+        }
+
         if pack.usesSystemSemanticPalette {
             return ThemePalette(
                 style: .native,
                 primaryAccent: Color.accentColor,
-                secondaryAccent: Color.secondary,
-                background: Color(nsColor: .windowBackgroundColor),
-                surfaceBackground: Color(nsColor: .controlBackgroundColor),
-                glassBackground: Color(nsColor: .windowBackgroundColor).opacity(0.85),
-                solidDrawerBackground: Color(nsColor: .windowBackgroundColor).opacity(0.75),
-                railBackground: Color(nsColor: .windowBackgroundColor),
-                borderColor: Color(nsColor: .separatorColor).opacity(0.6),
+                secondaryAccent: tokenColor(\.hudSecondaryInk),
+                background: tokenColor(\.surface0),
+                surfaceBackground: tokenColor(\.surface1),
+                glassBackground: tokenColor(\.drawerFill),
+                solidDrawerBackground: tokenColor(\.surface1),
+                railBackground: tokenColor(\.surface0),
+                borderColor: tokenColor(\.hairlineBorder),
                 highlightBorderColor: Color.accentColor.opacity(0.8),
-                warningAccent: dynamicColor(
-                    lightHex: light.warningAccentHex,
-                    darkHex: dark.warningAccentHex
-                ),
-                dangerAccent: dynamicColor(
-                    lightHex: light.dangerAccentHex,
-                    darkHex: dark.dangerAccentHex
-                ),
-                successAccent: dynamicColor(
-                    lightHex: light.successAccentHex,
-                    darkHex: dark.successAccentHex
-                ),
+                warningAccent: tokenColor(\.warningAccent),
+                dangerAccent: tokenColor(\.dangerAccent),
+                successAccent: tokenColor(\.successAccent),
                 useGlow: light.glowEnabled || dark.glowEnabled,
                 cornerRadius: CGFloat(pack.geometry.drawerOuterRadius),
-                fontTitle: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
-                    .displayFont(size: 15, weight: .semibold),
-                fontMono: PurahSurfaceTokens(themePack: pack, colorScheme: resolvedAppearance)
-                    .monoFont(size: 11, weight: .regular)
+                fontTitle: lightTokens.displayFont(size: 15, weight: .semibold),
+                fontMono: lightTokens.monoFont(size: 11, weight: .regular)
             )
         }
 
@@ -497,6 +509,17 @@ public struct PurahSurfaceTokens: Sendable {
     public let recessedBottomLipColor: Color
 
     public var isDark: Bool { colorScheme == .dark }
+
+    /// Tint strength applied over the blurred backdrop for a HUD-glass drawer.
+    /// Shared by the real drawer and the theme editor preview so the miniature
+    /// stage does not drift from what the user will actually see.
+    public var drawerHudTintOpacity: Double {
+        let base = isDark ? 0.08 : 0.18
+        let scale = isDark ? 0.85 : 0.95
+        let lowerBound = isDark ? 0.06 : 0.12
+        let upperBound = isDark ? 0.62 : 0.78
+        return min(max(base + (variant.drawerFillOpacity - 0.40) * scale, lowerBound), upperBound)
+    }
 
     @MainActor
     public init(colorScheme: ColorScheme) {

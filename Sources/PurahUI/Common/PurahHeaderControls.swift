@@ -234,7 +234,7 @@ private struct HeaderChrome<Content: View>: View {
         guard isHovered else { return .clear }
         return role == .destructive
             ? destructiveColor.opacity(0.13)
-            : Color.primary.opacity(PurahHeaderMetrics.hoverFill)
+            : tokens.hudPrimaryInk.opacity(PurahHeaderMetrics.hoverFill)
     }
 }
 
@@ -412,11 +412,14 @@ public struct PurahHeaderGroup<Content: View>: View {
 }
 
 public struct PurahHeaderDivider: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     public init() {}
 
     public var body: some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         Rectangle()
-            .fill(Color.primary.opacity(PurahHeaderMetrics.dividerOpacity))
+            .fill(tokens.hudPrimaryInk.opacity(PurahHeaderMetrics.dividerOpacity))
             .frame(width: 1, height: PurahHeaderMetrics.dividerHeight)
             .padding(.horizontal, 2)
     }

@@ -56,23 +56,23 @@ public struct SystemAccessSettingsView: View {
                 let unsupported = unsupportedDeclarations
                 if !unsupported.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        sectionLabel("permissions.unsupported.title".localized, color: .orange)
+                        sectionLabel("permissions.unsupported.title".localized, color: tokens.warningAccent)
 
                         ForEach(unsupported, id: \.self) { line in
                             HStack(alignment: .top, spacing: 6) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.orange)
+                                    .foregroundColor(tokens.warningAccent)
                                 Text(line)
                                     .font(.system(size: 10))
-                                    .foregroundColor(.orange)
+                                    .foregroundColor(tokens.warningAccent)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.orange.opacity(0.10))
+                            .background(tokens.warningAccent.opacity(0.10))
                             .cornerRadius(6)
                         }
                     }
@@ -93,7 +93,7 @@ public struct SystemAccessSettingsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield.fill")
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .font(.title2)
                     Text("permissions.matrix.title".localized)
                         .font(.title3.weight(.bold))
@@ -102,7 +102,7 @@ public struct SystemAccessSettingsView: View {
                 }
                 Text("permissions.matrix.subtitle".localized)
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
             }
             Spacer()
@@ -111,7 +111,7 @@ public struct SystemAccessSettingsView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
             .buttonStyle(.plain)
             .help("help.refreshPermissions".localized)
@@ -129,7 +129,7 @@ public struct SystemAccessSettingsView: View {
                     .foregroundColor(tokens.hudPrimaryInk)
                 Text(summaryText)
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
 
             Spacer()
@@ -219,7 +219,7 @@ public struct SystemAccessSettingsView: View {
 
                     Text(permission.securityDescription)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
 
                 Spacer()
@@ -231,14 +231,14 @@ public struct SystemAccessSettingsView: View {
                         Text("permissions.status.ready".localized)
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     }
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Color.secondary.opacity(0.12))
+                    .background(tokens.hudSecondaryInk.opacity(0.12))
                     .cornerRadius(4)
                 } else if status == .authorized {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
+                        .foregroundColor(tokens.successAccent)
                         .font(.title3)
                 } else if status == .denied {
                     if let anchor = permission.privacySettingsAnchor {
@@ -250,7 +250,7 @@ public struct SystemAccessSettingsView: View {
                     } else {
                         Text("permissions.status.denied".localized)
                             .font(.caption2)
-                            .foregroundColor(.red)
+                            .foregroundColor(tokens.dangerAccent)
                     }
                 } else {
                     Button("Grant Access") {
@@ -274,7 +274,7 @@ public struct SystemAccessSettingsView: View {
             HStack(spacing: 6) {
                 Text("permissions.requestedBy".localized)
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 ForEach(manifests) { manifest in
                     HStack(spacing: 4) {
@@ -285,7 +285,7 @@ public struct SystemAccessSettingsView: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.12))
+                    .background(tokens.hudSecondaryInk.opacity(0.12))
                     .cornerRadius(4)
                     .foregroundColor(tokens.hudPrimaryInk)
                 }
@@ -295,7 +295,7 @@ public struct SystemAccessSettingsView: View {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5))
-                    .foregroundColor(status.isGranted ? .secondary : .orange)
+                    .foregroundColor(status.isGranted ? tokens.hudSecondaryInk : tokens.warningAccent)
                     .padding(.top, 1)
 
                 Text(permission.deniedImpactDescription)
@@ -306,7 +306,7 @@ public struct SystemAccessSettingsView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(status.isGranted ? Color.secondary.opacity(0.06) : Color.orange.opacity(0.10))
+            .background(status.isGranted ? tokens.hudSecondaryInk.opacity(0.06) : tokens.warningAccent.opacity(0.10))
             .cornerRadius(6)
         }
         .padding(12)

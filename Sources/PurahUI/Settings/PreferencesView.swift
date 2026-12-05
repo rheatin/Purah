@@ -286,7 +286,7 @@ public struct PreferencesView: View {
         Text(tokens.uppercaseSectionLabels ? key.localized.uppercased() : key.localized)
             .font(tokens.monoFont(size: 9, weight: .semibold))
             .tracking(tokens.labelTracking)
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .padding(.horizontal, 9)
             .padding(.top, 4)
             .padding(.bottom, 3)
@@ -348,7 +348,7 @@ public struct PreferencesView: View {
             HStack(spacing: 8) {
                 Image(systemName: item.icon ?? "circle")
                     .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 14)
 
                 Text(item.localizedTitle ?? "")
@@ -407,7 +407,7 @@ public struct PreferencesView: View {
 
                         Text("v\(PurahCore.version)")
                             .font(.system(size: 9, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                     Spacer(minLength: 0)

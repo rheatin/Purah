@@ -313,7 +313,7 @@ public struct PurahColorPickerField: View {
                     }
                 }
                 .overlay(
-                    Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1.5)
+                    Circle().strokeBorder(tokens.hudPrimaryInk.opacity(0.18), lineWidth: 1.5)
                 )
                 .overlay(selectionRing(isSelected: isSelected, cornerRadius: 9))
         }
@@ -339,7 +339,7 @@ public struct PurahColorPickerField: View {
                 .padding(-2)
         } else {
             RoundedRectangle(cornerRadius: cornerRadius - 2, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
+                .strokeBorder(tokens.hudPrimaryInk.opacity(0.12), lineWidth: 0.8)
         }
     }
 

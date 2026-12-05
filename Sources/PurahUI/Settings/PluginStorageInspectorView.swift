@@ -40,7 +40,10 @@ public struct PluginStorageInspectorView: View {
     private let store: PurahWorkspaceStore?
     private let onMeasurements: (([PluginStorageMeasurement]) -> Void)?
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var palette: ThemePalette { ThemeManager.shared.palette }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(
         store: PurahWorkspaceStore? = nil,
@@ -98,7 +101,7 @@ public struct PluginStorageInspectorView: View {
             HStack(spacing: 6) {
                 Text(summaryText)
                     .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 Spacer()
 
@@ -133,7 +136,7 @@ public struct PluginStorageInspectorView: View {
 
             Text("diagnostics.cache.assetsCaption".localized)
                 .font(.system(size: 9))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
         }
@@ -185,15 +188,15 @@ public struct PluginStorageInspectorView: View {
 
             Text("diagnostics.cache.column.assets".localized)
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .frame(width: StorageInspectorLayout.valueWidth, alignment: .trailing)
             Text("· \("diagnostics.cache.column.data".localized)")
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .frame(width: StorageInspectorLayout.valueWidth, alignment: .trailing)
             Text("· \("diagnostics.cache.column.cache".localized)")
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .frame(width: StorageInspectorLayout.valueWidth, alignment: .trailing)
 
             Color.clear.frame(
@@ -222,7 +225,7 @@ public struct PluginStorageInspectorView: View {
 
             Text(row.name)
                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundColor(.primary)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: 6)
@@ -242,7 +245,7 @@ public struct PluginStorageInspectorView: View {
                     )
             }
             .buttonStyle(.plain)
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .help("diagnostics.cache.reveal".localized)
             .accessibilityLabel("diagnostics.cache.reveal".localized)
 
@@ -282,7 +285,7 @@ public struct PluginStorageInspectorView: View {
                 width: StorageInspectorLayout.trailingControlWidth,
                 height: StorageInspectorLayout.trailingControlWidth
             )
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .help("diagnostics.cache.actions".localized)
             .opacity(rowHasMenuActions(row) ? 1 : 0)
             .allowsHitTesting(rowHasMenuActions(row))
@@ -294,7 +297,7 @@ public struct PluginStorageInspectorView: View {
                 .fill(
                     isFlashing
                         ? palette.primaryAccent.opacity(0.14)
-                        : Color.primary.opacity(0.025)
+                        : tokens.hudPrimaryInk.opacity(0.025)
                 )
         )
         .overlay(
@@ -312,7 +315,7 @@ public struct PluginStorageInspectorView: View {
     private func storageValue(_ bytes: Int64?) -> some View {
         Text(bytes.map(PurahPluginFileStorage.format) ?? "…")
             .font(.system(size: 9, weight: .medium, design: .monospaced))
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .frame(width: StorageInspectorLayout.valueWidth, alignment: .trailing)
     }
 

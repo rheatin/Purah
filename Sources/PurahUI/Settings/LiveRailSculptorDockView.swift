@@ -37,7 +37,6 @@ public struct LiveRailSculptorDockView: View {
         let bodyContent = VStack(alignment: .leading, spacing: 10) {
             if isOnboarding {
                 OnboardingWorkbenchView(store: store)
-                    .environment(\.colorScheme, .dark)
             } else {
                 dockHeader
 
@@ -57,7 +56,7 @@ public struct LiveRailSculptorDockView: View {
                 .background(
                     ZStack {
                         onboardingShape
-                            .fill(Color.black.opacity(0.84))
+                            .fill(tokens.hudStrongFill)
                             .background(.ultraThinMaterial)
                             .clipShape(onboardingShape)
                     }
@@ -67,7 +66,7 @@ public struct LiveRailSculptorDockView: View {
                         .strokeBorder(palette.primaryAccent.opacity(0.65), lineWidth: 1.2)
                 )
                 .shadow(
-                    color: Color.black.opacity(0.45),
+                    color: tokens.contactShadow,
                     radius: 16,
                     x: 0,
                     y: 6
@@ -182,7 +181,7 @@ public struct LiveRailSculptorDockView: View {
                     .foregroundColor(palette.primaryAccent)
                 Text("sculptor.dock.allMounted".localized)
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
             }
         } else {
@@ -206,7 +205,7 @@ public struct LiveRailSculptorDockView: View {
         HStack(spacing: 6) {
             Text("sculptor.dock.unmounted".localized)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
 
             Spacer(minLength: 4)
 
@@ -216,7 +215,7 @@ public struct LiveRailSculptorDockView: View {
                    let targetPod = store.pods.first(where: { $0.id == targetPodId }) {
                     Text(String(format: "sculptor.releaseToStackWith".localized, draggedPod.name, targetPod.name))
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
                 } else if let targetEdge = store.externalDragTargetEdge {
                     Text("Release to mount \(draggedPod.name) on \(targetEdge == .left ? "Left" : "Right") rail")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
@@ -229,7 +228,7 @@ public struct LiveRailSculptorDockView: View {
             } else {
                 Text("sculptor.dragTip".localized)
                     .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .foregroundColor(.secondary.opacity(0.8))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
             }
         }
     }
@@ -294,7 +293,7 @@ public struct LiveRailSculptorDockView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(
-                            isBeingDragged ? Color.orange : podColor.opacity(isDark ? 0.45 : 0.35),
+                            isBeingDragged ? tokens.warningAccent : podColor.opacity(isDark ? 0.45 : 0.35),
                             lineWidth: isBeingDragged ? 1.6 : 1.0
                         )
                 )

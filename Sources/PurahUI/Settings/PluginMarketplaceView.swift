@@ -250,7 +250,7 @@ public struct PluginMarketplaceView: View {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: "bag.fill")
                     .font(.title2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("tab.market".localized)
@@ -259,7 +259,7 @@ public struct PluginMarketplaceView: View {
                         .lineLimit(1)
                     Text(selectedSegment == .themes ? "market.theme.subtitle".localized : "market.subtitle".localized)
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
 
@@ -277,7 +277,7 @@ public struct PluginMarketplaceView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     TextField(
                         selectedSegment == .themes
                             ? "market.theme.searchPlaceholder".localized
@@ -293,7 +293,7 @@ public struct PluginMarketplaceView: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         .buttonStyle(.plain)
                         .help("help.clearSearch".localized)
@@ -412,7 +412,7 @@ public struct PluginMarketplaceView: View {
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 8, weight: .bold))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
@@ -481,7 +481,7 @@ public struct PluginMarketplaceView: View {
             if case .failed(let message) = catalogService.state {
                 HStack(spacing: 8) {
                     Image(systemName: "wifi.exclamationmark")
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
                     Text(message)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(tokens.hudPrimaryInk)
@@ -490,11 +490,11 @@ public struct PluginMarketplaceView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(Color.orange.opacity(0.12))
+                .background(tokens.warningAccent.opacity(0.12))
                 .cornerRadius(7)
                 .overlay(
                     RoundedRectangle(cornerRadius: 7)
-                        .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+                        .stroke(tokens.warningAccent.opacity(0.35), lineWidth: 1)
                 )
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
@@ -504,7 +504,7 @@ public struct PluginMarketplaceView: View {
             if let feedback = feedbackBanner {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
+                        .foregroundColor(tokens.successAccent)
                     Text(feedback)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(tokens.hudPrimaryInk)
@@ -514,18 +514,18 @@ public struct PluginMarketplaceView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .buttonStyle(.plain)
                     .help("help.dismiss".localized)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(Color.green.opacity(0.12))
+                .background(tokens.successAccent.opacity(0.12))
                 .cornerRadius(7)
                 .overlay(
                     RoundedRectangle(cornerRadius: 7)
-                        .stroke(Color.green.opacity(0.35), lineWidth: 1)
+                        .stroke(tokens.successAccent.opacity(0.35), lineWidth: 1)
                 )
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
@@ -540,7 +540,7 @@ public struct PluginMarketplaceView: View {
                     if catalogService.catalogURL == nil {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "info.circle.fill")
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .font(.system(size: 13))
                                 .padding(.top, 1)
 
@@ -550,7 +550,7 @@ public struct PluginMarketplaceView: View {
                                     .foregroundColor(tokens.hudPrimaryInk)
                                 Text("Purah includes 10 built-in core modules below. You can also build, sideload, or install custom external plugins from a local Swift Package, .dylib, or Git repository URL using the actions above. All external plugins require explicit permission review before activation.")
                                     .font(.system(size: 10))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                         }
@@ -571,10 +571,10 @@ public struct PluginMarketplaceView: View {
                             Spacer(minLength: 40)
                             Image(systemName: "puzzlepiece.extension")
                                 .font(.system(size: 32))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             Text("marketplace.noMatches".localized)
                                 .font(.subheadline)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             Spacer(minLength: 40)
                         }
                         .frame(maxWidth: .infinity)
@@ -604,7 +604,7 @@ public struct PluginMarketplaceView: View {
             if !store.customPodColors.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "paintpalette")
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
                     Text("market.theme.customPodNotice".localized)
                         .font(.system(size: 11))
                     Spacer()
@@ -617,9 +617,9 @@ public struct PluginMarketplaceView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.12))
+                .background(tokens.warningAccent.opacity(0.12))
                 .cornerRadius(7)
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(tokens.warningAccent.opacity(0.35), lineWidth: 1))
             }
 
             themeSection(
@@ -646,7 +646,7 @@ public struct PluginMarketplaceView: View {
                 && remote.isEmpty {
                 Text("market.theme.noMatches".localized)
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 36)
             }
@@ -660,7 +660,7 @@ public struct PluginMarketplaceView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             LazyVGrid(
                 columns: [
                     GridItem(.adaptive(minimum: 310, maximum: 380), spacing: 12)
@@ -678,7 +678,7 @@ public struct PluginMarketplaceView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             LazyVGrid(
                 columns: [
                     GridItem(.adaptive(minimum: 310, maximum: 380), spacing: 12)
@@ -954,17 +954,17 @@ public struct PluginMarketplaceView: View {
 
                         Text("v\(manifest.version)")
                             .font(.system(size: 8.5, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.primary.opacity(0.06))
+                            .background(tokens.hudPrimaryInk.opacity(0.06))
                             .cornerRadius(3)
                     }
 
                     HStack(spacing: 4) {
                         Text(manifest.author)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
 
                         if manifest.isCommunity {
@@ -972,8 +972,8 @@ public struct PluginMarketplaceView: View {
                                 .font(.system(size: 8, weight: .bold))
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1)
-                                .background(Color.purple.opacity(0.15))
-                                .foregroundColor(.purple)
+                                .background(palette.secondaryAccent.opacity(0.15))
+                                .foregroundColor(palette.secondaryAccent)
                                 .cornerRadius(3)
                         }
                     }
@@ -998,7 +998,7 @@ public struct PluginMarketplaceView: View {
             // Row 2: Description
             Text(manifest.description)
                 .font(.system(size: 11))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -1014,8 +1014,8 @@ public struct PluginMarketplaceView: View {
                         }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.05))
-                        .foregroundColor(.secondary)
+                        .background(tokens.hudPrimaryInk.opacity(0.05))
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .cornerRadius(3)
                     }
                     Spacer()
@@ -1028,7 +1028,7 @@ public struct PluginMarketplaceView: View {
                         .font(.system(size: 8.5))
                     Spacer()
                 }
-                .foregroundColor(.secondary.opacity(0.8))
+                .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
             }
 
             Divider()
@@ -1040,10 +1040,10 @@ public struct PluginMarketplaceView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11))
-                            .foregroundColor(.green)
+                            .foregroundColor(tokens.successAccent)
                         Text("marketplace.tab.installed".localized)
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                     Spacer()
@@ -1105,10 +1105,10 @@ public struct PluginMarketplaceView: View {
                                 Text("marketplace.confirm".localized)
                             }
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(tokens.dangerAccent.highContrastInk)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4.5)
-                            .background(Color.red)
+                            .background(tokens.dangerAccent)
                             .cornerRadius(6)
                         }
                         .buttonStyle(.tactile)
@@ -1129,10 +1129,10 @@ public struct PluginMarketplaceView: View {
                                 Text("marketplace.uninstall".localized)
                             }
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.red.opacity(0.85))
+                            .foregroundColor(tokens.dangerAccent.opacity(0.85))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4.5)
-                            .background(Color.red.opacity(0.08))
+                            .background(tokens.dangerAccent.opacity(0.08))
                             .cornerRadius(6)
                         }
                         .buttonStyle(.tactile)
@@ -1145,11 +1145,11 @@ public struct PluginMarketplaceView: View {
                             Text("Third-Party")
                                 .font(.system(size: 9.5))
                         }
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     } else {
                         Text("Built-in Core")
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                     Spacer()
@@ -1388,11 +1388,11 @@ public struct SecurityConfirmationSheet: View {
             HStack(spacing: 12) {
                 ZStack {
                     Circle()
-                        .fill(Color.orange.opacity(0.16))
+                        .fill(tokens.warningAccent.opacity(0.16))
                         .frame(width: 44, height: 44)
                     Image(systemName: "lock.shield.fill")
                         .font(.system(size: 22))
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -1401,7 +1401,7 @@ public struct SecurityConfirmationSheet: View {
                         .foregroundColor(tokens.hudPrimaryInk)
                     Text("marketplace.review.gate".localized)
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
 
                 Spacer()
@@ -1432,11 +1432,11 @@ public struct SecurityConfirmationSheet: View {
                             .foregroundColor(tokens.hudPrimaryInk)
                         Text("v\(manifest.version)")
                             .font(.system(size: 9, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     Text(String(format: "marketplace.review.author".localized, manifest.author))
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
 
                 Spacer()
@@ -1455,7 +1455,7 @@ public struct SecurityConfirmationSheet: View {
 
             Text(manifest.description)
                 .font(.system(size: 11))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             // Permissions section
@@ -1467,15 +1467,15 @@ public struct SecurityConfirmationSheet: View {
                 if manifest.permissions.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.seal.fill")
-                            .foregroundColor(.green)
+                            .foregroundColor(tokens.successAccent)
                             .font(.system(size: 12))
                         Text("marketplace.review.noElevated".localized)
                             .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.green.opacity(0.08))
+                    .background(tokens.successAccent.opacity(0.08))
                     .cornerRadius(6)
                 } else {
                     VStack(spacing: 6) {
@@ -1483,7 +1483,7 @@ public struct SecurityConfirmationSheet: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: perm.icon)
                                     .font(.system(size: 12))
-                                    .foregroundColor(.orange)
+                                    .foregroundColor(tokens.warningAccent)
                                     .frame(width: 16)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(perm.rawValue)
@@ -1491,12 +1491,12 @@ public struct SecurityConfirmationSheet: View {
                                         .foregroundColor(tokens.hudPrimaryInk)
                                     Text(perm.securityDescription)
                                         .font(.system(size: 9.5))
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(tokens.hudSecondaryInk)
                                 }
                                 Spacer()
                             }
                             .padding(6)
-                            .background(Color.primary.opacity(0.04))
+                            .background(tokens.hudPrimaryInk.opacity(0.04))
                             .cornerRadius(6)
                         }
                     }
@@ -1506,11 +1506,11 @@ public struct SecurityConfirmationSheet: View {
             // Security Disclaimer Notice
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
+                    .foregroundColor(tokens.warningAccent)
                     .font(.system(size: 10))
                 Text("marketplace.review.warning".localized)
                     .font(.system(size: 9.5))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
 
             Spacer()
@@ -1673,22 +1673,22 @@ struct GitPluginInstallSheet: View {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
-                        .foregroundColor(.red)
+                        .foregroundColor(tokens.dangerAccent)
                     ScrollView(.vertical, showsIndicators: true) {
                         Text(error)
                             .font(.system(size: 10))
-                            .foregroundColor(.red)
+                            .foregroundColor(tokens.dangerAccent)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxHeight: 64)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.08))
+                .background(tokens.dangerAccent.opacity(0.08))
                 .cornerRadius(6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.red.opacity(0.3), lineWidth: 1)
+                        .stroke(tokens.dangerAccent.opacity(0.3), lineWidth: 1)
                 )
             }
 
@@ -1719,7 +1719,7 @@ struct GitPluginInstallSheet: View {
                     .foregroundColor(tokens.hudPrimaryInk)
                 Text("marketplace.git.subtitle".localized)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
             }
             Spacer()
@@ -1730,12 +1730,12 @@ struct GitPluginInstallSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("marketplace.git.urlLabel".localized)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
 
             HStack(spacing: 6) {
                 Image(systemName: "link")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 TextField("https://github.com/username/my-purah-plugin.git", text: $urlString)
                     .textFieldStyle(.plain)
@@ -1748,7 +1748,7 @@ struct GitPluginInstallSheet: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .buttonStyle(.plain)
                     .help("help.clearSearch".localized)
@@ -1768,14 +1768,14 @@ struct GitPluginInstallSheet: View {
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.primary.opacity(0.06))
+                    .background(tokens.hudPrimaryInk.opacity(0.06))
                     .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
-            .background(Color.primary.opacity(0.05))
+            .background(tokens.hudPrimaryInk.opacity(0.05))
             .cornerRadius(7)
             .overlay(
                 RoundedRectangle(cornerRadius: 7)
@@ -1796,7 +1796,7 @@ struct GitPluginInstallSheet: View {
                         .foregroundColor(palette.primaryAccent)
                     Text("marketplace.git.repoBadge".localized)
                         .font(.system(size: 9))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -1812,17 +1812,17 @@ struct GitPluginInstallSheet: View {
                 stepCapsule(number: "1", title: "marketplace.git.step1".localized)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.secondary.opacity(0.5))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
                 stepCapsule(number: "2", title: "marketplace.git.step2".localized)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.secondary.opacity(0.5))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
                 stepCapsule(number: "3", title: "marketplace.git.step3".localized)
             }
 
             Text("marketplace.git.pipelineDesc".localized)
                 .font(.system(size: 10))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(2)
         }
         .padding(10)
@@ -1851,7 +1851,7 @@ struct GitPluginInstallSheet: View {
             Button("marketplace.git.cancel".localized) {
                 onCancel()
             }
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .buttonStyle(.tactile)
             .keyboardShortcut(.cancelAction)
 
@@ -2002,7 +2002,7 @@ struct PluginScaffoldGeneratorSheet: View {
                     .foregroundColor(tokens.hudPrimaryInk)
                 Text("marketplace.scaffold.subtitle".localized)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
             }
             Spacer()
@@ -2033,17 +2033,17 @@ struct PluginScaffoldGeneratorSheet: View {
                 HStack(spacing: 6) {
                     Text(pluginId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "com.example.myplugin" : pluginId)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
 
                     let trimmedAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmedAuthor.isEmpty {
                         Text("•")
                             .font(.system(size: 9))
-                            .foregroundColor(.secondary.opacity(0.6))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.6))
                         Text(trimmedAuthor)
                             .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
                 }
@@ -2082,7 +2082,7 @@ struct PluginScaffoldGeneratorSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("marketplace.scaffold.displayName".localized)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     styledInputField(field: .displayName) {
                         TextField("My Plugin", text: $displayName)
                             .textFieldStyle(.plain)
@@ -2095,7 +2095,7 @@ struct PluginScaffoldGeneratorSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("marketplace.scaffold.author".localized)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     styledInputField(field: .author) {
                         TextField("Author", text: $author)
                             .textFieldStyle(.plain)
@@ -2120,7 +2120,7 @@ struct PluginScaffoldGeneratorSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("marketplace.scaffold.pluginId".localized)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 styledInputField(field: .pluginId) {
                     TextField("com.example.myplugin", text: $pluginId)
                         .textFieldStyle(.plain)
@@ -2138,7 +2138,7 @@ struct PluginScaffoldGeneratorSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("marketplace.scaffold.icon".localized)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 HStack(spacing: 6) {
                     ForEach(Self.quickPickSymbols, id: \.self) { symbol in
@@ -2147,7 +2147,7 @@ struct PluginScaffoldGeneratorSheet: View {
                             systemIcon = symbol
                         } label: {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSelected ? previewColor.opacity(0.18) : Color.primary.opacity(0.04))
+                                .fill(isSelected ? previewColor.opacity(0.18) : tokens.hudPrimaryInk.opacity(0.04))
                                 .frame(width: 24, height: 24)
                                 .overlay(
                                     Image(systemName: symbol)
@@ -2178,7 +2178,7 @@ struct PluginScaffoldGeneratorSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("marketplace.scaffold.color".localized)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
@@ -2204,7 +2204,7 @@ struct PluginScaffoldGeneratorSheet: View {
                                                 .padding(-2)
                                         } else {
                                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                                .strokeBorder(tokens.hudPrimaryInk.opacity(0.12), lineWidth: 1)
                                         }
                                     }
                             }
@@ -2230,22 +2230,22 @@ struct PluginScaffoldGeneratorSheet: View {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundColor(.red)
+                        .foregroundColor(tokens.dangerAccent)
                     ScrollView(.vertical, showsIndicators: true) {
                         Text(error)
                             .font(.caption)
-                            .foregroundColor(.red)
+                            .foregroundColor(tokens.dangerAccent)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxHeight: 64)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.08))
+                .background(tokens.dangerAccent.opacity(0.08))
                 .cornerRadius(6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.red.opacity(0.3), lineWidth: 1)
+                        .stroke(tokens.dangerAccent.opacity(0.3), lineWidth: 1)
                 )
             }
 
@@ -2256,7 +2256,7 @@ struct PluginScaffoldGeneratorSheet: View {
                 Button("marketplace.scaffold.cancel".localized) {
                     onCancel()
                 }
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .buttonStyle(.tactile)
                 .keyboardShortcut(.cancelAction)
 
@@ -2288,7 +2288,7 @@ struct PluginScaffoldGeneratorSheet: View {
         return content()
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.05))
+            .background(tokens.hudPrimaryInk.opacity(0.05))
             .cornerRadius(6)
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
@@ -2306,7 +2306,7 @@ struct PluginScaffoldGeneratorSheet: View {
 
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 38))
-                .foregroundColor(.green)
+                .foregroundColor(tokens.successAccent)
 
             Text("marketplace.scaffold.successTitle".localized)
                 .font(.system(size: 14, weight: .bold))
@@ -2314,10 +2314,10 @@ struct PluginScaffoldGeneratorSheet: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "folder.fill")
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Text(url.path)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(2)
                     .truncationMode(.middle)
             }
@@ -2675,7 +2675,7 @@ fileprivate struct RemoteThemeMarketCard: View {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(Color(hex: hex))
                         .frame(width: 20, height: 12)
-                        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Color.primary.opacity(0.16), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(tokens.hudPrimaryInk.opacity(0.16), lineWidth: 1))
                 }
                 Spacer()
                 Text(entry.podAccentPolicy.displayLabel)

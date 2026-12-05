@@ -248,7 +248,7 @@ public struct KeyboardShortcutRecorderView: View {
                         Text("\("interaction.hotkeys.resetToDefault".localized) (\(defaultShortcut.displayString))")
                             .font(.caption.weight(.medium))
                     }
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .background(tokens.controlFill)

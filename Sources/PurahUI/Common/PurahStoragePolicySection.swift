@@ -57,7 +57,7 @@ public struct PurahPluginSettingsCard<Trailing: View, Content: View>: View {
                     if let subtitle = subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                 }
 
@@ -137,7 +137,7 @@ public struct PurahStoragePolicySection: View {
             title: "clipboard.settings.storagePolicy".localized,
             subtitle: "Automatic expiration, disk quota, and star immunity",
             icon: "internaldrive.fill",
-            iconColor: Color(hex: "#FF9F0A")
+            iconColor: tokens.warningAccent
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 // 1. History Retention Period Pill Selector
@@ -157,7 +157,7 @@ public struct PurahStoragePolicySection: View {
                             ForEach(PurahRetentionPeriod.allCases) { period in
                                 let isSelected = retention == period
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                    withAnimation(PurahMotionPolicy.tabSwitch) {
                                         retention = period
                                     }
                                 } label: {
@@ -199,7 +199,7 @@ public struct PurahStoragePolicySection: View {
                             ForEach(PurahDiskQuota.allCases) { q in
                                 let isSelected = quota == q
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                    withAnimation(PurahMotionPolicy.tabSwitch) {
                                         quota = q
                                     }
                                 } label: {
@@ -232,7 +232,7 @@ public struct PurahStoragePolicySection: View {
                             .foregroundColor(tokens.hudPrimaryInk)
                         Text("storage.autoPurge".localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     Spacer()
                     Toggle("", isOn: $autoPrune)
@@ -244,7 +244,7 @@ public struct PurahStoragePolicySection: View {
                 .padding(9)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(0.03))
+                        .fill(tokens.hudPrimaryInk.opacity(0.03))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -255,19 +255,19 @@ public struct PurahStoragePolicySection: View {
                 HStack(spacing: 8) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color(hex: "#FF9F0A"))
+                        .foregroundColor(tokens.warningAccent)
                     Text("clipboard.settings.pinProtectionNotice".localized)
                         .font(.system(size: 10))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
                 .padding(8)
-                .background(Color.yellow.opacity(0.08))
+                .background(tokens.warningAccent.opacity(0.08))
                 .cornerRadius(7)
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(Color.yellow.opacity(0.2), lineWidth: 0.8)
+                        .stroke(tokens.warningAccent.opacity(0.2), lineWidth: 0.8)
                 )
 
                 // 5. Footer Action Bar
@@ -275,10 +275,10 @@ public struct PurahStoragePolicySection: View {
                     HStack(spacing: 4) {
                         Text("storage.diskUsage".localized)
                             .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                         Text(fileStorage.diskUsageFormatted)
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(hex: "#FF9F0A"))
+                            .foregroundColor(tokens.warningAccent)
                     }
 
                     Spacer()
@@ -337,7 +337,7 @@ public struct PurahStackedDecomposeNoticeView: View {
             HStack(spacing: 10) {
                 Image(systemName: "square.stack.3d.up.trianglebadge.exclamationmark.fill")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.orange)
+                    .foregroundColor(tokens.warningAccent)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("settings.stacked.decomposeDisabled.title".localized)
@@ -345,7 +345,7 @@ public struct PurahStackedDecomposeNoticeView: View {
                         .foregroundColor(tokens.hudPrimaryInk)
                     Text("settings.stacked.decomposeDisabled.subtitle".localized)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 

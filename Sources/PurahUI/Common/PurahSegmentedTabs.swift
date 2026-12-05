@@ -51,7 +51,7 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
             ForEach(segments) { segment in
                 let isOn = segment.id == selection
                 Button {
-                    withAnimation(PurahMotionPolicy.surfaceSoft) { onSelect(segment.id) }
+                    withAnimation(PurahMotionPolicy.tabSwitch) { onSelect(segment.id) }
                 } label: {
                     Text(segment.title)
                         .font(tokens.bodyFont(size: PurahHeaderMetrics.pillFontSize + 0.5, weight: isOn ? .bold : .medium))

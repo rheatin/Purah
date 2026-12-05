@@ -42,7 +42,7 @@ public struct VisualLayoutSimulatorView: View {
                         }
                         Text("simulator.subtitle".localized)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
 
@@ -137,7 +137,7 @@ public struct VisualLayoutSimulatorView: View {
                                         .foregroundColor(tokens.hudPrimaryInk)
                                     Text("simulator.widthMode".localized)
                                         .font(.caption2)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(tokens.hudSecondaryInk)
                                 }
                                 Spacer()
                                 PurahThemedSegmentedPicker(
@@ -171,7 +171,7 @@ public struct VisualLayoutSimulatorView: View {
                             } else {
                                 Text("layout.geometry.adaptiveSubtitle".localized)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                         }
                     }
@@ -206,7 +206,7 @@ public struct VisualLayoutSimulatorView: View {
                         .padding(4)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
-                                .fill(store.isDynamicBreathingEnabled ? palette.primaryAccent.opacity(0.16) : Color.primary.opacity(0.06))
+                                .fill(store.isDynamicBreathingEnabled ? palette.primaryAccent.opacity(0.16) : tokens.hudPrimaryInk.opacity(0.06))
                         )
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -216,7 +216,7 @@ public struct VisualLayoutSimulatorView: View {
 
                         Text("overflow.breathing.toggleSubtitle".localized)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -246,7 +246,7 @@ public struct VisualLayoutSimulatorView: View {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: "square.stack.3d.down.right.fill")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.orange)
+                    .foregroundColor(tokens.warningAccent)
 
                 sharedMajorPodBannerText
                     .layoutPriority(1)
@@ -260,7 +260,7 @@ public struct VisualLayoutSimulatorView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "square.stack.3d.down.right.fill")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
 
                     sharedMajorPodBannerText
                 }
@@ -270,18 +270,18 @@ public struct VisualLayoutSimulatorView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.08))
+        .background(tokens.warningAccent.opacity(0.08))
         .cornerRadius(8)
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.orange.opacity(0.4), lineWidth: 1.0)
+                .stroke(tokens.warningAccent.opacity(0.4), lineWidth: 1.0)
         )
     }
 
     private var sharedMajorPodBannerText: some View {
         Text("overflow.majorPod.editorSubtitle".localized)
             .font(.caption2)
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -303,8 +303,8 @@ public struct VisualLayoutSimulatorView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.orange.opacity(0.16))
-                .foregroundColor(.orange)
+                .background(tokens.warningAccent.opacity(0.16))
+                .foregroundColor(tokens.warningAccent)
                 .cornerRadius(6)
             }
             .buttonStyle(.tactile)
@@ -324,7 +324,7 @@ public struct VisualLayoutSimulatorView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.08))
+                .background(tokens.hudPrimaryInk.opacity(0.08))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .cornerRadius(6)
             }
@@ -349,7 +349,7 @@ public struct VisualLayoutSimulatorView: View {
                 HStack {
                     Text("layout.moduleAssembly.subtitle".localized)
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     Spacer()
                     Text(String(format: "simulator.mountedCount".localized, mountedCount, store.pods.count))
                         .font(.system(.caption, design: .monospaced).weight(.semibold))
@@ -384,7 +384,7 @@ public struct VisualLayoutSimulatorView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(String(format: "simulator.availableToMount".localized, unmountedPods.count))
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
 
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], spacing: 8) {
                             ForEach(unmountedPods) { pod in
@@ -396,7 +396,7 @@ public struct VisualLayoutSimulatorView: View {
                                     HStack(spacing: 5) {
                                         Image(systemName: "plus.circle.fill")
                                             .font(.system(size: 9.5))
-                                            .foregroundColor(.green)
+                                            .foregroundColor(tokens.successAccent)
 
                                         Image(systemName: pod.systemIcon)
                                             .font(.caption2)
@@ -404,13 +404,13 @@ public struct VisualLayoutSimulatorView: View {
 
                                         Text(pod.name)
                                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(tokens.hudSecondaryInk)
                                             .lineLimit(1)
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 5)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.primary.opacity(0.03))
+                                    .background(tokens.hudPrimaryInk.opacity(0.03))
                                     .cornerRadius(6)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6)
@@ -467,7 +467,7 @@ public struct VisualLayoutSimulatorView: View {
                         .padding(.vertical, 2)
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(isCurrent ? palette.primaryAccent.opacity(0.18) : Color.primary.opacity(0.05))
+                                .fill(isCurrent ? palette.primaryAccent.opacity(0.18) : tokens.hudPrimaryInk.opacity(0.05))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -513,7 +513,7 @@ public struct VisualLayoutSimulatorView: View {
                 Spacer(minLength: 2)
                 Text("\(pods.count)")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
             .padding(.bottom, 2)
 
@@ -532,10 +532,10 @@ public struct VisualLayoutSimulatorView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "shippingbox.fill")
                                 .font(.system(size: 9.5, weight: .bold))
-                                .foregroundColor(.orange)
+                                .foregroundColor(tokens.warningAccent)
                             Text(String(format: "simulator.sharedMajorSlot".localized, cluster.count))
                                 .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundColor(.orange)
+                                .foregroundColor(tokens.warningAccent)
                             Spacer()
                         }
 
@@ -570,12 +570,12 @@ public struct VisualLayoutSimulatorView: View {
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
-                                .background(Color.orange.opacity(0.12))
-                                .foregroundColor(.orange)
+                                .background(tokens.warningAccent.opacity(0.12))
+                                .foregroundColor(tokens.warningAccent)
                                 .cornerRadius(6)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6)
-                                        .stroke(Color.orange.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                        .stroke(tokens.warningAccent.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                 )
                             }
                             .menuStyle(.borderlessButton)
@@ -584,11 +584,11 @@ public struct VisualLayoutSimulatorView: View {
                         }
                     }
                     .padding(8)
-                    .background(Color.orange.opacity(0.08))
+                    .background(tokens.warningAccent.opacity(0.08))
                     .cornerRadius(8)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.orange.opacity(0.55), lineWidth: 1.2)
+                            .stroke(tokens.warningAccent.opacity(0.55), lineWidth: 1.2)
                     )
                 } else if let pod = cluster.first {
                     assemblyPodRow(
@@ -639,7 +639,7 @@ public struct VisualLayoutSimulatorView: View {
         .cornerRadius(8)
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(isStackedInCluster ? Color.orange.opacity(0.4) : palette.primaryAccent.opacity(0.25), lineWidth: 1)
+                .stroke(isStackedInCluster ? tokens.warningAccent.opacity(0.4) : palette.primaryAccent.opacity(0.25), lineWidth: 1)
         )
     }
 
@@ -652,7 +652,7 @@ public struct VisualLayoutSimulatorView: View {
         HStack(spacing: 6) {
             if isStackedInCluster {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.orange)
+                    .fill(tokens.warningAccent)
                     .frame(width: 3, height: 14)
             }
 
@@ -749,8 +749,8 @@ public struct VisualLayoutSimulatorView: View {
                 Image(systemName: "scissors")
                     .font(.system(size: 8.5, weight: .bold))
                     .frame(width: 20, height: 20)
-                    .background(Color.orange.opacity(0.18))
-                    .foregroundColor(.orange)
+                    .background(tokens.warningAccent.opacity(0.18))
+                    .foregroundColor(tokens.warningAccent)
                     .cornerRadius(5)
             }
             .buttonStyle(.tactile)
@@ -779,8 +779,8 @@ public struct VisualLayoutSimulatorView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(Color.orange.opacity(0.14))
-                .foregroundColor(.orange)
+                .background(tokens.warningAccent.opacity(0.14))
+                .foregroundColor(tokens.warningAccent)
                 .cornerRadius(5)
             }
             .menuStyle(.borderlessButton)
@@ -812,7 +812,7 @@ public struct VisualLayoutSimulatorView: View {
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 20, height: 20)
-                        .background(Color.primary.opacity(0.08))
+                        .background(tokens.hudPrimaryInk.opacity(0.08))
                         .cornerRadius(4)
                 }
                 .buttonStyle(.tactile)
@@ -830,7 +830,7 @@ public struct VisualLayoutSimulatorView: View {
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundColor(tokens.hudPrimaryInk)
                         .frame(width: 20, height: 20)
-                        .background(Color.primary.opacity(0.08))
+                        .background(tokens.hudPrimaryInk.opacity(0.08))
                         .cornerRadius(4)
                 }
                 .buttonStyle(.tactile)
@@ -870,7 +870,7 @@ public struct VisualLayoutSimulatorView: View {
         } label: {
             Image(systemName: "xmark.circle.fill")
                 .font(.system(size: 11))
-                .foregroundColor(Color.red.opacity(0.85))
+                .foregroundColor(tokens.dangerAccent.opacity(0.85))
         }
         .buttonStyle(.tactile)
         .help(String(format: "help.unmountFromRail".localized, pod.name))
@@ -893,13 +893,13 @@ public struct VisualLayoutSimulatorView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("profile.card.subtitle".localized)
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if profiles.profiles.isEmpty {
                     Text("profile.empty".localized)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     VStack(spacing: 8) {
@@ -992,13 +992,13 @@ public struct VisualLayoutSimulatorView: View {
                             // to one that still matches.
                             Text("profile.modified".localized)
                                 .font(.system(size: 8.5, weight: .medium))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                     }
                 }
                 Text(profile.summary)
                     .font(.system(size: 9, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
 
             Spacer()
@@ -1028,14 +1028,14 @@ public struct VisualLayoutSimulatorView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
 
                 Button {
                     renamingProfileId = profile.id
                 } label: {
                     Image(systemName: "pencil")
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("profile.rename".localized)
@@ -1045,7 +1045,7 @@ public struct VisualLayoutSimulatorView: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("profile.delete".localized)
@@ -1055,7 +1055,7 @@ public struct VisualLayoutSimulatorView: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(matchesLayout ? 0.05 : 0.03))
+                .fill(tokens.hudPrimaryInk.opacity(matchesLayout ? 0.05 : 0.03))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -1094,7 +1094,7 @@ public struct VisualLayoutSimulatorView: View {
                             .foregroundColor(tokens.hudPrimaryInk)
                         Text("layout.appProfile.description".localized)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -1125,7 +1125,7 @@ public struct VisualLayoutSimulatorView: View {
                         .foregroundColor(tokens.hudPrimaryInk)
                     Text("layout.appProfile.default.subtitle".localized)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
 
                 Spacer()
@@ -1154,7 +1154,7 @@ public struct VisualLayoutSimulatorView: View {
                 // last layout in place and the feature would look broken.
                 Text("layout.appProfile.default.required".localized)
                     .font(.caption2)
-                    .foregroundColor(.orange)
+                    .foregroundColor(tokens.warningAccent)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1171,7 +1171,7 @@ public struct VisualLayoutSimulatorView: View {
         if bundleIds.isEmpty {
             Text("layout.appProfile.empty".localized)
                 .font(.caption2)
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             // One boxed row per app, the same row treatment the profiles card
@@ -1183,7 +1183,7 @@ public struct VisualLayoutSimulatorView: View {
                         .padding(8)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.03))
+                                .fill(tokens.hudPrimaryInk.opacity(0.03))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -1224,7 +1224,7 @@ public struct VisualLayoutSimulatorView: View {
             } else {
                 Image(systemName: "questionmark.circle")
                     .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
 
             VStack(alignment: .leading, spacing: 1) {
@@ -1237,13 +1237,13 @@ public struct VisualLayoutSimulatorView: View {
                 HStack(spacing: 4) {
                     Text(bundleId)
                         .font(.system(size: 9, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if !isInstalled {
                         Text("layout.appProfile.notInstalled".localized)
                             .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(.orange)
+                            .foregroundColor(tokens.warningAccent)
                     }
                 }
             }
@@ -1274,7 +1274,7 @@ public struct VisualLayoutSimulatorView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
             .buttonStyle(.plain)
             .help("layout.appProfile.remove".localized)

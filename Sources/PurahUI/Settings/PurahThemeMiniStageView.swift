@@ -205,11 +205,8 @@ public struct PurahThemeMiniStageView: View {
                         endPoint: .bottomTrailing
                     )
                     .allowsHitTesting(false)
-                    let hudTintOpacity = isDark
-                        ? min(max(0.24 + (variant.drawerFillOpacity - 0.40) * 0.80, 0.20), 0.72)
-                        : min(max(0.32 + (variant.drawerFillOpacity - 0.40) * 0.85, 0.26), 0.82)
                     Rectangle()
-                        .fill(Color(hex: variant.drawerFillHex).opacity(hudTintOpacity))
+                        .fill(Color(hex: variant.drawerFillHex).opacity(tokens.drawerHudTintOpacity))
                         .allowsHitTesting(false)
                 case .frostedMaterial:
                     Rectangle()

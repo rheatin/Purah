@@ -198,13 +198,6 @@ public struct PurahThemeSettingDescriptor: Identifiable, Codable, Sendable, Equa
         let minOpacity = pack.resolvedSurfaceSpec().backdropMode == .opaqueMatte ? 0.82 : 0.40
         return [
             PurahThemeSettingDescriptor(
-                key: .grainIntensity,
-                title: "theme.tactility.grainIntensity",
-                minValue: 0.0,
-                maxValue: 1.0,
-                step: 0.01
-            ),
-            PurahThemeSettingDescriptor(
                 key: .topLightSheenStrength,
                 title: "theme.tactility.topLightSheen",
                 minValue: 0.0,
@@ -219,6 +212,13 @@ public struct PurahThemeSettingDescriptor: Identifiable, Codable, Sendable, Equa
                 step: 0.01
             ),
             PurahThemeSettingDescriptor(
+                key: .drawerFillOpacity,
+                title: "theme.tactility.drawerFillOpacity",
+                minValue: minOpacity,
+                maxValue: 1.0,
+                step: 0.01
+            ),
+            PurahThemeSettingDescriptor(
                 key: .recessedInnerShadowStrength,
                 title: "theme.tactility.recessedShadow",
                 minValue: 0.0,
@@ -226,9 +226,9 @@ public struct PurahThemeSettingDescriptor: Identifiable, Codable, Sendable, Equa
                 step: 0.01
             ),
             PurahThemeSettingDescriptor(
-                key: .drawerFillOpacity,
-                title: "theme.tactility.drawerFillOpacity",
-                minValue: minOpacity,
+                key: .grainIntensity,
+                title: "theme.tactility.grainIntensity",
+                minValue: 0.0,
                 maxValue: 1.0,
                 step: 0.01
             )

@@ -40,7 +40,7 @@ public struct PurahRecessedWellModifier: ViewModifier {
                 ZStack {
                     shape.fill(tokens.recessedWellFill)
                     if !isDark && spec.recessedFillStyle == .darkenedCutout {
-                        shape.fill(Color.black.opacity(0.035))
+                        shape.fill(tokens.hudPrimaryInk.opacity(0.035))
                     }
                     if !replacesAll {
                         PurahInnerShadowStackOverlay(

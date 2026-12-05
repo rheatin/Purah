@@ -96,7 +96,7 @@ public struct PurahEdgeGateMeterView: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.primary.opacity(0.08))
+                        .fill(tokens.hudPrimaryInk.opacity(0.08))
                         .frame(height: 6)
                     Capsule()
                         .fill(statusColor)
@@ -114,13 +114,13 @@ public struct PurahEdgeGateMeterView: View {
                 .truncationMode(.tail)
         }
         .padding(10)
-        .background(Color.primary.opacity(0.035))
+        .background(tokens.hudPrimaryInk.opacity(0.035))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(
-                    store.onboardingGateState == .suppressedFling ? Color.orange.opacity(0.6) :
-                    (store.onboardingGateState == .opened ? Color.green.opacity(0.6) : palette.borderColor.opacity(0.2)),
+                    store.onboardingGateState == .suppressedFling ? tokens.warningAccent.opacity(0.6) :
+                    (store.onboardingGateState == .opened ? tokens.successAccent.opacity(0.6) : tokens.cardBorder.opacity(0.2)),
                     lineWidth: 1
                 )
         )

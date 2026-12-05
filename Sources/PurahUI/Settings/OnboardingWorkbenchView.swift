@@ -6,8 +6,29 @@ import PurahCore
 public struct OnboardingWorkbenchView: View {
     public let store: PurahWorkspaceStore
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var palette: ThemePalette {
         ThemeManager.shared.palette
+    }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
+
+    private func grammarTabColor(_ tab: GrammarTab) -> Color {
+        switch tab {
+        case .positionResize: return tokens.warningAccent
+        case .decompose: return palette.secondaryAccent
+        case .stack: return tokens.warningAccent
+        case .pages: return palette.secondaryAccent
+        case .breathing: return tokens.successAccent
+        }
+    }
+
+    private func simulatedAppAccent(_ app: OnboardingSimulatedApp) -> Color {
+        switch app {
+        case .xcode: return palette.secondaryAccent
+        case .safari: return tokens.primaryAccent
+        case .figma: return tokens.warningAccent
+        }
     }
 
     // Act 1 Live Meter States
@@ -48,13 +69,13 @@ public struct OnboardingWorkbenchView: View {
 
             // Feedback Banner (if active)
             if let feedback = positionActionFeedback, store.onboardingStep == .pickOrCustomRig {
-                toastFeedbackBadge(feedback, color: .yellow)
+                toastFeedbackBadge(feedback, color: tokens.warningAccent)
             } else if let appBanner = appSwitchBannerText, store.onboardingStep == .appContextSwitch {
-                toastFeedbackBadge(appBanner, color: simulatedFrontmostApp.accent)
+                toastFeedbackBadge(appBanner, color: simulatedAppAccent(simulatedFrontmostApp))
             }
 
             Divider()
-                .background(Color.white.opacity(0.12))
+                .background(tokens.hudPrimaryInk.opacity(0.12))
 
             // 3. Main Act Body
             Group {
@@ -73,7 +94,7 @@ public struct OnboardingWorkbenchView: View {
             }
 
             Divider()
-                .background(Color.white.opacity(0.12))
+                .background(tokens.hudPrimaryInk.opacity(0.12))
 
             // 4. Navigation Footer Row
             navigationFooter
@@ -106,10 +127,10 @@ public struct OnboardingWorkbenchView: View {
                     Text("跳过全部")
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                 }
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.white.opacity(0.08))
+                .background(tokens.controlFill)
                 .cornerRadius(6)
             }
             .buttonStyle(.plain)
@@ -119,8 +140,8 @@ public struct OnboardingWorkbenchView: View {
     private func stepPillButton(_ step: OnboardingGuideStep) -> some View {
         let isCurrent = (step == store.onboardingStep)
         let isPassed = (step.rawValue < store.onboardingStep.rawValue)
-        let fg: Color = isCurrent ? .black : (isPassed ? .white : .secondary)
-        let bg: Color = isCurrent ? palette.primaryAccent : (isPassed ? Color.green.opacity(0.18) : Color.white.opacity(0.06))
+        let fg: Color = isCurrent ? palette.primaryAccent.highContrastInk : (isPassed ? tokens.successAccent : tokens.hudSecondaryInk)
+        let bg: Color = isCurrent ? palette.primaryAccent : (isPassed ? tokens.successAccent.opacity(0.18) : tokens.controlFill)
 
         return Button {
             withAnimation(PurahMotionPolicy.surface) {
@@ -131,7 +152,7 @@ public struct OnboardingWorkbenchView: View {
             HStack(spacing: 4) {
                 Image(systemName: isPassed ? "checkmark.circle.fill" : step.icon)
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(isCurrent ? .black : (isPassed ? .green : .secondary))
+                    .foregroundColor(isCurrent ? palette.primaryAccent.highContrastInk : (isPassed ? tokens.successAccent : tokens.hudSecondaryInk))
                 Text(step.shortTitle)
                     .font(.system(size: 10, weight: .bold, design: .rounded))
                     .foregroundColor(fg)
@@ -158,12 +179,12 @@ public struct OnboardingWorkbenchView: View {
 
                 Text(store.onboardingStep.title)
                     .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(tokens.hudPrimaryInk)
             }
 
             Text(store.onboardingStep.subtitle)
                 .font(.system(size: 10.5, design: .rounded))
-                .foregroundColor(.white.opacity(0.76))
+                .foregroundColor(tokens.hudPrimaryInk.opacity(0.76))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -175,7 +196,7 @@ public struct OnboardingWorkbenchView: View {
                 .font(.system(size: 9.5))
             Text(text)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundColor(.white)
+                .foregroundColor(tokens.hudPrimaryInk)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -195,18 +216,18 @@ public struct OnboardingWorkbenchView: View {
             HStack(spacing: 10) {
                 Image(systemName: isDone ? "checkmark.circle.fill" : "cursorarrow.motionlines")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(isDone ? .green : palette.primaryAccent)
+                    .foregroundColor(isDone ? tokens.successAccent : palette.primaryAccent)
                     .frame(width: 32, height: 32)
-                    .background((isDone ? Color.green : palette.primaryAccent).opacity(0.15))
+                    .background((isDone ? tokens.successAccent : palette.primaryAccent).opacity(0.15))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isDone ? "太棒了！你已成功唤醒边缘抽屉" : "去碰一下屏幕最左或最右侧的彩色轨道条")
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                        .foregroundColor(isDone ? .green : .white)
+                        .foregroundColor(isDone ? tokens.successAccent : tokens.hudPrimaryInk)
                     Text("轨道条有多长，滑出的抽屉就有多高。将鼠标移至左右边缘触发，下方 Meter 会实时显示蓄力进度与当前手感参数。")
                         .font(.system(size: 9.5, design: .rounded))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
 
@@ -232,10 +253,10 @@ public struct OnboardingWorkbenchView: View {
             .padding(8)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.white.opacity(0.04))
+                    .fill(tokens.controlFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: 9)
-                            .stroke(isDone ? Color.green.opacity(0.45) : palette.primaryAccent.opacity(0.28), lineWidth: 1)
+                            .stroke(isDone ? tokens.successAccent.opacity(0.45) : palette.primaryAccent.opacity(0.28), lineWidth: 1)
                     )
             )
 
@@ -316,7 +337,7 @@ public struct OnboardingWorkbenchView: View {
                         .foregroundColor(isSelected ? .white : .secondary)
                     Text(desc)
                         .font(.system(size: 9, design: .rounded))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
 
@@ -331,10 +352,10 @@ public struct OnboardingWorkbenchView: View {
             .padding(8)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.white.opacity(0.04))
+                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.controlFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .stroke(isSelected ? palette.primaryAccent : Color.white.opacity(0.08), lineWidth: 1)
+                            .stroke(isSelected ? palette.primaryAccent : tokens.cardBorder, lineWidth: 1)
                     )
             )
         }
@@ -404,8 +425,8 @@ public struct OnboardingWorkbenchView: View {
         let activeCharge = effectiveLiveCharge
         let isBlocked = effectiveIsMistouchBlocked
         let chargeColor: Color = isBlocked
-            ? .orange
-            : (activeCharge >= 1.0 ? .green : palette.primaryAccent)
+            ? tokens.warningAccent
+            : (activeCharge >= 1.0 ? tokens.successAccent : palette.primaryAccent)
 
         return VStack(alignment: .leading, spacing: 7) {
             // 1. Live Charge / Telemetry Strip
@@ -417,11 +438,11 @@ public struct OnboardingWorkbenchView: View {
 
                     Text("实时触发蓄力 Meter")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     Text(effectiveMeterStatusText)
                         .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundColor(isBlocked ? .orange : (activeCharge >= 1.0 ? .green : palette.primaryAccent))
+                        .foregroundColor(isBlocked ? tokens.warningAccent : (activeCharge >= 1.0 ? tokens.successAccent : palette.primaryAccent))
                         .lineLimit(1)
 
                     Spacer()
@@ -440,10 +461,10 @@ public struct OnboardingWorkbenchView: View {
                             Text("模拟甩鼠误触拦截")
                                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         }
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.orange.opacity(0.16))
+                        .background(tokens.warningAccent.opacity(0.16))
                         .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
@@ -460,10 +481,10 @@ public struct OnboardingWorkbenchView: View {
                             Text(showBothParameterMeters ? "仅看当前模式表盘 ▴" : "同时对比双表盘 ▾")
                                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         }
-                        .foregroundColor(.white.opacity(0.85))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.10))
+                        .background(tokens.controlFill)
                         .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
@@ -481,13 +502,13 @@ public struct OnboardingWorkbenchView: View {
                                 let threshold = CGFloat(i + 1) / CGFloat(totalSegments)
                                 let isLit = activeCharge >= threshold || (activeCharge > 0 && i == 0)
                                 let segColor: Color = {
-                                    if isBlocked { return .orange }
+                                    if isBlocked { return tokens.warningAccent }
                                     if i < 8 { return palette.primaryAccent }
-                                    if i < 18 { return Color(red: 0.25, green: 0.92, blue: 0.75) }
-                                    return .green
+                                    if i < 18 { return palette.secondaryAccent }
+                                    return tokens.successAccent
                                 }()
                                 RoundedRectangle(cornerRadius: 2)
-                                    .fill(isLit ? segColor : Color.white.opacity(0.08))
+                                    .fill(isLit ? segColor : tokens.hudPrimaryInk.opacity(0.08))
                                     .frame(width: max(segWidth, 4), height: 8)
                             }
                         }
@@ -501,10 +522,10 @@ public struct OnboardingWorkbenchView: View {
                                 Text(activeCharge >= 1.0 ? "已展开 (100%)" : "触发线 100%")
                                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                             }
-                            .foregroundColor(activeCharge >= 1.0 ? .green : .white.opacity(0.55))
+                            .foregroundColor(activeCharge >= 1.0 ? tokens.successAccent : tokens.hudPrimaryInk.opacity(0.55))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.black.opacity(0.75))
+                            .background(tokens.recessedWellFill)
                             .cornerRadius(3)
                         }
                     }
@@ -514,7 +535,7 @@ public struct OnboardingWorkbenchView: View {
             .padding(7)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.black.opacity(0.40))
+                    .fill(tokens.recessedWellFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(chargeColor.opacity(0.32), lineWidth: 0.9)
@@ -554,7 +575,7 @@ public struct OnboardingWorkbenchView: View {
                         .foregroundColor(palette.primaryAccent)
                     Text("Hover 悬停时间 Meter")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                 }
                 Spacer()
                 HStack(spacing: 3) {
@@ -575,12 +596,12 @@ public struct OnboardingWorkbenchView: View {
                     let w = geo.size.width
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.white.opacity(0.08))
+                            .fill(tokens.hudPrimaryInk.opacity(0.08))
                             .frame(height: 7)
 
                         // Golden zone highlight (120ms ~ 200ms)
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(Color.green.opacity(0.22))
+                            .fill(tokens.successAccent.opacity(0.22))
                             .frame(width: w * 0.25, height: 7)
                             .offset(x: w * 0.20)
 
@@ -595,7 +616,7 @@ public struct OnboardingWorkbenchView: View {
                             .frame(width: max(6, w * norm), height: 7)
 
                         Circle()
-                            .fill(Color.white)
+                            .fill(tokens.hudPrimaryInk)
                             .frame(width: 10, height: 10)
                             .shadow(color: palette.primaryAccent, radius: 2)
                             .offset(x: min(max(0, w * norm - 5), w - 10))
@@ -635,10 +656,10 @@ public struct OnboardingWorkbenchView: View {
                     } label: {
                         Text(label)
                             .font(.system(size: 8, weight: isCurrent ? .bold : .medium, design: .monospaced))
-                            .foregroundColor(isCurrent ? .black : .white.opacity(0.75))
+                            .foregroundColor(isCurrent ? palette.primaryAccent.highContrastInk : tokens.hudPrimaryInk.opacity(0.75))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 2.5)
-                            .background(isCurrent ? palette.primaryAccent : Color.white.opacity(0.07))
+                            .background(isCurrent ? palette.primaryAccent : tokens.controlFill)
                             .cornerRadius(4)
                     }
                     .buttonStyle(.plain)
@@ -649,10 +670,10 @@ public struct OnboardingWorkbenchView: View {
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(0.035))
+                .fill(tokens.controlFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(store.edgeTriggerMode == .hoverDwell ? palette.primaryAccent.opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1)
+                        .stroke(store.edgeTriggerMode == .hoverDwell ? palette.primaryAccent.opacity(0.55) : tokens.cardBorder, lineWidth: 1)
                 )
         )
     }
@@ -675,10 +696,10 @@ public struct OnboardingWorkbenchView: View {
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(0.035))
+                .fill(tokens.controlFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(store.edgeTriggerMode == .pushForce ? Color.orange.opacity(0.65) : Color.white.opacity(0.08), lineWidth: 1)
+                        .stroke(store.edgeTriggerMode == .pushForce ? tokens.warningAccent.opacity(0.65) : tokens.cardBorder, lineWidth: 1)
                 )
         )
     }
@@ -691,10 +712,10 @@ public struct OnboardingWorkbenchView: View {
             HStack(spacing: 4) {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 9.5, weight: .bold))
-                    .foregroundColor(.orange)
+                    .foregroundColor(tokens.warningAccent)
                 Text("防误触阻力墙 Meter")
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(tokens.hudPrimaryInk)
             }
             Spacer()
             HStack(spacing: 3) {
@@ -703,10 +724,10 @@ public struct OnboardingWorkbenchView: View {
                 Text("\(Int(store.customPushResistanceBarrier)) px · \(armorLabel)")
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
             }
-            .foregroundColor(.orange)
+            .foregroundColor(tokens.warningAccent)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(Color.orange.opacity(0.16))
+            .background(tokens.warningAccent.opacity(0.16))
             .cornerRadius(4)
         }
     }
@@ -719,13 +740,13 @@ public struct OnboardingWorkbenchView: View {
                 let knobOffset = min(max(CGFloat(0), w * norm - 5), w - 10)
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(Color.white.opacity(0.08))
+                        .fill(tokens.hudPrimaryInk.opacity(0.08))
                         .frame(height: 7)
 
                     RoundedRectangle(cornerRadius: 3)
                         .fill(
                             LinearGradient(
-                                colors: [.yellow, .orange, .red],
+                                colors: [tokens.warningAccent, tokens.warningAccent, tokens.dangerAccent],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -733,9 +754,9 @@ public struct OnboardingWorkbenchView: View {
                         .frame(width: clampedFill, height: 7)
 
                     Circle()
-                        .fill(Color.white)
+                        .fill(tokens.hudPrimaryInk)
                         .frame(width: 10, height: 10)
-                        .shadow(color: .orange, radius: 2)
+                        .shadow(color: tokens.warningAccent, radius: 2)
                         .offset(x: knobOffset)
                 }
             }
@@ -753,7 +774,7 @@ public struct OnboardingWorkbenchView: View {
                 }
             ), in: 16...72, step: 4)
             .controlSize(.mini)
-            .tint(.orange)
+            .tint(tokens.warningAccent)
             .accessibilityLabel("防误触阻力墙")
         }
     }
@@ -781,10 +802,10 @@ public struct OnboardingWorkbenchView: View {
                 } label: {
                     Text(label)
                         .font(.system(size: 8, weight: isCurrent ? .bold : .medium, design: .monospaced))
-                        .foregroundColor(isCurrent ? .black : .white.opacity(0.75))
+                        .foregroundColor(isCurrent ? tokens.warningAccent.highContrastInk : tokens.hudPrimaryInk.opacity(0.75))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 2.5)
-                        .background(isCurrent ? Color.orange : Color.white.opacity(0.07))
+                        .background(isCurrent ? tokens.warningAccent : tokens.controlFill)
                         .cornerRadius(4)
                 }
                 .buttonStyle(.plain)
@@ -860,7 +881,7 @@ public struct OnboardingWorkbenchView: View {
                         .foregroundColor(palette.primaryAccent)
                     Text("三栏位置与高矮工作台：点击上下箭头调整顺序，点击百分比调节高度，点击切换按钮调整左右归属")
                         .font(.system(size: 9, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.82))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.82))
                     Spacer()
                     if selectedRigMode != .custom {
                         Button {
@@ -871,10 +892,10 @@ public struct OnboardingWorkbenchView: View {
                         } label: {
                             Text("收起三栏工作台 ▴")
                                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2.5)
-                                .background(Color.white.opacity(0.08))
+                                .background(tokens.controlFill)
                                 .cornerRadius(4)
                         }
                         .buttonStyle(.plain)
@@ -890,7 +911,7 @@ public struct OnboardingWorkbenchView: View {
                     unmountedLibraryColumn
 
                     // Column 3: Right Rail
-                    railColumnView(title: "右轨位置顺序 (上→下) ▶", accent: .orange, edge: .right)
+                    railColumnView(title: "右轨位置顺序 (上→下) ▶", accent: palette.secondaryAccent, edge: .right)
                 }
             } else {
                 // Clean, Scannable Left/Right Summary Preview + One-Click Expand Workbench Button
@@ -908,7 +929,7 @@ public struct OnboardingWorkbenchView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 compactRailPreviewBox(title: "◀ 左侧屏幕边缘 (从上到下 \(leftPods.count) 个模块)", pods: leftPods, accent: palette.primaryAccent)
-                compactRailPreviewBox(title: "右侧屏幕边缘 (从上到下 \(rightPods.count) 个模块) ▶", pods: rightPods, accent: .orange)
+                compactRailPreviewBox(title: "右侧屏幕边缘 (从上到下 \(rightPods.count) 个模块) ▶", pods: rightPods, accent: palette.secondaryAccent)
             }
 
             HStack {
@@ -918,7 +939,7 @@ public struct OnboardingWorkbenchView: View {
                         .foregroundColor(palette.primaryAccent)
                     Text("想要调整某个插件的上下顺序、高矮比例，或增删模块？")
                         .font(.system(size: 9.5, design: .rounded))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
 
                 Spacer()
@@ -937,7 +958,7 @@ public struct OnboardingWorkbenchView: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                     }
-                    .foregroundColor(.black)
+                    .foregroundColor(palette.primaryAccent.highContrastInk)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 5)
                     .background(palette.primaryAccent)
@@ -949,10 +970,10 @@ public struct OnboardingWorkbenchView: View {
         .padding(9)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.white.opacity(0.035))
+                .fill(tokens.controlFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 9)
-                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                        .stroke(tokens.cardBorder, lineWidth: 1)
                 )
         )
     }
@@ -969,7 +990,7 @@ public struct OnboardingWorkbenchView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.black.opacity(0.28))
+                .fill(tokens.recessedWellFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 7)
                         .stroke(accent.opacity(0.25), lineWidth: 1)
@@ -1012,10 +1033,10 @@ public struct OnboardingWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(preset.title)
                         .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                     Text(preset.subtitle)
                         .font(.system(size: 8.5, design: .rounded))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -1024,10 +1045,10 @@ public struct OnboardingWorkbenchView: View {
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSel ? accentColor.opacity(0.16) : Color.white.opacity(0.04))
+                    .fill(isSel ? accentColor.opacity(0.16) : tokens.controlFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .stroke(isSel ? accentColor : Color.white.opacity(0.08), lineWidth: isSel ? 1.4 : 1)
+                            .stroke(isSel ? accentColor : tokens.cardBorder, lineWidth: isSel ? 1.4 : 1)
                     )
             )
         }
@@ -1046,13 +1067,13 @@ public struct OnboardingWorkbenchView: View {
                 Spacer()
                 Text("换位 · 调节高度")
                     .font(.system(size: 8, design: .rounded))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
 
             if railPods.isEmpty {
                 Text("空轨道（从中间点 +左轨 / +右轨 添加）")
                     .font(.system(size: 9, design: .rounded))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
                 ForEach(Array(railPods.enumerated()), id: \.element.id) { idx, pod in
@@ -1064,7 +1085,7 @@ public struct OnboardingWorkbenchView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(Color.white.opacity(0.03))
+                .fill(tokens.controlFill)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(accent.opacity(0.25), lineWidth: 1))
         )
     }
@@ -1085,7 +1106,7 @@ public struct OnboardingWorkbenchView: View {
 
             Text(pod.name)
                 .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                .foregroundColor(.white)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: 2)
@@ -1103,7 +1124,7 @@ public struct OnboardingWorkbenchView: View {
                     .font(.system(size: 8, weight: .bold))
                     .foregroundColor(index > 0 ? .white : .secondary.opacity(0.25))
                     .frame(width: 15, height: 15)
-                    .background(Color.white.opacity(index > 0 ? 0.12 : 0.03))
+                    .background(index > 0 ? tokens.controlElevatedFill : tokens.controlFill)
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
@@ -1123,7 +1144,7 @@ public struct OnboardingWorkbenchView: View {
                     .font(.system(size: 8, weight: .bold))
                     .foregroundColor(index < totalCount - 1 ? .white : .secondary.opacity(0.25))
                     .frame(width: 15, height: 15)
-                    .background(Color.white.opacity(index < totalCount - 1 ? 0.12 : 0.03))
+                    .background(index < totalCount - 1 ? tokens.controlElevatedFill : tokens.controlFill)
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
@@ -1142,10 +1163,10 @@ public struct OnboardingWorkbenchView: View {
             } label: {
                 Text("\(Int(pod.range.length * 100))%")
                     .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .foregroundColor(.yellow)
+                    .foregroundColor(tokens.warningAccent)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1.5)
-                    .background(Color.yellow.opacity(0.14))
+                    .background(tokens.warningAccent.opacity(0.14))
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
@@ -1181,9 +1202,9 @@ public struct OnboardingWorkbenchView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 7.5, weight: .bold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 14, height: 15)
-                    .background(Color.white.opacity(0.06))
+                    .background(tokens.controlFill)
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
@@ -1193,7 +1214,7 @@ public struct OnboardingWorkbenchView: View {
         .padding(.vertical, 3.5)
         .background(
             RoundedRectangle(cornerRadius: 5)
-                .fill(Color.white.opacity(0.05))
+                .fill(tokens.controlFill)
         )
     }
 
@@ -1208,7 +1229,7 @@ public struct OnboardingWorkbenchView: View {
                     Text("待命模块库")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
                 }
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 Spacer()
                 Button {
                     withAnimation(PurahMotionPolicy.surface) {
@@ -1223,7 +1244,7 @@ public struct OnboardingWorkbenchView: View {
                         Text("智能排布")
                             .font(.system(size: 8, weight: .bold, design: .rounded))
                     }
-                    .foregroundColor(.yellow)
+                    .foregroundColor(tokens.warningAccent)
                 }
                 .buttonStyle(.plain)
             }
@@ -1231,7 +1252,7 @@ public struct OnboardingWorkbenchView: View {
             if unmounted.isEmpty {
                 Text("全部模块已挂载至两侧轨道")
                     .font(.system(size: 9, design: .rounded))
-                    .foregroundColor(.green)
+                    .foregroundColor(tokens.successAccent)
                     .frame(maxWidth: .infinity, minHeight: 70)
             } else {
                 ForEach(unmounted) { pod in
@@ -1242,7 +1263,7 @@ public struct OnboardingWorkbenchView: View {
                             .foregroundColor(podColor)
                         Text(pod.name)
                             .font(.system(size: 9, weight: .medium, design: .rounded))
-                            .foregroundColor(.white.opacity(0.85))
+                            .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                             .lineLimit(1)
                         Spacer()
                         Button {
@@ -1273,17 +1294,17 @@ public struct OnboardingWorkbenchView: View {
                         } label: {
                             Text("+右轨")
                                 .font(.system(size: 8, weight: .bold, design: .rounded))
-                                .foregroundColor(.orange)
+                                .foregroundColor(tokens.warningAccent)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1.5)
-                                .background(Color.orange.opacity(0.15))
+                                .background(tokens.warningAccent.opacity(0.15))
                                 .cornerRadius(3)
                         }
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 5)
                     .padding(.vertical, 3.5)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.03)))
+                    .background(RoundedRectangle(cornerRadius: 4).fill(tokens.controlFill))
                 }
             }
         }
@@ -1291,8 +1312,8 @@ public struct OnboardingWorkbenchView: View {
         .frame(width: 185, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(Color.white.opacity(0.02))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .fill(tokens.controlFill)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens.cardBorder, lineWidth: 1))
         )
     }
 
@@ -1337,16 +1358,6 @@ public struct OnboardingWorkbenchView: View {
             }
         }
 
-        var color: Color {
-            switch self {
-            case .positionResize: return .yellow
-            case .decompose: return .cyan
-            case .stack: return .orange
-            case .pages: return .purple
-            case .breathing: return .mint
-            }
-        }
-
         var guideText: String {
             switch self {
             case .positionResize:
@@ -1383,30 +1394,30 @@ public struct OnboardingWorkbenchView: View {
                             HStack {
                                 Image(systemName: tab.icon)
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(tab.color)
+                                    .foregroundColor(grammarTabColor(tab))
                                 Spacer()
                                 if isDone {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.system(size: 9))
-                                        .foregroundColor(.green)
+                                        .foregroundColor(tokens.successAccent)
                                 }
                             }
                             Text(tab.title)
                                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text(tab.badge)
                                 .font(.system(size: 8, weight: .semibold, design: .rounded))
-                                .foregroundColor(tab.color)
+                                .foregroundColor(grammarTabColor(tab))
                                 .lineLimit(1)
                         }
                         .padding(6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isSel ? tab.color.opacity(0.16) : Color.white.opacity(0.04))
+                                .fill(isSel ? grammarTabColor(tab).opacity(0.16) : tokens.controlFill)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
-                                        .stroke(isSel ? tab.color : Color.white.opacity(0.08), lineWidth: isSel ? 1.4 : 1)
+                                        .stroke(isSel ? grammarTabColor(tab) : tokens.cardBorder, lineWidth: isSel ? 1.4 : 1)
                                 )
                         )
                     }
@@ -1418,7 +1429,7 @@ public struct OnboardingWorkbenchView: View {
             HStack(spacing: 10) {
                 Text(activeGrammarTab.guideText)
                     .font(.system(size: 9.5, design: .rounded))
-                    .foregroundColor(.white.opacity(0.9))
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
 
                 Spacer()
@@ -1428,10 +1439,10 @@ public struct OnboardingWorkbenchView: View {
             .padding(9)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(activeGrammarTab.color.opacity(0.10))
+                    .fill(grammarTabColor(activeGrammarTab).opacity(0.10))
                     .overlay(
                         RoundedRectangle(cornerRadius: 9)
-                            .stroke(activeGrammarTab.color.opacity(0.4), lineWidth: 1)
+                            .stroke(grammarTabColor(activeGrammarTab).opacity(0.4), lineWidth: 1)
                     )
             )
         }
@@ -1459,10 +1470,10 @@ public struct OnboardingWorkbenchView: View {
                         Text("换位演示")
                             .font(.system(size: 9, weight: .bold, design: .rounded))
                     }
-                    .foregroundColor(.black)
+                    .foregroundColor(tokens.warningAccent.highContrastInk)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Color.yellow)
+                    .background(tokens.warningAccent)
                     .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
@@ -1481,10 +1492,10 @@ public struct OnboardingWorkbenchView: View {
                         Text("拉高演示")
                             .font(.system(size: 9, weight: .bold, design: .rounded))
                     }
-                    .foregroundColor(.yellow)
+                    .foregroundColor(tokens.warningAccent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Color.yellow.opacity(0.18))
+                    .background(tokens.warningAccent.opacity(0.18))
                     .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
@@ -1500,10 +1511,10 @@ public struct OnboardingWorkbenchView: View {
             } label: {
                 Text(isVitalsDecomp ? "切换回：整条长轨 (Bar)" : "切换为：3枚独立胶囊 (Chips)")
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.black)
+                    .foregroundColor(palette.secondaryAccent.highContrastInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Color.cyan)
+                    .background(palette.secondaryAccent)
                     .cornerRadius(6)
             }
             .buttonStyle(.plain)
@@ -1517,10 +1528,10 @@ public struct OnboardingWorkbenchView: View {
             } label: {
                 Text("演示左轨模块磁吸堆叠")
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.black)
+                    .foregroundColor(tokens.warningAccent.highContrastInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Color.orange)
+                    .background(tokens.warningAccent)
                     .cornerRadius(6)
             }
             .buttonStyle(.plain)
@@ -1534,10 +1545,10 @@ public struct OnboardingWorkbenchView: View {
             } label: {
                 Text("翻转右轨页码 (当前 Page \(store.rightRailPage + 1))")
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(palette.secondaryAccent.highContrastInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Color.purple)
+                    .background(palette.secondaryAccent)
                     .cornerRadius(6)
             }
             .buttonStyle(.plain)
@@ -1551,10 +1562,10 @@ public struct OnboardingWorkbenchView: View {
             } label: {
                 Text(store.isDynamicBreathingEnabled ? "自动伸缩中 (点击关闭)" : "开启自动伸缩演示")
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.black)
+                    .foregroundColor(tokens.successAccent.highContrastInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Color.mint)
+                    .background(tokens.successAccent)
                     .cornerRadius(6)
             }
             .buttonStyle(.plain)
@@ -1612,14 +1623,6 @@ public struct OnboardingWorkbenchView: View {
             }
         }
 
-        public var accent: Color {
-            switch self {
-            case .xcode: return .cyan
-            case .safari: return .blue
-            case .figma: return .pink
-            }
-        }
-
         public var description: String {
             switch self {
             case .xcode: return "自动挂载：左轨 [Vitals + Terminal + Scripts] · 右轨 [AI + Clipboard]"
@@ -1638,7 +1641,7 @@ public struct OnboardingWorkbenchView: View {
                         .font(.system(size: 11))
                     Text("点击下方模拟切换前台软件，在两侧轨道预览场景自动变身效果：")
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundColor(.white)
+                        .foregroundColor(tokens.hudPrimaryInk)
                 }
                 Spacer()
                 Toggle("开启随前台 App 自动切换", isOn: Binding(
@@ -1656,6 +1659,7 @@ public struct OnboardingWorkbenchView: View {
             HStack(spacing: 8) {
                 ForEach(OnboardingSimulatedApp.allCases) { app in
                     let isSel = (simulatedFrontmostApp == app && store.isUsingTemporaryDemoSandbox)
+                    let appAccent = simulatedAppAccent(app)
                     Button {
                         withAnimation(PurahMotionPolicy.surface) {
                             simulatedFrontmostApp = app
@@ -1668,27 +1672,27 @@ public struct OnboardingWorkbenchView: View {
                             HStack {
                                 Image(systemName: app.bundleIcon)
                                     .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(app.accent)
+                                    .foregroundColor(appAccent)
                                     .frame(width: 24, height: 24)
-                                    .background(app.accent.opacity(0.18))
+                                    .background(appAccent.opacity(0.18))
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                 Spacer()
                                 Text(app.profileName)
                                     .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                    .foregroundColor(isSel ? .black : app.accent)
+                                    .foregroundColor(isSel ? appAccent.highContrastInk : appAccent)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1.5)
-                                    .background(isSel ? app.accent : app.accent.opacity(0.15))
+                                    .background(isSel ? appAccent : appAccent.opacity(0.15))
                                     .clipShape(Capsule())
                             }
 
                             Text("预览切到 \(app.appName)")
                                 .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
+                                .foregroundColor(tokens.hudPrimaryInk)
 
                             Text(app.description)
                                 .font(.system(size: 8.5, design: .rounded))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -1696,10 +1700,10 @@ public struct OnboardingWorkbenchView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSel ? app.accent.opacity(0.15) : Color.white.opacity(0.04))
+                                .fill(isSel ? appAccent.opacity(0.15) : tokens.controlFill)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 9)
-                                        .stroke(isSel ? app.accent : Color.white.opacity(0.08), lineWidth: isSel ? 1.4 : 1)
+                                        .stroke(isSel ? appAccent : tokens.cardBorder, lineWidth: isSel ? 1.4 : 1)
                                 )
                         )
                     }
@@ -1713,7 +1717,7 @@ public struct OnboardingWorkbenchView: View {
                     .foregroundColor(palette.primaryAccent)
                 Text("安全沙盒保障：上方场景仅为临时预览，不会覆盖你在第 2 步设好的默认布局；当你正在抽屉内输入时，后台切换 App 也不会打断你。")
                     .font(.system(size: 9, design: .rounded))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 Spacer()
 
@@ -1731,10 +1735,10 @@ public struct OnboardingWorkbenchView: View {
                             Text("立即恢复我的第 2 步布局")
                                 .font(.system(size: 9, weight: .bold, design: .rounded))
                         }
-                        .foregroundColor(.black)
+                        .foregroundColor(tokens.successAccent.highContrastInk)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Color.green)
+                        .background(tokens.successAccent)
                         .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
@@ -1825,18 +1829,18 @@ public struct OnboardingWorkbenchView: View {
                 HStack(spacing: 9) {
                     Image(systemName: item.icon)
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(isGranted ? .green : palette.primaryAccent)
+                        .foregroundColor(isGranted ? tokens.successAccent : palette.primaryAccent)
                         .frame(width: 24, height: 24)
-                        .background((isGranted ? Color.green : palette.primaryAccent).opacity(0.15))
+                        .background((isGranted ? tokens.successAccent : palette.primaryAccent).opacity(0.15))
                         .clipShape(RoundedRectangle(cornerRadius: 6))
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.name)
                             .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text(item.usedBy)
                             .font(.system(size: 8.5, design: .rounded))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                     Spacer()
@@ -1863,16 +1867,16 @@ public struct OnboardingWorkbenchView: View {
                             Text(isGranted ? "已授权" : "授权")
                                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         }
-                        .foregroundColor(isGranted ? .green : .black)
+                        .foregroundColor(isGranted ? tokens.successAccent : palette.primaryAccent.highContrastInk)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3.5)
-                        .background(isGranted ? Color.green.opacity(0.16) : palette.primaryAccent)
+                        .background(isGranted ? tokens.successAccent.opacity(0.16) : palette.primaryAccent)
                         .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(6)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.04)))
+                .background(RoundedRectangle(cornerRadius: 7).fill(tokens.controlFill))
             }
         }
     }
@@ -1894,10 +1898,10 @@ public struct OnboardingWorkbenchView: View {
                         Text("上一步")
                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.10))
+                    .background(tokens.controlFill)
                     .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
@@ -1914,10 +1918,10 @@ public struct OnboardingWorkbenchView: View {
                 } label: {
                     Text("跳过此步")
                         .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08))
+                        .background(tokens.controlFill)
                         .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
@@ -1934,7 +1938,7 @@ public struct OnboardingWorkbenchView: View {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 8.5, weight: .bold))
                     }
-                    .foregroundColor(.black)
+                    .foregroundColor(palette.primaryAccent.highContrastInk)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
                     .background(palette.primaryAccent)
@@ -1952,10 +1956,10 @@ public struct OnboardingWorkbenchView: View {
                         Text("完成引导，开启 Purah")
                             .font(.system(size: 11, weight: .bold, design: .rounded))
                     }
-                    .foregroundColor(.black)
+                    .foregroundColor(tokens.successAccent.highContrastInk)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 5.5)
-                    .background(Color.green)
+                    .background(tokens.successAccent)
                     .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
@@ -1968,12 +1972,15 @@ private struct FlowLayoutPodsPreview: View {
     let pods: [SlotPod]
     let store: PurahWorkspaceStore
     let palette: ThemePalette
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     var body: some View {
         if pods.isEmpty {
             Text("当前未挂载模块")
                 .font(.system(size: 8.5, design: .rounded))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
@@ -1982,7 +1989,7 @@ private struct FlowLayoutPodsPreview: View {
                         HStack(spacing: 4) {
                             Text("\(idx + 1)")
                                 .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(.black)
+                                .foregroundColor(podColor.highContrastInk)
                                 .padding(.horizontal, 3.5)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(podColor))
@@ -1993,7 +2000,7 @@ private struct FlowLayoutPodsPreview: View {
 
                             Text(pod.name)
                                 .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                                .foregroundColor(.white)
+                                .foregroundColor(tokens.hudPrimaryInk)
                                 .lineLimit(1)
 
                             if pod.majorGroupId != nil {

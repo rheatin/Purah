@@ -27,6 +27,9 @@ public enum PurahMotionPolicy {
     public static let surface = Animation.spring(response: 0.28, dampingFraction: 0.82)
     /// Press-and-release feedback that should land slightly softer.
     public static let surfaceSoft = Animation.spring(response: 0.25, dampingFraction: 0.82)
+    /// Switching between peer views: drawer tabs, scope pills, page segments.
+    /// One curve for every tab strip so pages do not step at different speeds.
+    public static let tabSwitch = Animation.spring(response: 0.26, dampingFraction: 0.84)
     /// A small element arriving or leaving.
     public static let micro = Animation.spring(response: 0.22, dampingFraction: 0.82)
     /// The lightest touch: toggles, ticks, inline badges.

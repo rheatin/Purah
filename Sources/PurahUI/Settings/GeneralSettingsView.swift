@@ -62,7 +62,7 @@ public struct GeneralSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
                             Image(systemName: "gearshape.fill")
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .font(.title2)
                             Text("general.title".localized)
                                 .font(.title3.weight(.bold))
@@ -71,7 +71,7 @@ public struct GeneralSettingsView: View {
                         }
                         Text("general.subtitle".localized)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -87,7 +87,7 @@ public struct GeneralSettingsView: View {
                                 .foregroundColor(tokens.hudPrimaryInk)
                             Text("interaction.language.subtitle".localized)
                                 .font(.caption2)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         Spacer()
                         PurahThemedMenuPicker(
@@ -113,7 +113,7 @@ public struct GeneralSettingsView: View {
                                 .foregroundColor(tokens.hudPrimaryInk)
                             Text("general.display.subtitle".localized)
                                 .font(.caption2)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         Spacer()
                         PurahThemedMenuPicker(
@@ -141,7 +141,7 @@ public struct GeneralSettingsView: View {
                                     .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.launchAtLogin.subtitle".localized)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             Toggle("", isOn: Binding(
@@ -163,7 +163,7 @@ public struct GeneralSettingsView: View {
                                     .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.onboarding.subtitle".localized)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             Button {
@@ -175,7 +175,7 @@ public struct GeneralSettingsView: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(Color.primary)
+                                    .background(tokens.hudPrimaryInk)
                                     .foregroundColor(tokens.surface1)
                                     .cornerRadius(8)
                             }
@@ -192,7 +192,7 @@ public struct GeneralSettingsView: View {
                                     .foregroundColor(tokens.hudPrimaryInk)
                                 Text("general.startup.autoUpdate.subtitle".localized)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             Toggle("", isOn: Binding(
@@ -211,7 +211,7 @@ public struct GeneralSettingsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("interaction.hotkeys.description".localized)
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
 
                         KeyboardShortcutRecorderView(store: store)
 
@@ -226,7 +226,7 @@ public struct GeneralSettingsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("general.config.subtitle".localized)
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(nil)
 
                         HStack(spacing: 10) {
@@ -411,7 +411,7 @@ public struct GeneralSettingsView: View {
                         .foregroundColor(tokens.hudPrimaryInk)
                     Text("general.appearance.subtitle".localized)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 let fixedAppearance = theme.activeThemePack.fixedAppearanceMode
                 PurahThemedSegmentedPicker(
@@ -429,7 +429,7 @@ public struct GeneralSettingsView: View {
                 if fixedAppearance != nil {
                     Text("general.appearance.lockedByTheme".localized)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
 
@@ -564,7 +564,7 @@ public struct GeneralSettingsView: View {
 
                         Text(pack.summary.isEmpty ? pack.materialPreset.displayTitle : pack.summary)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
 
@@ -605,7 +605,7 @@ public struct GeneralSettingsView: View {
                     .foregroundColor(tokens.hudPrimaryInk)
                 Text("general.theme.monochrome.subtitle".localized)
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(2)
             }
             Spacer(minLength: 16)

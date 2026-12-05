@@ -171,7 +171,7 @@ public struct PurahSegmentGaugeBarView: View {
     public var spacing: CGFloat
     public var barWidth: CGFloat
     public var height: CGFloat
-    public var trackColor: Color
+    public var trackColor: Color?
     public var minimumVisibleFill: CGFloat
 
     public init(
@@ -179,7 +179,7 @@ public struct PurahSegmentGaugeBarView: View {
         spacing: CGFloat = 2.0,
         barWidth: CGFloat = 8.0,
         height: CGFloat = 80.0,
-        trackColor: Color = Color.primary.opacity(0.1),
+        trackColor: Color? = nil,
         minimumVisibleFill: CGFloat = 4.0
     ) {
         self.segments = segments
@@ -198,11 +198,12 @@ public struct PurahSegmentGaugeBarView: View {
         let channelWidth = max((barWidth - spacing * CGFloat(channelCount - 1)) / CGFloat(channelCount), 1.0)
         let channelRadius = min(channelWidth / 2, 4)
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
-        let dominantColor = segments.first?.color ?? trackColor
+        let resolvedTrack = trackColor ?? tokens.hudPrimaryInk.opacity(0.1)
+        let dominantColor = segments.first?.color ?? resolvedTrack
 
         ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: trackRadius)
-                .fill(trackColor)
+                .fill(resolvedTrack)
 
             if segments.isEmpty {
                 PurahRailFinishOverlay(

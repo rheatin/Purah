@@ -13,6 +13,10 @@ public struct PurahPinButton: View {
     public let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     private var effectiveTint: Color {
         tintColor.adaptiveInk(for: colorScheme)
     }
@@ -50,7 +54,7 @@ public struct PurahPinButton: View {
         Button(action: perform) {
             ZStack {
                 Circle()
-                    .fill(isPinned ? effectiveTint.opacity(colorScheme == .dark ? 0.18 : 0.14) : Color.primary.opacity(0.06))
+                    .fill(isPinned ? effectiveTint.opacity(colorScheme == .dark ? 0.18 : 0.14) : tokens.hudPrimaryInk.opacity(0.06))
                     .frame(width: size, height: size)
 
                 pinGlyph(pointSize: size < 20 ? 8 : 9.5)

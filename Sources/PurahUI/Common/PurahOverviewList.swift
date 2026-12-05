@@ -126,7 +126,7 @@ public struct PurahOverviewList<Primary: View, Secondary: View>: View {
                 Button(action: onSettings) {
                     Image(systemName: "gearshape")
                         .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.tactile)
                 .help("help.openPluginSettings".localized)
@@ -182,7 +182,7 @@ public struct PurahOverviewList<Primary: View, Secondary: View>: View {
                 if let footerCaption {
                     Text(footerCaption)
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 Spacer()
                 if let actionIcon, let actionTitle, let onAction {

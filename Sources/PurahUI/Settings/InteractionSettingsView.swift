@@ -115,7 +115,7 @@ public struct InteractionSettingsView: View {
     private func alertFormLabel(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 10.5, weight: .medium, design: .rounded))
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .frame(width: Self.alertFormLabelWidth, alignment: .leading)
             .lineLimit(1)
     }
@@ -234,7 +234,7 @@ public struct InteractionSettingsView: View {
                         }
                         Text("motion.subtitle".localized)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -251,7 +251,7 @@ public struct InteractionSettingsView: View {
                                     .foregroundColor(tokens.hudPrimaryInk)
                                 Text(store.edgeTriggerMode.localizedSubtitle)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             PurahThemedSegmentedPicker(
@@ -279,7 +279,7 @@ public struct InteractionSettingsView: View {
                                     .foregroundColor(tokens.hudPrimaryInk)
                                 Text("interaction.trigger.sensitivity.subtitle".localized)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             PurahThemedMenuPicker(
@@ -376,7 +376,7 @@ public struct InteractionSettingsView: View {
                             )
                         }
                         .padding(10)
-                        .background(Color.primary.opacity(0.035))
+                        .background(tokens.hudPrimaryInk.opacity(0.035))
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -410,7 +410,7 @@ public struct InteractionSettingsView: View {
                             if !store.isAlertMasterEnabled {
                                 Text("interaction.alerts.pods.caption".localized)
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .lineLimit(1)
                             }
 
@@ -461,7 +461,7 @@ public struct InteractionSettingsView: View {
                             if store.isAlertMasterEnabled && store.alertChannels.isEmpty {
                                 Text("interaction.alerts.channels.none.caption".localized)
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .lineLimit(1)
                             }
                         }
@@ -494,7 +494,7 @@ public struct InteractionSettingsView: View {
 
                                             Text(podAlertDetail(entry))
                                                 .font(.system(size: 9))
-                                                .foregroundColor(.secondary)
+                                                .foregroundColor(tokens.hudSecondaryInk)
                                                 .lineLimit(1)
                                                 .truncationMode(.tail)
 
@@ -502,7 +502,7 @@ public struct InteractionSettingsView: View {
 
                                             Image(systemName: "chevron.right")
                                                 .font(.system(size: 8, weight: .bold))
-                                                .foregroundColor(.secondary)
+                                                .foregroundColor(tokens.hudSecondaryInk)
                                                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
                                                 .frame(width: 14, height: 18)
                                         }
@@ -624,7 +624,7 @@ public struct InteractionSettingsView: View {
                                         .foregroundColor(tokens.hudPrimaryInk)
                                     Text("sensory.haptics.subtitle".localized)
                                         .font(.caption2)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(tokens.hudSecondaryInk)
                                 }
                             }
 
@@ -738,7 +738,7 @@ public struct InteractionSettingsView: View {
                             .foregroundColor(tokens.hudPrimaryInk)
                         Text("interaction.quiet.description".localized)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -748,7 +748,7 @@ public struct InteractionSettingsView: View {
                         HStack(spacing: 10) {
                             Text("interaction.quiet.start".localized)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
 
                             minutePicker(
                                 binding: Binding(
@@ -764,7 +764,7 @@ public struct InteractionSettingsView: View {
 
                             Text("interaction.quiet.end".localized)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
 
                             minutePicker(
                                 binding: Binding(
@@ -784,7 +784,7 @@ public struct InteractionSettingsView: View {
                         HStack(spacing: 6) {
                             Text("interaction.quiet.days".localized)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
 
                             ForEach(Weekday.allCases) { day in
                                 let isOn = store.quietHours.weekdays.contains(day)
@@ -799,7 +799,7 @@ public struct InteractionSettingsView: View {
                                         .frame(width: 30, height: 22)
                                         .background(
                                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                .fill(isOn ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                .fill(isOn ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.04))
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -814,7 +814,7 @@ public struct InteractionSettingsView: View {
                             if store.quietHours.weekdays.isEmpty {
                                 Text("interaction.quiet.everyDay".localized)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                         }
                         .padding(.leading, 2)

@@ -158,10 +158,10 @@ public struct PodSettingsPage: View {
 
                             Text("v\(activePlugin.manifest.version)")
                                 .font(.system(size: 9, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1)
-                                .background(Color.primary.opacity(0.08))
+                                .background(tokens.hudPrimaryInk.opacity(0.08))
                                 .cornerRadius(3)
 
                             Spacer()
@@ -174,7 +174,7 @@ public struct PodSettingsPage: View {
 
                         Text(activePlugin.manifest.description)
                             .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -256,11 +256,11 @@ public struct PodSettingsPage: View {
                         }
                         Text("plugins.adaptiveTelemetry".localized)
                             .font(.system(size: 9, weight: .medium, design: .rounded))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Color.primary.opacity(0.04))
+                    .background(tokens.hudPrimaryInk.opacity(0.04))
                     .cornerRadius(6)
                 } else if store.customPodColors[podId] != nil {
                     Button("Reset") {
@@ -288,17 +288,17 @@ public struct PodSettingsPage: View {
                     systemImage: "sidebar.squares.left"
                 )
                 .font(.system(size: 9))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
 
                 Text("·")
-                    .foregroundColor(.gray)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 Label(
                     "Preferred: \(activePlugin.manifest.preferredZone.defaultLocalizedKey.localized)",
                     systemImage: "hand.tap.fill"
                 )
                 .font(.system(size: 9))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             }
 
             let supportsStepped = activePlugin.supportedDrawerModes.contains(.stepped)
@@ -378,7 +378,7 @@ public struct PodSettingsPage: View {
 
                     Text(summary)
                         .font(.system(size: 9.5, design: .rounded))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -387,7 +387,7 @@ public struct PodSettingsPage: View {
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -459,7 +459,7 @@ public struct PodSettingsPage: View {
             HStack {
                 Text("plugins.uninstall.desc".localized)
                     .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 Spacer()
 
@@ -480,10 +480,10 @@ public struct PodSettingsPage: View {
                         Text(confirmingUninstall ? "Confirm Uninstall" : "Uninstall")
                     }
                     .font(.system(size: 10.5, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(tokens.dangerAccent.highContrastInk)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4.5)
-                    .background(Color.red)
+                    .background(tokens.dangerAccent)
                     .cornerRadius(6)
                 }
                 .buttonStyle(.tactile)
@@ -505,13 +505,13 @@ public struct PodSettingsPage: View {
             Spacer()
             Image(systemName: "puzzlepiece.extension")
                 .font(.system(size: 32))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             Text("This pod is not registered with a plugin implementation.")
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             Text(pluginId)
                 .font(.system(size: 12, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

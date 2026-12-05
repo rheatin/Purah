@@ -40,7 +40,7 @@ public struct PurahSettingsCard<Content: View>: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(usesNeutralIcon ? Color.secondary : tokens.primaryAccent)
+                    .foregroundStyle(usesNeutralIcon ? tokens.hudSecondaryInk : tokens.primaryAccent)
                 Text(title)
                     .font(tokens.displayFont(size: 13, weight: .semibold))
                     .tracking(tokens.titleTracking)
@@ -156,7 +156,7 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
             ForEach(options, id: \.self) { option in
                 let isSelected = (selection == option)
                 Button {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.78)) {
+                    withAnimation(PurahMotionPolicy.tabSwitch) {
                         selection = option
                     }
                 } label: {
@@ -283,7 +283,7 @@ public struct PurahThemedMenuPicker<T: Hashable>: View {
                 // even when the two were measured as centred together.
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundColor(.secondary.opacity(0.7))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -359,7 +359,7 @@ public struct PurahThemedSliderRow: View {
                     if let sub = subtitle {
                         Text(sub)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                 }
 
@@ -432,7 +432,7 @@ public struct PurahSettingToggleRow: View {
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -495,7 +495,7 @@ public struct PurahSettingPillPickerRow<T: Hashable>: View {
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                 }
 
@@ -584,7 +584,7 @@ public struct PurahSettingStepperRow: View {
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
 
@@ -649,7 +649,7 @@ public struct PurahSettingActionRow: View {
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
 
@@ -682,7 +682,7 @@ public struct PurahSettingActionRow: View {
         } else if role == "accent" {
             return palette.primaryAccent.opacity(0.15)
         }
-        return Color.primary.opacity(0.06)
+        return tokens.hudPrimaryInk.opacity(0.06)
     }
 
     private var buttonFgColor: Color {
@@ -740,7 +740,7 @@ public struct PurahSettingInfoRow: View {
                     if let icon = systemIcon, !icon.isEmpty {
                         Image(systemName: icon)
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     Text(title)
                         .font(tokens.bodyFont(size: 11.5, weight: .medium))
@@ -750,7 +750,7 @@ public struct PurahSettingInfoRow: View {
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
 
@@ -758,7 +758,7 @@ public struct PurahSettingInfoRow: View {
 
             Text(valueText)
                 .font(tokens.monoFont(size: 10.5, weight: .semibold))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
         }
     }
 }

@@ -38,7 +38,7 @@ public struct AppUpdateDialogView: View {
                         .foregroundColor(tokens.hudPrimaryInk)
                     Text(String(format: "updater.currentVersion".localized, updater.currentVersion))
                         .font(tokens.monoFont(size: 11, weight: .regular))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 Spacer()
             }
@@ -65,10 +65,10 @@ public struct AppUpdateDialogView: View {
                     VStack(spacing: 10) {
                         Image(systemName: "arrow.down.circle")
                             .font(.system(size: 34))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                         Text("updater.idle".localized)
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
@@ -78,7 +78,7 @@ public struct AppUpdateDialogView: View {
                         ProgressView()
                         Text("updater.checking".localized)
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
 
@@ -86,10 +86,10 @@ public struct AppUpdateDialogView: View {
                     VStack(spacing: 10) {
                         Image(systemName: "checkmark.shield.fill")
                             .font(.system(size: 36))
-                            .foregroundColor(.green)
+                            .foregroundColor(tokens.successAccent)
                         Text("updater.upToDate".localized)
                             .font(.subheadline)
-                            .foregroundColor(.primary)
+                            .foregroundColor(tokens.hudPrimaryInk)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
@@ -105,8 +105,8 @@ public struct AppUpdateDialogView: View {
                                 .font(.system(.caption, design: .monospaced).weight(.semibold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.18))
-                                .foregroundColor(.orange)
+                                .background(tokens.warningAccent.opacity(0.18))
+                                .foregroundColor(tokens.warningAccent)
                                 .cornerRadius(4)
                         }
 
@@ -115,7 +115,7 @@ public struct AppUpdateDialogView: View {
                                  ? "updater.manualOnly".localized
                                  : "updater.manualOnlyUnsigned".localized)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if !updater.hasVerifiedPublisher {
                             // Installing, but honestly: the download is
@@ -124,7 +124,7 @@ public struct AppUpdateDialogView: View {
                             // for a publisher that does not exist.
                             Text("updater.unsignedBuildNote".localized)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
@@ -160,7 +160,7 @@ public struct AppUpdateDialogView: View {
                              ? String(format: "updater.downloadingPercent".localized, Int((progress * 100).rounded()))
                              : "updater.downloading".localized)
                             .font(.system(.subheadline, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
 
@@ -170,18 +170,18 @@ public struct AppUpdateDialogView: View {
                             .progressViewStyle(.circular)
                         Text("updater.replacing".localized)
                             .font(.subheadline.weight(.medium))
-                            .foregroundColor(.primary)
+                            .foregroundColor(tokens.hudPrimaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
 
                 case .failed(let error):
                     VStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.red)
+                            .foregroundColor(tokens.dangerAccent)
                             .font(.largeTitle)
                         Text(String(format: "updater.checkFailed".localized, error))
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
                 }
@@ -206,7 +206,7 @@ public struct AppUpdateDialogView: View {
                 .toggleStyle(.checkbox)
                 .controlSize(.small)
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
 
                 Spacer()
 
@@ -214,7 +214,7 @@ public struct AppUpdateDialogView: View {
                     onClose()
                 }
                 .buttonStyle(.tactile)
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
 
@@ -248,7 +248,7 @@ public struct AppUpdateDialogView: View {
                                 .controlSize(.small)
                             Text("updater.checking".localized)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                     } else {
                         Button("updater.button.check".localized) {

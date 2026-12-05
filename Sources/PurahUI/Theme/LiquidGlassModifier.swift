@@ -179,11 +179,8 @@ public struct LiquidDrawerBackgroundModifier: ViewModifier {
                 case .hudGlass:
                     PurahActiveBlurBackdropView(colorScheme: tokens.colorScheme)
                         .allowsHitTesting(false)
-                    let hudTintOpacity = isDark
-                        ? min(max(0.08 + (variant.drawerFillOpacity - 0.40) * 0.85, 0.06), 0.62)
-                        : min(max(0.18 + (variant.drawerFillOpacity - 0.40) * 0.95, 0.12), 0.78)
                     Rectangle()
-                        .fill(Color(hex: variant.drawerFillHex).opacity(hudTintOpacity))
+                        .fill(Color(hex: variant.drawerFillHex).opacity(tokens.drawerHudTintOpacity))
                         .allowsHitTesting(false)
                 case .frostedMaterial:
                     Rectangle()
