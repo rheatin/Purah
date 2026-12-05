@@ -86,6 +86,19 @@ public enum PurahCStringPool {
     }
 }
 
+/// Chooses black or white for text drawn directly on `color`.
+///
+/// Plugin components cannot assume the host accent is dark. This keeps a
+/// selected pill readable in light and dark themes without hardcoding a theme
+/// ID or a specific palette.
+private func purahContrastInk(on color: Color) -> Color {
+    guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return .white }
+    let luminance = 0.2126 * rgb.redComponent
+        + 0.7152 * rgb.greenComponent
+        + 0.0722 * rgb.blueComponent
+    return luminance > 0.62 ? .black : .white
+}
+
 // MARK: - Context Payload
 
 public struct PurahExternalShadowLayerSpec: Codable, Equatable, Sendable {
@@ -1001,6 +1014,9 @@ public struct PurahExternalSettingsCard<Content: View>: View {
     public var body: some View {
         let isDark = colorScheme == .dark
         let accent = iconColor ?? theme?.primaryAccent ?? Color.accentColor
+        let ink = theme?.primaryInk ?? Color.primary
+        let secondary = theme?.secondaryInk ?? Color.secondary
+        let design = theme?.fontDesign ?? .rounded
         let radius = CGFloat(theme?.cardRadius ?? 10)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let cardFill = theme?.cardFill ?? Color.primary.opacity(isDark ? 0.065 : 0.045)
@@ -1019,13 +1035,13 @@ public struct PurahExternalSettingsCard<Content: View>: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundColor(theme?.primaryInk ?? .primary)
+                        .font(.system(size: 12, weight: .bold, design: design))
+                        .foregroundColor(ink)
 
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 9.5))
-                            .foregroundColor(theme?.secondaryInk ?? .secondary)
+                            .foregroundColor(secondary)
                     }
                 }
 
@@ -1050,25 +1066,36 @@ public struct PurahExternalSettingsCard<Content: View>: View {
 public struct PurahExternalSettingToggleRow: View {
     public let title: String
     public var subtitle: String?
+    public var theme: PurahExternalThemeTokens?
     @Binding public var isOn: Bool
 
-    public init(title: String, subtitle: String? = nil, isOn: Binding<Bool>) {
+    public init(
+        title: String,
+        subtitle: String? = nil,
+        theme: PurahExternalThemeTokens? = nil,
+        isOn: Binding<Bool>
+    ) {
         self.title = title
         self.subtitle = subtitle
+        self.theme = theme
         self._isOn = isOn
     }
 
     public var body: some View {
+        let ink = theme?.primaryInk ?? Color.primary
+        let secondary = theme?.secondaryInk ?? Color.secondary
+        let accent = theme?.primaryAccent ?? Color.accentColor
+        let design = theme?.fontDesign ?? .rounded
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                    .foregroundColor(.primary)
+                    .font(.system(size: 11.5, weight: .medium, design: design))
+                    .foregroundColor(ink)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1079,6 +1106,7 @@ public struct PurahExternalSettingToggleRow: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()
+                .tint(accent)
                 .accessibilityLabel(title)
         }
     }
@@ -1088,6 +1116,7 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
     public let title: String
     public var subtitle: String?
     public var badgeText: String?
+    public var theme: PurahExternalThemeTokens?
     public let options: [T]
     @Binding public var selection: T
     public let titleForOption: (T) -> String
@@ -1096,6 +1125,7 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
         title: String,
         subtitle: String? = nil,
         badgeText: String? = nil,
+        theme: PurahExternalThemeTokens? = nil,
         options: [T],
         selection: Binding<T>,
         titleForOption: @escaping (T) -> String
@@ -1103,23 +1133,28 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
         self.title = title
         self.subtitle = subtitle
         self.badgeText = badgeText
+        self.theme = theme
         self.options = options
         self._selection = selection
         self.titleForOption = titleForOption
     }
 
     public var body: some View {
+        let ink = theme?.primaryInk ?? Color.primary
+        let secondary = theme?.secondaryInk ?? Color.secondary
+        let accent = theme?.primaryAccent ?? Color.accentColor
+        let design = theme?.fontDesign ?? .rounded
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundColor(.primary)
+                        .font(.system(size: 11.5, weight: .medium, design: design))
+                        .foregroundColor(ink)
 
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(secondary)
                     }
                 }
 
@@ -1128,7 +1163,7 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
                 if let badge = badgeText, !badge.isEmpty {
                     Text(badge)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color.accentColor)
+                        .foregroundColor(accent)
                 }
             }
 
@@ -1142,17 +1177,17 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
                             }
                         } label: {
                             Text(titleForOption(opt))
-                                .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                                .foregroundColor(isSelected ? .white : .primary)
+                                .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: design))
+                                .foregroundColor(isSelected ? purahContrastInk(on: accent) : ink)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.04))
+                                        .fill(isSelected ? accent : ink.opacity(0.04))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .stroke(isSelected ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSelected ? 1.2 : 0.6)
+                                        .stroke(isSelected ? accent : ink.opacity(0.12), lineWidth: isSelected ? 1.2 : 0.6)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -1167,6 +1202,7 @@ public struct PurahExternalSettingPillPickerRow<T: Hashable>: View {
 public struct PurahExternalSettingSliderRow: View {
     public let title: String
     public var subtitle: String?
+    public var theme: PurahExternalThemeTokens?
     @Binding public var value: Double
     public let range: ClosedRange<Double>
     public var step: Double
@@ -1175,6 +1211,7 @@ public struct PurahExternalSettingSliderRow: View {
     public init(
         title: String,
         subtitle: String? = nil,
+        theme: PurahExternalThemeTokens? = nil,
         value: Binding<Double>,
         range: ClosedRange<Double>,
         step: Double = 1.0,
@@ -1182,6 +1219,7 @@ public struct PurahExternalSettingSliderRow: View {
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.theme = theme
         self._value = value
         self.range = range
         self.step = step
@@ -1189,17 +1227,21 @@ public struct PurahExternalSettingSliderRow: View {
     }
 
     public var body: some View {
+        let ink = theme?.primaryInk ?? Color.primary
+        let secondary = theme?.secondaryInk ?? Color.secondary
+        let accent = theme?.primaryAccent ?? Color.accentColor
+        let design = theme?.fontDesign ?? .rounded
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundColor(.primary)
+                        .font(.system(size: 11.5, weight: .medium, design: design))
+                        .foregroundColor(ink)
 
                     if let sub = subtitle {
                         Text(sub)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(secondary)
                     }
                 }
 
@@ -1207,14 +1249,15 @@ public struct PurahExternalSettingSliderRow: View {
 
                 Text(valueBadgeText)
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundColor(Color.accentColor)
+                    .foregroundColor(accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2.5)
-                    .background(Color.accentColor.opacity(0.12))
+                    .background(accent.opacity(0.12))
                     .cornerRadius(5)
             }
 
             Slider(value: $value, in: range, step: step)
+                .tint(accent)
                 .accessibilityLabel(title)
         }
     }
@@ -1224,6 +1267,7 @@ public struct PurahExternalSettingStepperRow: View {
     public let title: String
     public var subtitle: String?
     public var badgeText: String?
+    public var theme: PurahExternalThemeTokens?
     @Binding public var value: Double
     public let range: ClosedRange<Double>
     public let step: Double
@@ -1232,6 +1276,7 @@ public struct PurahExternalSettingStepperRow: View {
         title: String,
         subtitle: String? = nil,
         badgeText: String? = nil,
+        theme: PurahExternalThemeTokens? = nil,
         value: Binding<Double>,
         range: ClosedRange<Double>,
         step: Double = 1.0
@@ -1239,22 +1284,27 @@ public struct PurahExternalSettingStepperRow: View {
         self.title = title
         self.subtitle = subtitle
         self.badgeText = badgeText
+        self.theme = theme
         self._value = value
         self.range = range
         self.step = step
     }
 
     public var body: some View {
+        let ink = theme?.primaryInk ?? Color.primary
+        let secondary = theme?.secondaryInk ?? Color.secondary
+        let accent = theme?.primaryAccent ?? Color.accentColor
+        let design = theme?.fontDesign ?? .rounded
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                    .foregroundColor(.primary)
+                    .font(.system(size: 11.5, weight: .medium, design: design))
+                    .foregroundColor(ink)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(secondary)
                 }
             }
 
@@ -1264,12 +1314,13 @@ public struct PurahExternalSettingStepperRow: View {
                 if let badge = badgeText, !badge.isEmpty {
                     Text(badge)
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color.accentColor)
+                        .foregroundColor(accent)
                 }
 
                 Stepper("", value: $value, in: range, step: step)
                     .labelsHidden()
                     .controlSize(.small)
+                    .tint(accent)
             }
         }
     }
@@ -1281,6 +1332,7 @@ public struct PurahExternalSettingActionRow: View {
     public let buttonTitle: String
     public var systemIcon: String?
     public var role: String?
+    public var theme: PurahExternalThemeTokens?
     public let action: () -> Void
 
     public init(
@@ -1289,6 +1341,7 @@ public struct PurahExternalSettingActionRow: View {
         buttonTitle: String,
         systemIcon: String? = nil,
         role: String? = nil,
+        theme: PurahExternalThemeTokens? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -1296,20 +1349,26 @@ public struct PurahExternalSettingActionRow: View {
         self.buttonTitle = buttonTitle
         self.systemIcon = systemIcon
         self.role = role
+        self.theme = theme
         self.action = action
     }
 
     public var body: some View {
+        let ink = theme?.primaryInk ?? Color.primary
+        let secondary = theme?.secondaryInk ?? Color.secondary
+        let accent = theme?.primaryAccent ?? Color.accentColor
+        let danger = theme?.dangerAccent ?? Color.red
+        let design = theme?.fontDesign ?? .rounded
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                    .foregroundColor(.primary)
+                    .font(.system(size: 11.5, weight: .medium, design: design))
+                    .foregroundColor(ink)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(secondary)
                 }
             }
 
@@ -1322,18 +1381,18 @@ public struct PurahExternalSettingActionRow: View {
                             .font(.system(size: 10, weight: .semibold))
                     }
                     Text(buttonTitle)
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 10.5, weight: .semibold, design: design))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(role == "destructive" ? Color.red.opacity(0.15) : (role == "accent" ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06)))
+                        .fill(role == "destructive" ? danger.opacity(0.15) : (role == "accent" ? accent.opacity(0.15) : ink.opacity(0.06)))
                 )
-                .foregroundColor(role == "destructive" ? Color.red : (role == "accent" ? Color.accentColor : .primary))
+                .foregroundColor(role == "destructive" ? danger : (role == "accent" ? accent : ink))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(role == "destructive" ? Color.red.opacity(0.4) : (role == "accent" ? Color.accentColor.opacity(0.4) : Color.primary.opacity(0.15)), lineWidth: 0.8)
+                        .stroke(role == "destructive" ? danger.opacity(0.4) : (role == "accent" ? accent.opacity(0.4) : ink.opacity(0.15)), lineWidth: 0.8)
                 )
             }
             .buttonStyle(.plain)

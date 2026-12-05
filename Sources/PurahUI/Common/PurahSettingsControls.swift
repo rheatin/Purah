@@ -386,6 +386,77 @@ public struct PurahThemedSliderRow: View {
 }
 
 // MARK: - Standardized Setting Toggle Row
+/// Theme-native checkbox used where a switch would be too heavy.
+///
+/// macOS draws `ToggleStyle.checkbox` with the system accent, which ignores
+/// Purah's theme accent entirely. This style keeps the checkbox shape but
+/// resolves every colour and font through `PurahSurfaceTokens`.
+public struct PurahCheckboxToggleStyle: ToggleStyle {
+    public var helpText: String
+
+    public init(helpText: String) {
+        self.helpText = helpText
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        PurahCheckboxToggleBody(configuration: configuration, helpText: helpText)
+    }
+}
+
+private struct PurahCheckboxToggleBody: View {
+    let configuration: ToggleStyle.Configuration
+    let helpText: String
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let ink = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 7) {
+                shape
+                    .fill(configuration.isOn
+                          ? tokens.primaryAccent.opacity(tokens.isDark ? 0.26 : 0.16)
+                          : tokens.controlFill)
+                    .frame(width: 14, height: 14)
+                    .overlay(
+                        shape.strokeBorder(
+                            configuration.isOn
+                                ? tokens.primaryAccent.opacity(0.9)
+                                : tokens.cardBorder,
+                            lineWidth: max(0.75, tokens.geometry.borderWidth)
+                        )
+                    )
+                    .overlay {
+                        if configuration.isOn {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(ink)
+                        }
+                    }
+
+                configuration.label
+                    .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .contentShape(Rectangle())
+            .opacity(isHovered ? 1.0 : 0.92)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(PurahMotionPolicy.hover, value: isHovered)
+        .help(helpText)
+        .accessibilityAddTraits(configuration.isOn ? [.isSelected] : [])
+    }
+}
+
 public struct PurahSettingToggleRow: View {
     public let title: String
     public var subtitle: String?

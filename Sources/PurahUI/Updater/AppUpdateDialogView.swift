@@ -43,7 +43,7 @@ public struct AppUpdateDialogView: View {
                 Spacer()
             }
 
-            Divider()
+            hairline
 
             // Content based on state.
             //
@@ -67,7 +67,7 @@ public struct AppUpdateDialogView: View {
                             .font(.system(size: 34))
                             .foregroundColor(tokens.hudSecondaryInk)
                         Text("updater.idle".localized)
-                            .font(.subheadline)
+                            .font(tokens.bodyFont(size: 11.5, weight: .regular))
                             .foregroundColor(tokens.hudSecondaryInk)
                             .multilineTextAlignment(.center)
                     }
@@ -76,8 +76,9 @@ public struct AppUpdateDialogView: View {
                 case .checking:
                     VStack(spacing: 12) {
                         ProgressView()
+                            .tint(tokens.primaryAccent)
                         Text("updater.checking".localized)
-                            .font(.caption)
+                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
@@ -88,7 +89,7 @@ public struct AppUpdateDialogView: View {
                             .font(.system(size: 36))
                             .foregroundColor(tokens.successAccent)
                         Text("updater.upToDate".localized)
-                            .font(.subheadline)
+                            .font(tokens.bodyFont(size: 11.5, weight: .medium))
                             .foregroundColor(tokens.hudPrimaryInk)
                             .multilineTextAlignment(.center)
                     }
@@ -98,11 +99,11 @@ public struct AppUpdateDialogView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("updater.newVersion".localized)
-                                .font(.headline)
-                                .foregroundColor(.accentColor)
+                                .font(tokens.displayFont(size: 13, weight: .bold))
+                                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                             Spacer()
                             Text("updater.released".localized)
-                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .font(tokens.monoFont(size: 9.5, weight: .semibold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(tokens.warningAccent.opacity(0.18))
@@ -114,7 +115,7 @@ public struct AppUpdateDialogView: View {
                             Text(release.normalizedSHA256 == nil
                                  ? "updater.manualOnly".localized
                                  : "updater.manualOnlyUnsigned".localized)
-                                .font(.caption)
+                                .font(tokens.bodyFont(size: 10, weight: .regular))
                                 .foregroundColor(tokens.hudSecondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if !updater.hasVerifiedPublisher {
@@ -123,7 +124,7 @@ public struct AppUpdateDialogView: View {
                             // signature is verified for integrity rather than
                             // for a publisher that does not exist.
                             Text("updater.unsignedBuildNote".localized)
-                                .font(.caption)
+                                .font(tokens.bodyFont(size: 10, weight: .regular))
                                 .foregroundColor(tokens.hudSecondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -155,11 +156,12 @@ public struct AppUpdateDialogView: View {
                         // happening" without saying how much is left.
                         ProgressView(value: progress > 0 ? progress : nil)
                             .progressViewStyle(.linear)
+                            .tint(tokens.primaryAccent)
                             .frame(width: 260)
                         Text(progress > 0
                              ? String(format: "updater.downloadingPercent".localized, Int((progress * 100).rounded()))
                              : "updater.downloading".localized)
-                            .font(.system(.subheadline, design: .monospaced))
+                            .font(tokens.monoFont(size: 11, weight: .regular))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
@@ -168,8 +170,9 @@ public struct AppUpdateDialogView: View {
                     VStack(spacing: 12) {
                         ProgressView()
                             .progressViewStyle(.circular)
+                            .tint(tokens.primaryAccent)
                         Text("updater.replacing".localized)
-                            .font(.subheadline.weight(.medium))
+                            .font(tokens.bodyFont(size: 11.5, weight: .medium))
                             .foregroundColor(tokens.hudPrimaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
@@ -180,7 +183,7 @@ public struct AppUpdateDialogView: View {
                             .foregroundColor(tokens.dangerAccent)
                             .font(.largeTitle)
                         Text(String(format: "updater.checkFailed".localized, error))
-                            .font(.caption)
+                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
@@ -192,7 +195,7 @@ public struct AppUpdateDialogView: View {
             // the bottom edge instead of floating above a dead band.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
+            hairline
 
             // Bottom Buttons
             HStack {
@@ -203,35 +206,28 @@ public struct AppUpdateDialogView: View {
                         set: { updater.isAutoCheckEnabled = $0 }
                     )
                 )
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-                .font(.caption)
-                .foregroundColor(tokens.hudSecondaryInk)
+                .toggleStyle(
+                    PurahCheckboxToggleStyle(
+                        helpText: "general.startup.autoUpdate.title".localized
+                    )
+                )
 
                 Spacer()
 
-                Button("Close") {
-                    onClose()
-                }
-                .buttonStyle(.tactile)
-                .foregroundColor(tokens.hudSecondaryInk)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                secondaryActionButton("Close", action: onClose)
 
                 switch updater.state {
                 case .updateAvailable(let release):
-                    Button("Update & Restart") {
+                    primaryActionButton("Update & Restart") {
                         Task {
                             await updater.downloadAndInstall(release: release)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
 
                 case .manualUpdateRequired(let release):
-                    Button("updater.button.download".localized) {
+                    primaryActionButton("updater.button.download".localized) {
                         NSWorkspace.shared.open(release.downloadURL)
                     }
-                    .buttonStyle(.borderedProminent)
 
                 case .downloading, .installing, .checking:
                     // Nothing to press: the dialog is working. Offering a
@@ -246,19 +242,19 @@ public struct AppUpdateDialogView: View {
                         HStack(spacing: 6) {
                             ProgressView()
                                 .controlSize(.small)
+                                .tint(tokens.primaryAccent)
                             Text("updater.checking".localized)
-                                .font(.caption)
+                                .font(tokens.bodyFont(size: 10.5, weight: .regular))
                                 .foregroundColor(tokens.hudSecondaryInk)
                         }
                     } else {
-                        Button("updater.button.check".localized) {
+                        primaryActionButton("updater.button.check".localized) {
                             Task {
                                 // The person pressed the button: never rate-limit
                                 // them to the quarter-hour floor.
                                 await updater.checkForUpdates(force: true)
                             }
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 }
             }
@@ -287,5 +283,45 @@ public struct AppUpdateDialogView: View {
             // is exactly what left the spinner running when a check leaked.
             await updater.checkForUpdates(force: true)
         }
+    }
+
+    private var hairline: some View {
+        Rectangle()
+            .fill(tokens.hairlineBorder)
+            .frame(height: max(0.5, CGFloat(tokens.geometry.borderWidth)))
+    }
+
+    private func primaryActionButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+        }
+        .buttonStyle(
+            TactileKeycapButtonStyle(
+                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                fillColor: tokens.primaryAccent.opacity(tokens.isDark ? 0.28 : 0.16),
+                borderColor: tokens.primaryAccent.opacity(0.78)
+            )
+        )
+    }
+
+    private func secondaryActionButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+        }
+        .buttonStyle(
+            TactileKeycapButtonStyle(
+                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                fillColor: tokens.controlFill,
+                borderColor: tokens.cardBorder
+            )
+        )
     }
 }

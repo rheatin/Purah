@@ -76,7 +76,6 @@ public struct FloatingScrollToBottomButton: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
-
     public var body: some View {
         let effectiveAccent = accentColor.adaptiveInk(for: tokens.colorScheme)
         Button(action: action) {
@@ -557,7 +556,7 @@ public struct InteractiveMarkdownPreviewView: View {
         case .italic(let str):
             run = AttributedString(str)
             run.inlinePresentationIntent = .emphasized
-            run.swiftUI.font = .system(size: fontSize, weight: isBold ? .bold : .regular)
+            run.swiftUI.font = .system(size: fontSize, weight: isBold ? .bold : .regular).italic()
             run.swiftUI.foregroundColor = baseColor ?? .primary.opacity(0.86)
 
         case .code(let str):
@@ -1146,6 +1145,42 @@ public struct MarkdownCodeBlockView: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
+    private func highlightedCode() -> AttributedString {
+        let typography = NotesEditorTypography.resolve(
+            tokens: tokens,
+            overrideFontFamily: nil,
+            bodySize: 11.0
+        )
+        let ink = NotesEditorInk(
+            primary: NSColor(tokens.hudPrimaryInk),
+            secondary: NSColor(tokens.hudSecondaryInk)
+        )
+        let highlighted = QuickNotesMarkdownHelper.highlightedCode(
+            code,
+            typography: typography,
+            ink: ink
+        )
+
+        var result = AttributedString()
+        let fullRange = NSRange(location: 0, length: highlighted.length)
+        highlighted.enumerateAttributes(in: fullRange, options: []) { attributes, range, _ in
+            let substring = (highlighted.string as NSString).substring(with: range)
+            var run = AttributedString(substring)
+            if let font = attributes[.font] as? NSFont {
+                var swiftUIFont = Font(font)
+                if (attributes[.obliqueness] as? CGFloat ?? 0) > 0,
+                   !font.fontDescriptor.symbolicTraits.contains(.italic) {
+                    swiftUIFont = swiftUIFont.italic()
+                }
+                run.swiftUI.font = swiftUIFont
+            }
+            if let color = attributes[.foregroundColor] as? NSColor {
+                run.swiftUI.foregroundColor = Color(nsColor: color)
+            }
+            result += run
+        }
+        return result
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1197,9 +1232,7 @@ public struct MarkdownCodeBlockView: View {
 
             // Body
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(tokens.monoFont(size: 10.5, weight: .regular))
-                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.92))
+                Text(highlightedCode())
                     .textSelection(.enabled)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
