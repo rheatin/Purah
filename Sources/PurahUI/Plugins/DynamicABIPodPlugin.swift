@@ -517,6 +517,14 @@ public struct PurahABIThemeTokens: Codable, Equatable, Sendable {
 
 public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     public let pluginId: String
+    /// The ABI generation of the host that produced this payload.
+    ///
+    /// A plugin can be older than the host or newer than it. Without this
+    /// field the only way to tell was to probe for a symbol and guess.
+    public let hostABIVersion: String
+    /// Capability names this host actually implements, from
+    /// `PurahPluginABI.capabilities`. Branch on these, not on the version.
+    public let capabilities: [String]
     public let edge: String            // "left" or "right"
     public let railWidth: Double
     public let slotHeight: Double
@@ -547,6 +555,8 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
 
     public init(
         pluginId: String,
+        hostABIVersion: String = PurahPluginABI.current,
+        capabilities: [String] = PurahPluginABI.capabilities,
         edge: String,
         railWidth: Double,
         slotHeight: Double,
@@ -565,6 +575,8 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
         theme: PurahABIThemeTokens? = nil
     ) {
         self.pluginId = pluginId
+        self.hostABIVersion = hostABIVersion
+        self.capabilities = capabilities
         self.edge = edge
         self.railWidth = railWidth
         self.slotHeight = slotHeight
@@ -794,15 +806,11 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
 
     private let railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
     private let makeDrawerViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
-    private let makeAccessoryViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
-    private let makeTrailingViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
     private let onRailTapFn: (@convention(c) () -> Void)?
 
     private let makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
     private let makeSettingsViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
     private let makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
-    private let makeAccessoryViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
-    private let makeTrailingViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
     private let onMountFn: (@convention(c) () -> Void)?
     private let onUnmountFn: (@convention(c) () -> Void)?
 
@@ -846,17 +854,11 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public init(
         manifest: PurahPluginManifest,
         railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
-        makeRailViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
         makeDrawerViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
-        makeAccessoryViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
-        makeTrailingViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
         onRailTapFn: (@convention(c) () -> Void)? = nil,
-        makeRailViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
         makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
         makeSettingsViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
         makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
-        makeAccessoryViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
-        makeTrailingViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
         onMountFn: (@convention(c) () -> Void)? = nil,
         onUnmountFn: (@convention(c) () -> Void)? = nil,
         steppedItemsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
@@ -880,17 +882,11 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     ) {
         self.manifest = manifest
         self.railBarStateFn = railBarStateFn
-        _ = makeRailViewFn
-        _ = makeRailViewWithContextFn
         self.makeDrawerViewFn = makeDrawerViewFn
-        self.makeAccessoryViewFn = makeAccessoryViewFn
-        self.makeTrailingViewFn = makeTrailingViewFn
         self.onRailTapFn = onRailTapFn
         self.makeDrawerViewWithContextFn = makeDrawerViewWithContextFn
         self.makeSettingsViewFn = makeSettingsViewFn
         self.makeSettingsViewWithContextFn = makeSettingsViewWithContextFn
-        self.makeAccessoryViewWithContextFn = makeAccessoryViewWithContextFn
-        self.makeTrailingViewWithContextFn = makeTrailingViewWithContextFn
         self.onMountFn = onMountFn
         self.onUnmountFn = onUnmountFn
         self.steppedItemsFn = steppedItemsFn
@@ -1249,7 +1245,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         guard onPollingTickFn != nil, let interval = manifest.pollingInterval, interval > 0 else {
             return nil
         }
-        return interval
+        return max(interval, PurahPluginManifest.minimumPollingInterval)
     }
 
     public func onPollingTick(store: PurahWorkspaceStore) async {

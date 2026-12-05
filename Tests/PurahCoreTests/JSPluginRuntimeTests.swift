@@ -169,6 +169,77 @@ struct JSPluginRuntimeTests {
         #expect(PurahDeclarativeNode.decodeList(#"[{"type":"unknown"}]"#).isEmpty)
     }
 
+    @Test("Declarative node boundary rejects oversized and deeply nested payloads")
+    func testDeclarativeNodeBoundaryLimits() {
+        // 32 arrays plus the node object is one past the documented ceiling.
+        let tooDeep = String(repeating: "[", count: 32)
+            + #"{"type":"divider"}"#
+            + String(repeating: "]", count: 32)
+        #expect(PurahDeclarativeNode.decodeList(tooDeep).isEmpty)
+
+        // At the ceiling the raw boundary still accepts the payload. Nested
+        // arrays are not node types, so this checks the depth scan itself.
+        let atLimit = String(repeating: "[", count: 31)
+            + #"{"type":"divider"}"#
+            + String(repeating: "]", count: 31)
+        #expect(PurahDeclarativeNode.isWithinBoundary(atLimit))
+        #expect(!PurahDeclarativeNode.isWithinBoundary(tooDeep))
+
+        // Brackets inside a string are text, not nesting.
+        let quoted = "{\"type\":\"text\",\"text\":\""
+            + String(repeating: "[", count: 64)
+            + "\"}"
+        #expect(PurahDeclarativeNode.decode(quoted) != nil)
+
+        let oversized = String(
+            repeating: "x",
+            count: PurahDeclarativeNode.maximumPayloadBytes + 1
+        )
+        #expect(PurahDeclarativeNode.decode(oversized) == nil)
+        #expect(PurahDeclarativeNode.decodeList(oversized).isEmpty)
+    }
+
+    @Test("A runaway JavaScript loop is terminated instead of blocking the host")
+    func testRunawayScriptHitsExecutionTimeLimit() {
+        let defaults = TestDefaults.make("test_js_runaway")
+        let sandbox = JSPluginSandbox(
+            pluginId: "com.test.runaway",
+            source: "module.exports = { spin: function() { while (true) {} } };",
+            userDefaults: defaults
+        )
+        defer { sandbox.invalidate() }
+
+        let start = Date()
+        let result = sandbox.callJSON("spin")
+        let elapsed = Date().timeIntervalSince(start)
+
+        #expect(result == nil)
+        #expect(elapsed < 5.0)
+        #expect(sandbox.lastError != nil)
+    }
+
+    @Test("Sandbox storage quotas reject oversized values without touching the store")
+    func testSandboxStorageQuota() {
+        let defaults = TestDefaults.make("test_js_storage_quota")
+        let sandbox = JSPluginSandbox(
+            pluginId: "com.test.quota",
+            source: """
+            module.exports = {
+                write: function(size) { purah.storage.set("blob", new Array(size + 1).join("x")); },
+                read: function() { return purah.storage.get("blob"); }
+            };
+            """,
+            userDefaults: defaults
+        )
+        defer { sandbox.invalidate() }
+
+        _ = sandbox.callJSON("write", extraArgs: [JSPluginSandbox.maximumStorageValueBytes + 1])
+        #expect(sandbox.storage.string(forKey: "blob") == nil)
+        #expect(sandbox.lastError?.contains("byte limit") == true)
+
+        _ = sandbox.callJSON("write", extraArgs: [16])
+        #expect(sandbox.storage.string(forKey: "blob") != nil)
+    }
     @Test("PurahJSPluginRuntimeState distinguishes ready and error states")
     func testRuntimeStateEquatable() {
         #expect(PurahJSPluginRuntimeState.ready == .ready)

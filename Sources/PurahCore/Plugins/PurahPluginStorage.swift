@@ -40,6 +40,17 @@ public struct ScopedPluginStorage: PurahPluginStorage {
         }
     }
 
+    /// Keys this plugin has written, without the storage prefix.
+    ///
+    /// Used by the JavaScript sandbox to enforce a key-count quota at the
+    /// boundary. Built-in pods never call this, so their storage is unchanged.
+    public func allKeys() -> [String] {
+        let prefix = "purah.plugin.\(pluginId)."
+        return defaults.dictionaryRepresentation().keys.compactMap { key in
+            key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
+        }
+    }
+
     public func double(forKey key: String) -> Double {
         defaults.double(forKey: fullKey(key))
     }

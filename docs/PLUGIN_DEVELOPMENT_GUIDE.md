@@ -168,7 +168,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
 | `minimumDrawerHeight` | `Double?` (可选，缺省 `120.0`) | 必须 `>= 120.0`（低于 120 会被宿主钳制到 `120.0`） |
 | `preferredDrawerHeight` | `Double?` (可选，缺省 `max(min * 1.5, min + 24.0)`) | 必须严格大于 `minimumDrawerHeight`（建议 `>= minimumDrawerHeight + 60`，宿主保底 `+24.0`） |
 | `defaultDecomposed` | `Bool?` (可选) | `true` \| `false`（缺省等价 `false`，即遵循默认合并法则） |
-| `pollingInterval` | `Double?` (可选) | 宿主代管轮询周期（秒），需导出 `onPollingTick`（Track 1）或 `purahOnPollingTick`（Track 2） |
+| `pollingInterval` | `Double?` (可选) | 宿主代管轮询周期（秒），需导出 `onPollingTick`（Track 1）或 `purahOnPollingTick`（Track 2）。低于 `1.0` 会被钳制到 `1.0` |
 | `usesAI` | `Bool` (可选，默认 `false`) | Track 2 调用 `PurahHostBridge.shared.askAI` 前必须设为 `true` |
 | `supportsAlerts` | `Bool` (可选，默认 `false`) | 声明后才会出现在设置的单 Pod 提醒通道列表中 |
 | `alertStyle` | `String?` (可选) | `"breathingBeacon"` \| `"sonarWave"` \| `"subtleGlow"` |
@@ -348,7 +348,7 @@ module.exports = {
 | `onRailTap` | `(subItemId, ctx)` | `boolean` | 8pt 轨条点击回调（复合模式下 `subItemId` 为 `null`）。返回 `true` 抑制宿主默认展开与震动，返回 `false` 保留默认行为；调用后宿主自动刷新 |
 | `onMount` | `()` | `void` | Pod 挂载到边轨时调用 |
 | `onUnmount` | `()` | `void` | Pod 从边轨卸载时调用 |
-| `onPollingTick` | `(ctx)` | `void` | 宿主代管定时回调，需在 `manifest.json` 声明 `pollingInterval > 0`（秒，建议倒计时用 `1.0`，普通指标用 `>= 10.0`）。只要 Pod 处于启用状态，**即使抽屉收起也会按周期执行**，且每次执行后宿主自动递增 `renderRevision` |
+| `onPollingTick` | `(ctx)` | `void` | 宿主代管定时回调，需在 `manifest.json` 声明 `pollingInterval > 0`（秒，`1.0` 为下限，普通指标建议 `>= 10.0`）。只要 Pod 处于启用状态，**即使抽屉收起也会按周期执行**，且每次执行后宿主自动递增 `renderRevision` |
 | `dynamicBarColorHex` | `(ctx)` | `"#RRGGBB" \| null` | 动态覆盖轨条颜色；导出后自动启用 `usesAdaptiveTelemetryColor` |
 | `dynamicAccentColorHex` | `(ctx)` | `"#RRGGBB" \| null` | 动态覆盖 Pod 强调色（未开启 Monochrome 且用户未手动自定义 Pod 颜色时生效） |
 
@@ -643,6 +643,10 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
 
 public struct PurahExternalContext: Codable, Sendable {
     public let pluginId: String
+    /// 生成此载荷的宿主 ABI 代际
+    public let hostABIVersion: String
+    /// 宿主实际实现的能力名列表
+    public let capabilities: [String]
     public let edge: String            // "left" or "right"
     public let railWidth: Double
     public let slotHeight: Double
@@ -667,6 +671,9 @@ public struct PurahExternalContext: Codable, Sendable {
     public static func decode(from cString: UnsafePointer<CChar>) -> PurahExternalContext?
 }
 ```
+
+两个新字段都带默认值（`"1"` 与 `[]`），旧宿主写入的载荷仍可解码。请把
+`capabilities` 当作权威能力列表，`hostABIVersion` 只用于诊断与粗粒度回退。
 
 ### 4.3 核心实时响应模式：`purahUpdateContext` + `@Observable` 会话容器（必学！）
 
@@ -735,12 +742,44 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 
 ## 5. Track 2：完整 C-ABI 符号规范与 JSON 契约
 
+### 5.0 ABI 代际与能力协商
+
+ABI 版本号是**主代际**，不是 App 版本。只有当改动会破坏旧插件时才会进位。
+
+| 代际 | 新增能力 | 仍可加载 |
+| :--- | :--- | :--- |
+| **v1** | 复合抽屉、轨条状态、宿主动作桥 | 是 |
+| **v2** | 顶栏配件/工具、声明式设置、分档芯片、总览 | 是 |
+| **v3** | 实时 `context.theme`、`context.capabilities`、`grantedPermissions`、AI 回复链路 | 是 |
+
+`PurahPluginABI.supportedMajorVersions` 为 `1...3`。未导出
+`purahPluginABIVersion` 视为 v1；声明的主版本超出范围会在 `dlopen`
+阶段以 `incompatibleABI` 拒绝，而不是按不兼容的函数表调用。`"2.0.1"` 兼容，
+`"4"`、`"0"` 与非数字字符串不兼容。
+
+**按能力分支，不要按版本号分支。** 上下文新增 `hostABIVersion` 与
+`capabilities`。未来宿主可能新增能力而不进位，所以
+`hostABIVersion >= 3` 是比“能力是否存在”更弱的判断：
+
+```swift
+guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else {
+    return fallbackDrawer
+}
+```
+
+宿主公布 14 项能力名：`context.live`、`context.themeTokens`、
+`context.grantedPermissions`、`drawer.composite`、`drawer.stepped`、
+`drawer.overview`、`header.accessory`、`header.trailing`、
+`settings.schema`、`rail.state`、`rail.dynamicColor`、`polling.hostTimer`、
+`ai.ask`、`alerts.edge`。唯一权威列表在 `PurahPluginABI.capabilities`；
+SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
+
 ### 5.1 C-ABI 导出符号全表（`PluginDynamicLoader` 通过 `dlsym` 发现）
 
 | C-ABI 导出符号名 | 函数签名 | 必须 / 可选 | 作用与调度时机 |
 | :--- | :--- | :--- | :--- |
 | `purahPluginManifestJSON` | `() -> UnsafePointer<CChar>` | **必须** | 导出插件静态 JSON 清单元数据 |
-| `purahPluginABIVersion` | `() -> UnsafePointer<CChar>` | **推荐** | 返回当前 C-ABI 主版本号 `"1"` |
+| `purahPluginABIVersion` | `() -> UnsafePointer<CChar>` | **推荐** | 返回当前 C-ABI 主版本号 `"3"`；缺省视为 v1 |
 | `purahSetHostActionBridge` | `(PurahABIHostActionCallback) -> Void` | **推荐** | 宿主注入动作回调派发器（已内置于 `PurahExternalPluginSDK.swift`，无需重复定义） |
 | `purahCreateDrawerViewWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer` | **必须** | 接收上下文 JSON，返回复合抽屉纯主体视图的 retained `NSHostingView` 指针 |
 | `purahCreateDrawerView` | `() -> UnsafeMutableRawPointer` | 可选 | 无上下文回退工厂 |
@@ -757,6 +796,7 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 | `purahDecomposedPolicyJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `PurahExternalDecomposedPolicy` JSON（加载时读取一次） |
 | `purahCreateSteppedRowAccessoryWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选 | `(contextJSON, subItemId)` → 分档单行卡片右侧内联操作视图（齿轮/图钉左侧）；未知 id 返回 `nil` |
 | `purahCreateSteppedDrawerContentWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选 | `(contextJSON, subItemId)` → 仅在芯片拉高（`bodyHeight >= 48pt`）时渲染于单行下方的渐进主体；未知 id 返回 `nil` |
+| `purahCreateSteppedDrawerViewWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选（遗留） | v2 之前的旧名，作为内容工厂别名接受；新插件应导出 `purahCreateSteppedDrawerContentWithContext` |
 | `purahCreateOverviewDrawerContentWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选 | `+N more` 合并总览抽屉的纯列表内容（严禁自绘第二个顶栏，必须过滤 `context.visibleSubItemIds`） |
 | `purahOnRailBarTapWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | 可选 | `(contextJSON, subItemId)` 点击回调；返回非零 (`1`) 抑制宿主默认展开与震动，返回 `0` 走默认逻辑 |
 | `purahOnRailBarTap` | `() -> Void` | 可选 | 无上下文版轨条点击回调 |
@@ -764,6 +804,20 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 | `purahDynamicBarColorHex` / `purahDynamicAccentColorHex` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `"#RRGGBB"` 覆盖动态轨条色或强调色（空串或 `nil` 回退清单颜色） |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | 可选 | 宿主代管定时回调（配合清单 `pollingInterval` 使用；禁止插件私自创建 `Timer`） |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | 可选 | `(requestId, answer, error)` — 接收 `PurahHostBridge.shared.askAI` 的异步回复 |
+
+> **已废弃的视图工厂**：轨条、顶栏配件与顶栏工具由宿主统一绘制，插件只返回
+> JSON 描述（`purahRailBarStateJSON`、`purahHeaderAccessoryJSON`、
+> `purahHeaderTrailingItemsJSON`）。`purahCreateRailView`、
+> `purahCreateRailViewWithContext`、`purahCreateHeaderAccessoryView`、
+> `purahCreateHeaderAccessoryViewWithContext`、`purahCreateHeaderTrailingView`、
+> `purahCreateHeaderTrailingViewWithContext` 不再被查找或调用。仍导出它们的
+> 旧插件可以继续加载，这些符号会被忽略。
+
+> **加载与信任边界**：插件以 `RTLD_LOCAL` 打开，不能把符号发布到宿主的全局
+> 命名空间，也不能插桩另一个插件。宿主动作桥会拒绝本进程未加载的
+> `pluginId`，因此动态库无法驱动内置 Pod 或其他插件的 Pod。内置 Pod 拥有的
+> ID（`vitals`、`scripts`、`terminal`、`notes`、`shelf`、`music`、`calendar`、
+> `todo`、`clipboard`、`ai`）在安装阶段直接拒绝。
 
 > ⚠️ **C 字符串与视图指针内存安全铁律**：
 > 1. 凡是返回静态 C 字符串（如 ABI 版本、清单 JSON、固定色值）的函数，请使用 Swift 6 线程安全的 `PurahCStringPool.internStatic(_:)`；返回动态 JSON 的函数请使用 `.toCString()` / `.encodeListToCString(...)`（底层由 `PurahCStringPool.publishTransient(_:)` 64 槽环形缓冲区托管）。**绝不要返回 `withCString { ... }` 闭包内部的局部悬垂指针，也不要依赖 `(str as NSString).utf8String` 的 autorelease 生命周期**！
@@ -855,6 +909,25 @@ PurahExternalDecomposedPolicy(
 ### 5.5 系统权限与签名说明
 - **TCC 权限模型**：由于 macOS 将所有 TCC 授权归属于宿主 App (`com.rheatin.purah`)，外部 `.dylib` 不能自行弹窗申请权限。插件在清单 `"permissions"` 中声明所需能力后，用户可在 **系统 → 权限** 面板授予；运行时通过 `context.grantedPermissions` 判断是否已获授权。
 - **代码签名与 Hardened Runtime**：Purah 宿主在 `Purah.entitlements` 中已配置 `com.apple.security.cs.disable-library-validation` 以支持本地 `Dev: Load Package...` 加载未绑定 Team ID 的插件动态库；但加载器仍通过 `SecStaticCodeCheckValidity` 校验二进制完整性（`swift build -c release` 在 Apple Silicon macOS 上会自动生成合法 ad-hoc 签名，切勿剥离签名）。
+
+### 5.6 沙箱插件的运行时上限
+
+以下上限由宿主在边界强制执行，插件无需配置，内置 Pod 不受影响。
+
+| 限制项 | 数值 | 超限行为 |
+| :--- | :--- | :--- |
+| JavaScript 单次入口执行时长 | 2 秒 | 死循环被终止（`JavaScript execution terminated.`），抽屉进入错误态 |
+| 声明式节点载荷 | 512 KiB，嵌套深度 32 | 超限 JSON 在 `JSONDecoder` 递归前被拒绝 |
+| 单个存储值 | 256 KiB | 丢弃写入并记录运行时错误 |
+| 每插件存储键数 | 256 | 超出后拒绝新键 |
+| 日志输出 | 每分钟 200 条 | 其余消息被抑制，每个窗口只提示一次 |
+| 轮询间隔 | 最低 1 秒 | 低于 1 的 `pollingInterval` 被钳制，不会拒绝加载 |
+
+执行时限通过运行时解析的 `JSContextGroupSetExecutionTimeLimit` 安装；系统若
+不提供该符号，宿主记录警告并继续加载插件。
+
+`purah.log` 与 `console.*` 每个插件共用一个令牌桶。请把它们用于诊断，
+不要在每帧渲染里持续输出；变化的状态应放进渲染节点。
 
 ---
 
@@ -1079,7 +1152,7 @@ private let manifestJSON = """
 
 @_cdecl("purahPluginABIVersion")
 public func purahPluginABIVersion() -> UnsafePointer<CChar> {
-    return PurahCStringPool.internStatic("1")
+    return PurahExternalPluginABI.abiVersion()
 }
 
 @_cdecl("purahPluginManifestJSON")
@@ -1220,7 +1293,7 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 1. **[ ] SDK 原样拷贝**：`PurahExternalPluginSDK.swift` 从 `Purah.app` 或官方仓库**逐字原样拷贝**至 `Sources/<Target>/PurahExternalPluginSDK.swift`，未删改任何类型与符号。
 2. **[ ] Package 类型正确**：`Package.swift` 声明 `.library(name: "<Target>", type: .dynamic, targets: ["<Target>"])`、`platforms: [.macOS(.v14)]` 且 `dependencies: []`（零外部包依赖）。
 3. **[ ] 零编译错误与零警告**：`swift build -c release` 退出码为 `0` 且无任何 Swift 6 并发或弃用警告。
-4. **[ ] 必需 C-ABI 符号全部导出**：`nm -gU` 确认至少包含 `_purahPluginManifestJSON`、`_purahPluginABIVersion`（返回 `"1"`）、`_purahCreateDrawerViewWithContext`、`_purahUpdateContext`、`_purahSetHostActionBridge`。
+4. **[ ] 必需 C-ABI 符号全部导出**：`nm -gU` 确认至少包含 `_purahPluginManifestJSON`、`_purahPluginABIVersion`（返回 `"3"`）、`_purahCreateDrawerViewWithContext`、`_purahUpdateContext`、`_purahSetHostActionBridge`。
 5. **[ ] 清单字段合法且无碰撞**：`id` 满足 `1~64` 字符 `[A-Za-z0-9._-]` 且不与内置 ID 冲突；`defaultEdge`、`preferredZone`、`category`、`permissions`、`alertStyle` 拼写与大小写完全符合第 2 节规范表。
 6. **[ ] 高度区间合法 (`minimumDrawerHeight >= 120` & `preferred > minimum`)**：复合抽屉明确满足 `minimumDrawerHeight >= 120.0` 且 `preferredDrawerHeight >= minimumDrawerHeight + 24.0`，绝不设成相等。
 7. **[ ] 最小高度零裁剪与双态可滚动**：在 `minimumDrawerHeight` 下核心控件不被裁切；复合抽屉、`+N more` 总览与分档主体在内容超出当前 `slotHeight` 时必须可顺滑纵向滚动（无双层嵌套 `ScrollView` 死锁），且顶栏标题不因过长徽标或过多按钮被截断。

@@ -15,6 +15,14 @@ public final class JSPluginSandbox {
     public let pluginId: String
     public let storage: ScopedPluginStorage
 
+    /// Quotas enforced at the JS boundary.
+    ///
+    /// `ScopedPluginStorage` is shared with built-in pods, so the limits live
+    /// here instead of in the store. They stop one script from turning the
+    /// plugin's `UserDefaults` partition into unbounded disk usage.
+    static let maximumStorageValueBytes = 256 * 1024
+    static let maximumStorageKeys = 256
+
     public private(set) var lastError: String?
     public private(set) var didFailInitialLoad: Bool = false
     public private(set) var storageMutationRevision: UInt64 = 0
@@ -61,6 +69,7 @@ public final class JSPluginSandbox {
         self.virtualMachine = vm
         self.context = ctx
 
+        Self.installExecutionTimeLimit(on: ctx, pluginId: pluginId)
         installExceptionHandler(on: ctx)
         installHostBridge(on: ctx)
         installRuntimePrelude(on: ctx)
@@ -228,6 +237,44 @@ public final class JSPluginSandbox {
 
     // MARK: - Private Setup
 
+    /// Upper bound on one synchronous JavaScript entry point.
+    ///
+    /// A plugin runs in-process on the main actor, so `while (true) {}` in an
+    /// exported render function hangs the whole app with no exception to
+    /// catch. `JSContextGroupSetExecutionTimeLimit` is not in the public
+    /// JavaScriptCore headers, but it is present in every shipping macOS
+    /// build, so it is resolved at runtime rather than linked. When it is
+    /// unavailable the sandbox keeps the old behaviour instead of refusing to
+    /// load plugins.
+    private static let executionTimeLimit: TimeInterval = 2.0
+
+    private static func installExecutionTimeLimit(on ctx: JSContext, pluginId: String) {
+        typealias SetTimeLimit = @convention(c) (
+            JSContextGroupRef,
+            Double,
+            UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?
+        ) -> Bool
+
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "JSContextGroupSetExecutionTimeLimit") else {
+            DiagnosticLogger.shared.warn(
+                "JSPlugin",
+                "[\(pluginId)] JavaScript execution time limit is unavailable; a runaway script can block the host."
+            )
+            return
+        }
+
+        let setLimit = unsafeBitCast(symbol, to: SetTimeLimit.self)
+        guard let group = JSContextGetGroup(ctx.jsGlobalContextRef) else { return }
+        guard setLimit(group, executionTimeLimit, nil, nil) else {
+            DiagnosticLogger.shared.warn(
+                "JSPlugin",
+                "[\(pluginId)] Failed to install the JavaScript execution time limit."
+            )
+            return
+        }
+    }
+
     private func installExceptionHandler(on ctx: JSContext) {
         ctx.exceptionHandler = { [weak self] _, exception in
             let message: String
@@ -258,6 +305,7 @@ public final class JSPluginSandbox {
     private func installHostBridge(on ctx: JSContext) {
         let storage = self.storage
         let pluginId = self.pluginId
+        let logLimiter = JSLogLimiter()
 
         let storageGetRaw: @convention(block) (String) -> Any = { key in
             if let value = storage.string(forKey: key) {
@@ -266,6 +314,23 @@ public final class JSPluginSandbox {
             return NSNull()
         }
         let storageSetRaw: @convention(block) (String, String) -> Void = { [weak self] key, value in
+            guard value.utf8.count <= Self.maximumStorageValueBytes else {
+                Self.runOnMainActor {
+                    self?.recordRuntimeError(
+                        "Storage value for '\(key)' exceeds the \(Self.maximumStorageValueBytes) byte limit."
+                    )
+                }
+                return
+            }
+            if storage.string(forKey: key) == nil,
+               storage.allKeys().count >= Self.maximumStorageKeys {
+                Self.runOnMainActor {
+                    self?.recordRuntimeError(
+                        "Storage key limit of \(Self.maximumStorageKeys) reached; '\(key)' was not written."
+                    )
+                }
+                return
+            }
             storage.set(value, forKey: key)
             Self.runOnMainActor {
                 self?.storageMutationRevision &+= 1
@@ -310,6 +375,15 @@ public final class JSPluginSandbox {
             }
         }
         let logBlock: @convention(block) (String) -> Void = { message in
+            guard logLimiter.consume() else {
+                if logLimiter.consumeSuppressionNotice() {
+                    DiagnosticLogger.shared.warn(
+                        "JSPlugin.\(pluginId)",
+                        "Log rate limit reached; further messages from this plugin are suppressed for this minute."
+                    )
+                }
+                return
+            }
             DiagnosticLogger.shared.info("JSPlugin.\(pluginId)", message)
         }
 
@@ -461,5 +535,47 @@ public final class JSPluginSandbox {
             return nil
         }
         return json
+    }
+}
+
+/// Token bucket for a plugin's `purah.log` / `console.*` output.
+///
+/// A render function that logs on every frame can otherwise write thousands of
+/// lines a second, which fills the diagnostics buffer and hides the message
+/// that explains the actual failure. The bucket is per sandbox, refills once a
+/// minute, and emits one suppression notice per window.
+private final class JSLogLimiter: @unchecked Sendable {
+    private let capacity = 200
+    private let refillInterval: TimeInterval = 60
+    private let lock = NSLock()
+
+    private var tokens = 200
+    private var lastRefill = Date()
+    private var didEmitSuppressionNotice = false
+
+    func consume() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        refillIfNeeded()
+        guard tokens > 0 else { return false }
+        tokens -= 1
+        return true
+    }
+
+    func consumeSuppressionNotice() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        refillIfNeeded()
+        guard !didEmitSuppressionNotice else { return false }
+        didEmitSuppressionNotice = true
+        return true
+    }
+
+    private func refillIfNeeded() {
+        let now = Date()
+        guard now.timeIntervalSince(lastRefill) >= refillInterval else { return }
+        tokens = capacity
+        lastRefill = now
+        didEmitSuppressionNotice = false
     }
 }

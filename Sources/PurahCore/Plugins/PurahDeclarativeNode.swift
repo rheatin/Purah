@@ -401,12 +401,60 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
 
     // MARK: - Boundary Decoding Helpers
 
+    /// Hard limits applied before a plugin-supplied tree reaches `JSONDecoder`.
+    ///
+    /// The decoder recurses, so a deeply nested array or a multi-megabyte
+    /// string can exhaust the stack or the frame budget before the first
+    /// unknown-node error. The renderer runs on the main actor, which makes
+    /// that a visible hang rather than a caught exception. Scanning the raw
+    /// JSON first keeps a hostile payload out of the recursive path entirely.
+    public static let maximumPayloadBytes = 512 * 1024
+    public static let maximumNestingDepth = 32
+
+    static func isWithinBoundary(_ json: String) -> Bool {
+        guard json.utf8.count <= maximumPayloadBytes else { return false }
+
+        var depth = 0
+        var isInString = false
+        var isEscaped = false
+
+        for scalar in json.unicodeScalars {
+            if isInString {
+                if isEscaped {
+                    isEscaped = false
+                } else if scalar == "\\" {
+                    isEscaped = true
+                } else if scalar == "\"" {
+                    isInString = false
+                }
+                continue
+            }
+
+            switch scalar {
+            case "\"":
+                isInString = true
+            case "{", "[":
+                depth += 1
+                if depth > maximumNestingDepth {
+                    return false
+                }
+            case "}", "]":
+                depth -= 1
+            default:
+                break
+            }
+        }
+        return depth == 0 && !isInString
+    }
+
     public static func decode(_ json: String) -> PurahDeclarativeNode? {
+        guard isWithinBoundary(json) else { return nil }
         guard let data = json.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(PurahDeclarativeNode.self, from: data)
     }
 
     public static func decodeList(_ json: String) -> [PurahDeclarativeNode] {
+        guard isWithinBoundary(json) else { return [] }
         guard let data = json.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([PurahDeclarativeNode].self, from: data)) ?? []
     }

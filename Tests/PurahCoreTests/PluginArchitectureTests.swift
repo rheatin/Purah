@@ -1511,7 +1511,8 @@ struct PluginArchitectureTests {
     @Test("PurahABIContextPayload serialization and Host Action bridge routing")
     func testPurahABIContextPayloadAndHostActionBridge() {
         let store = PurahWorkspaceStore()
-        PluginDynamicLoader.shared.registerStore(store)
+        PluginDynamicLoader.shared.markLoadedForTesting(id: "com.test.sdk")
+        PluginDynamicLoader.shared.registerStore(store, for: "com.test.sdk")
 
         let payload = PurahABIContextPayload(
             pluginId: "com.test.sdk",

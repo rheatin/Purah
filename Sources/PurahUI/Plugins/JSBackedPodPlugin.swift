@@ -446,7 +446,7 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         guard sandbox.hasExport("onPollingTick"), let interval = manifest.pollingInterval, interval > 0 else {
             return nil
         }
-        return interval
+        return max(interval, PurahPluginManifest.minimumPollingInterval)
     }
 
     public func onPollingTick(store: PurahWorkspaceStore) async {

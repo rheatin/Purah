@@ -64,6 +64,22 @@ public struct PurahPluginFileStorage: Sendable {
         return id.unicodeScalars.allSatisfy { allowed.contains($0) }
     }
 
+    /// Ids owned by the built-in pods.
+    ///
+    /// `isValidPluginId` stays purely lexical because built-in pods pass their
+    /// own ids through it. The reserved check belongs at the external entry
+    /// points (`PluginDynamicLoader`, `JSPluginLoader`) so an installed dylib
+    /// or script package cannot shadow a built-in, inherit its storage
+    /// partition, or impersonate it through the host action bridge.
+    public static let reservedBuiltInIds: Set<String> = [
+        "vitals", "scripts", "terminal", "notes", "shelf",
+        "music", "calendar", "todo", "clipboard", "ai"
+    ]
+
+    public static func isReservedBuiltInId(_ id: String) -> Bool {
+        reservedBuiltInIds.contains(id.lowercased())
+    }
+
     public init(pluginId: String, customBaseDirectory: URL? = nil) {
         self.pluginId = pluginId
         let base = customBaseDirectory
