@@ -752,7 +752,11 @@ struct ThemeTests {
         // Measure the horizontal span of the solid `#5EB0F2` Join capsule inside the top nextUpRow band (y: 0..<95pt).
         // When crushed to `[📹 :]` the capsule was ~24pt wide; uncompressed `[📹 Join]` is >= 44pt wide.
         // The rasterizer renders at 2x, so scan the same region in pixels and compare against 88px.
-        let targetBlue = try #require(HexColor.parse("#5EB0F2"))
+        // Resolve the same accent the drawer uses. `podColor` follows the
+        // effective app appearance, so CI may be in the light variant even
+        // though the view environment is dark.
+        let expectedPillHex = try #require(ThemeManager.shared.palette.podColor(for: "calendar").toHex())
+        let targetBlue = try #require(HexColor.parse(expectedPillHex))
         var maxPillWidth = 0
         for y in 0..<190 {
             var rowMinX: Int?
