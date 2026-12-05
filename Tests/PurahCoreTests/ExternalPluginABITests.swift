@@ -29,38 +29,52 @@ struct ExternalPluginABITests {
 
     private static let sdkFile = exampleRoot.appendingPathComponent("PurahExternalPluginSDK.swift")
     private static let pluginFile = exampleRoot.appendingPathComponent("PurahExamplePlugin.swift")
+    private static let hostSDKFile = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Sources/PurahUI/Resources/PurahExternalPluginSDK.swift")
+    private static let guides = ["docs/PLUGIN_DEVELOPMENT_GUIDE.md", "docs/PLUGIN_DEVELOPMENT_GUIDE_EN.md"]
+        .map { URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent($0) }
 
-    /// Every symbol the host looks up in `PluginDynamicLoader.loadPlugin`, or
-    /// calls when the plugin exports it.
-    private static let requiredSymbols = [
-        "purahPluginManifestJSON",
-        "purahRailBarStateJSON",
-        "purahCreateDrawerView",
-        "purahCreateDrawerViewWithContext",
-        "purahCreateSettingsView",
-        "purahCreateSettingsViewWithContext",
-        "purahCreateHeaderAccessoryView",
-        "purahCreateHeaderTrailingView",
-        "purahSetHostActionBridge",
-        "purahOnRailBarTap",
-        "purahOnMount",
-        "purahOnUnmount"
-    ]
+    /// Pulls the string literals out of the SDK's `capabilities` array so the
+    /// two vocabularies can be compared without compiling the copied SDK.
+    private static func sdkCapabilities(at url: URL) throws -> [String] {
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let marker = "public static let capabilities: [String] = ["
+        let start = try #require(source.range(of: marker), "SDK has no capabilities array")
+        let tail = source[start.upperBound...]
+        let end = try #require(tail.range(of: "]"), "SDK capabilities array is unterminated")
+        return tail[..<end.lowerBound]
+            .split(separator: "\n")
+            .compactMap { line in
+                guard let open = line.firstIndex(of: "\""),
+                      let close = line.lastIndex(of: "\""),
+                      open < close else { return nil }
+                return String(line[line.index(after: open)..<close])
+            }
+    }
+
+    /// Derived from the loader's own table so a symbol cannot be added to one
+    /// side and forgotten on the other.
+    private static var requiredSymbols: [String] {
+        PurahPluginABISymbols.all
+            .filter { $0.requirement == .required && $0.exampleExports }
+            .map(\.name)
+    }
 
     /// Optional capability symbols. A plugin without them has no stepped mode
     /// and a static bar colour; the example exports them so the contract stays
     /// exercised end to end.
-    private static let capabilitySymbols = [
-        "purahSteppedItemsJSON",
-        "purahCreateSteppedRowAccessoryWithContext",
-        "purahCreateSteppedDrawerContentWithContext",
-        "purahDecomposedPolicyJSON",
-        "purahDynamicBarColorHex",
-        "purahDynamicAccentColorHex",
-        "purahUpdateContext",
-        "purahOnRailBarTapWithContext",
-        "purahOnPollingTick"
-    ]
+    private static var capabilitySymbols: [String] {
+        PurahPluginABISymbols.all
+            .filter { $0.requirement != .required && $0.exampleExports }
+            .map(\.name)
+    }
 
     @Test("The example plugin exports every symbol the host looks up")
     func testExamplePluginExportsABI() throws {
@@ -69,19 +83,36 @@ struct ExternalPluginABITests {
             try String(contentsOf: Self.pluginFile, encoding: .utf8),
             try String(contentsOf: Self.sdkFile, encoding: .utf8)
         ]
-        for symbol in Self.requiredSymbols {
+        for symbol in Self.requiredSymbols + Self.capabilitySymbols {
             #expect(sources.contains { $0.contains("@_cdecl(\"\(symbol)\")") },
                     "Example plugin is missing @_cdecl(\"\(symbol)\")")
         }
     }
 
-    @Test("ABI version on the host side accepts legacy unversioned plugins")
+    @Test("ABI version negotiation accepts every supported generation")
     func testABIVersionCompatibility() {
-        #expect(PurahPluginABI.current == "1")
+        #expect(PurahPluginABI.current == "3")
         #expect(PurahPluginABI.isCompatible("1"))
         #expect(PurahPluginABI.isCompatible("1.0"))
-        #expect(!PurahPluginABI.isCompatible("2"))
-        #expect(!PurahPluginABI.isCompatible("2.0.1"))
+        #expect(PurahPluginABI.isCompatible("2"))
+        #expect(PurahPluginABI.isCompatible("2.0.1"))
+        #expect(PurahPluginABI.isCompatible("3"))
+        #expect(PurahPluginABI.isCompatible("3.7.2"))
+        #expect(!PurahPluginABI.isCompatible("4"))
+        #expect(!PurahPluginABI.isCompatible("0"))
+        #expect(!PurahPluginABI.isCompatible("abc"))
+        #expect(!PurahPluginABI.isCompatible(""))
+    }
+
+    @Test("External plugins cannot claim a built-in id or poll faster than the floor")
+    func testReservedIdsAndPollingFloor() {
+        for id in PurahPluginFileStorage.reservedBuiltInIds {
+            #expect(PurahPluginFileStorage.isValidPluginId(id))
+            #expect(PurahPluginFileStorage.isReservedBuiltInId(id))
+        }
+        #expect(PurahPluginFileStorage.isReservedBuiltInId("VITALS"))
+        #expect(!PurahPluginFileStorage.isReservedBuiltInId("com.example.focus"))
+        #expect(PurahPluginManifest.minimumPollingInterval == 1.0)
     }
 
     /// The plugin decodes its own copy of the payload; if the host changes a
@@ -106,12 +137,15 @@ struct ExternalPluginABITests {
 
         for field in [
             "pluginId", "edge", "railWidth", "slotHeight", "drawerWidth",
-            "isExpanded", "isPinned", "isDark", "accentColorHex", "storageDirectoryPath"
+            "isExpanded", "isPinned", "isDark", "accentColorHex", "storageDirectoryPath",
+            "hostABIVersion", "capabilities"
         ] {
             #expect(object[field] != nil, "payload lost the '\(field)' field")
         }
         #expect(object["pluginId"] as? String == "com.example.focus")
         #expect(object["edge"] as? String == "right")
+        #expect(object["hostABIVersion"] as? String == PurahPluginABI.current)
+        #expect((object["capabilities"] as? [String])?.isEmpty == false)
     }
 
     /// The copied SDK must stay in step with the host's payload: the plugin is
@@ -123,7 +157,8 @@ struct ExternalPluginABITests {
             "pluginId", "edge", "railWidth", "slotHeight", "drawerWidth",
             "isExpanded", "isPinned", "isDark", "accentColorHex", "storageDirectoryPath",
             "visibleSubItemIds", "isDecomposed", "paletteStyle",
-            "primaryAccentHex", "borderColorHex", "grantedPermissions"
+            "primaryAccentHex", "borderColorHex", "grantedPermissions",
+            "hostABIVersion", "capabilities"
         ] {
             #expect(sdk.contains("let \(field):"),
                     "PurahExternalPluginSDK.swift is missing '\(field)'")
@@ -133,14 +168,44 @@ struct ExternalPluginABITests {
 
     @Test("SDK copies remain byte-identical")
     func testSDKCopiesAreByteIdentical() throws {
-        let hostCopy = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/PurahUI/Resources/PurahExternalPluginSDK.swift")
-        let hostData = try Data(contentsOf: hostCopy)
+        let hostData = try Data(contentsOf: Self.hostSDKFile)
         let exampleData = try Data(contentsOf: Self.sdkFile)
         #expect(hostData == exampleData)
+    }
+
+    @Test("The SDK's compile-time capability list matches the host's")
+    func testCapabilityVocabularyMatchesSDK() throws {
+        let host = try Self.sdkCapabilities(at: Self.hostSDKFile)
+        let example = try Self.sdkCapabilities(at: Self.sdkFile)
+        #expect(host == PurahPluginABI.capabilities)
+        #expect(example == PurahPluginABI.capabilities)
+        #expect(Set(host).count == host.count, "duplicate capability name")
+    }
+
+    @Test("The symbol table has no duplicate entries")
+    func testSymbolTableIsUnique() {
+        let names = PurahPluginABISymbols.all.map(\.name)
+        #expect(Set(names).count == names.count)
+        for descriptor in PurahPluginABISymbols.all {
+            #expect(descriptor.name.hasPrefix("purah"))
+        }
+    }
+
+    /// The guides are the only place a third-party developer sees the contract,
+    /// so a symbol that exists in the table but not in a guide is effectively
+    /// undocumented.
+    @Test("Both development guides document every symbol and capability")
+    func testGuidesTrackTheContract() throws {
+        for guide in Self.guides {
+            let text = try String(contentsOf: guide, encoding: .utf8)
+            for symbol in PurahPluginABISymbols.all.map(\.name) {
+                #expect(text.contains(symbol), "\(guide.lastPathComponent) omits '\(symbol)'")
+            }
+            for capability in PurahPluginABI.capabilities {
+                #expect(text.contains(capability),
+                        "\(guide.lastPathComponent) omits capability '\(capability)'")
+            }
+        }
     }
 
     @Test("Theme tokens resolve active packs and round-trip through JSON")
@@ -308,15 +373,6 @@ struct ExternalPluginABITests {
         _ = plugin.makeDrawerView(context: context)
 
         #expect(store.minimumDrawerHeight(for: plugin.manifest.id) > 0)
-    }
-
-    @Test("The example plugin exports the optional capability symbols")
-    func testExampleExportsCapabilities() throws {
-        let source = try String(contentsOf: Self.pluginFile, encoding: .utf8)
-        for symbol in Self.capabilitySymbols {
-            #expect(source.contains("@_cdecl(\"\(symbol)\")"),
-                    "Example plugin is missing @_cdecl(\"\(symbol)\")")
-        }
     }
 
     /// End-to-end stepped mode: the chips come from the plugin's own JSON, and

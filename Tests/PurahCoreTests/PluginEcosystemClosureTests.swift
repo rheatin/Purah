@@ -62,6 +62,22 @@ struct PluginEcosystemClosureTests {
         #expect(sourceContent.contains("@_cdecl(\"purahCreateDrawerView\")"))
         #expect(sourceContent.contains("@_cdecl(\"purahCreateDrawerViewWithContext\")"))
         #expect(sourceContent.contains("@_cdecl(\"purahUpdateContext\")"))
+        #expect(sourceContent.contains("PurahExternalPluginABI.abiVersion()"))
+
+        // 4. The embedded manifest must satisfy the real decoder. A scaffold
+        // that omits a required key compiles fine and then fails at dlopen,
+        // which is the worst place to discover it.
+        let manifestStart = try #require(sourceContent.range(of: "private let manifestJSON = \"\"\""))
+        let afterStart = sourceContent[manifestStart.upperBound...]
+        let manifestEnd = try #require(afterStart.range(of: "\"\"\""))
+        let manifestJSON = String(afterStart[..<manifestEnd.lowerBound])
+        let manifest = try JSONDecoder().decode(
+            PurahPluginManifest.self,
+            from: Data(manifestJSON.utf8)
+        )
+        #expect(manifest.id == "com.example.ambientpod")
+        #expect(manifest.preferredZone == .glance)
+        #expect(manifest.defaultEdge == .left)
     }
 
     @Test("PurahPluginScaffoldGenerator module name sanitization rules")
