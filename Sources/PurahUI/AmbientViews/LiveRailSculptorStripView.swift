@@ -1506,23 +1506,12 @@ public struct LiveSculptPodCapsuleView: View {
 
             // Page Assignment Menu
             let maxPage = max(pageCount, pod.pageIndex + 1)
-            Menu {
-                ForEach(0..<maxPage, id: \.self) { pIdx in
-                    Button("Page \(pIdx + 1)\(pod.pageIndex == pIdx ? " ✓" : "")") {
-                        withAnimation(PurahMotionPolicy.surface) {
-                            store.setPodPage(id: pod.id, pageIndex: pIdx)
-                            store.triggerControlHaptic(.alignment)
-                        }
-                    }
-                }
-                Divider()
-                Button("+ New Page (P\(maxPage + 1))") {
-                    withAnimation(PurahMotionPolicy.surface) {
-                        store.setPodPage(id: pod.id, pageIndex: maxPage)
-                        store.triggerControlHaptic(.alignment)
-                    }
-                }
-            } label: {
+            PurahDropdown(
+                entries: pageEntries(maxPage: maxPage),
+                presentation: .inline(expandsUpward: true),
+                panelWidth: 150,
+                panelMaxHeight: 260
+            ) {
                 Text("P\(pod.pageIndex + 1) ▾")
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                     .foregroundColor(palette.primaryAccent)
@@ -1531,7 +1520,6 @@ public struct LiveSculptPodCapsuleView: View {
                     .background(palette.primaryAccent.opacity(0.18))
                     .cornerRadius(4)
             }
-            .menuStyle(.borderlessButton)
             .fixedSize()
             .help("help.moveToPage".localized)
             .accessibilityLabel("help.moveToPage".localized)
@@ -1652,6 +1640,35 @@ public struct LiveSculptPodCapsuleView: View {
         } else if store.isPodDecomposed(pod.id) && !isSharedStacked {
             decomposedChipPreview
         }
+    }
+
+    private func pageEntries(maxPage: Int) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = (0..<maxPage).map { pageIndex in
+            .item(PurahDropdownItem(
+                id: "page-\(pageIndex)",
+                title: "Page \(pageIndex + 1)",
+                isSelected: pod.pageIndex == pageIndex,
+                action: {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        store.setPodPage(id: pod.id, pageIndex: pageIndex)
+                        store.triggerControlHaptic(.alignment)
+                    }
+                }
+            ))
+        }
+        entries.append(.separator("page-new"))
+        entries.append(.item(PurahDropdownItem(
+            id: "page-new-\(maxPage)",
+            title: "+ New Page (P\(maxPage + 1))",
+            showsCheckmark: false,
+            action: {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.setPodPage(id: pod.id, pageIndex: maxPage)
+                    store.triggerControlHaptic(.alignment)
+                }
+            }
+        )))
+        return entries
     }
 
     @ViewBuilder

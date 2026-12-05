@@ -11,31 +11,11 @@ private struct AIContentColumnWidthPreferenceKey: PreferenceKey {
         value = nextValue()
     }
 }
-
 private struct AIContentColumnHeightPreferenceKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
-    }
-}
-
-struct InDrawerDropdownPanelFramesPreferenceKey: PreferenceKey {
-    nonisolated(unsafe) static var defaultValue: [CGRect] = []
-
-    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
-        value.append(contentsOf: nextValue())
-    }
-}
-
-enum InDrawerDropdownFrameMath {
-    static func union(of frames: [CGRect]) -> CGRect? {
-        let validFrames = frames.filter { $0.width > 0 && $0.height > 0 }
-        guard var result = validFrames.first else { return nil }
-        for frame in validFrames.dropFirst() {
-            result = result.union(frame)
-        }
-        return result
     }
 }
 
@@ -449,11 +429,15 @@ public struct AIAssistantSteppedDrawerView: View {
         rawSteppedStream = ""
         currentStreamTask?.cancel()
 
-        let (enriched, _) = AIAssistantService.enrichPromptWithLocalSkills(
+        let (skillEnriched, _) = AIAssistantService.enrichPromptWithLocalSkills(
             trimmed,
             skills: state.skillConfig,
             allowedPaths: nil
         )
+        let context = AIContextInjection.shouldAttach(role: role, action: nil)
+            ? state.workspaceContextSnapshot().promptBlock()
+            : ""
+        let enriched = context.isEmpty ? skillEnriched : context + "\n\n" + skillEnriched
 
         var systemPrompt = role.systemPrompt
         if role.id == "translate" {
@@ -1222,14 +1206,11 @@ struct InDrawerDropdownOption: Identifiable {
     let action: () -> Void
 }
 
-/// A dropdown that expands INSIDE the drawer card.
+/// Drawer-sized adapter over `PurahDropdown`.
 ///
-/// System `Menu` pops an NSMenu outside the panel: the pointer leaves the card's hit
-/// rectangle, EdgeMouseMonitor starts the exit-grace countdown, and the drawer collapses
-/// with the menu still floating. This control draws the panel in the drawer's own
-/// hierarchy and reports its transient screen frame to the host, so the pointer stays
-/// in the interactive region even when a short drawer requires the panel to extend
-/// past its card.
+/// The presentation rules (inline panel, pointer-frame reporting, click-outside
+/// dismissal) live in `PurahDropdown`; this keeps the call sites in the AI
+/// drawer on the small option model they already use.
 struct InDrawerDropdown<Trigger: View>: View {
     let trigger: Trigger
     let options: [InDrawerDropdownOption]
@@ -1237,18 +1218,6 @@ struct InDrawerDropdown<Trigger: View>: View {
     var triggerHeight: CGFloat = 22
     var panelWidth: CGFloat = 152
 
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isExpanded = false
-    @State private var hoveringOptionID: String? = nil
-    @State private var isHoveringTrigger = false
-    @State private var isHoveringPanel = false
-    @State private var triggerFrame: CGRect = .zero
-    @State private var panelSize: CGSize = .zero
-    @State private var hoverExitTask: Task<Void, Never>?
-    @State private var clickOutsideMonitor: Any?
-
-    private var isDark: Bool { colorScheme == .dark }
-    private var ink: Color { tokens.hudPrimaryInk }
     init(
         expandsUpward: Bool = false,
         triggerHeight: CGFloat = 22,
@@ -1262,241 +1231,26 @@ struct InDrawerDropdown<Trigger: View>: View {
         self.triggerHeight = triggerHeight
         self.panelWidth = panelWidth
     }
-    private var tokens: PurahSurfaceTokens {
-        PurahSurfaceTokens(colorScheme: colorScheme)
-    }
-
 
     var body: some View {
-        Button {
-            withAnimation(PurahMotionPolicy.microLight) {
-                isExpanded.toggle()
-            }
-        } label: {
+        PurahDropdown(
+            entries: options.map { option in
+                .item(PurahDropdownItem(
+                    id: option.id,
+                    title: option.title,
+                    systemImage: option.systemIcon,
+                    isSelected: option.isSelected,
+                    showsCheckmark: false,
+                    action: option.action
+                ))
+            },
+            presentation: .inline(expandsUpward: expandsUpward),
+            panelWidth: panelWidth,
+            panelMaxHeight: 190,
+            triggerHeight: triggerHeight
+        ) {
             trigger
         }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { triggerFrame = proxy.frame(in: .global) }
-                    .onChange(of: proxy.frame(in: .global)) { _, frame in
-                        triggerFrame = frame
-                    }
-            }
-        }
-        .onHover { hovering in
-            updatePointerHover(hovering, isPanel: false)
-        }
-        // The panel is an overlay so opening it cannot contribute to the
-        // trigger's layout size. A layout-sized panel makes the surrounding
-        // row reflow the moment the menu appears.
-        .overlay(alignment: expandsUpward ? .bottomLeading : .topLeading) {
-            if isExpanded {
-                panel
-                    .fixedSize()
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear
-                                .onAppear { panelSize = proxy.size }
-                                .onChange(of: proxy.size) { _, size in
-                                    panelSize = size
-                                }
-                        }
-                    }
-                    .zIndex(2)
-                    .allowsHitTesting(true)
-                    .onHover { hovering in
-                        updatePointerHover(hovering, isPanel: true)
-                    }
-                    .transition(.opacity.combined(
-                        with: .scale(scale: 0.97, anchor: expandsUpward ? .bottom : .top)
-                    ))
-            }
-        }
-        .zIndex(1)
-        .background {
-            Color.clear.preference(
-                key: InDrawerDropdownPanelFramesPreferenceKey.self,
-                value: panelGlobalFrame.map { [$0] } ?? []
-            )
-        }
-        .onChange(of: isExpanded) { _, expanded in
-            if expanded {
-                installClickOutsideMonitor()
-            } else {
-                removeClickOutsideMonitor()
-                panelSize = .zero
-            }
-        }
-        .onDisappear {
-            hoverExitTask?.cancel()
-            hoverExitTask = nil
-            removeClickOutsideMonitor()
-        }
-    }
-
-    private var panelGlobalFrame: CGRect? {
-        guard isExpanded, triggerFrame.width > 0, panelSize.width > 0 else {
-            return nil
-        }
-        return CGRect(
-            x: triggerFrame.minX,
-            y: expandsUpward
-                ? triggerFrame.maxY - panelSize.height - triggerHeight - 2
-                : triggerFrame.minY + triggerHeight + 2,
-            width: panelSize.width,
-            height: panelSize.height
-        )
-    }
-
-    private func optionRow(_ option: InDrawerDropdownOption) -> some View {
-        let titleFont = tokens.bodyFont(size: 9.5, weight: option.isSelected ? .bold : .regular)
-        let titleColor = ink.opacity(option.isSelected ? 1.0 : 0.82)
-        let rowBackground = hoveringOptionID == option.id ? ink.opacity(0.08) : Color.clear
-
-        return HStack(spacing: 5) {
-            if let icon = option.systemIcon {
-                Image(systemName: icon)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(ink.opacity(0.75))
-                    .frame(width: 12)
-            }
-            Text(option.title)
-                .font(titleFont)
-                .lineLimit(1)
-                .foregroundColor(titleColor)
-            Spacer(minLength: 0)
-            if option.isSelected {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundColor(tokens.primaryAccent)
-            }
-        }
-        .padding(.horizontal, 7)
-        .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading)
-        .background(rowBackground)
-        .contentShape(Rectangle())
-    }
-
-    private var panel: some View {
-        optionsList
-            .frame(width: panelWidth)
-            .frame(maxHeight: 190)
-            .background(panelBackground)
-            .shadow(color: tokens.contactShadow, radius: 10, x: 0, y: 3)
-            // Anchor the panel flush against the trigger's outer edge, growing into the card.
-            .offset(y: expandsUpward ? -(triggerHeight + 2) : triggerHeight + 2)
-    }
-
-    private var panelBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-        return ZStack {
-            shape.fill(tokens.surface1)
-            shape.fill(tokens.cardFill)
-            PurahMaterialGrainOverlay(
-                texture: tokens.surfaceSpec.texture,
-                themeId: tokens.themeId,
-                isDark: tokens.isDark,
-                intensityScale: 0.55
-            )
-            .clipShape(shape)
-        }
-        .overlay(
-            shape.strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-        )
-    }
-
-    private var optionsList: some View {
-        // A menu, not a document: overlay scrollers are the right affordance
-        // once the list outgrows the panel.
-        PurahScrollableBody(indicators: .automatic) {
-            VStack(spacing: 0) {
-                ForEach(options) { option in
-                    optionButton(option)
-                }
-            }
-            .padding(.vertical, 3)
-        }
-    }
-
-    private func optionButton(_ option: InDrawerDropdownOption) -> some View {
-        Button {
-            option.action()
-            closeDropdown()
-        } label: {
-            optionRow(option)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveringOptionID = hovering ? option.id : nil
-        }
-    }
-
-    private func closeDropdown() {
-        hoverExitTask?.cancel()
-        hoverExitTask = nil
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
-            isExpanded = false
-        }
-    }
-
-    private func updatePointerHover(_ hovering: Bool, isPanel: Bool) {
-        if isPanel {
-            isHoveringPanel = hovering
-        } else {
-            isHoveringTrigger = hovering
-        }
-
-        hoverExitTask?.cancel()
-        hoverExitTask = nil
-        guard isExpanded, !isHoveringTrigger, !isHoveringPanel else { return }
-
-        hoverExitTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            closeDropdown()
-        }
-    }
-
-    private func installClickOutsideMonitor() {
-        removeClickOutsideMonitor()
-        clickOutsideMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            guard isExpanded else { return event }
-            if !eventIsInsideDropdown(event) {
-                closeDropdown()
-            }
-            // Passive dismissal: the click still belongs to whatever the
-            // person aimed at inside the drawer.
-            return event
-        }
-    }
-
-    private func removeClickOutsideMonitor() {
-        if let clickOutsideMonitor {
-            NSEvent.removeMonitor(clickOutsideMonitor)
-            self.clickOutsideMonitor = nil
-        }
-    }
-
-    private func eventIsInsideDropdown(_ event: NSEvent) -> Bool {
-        guard let window = event.window, let contentView = window.contentView else {
-            return true
-        }
-        let point = CGPoint(
-            x: event.locationInWindow.x,
-            y: contentView.bounds.height - event.locationInWindow.y
-        )
-        let slop: CGFloat = 6
-        if triggerFrame.width > 0,
-           triggerFrame.insetBy(dx: -slop, dy: -slop).contains(point) {
-            return true
-        }
-        if let panelGlobalFrame,
-           panelGlobalFrame.insetBy(dx: -slop, dy: -slop).contains(point) {
-            return true
-        }
-        return false
     }
 }
+

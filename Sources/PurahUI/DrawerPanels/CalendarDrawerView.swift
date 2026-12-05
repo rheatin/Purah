@@ -931,14 +931,6 @@ public struct CalendarAgendaOverviewDrawerView: View {
             } label: {
                 Label("Configure Calendar...", systemImage: "gearshape")
             }
-            Button {
-                withAnimation(PurahMotionPolicy.pin) {
-                    store.togglePinItem(id: "calendar_more_events")
-                }
-            } label: {
-                let pinned = store.isItemPinned(id: "calendar_more_events")
-                Label(pinned ? "Unpin Agenda" : "Pin Agenda", systemImage: pinned ? "pin.slash" : "pin")
-            }
             Divider()
             Button {
                 openInSystemCalendar()

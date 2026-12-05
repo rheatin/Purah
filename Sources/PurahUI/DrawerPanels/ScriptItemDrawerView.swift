@@ -231,11 +231,6 @@ public struct ScriptItemDrawerView: View {
             } label: {
                 Label("Configure Scripts Runway...", systemImage: "gearshape")
             }
-            Button {
-                onTogglePin()
-            } label: {
-                Label(isPinned ? "Unpin Action" : "Pin Action", systemImage: isPinned ? "pin.slash" : "pin")
-            }
         }
     }
 

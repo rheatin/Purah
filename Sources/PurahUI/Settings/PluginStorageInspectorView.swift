@@ -268,9 +268,12 @@ public struct PluginStorageInspectorView: View {
                 .accessibilityLabel("Rebuild or update plugin from source package")
             }
 
-            Menu {
-                rowMenu(row)
-            } label: {
+            PurahDropdown(
+                entries: rowMenuEntries(row),
+                presentation: .popover(),
+                panelWidth: 190,
+                panelMaxHeight: 240
+            ) {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 11))
                     .frame(
@@ -278,8 +281,6 @@ public struct PluginStorageInspectorView: View {
                         height: StorageInspectorLayout.trailingControlWidth
                     )
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
             .frame(
                 width: StorageInspectorLayout.trailingControlWidth,
@@ -319,54 +320,71 @@ public struct PluginStorageInspectorView: View {
             .frame(width: StorageInspectorLayout.valueWidth, alignment: .trailing)
     }
 
-    @ViewBuilder
-    private func rowMenu(_ row: PluginStorageRow) -> some View {
+    private func rowMenuEntries(_ row: PluginStorageRow) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = []
         if let pluginId = row.kind.pluginId,
            let pkgPath = PluginDynamicLoader.shared.installedPackagePath(for: pluginId),
            FileManager.default.fileExists(atPath: pkgPath) {
-            Button {
-                rebuildPackage(at: pkgPath, pluginId: pluginId)
-            } label: {
-                Label("Rebuild / Update", systemImage: "arrow.triangle.2.circlepath")
-            }
+            entries.append(.item(PurahDropdownItem(
+                id: "rebuild",
+                title: "Rebuild / Update",
+                systemImage: "arrow.triangle.2.circlepath",
+                showsCheckmark: false,
+                action: { rebuildPackage(at: pkgPath, pluginId: pluginId) }
+            )))
         }
 
         if (row.cacheBytes ?? 0) > 0 {
-            Button {
-                PluginStorageScanner.clearContents(of: row.cacheLocations)
-                reload()
-            } label: {
-                Label("diagnostics.cache.clearCache".localized, systemImage: "trash")
-            }
+            entries.append(.item(PurahDropdownItem(
+                id: "clear-cache",
+                title: "diagnostics.cache.clearCache".localized,
+                systemImage: "trash",
+                showsCheckmark: false,
+                action: {
+                    PluginStorageScanner.clearContents(of: row.cacheLocations)
+                    reload()
+                }
+            )))
         }
 
         if (row.dataBytes ?? 0) > 0 {
-            Button(role: .destructive) {
-                pendingDeletion = PendingStorageDeletion(
-                    title: PluginStorageConfirmationCopy.title(for: row.kind, name: row.name),
-                    action: .data(
-                        containers: row.dataContainerLocations,
-                        entries: row.dataEntryLocations
+            entries.append(.item(PurahDropdownItem(
+                id: "delete-data",
+                title: "diagnostics.cache.deleteData".localized,
+                systemImage: "trash.slash",
+                isDestructive: true,
+                showsCheckmark: false,
+                action: {
+                    pendingDeletion = PendingStorageDeletion(
+                        title: PluginStorageConfirmationCopy.title(for: row.kind, name: row.name),
+                        action: .data(
+                            containers: row.dataContainerLocations,
+                            entries: row.dataEntryLocations
+                        )
                     )
-                )
-            } label: {
-                Label("diagnostics.cache.deleteData".localized, systemImage: "trash.slash")
-            }
+                }
+            )))
         }
 
         if row.kind == .leftovers, !row.leftoverDirectories.isEmpty {
-            Button(role: .destructive) {
-                pendingDeletion = PendingStorageDeletion(
-                    title: String(
-                        format: "diagnostics.cache.confirmLeftovers".localized,
-                        Int64(row.leftoverDirectories.count)
-                    ),
-                    action: .removeDirectories(row.leftoverDirectories)
-                )
-            } label: {
-                Label("diagnostics.cache.deleteLeftovers".localized, systemImage: "trash.slash")
-            }
+            entries.append(.item(PurahDropdownItem(
+                id: "delete-leftovers",
+                title: "diagnostics.cache.deleteLeftovers".localized,
+                systemImage: "trash.slash",
+                isDestructive: true,
+                showsCheckmark: false,
+                action: {
+                    pendingDeletion = PendingStorageDeletion(
+                        title: String(
+                            format: "diagnostics.cache.confirmLeftovers".localized,
+                            Int64(row.leftoverDirectories.count)
+                        ),
+                        action: .removeDirectories(row.leftoverDirectories)
+                    )
+                }
+            )))
         }
+        return entries
     }
 
     private func rowHasMenuActions(_ row: PluginStorageRow) -> Bool {

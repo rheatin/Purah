@@ -178,7 +178,9 @@ struct LocalizationTests {
             // +3: podPage.displayMode / .composite / .stepped for localized Rail Display Mode picker.
             // +1: marketplace.restartAndLoad for one-click relaunch on resident dylib replacement.
             // +1: permissions.signingIdentityChanged for the post-migration TCC re-prompt notice.
-            .traditionalChinese: 1126
+            // +10: AI workspace context card, its scope note, source names,
+            // and the empty-note draft label.
+            .traditionalChinese: 1136
         ]
 
         for (language, expected) in pinnedCoverage {

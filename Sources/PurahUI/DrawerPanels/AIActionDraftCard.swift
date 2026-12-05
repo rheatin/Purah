@@ -40,7 +40,7 @@ struct AIActionDraftCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
-                Image(systemName: draft.kind == .event ? "calendar" : "checklist")
+                Image(systemName: iconName)
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(accentColor)
                 Text(draft.title)
@@ -86,9 +86,22 @@ struct AIActionDraftCard: View {
             }
         }
         .task(id: draft.id) {
-            containers = draft.kind == .event
-                ? SystemCalendarSyncService.shared.writableContainerTitles()
-                : SystemRemindersSyncService.shared.writableContainerTitles()
+            switch draft.kind {
+            case .event:
+                containers = SystemCalendarSyncService.shared.writableContainerTitles()
+            case .task:
+                containers = SystemRemindersSyncService.shared.writableContainerTitles()
+            case .note:
+                containers = []
+            }
+        }
+    }
+
+    private var iconName: String {
+        switch draft.kind {
+        case .event: return "calendar"
+        case .task: return "checklist"
+        case .note: return "note.text"
         }
     }
 
@@ -167,6 +180,9 @@ struct AIActionDraftCard: View {
             return "\(start) – \(end)"
         case .task:
             return draft.start?.formatted(date: .abbreviated, time: .shortened) ?? "ai.draft.noDate".localized
+        case .note:
+            let body = draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
         }
     }
 

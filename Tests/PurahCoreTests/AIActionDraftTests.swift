@@ -40,6 +40,18 @@ struct AIActionDraftTests {
         #expect(draft.resolvedEnd == nil)
     }
 
+    @Test("A note draft carries its body and needs no date")
+    func testNoteDraft() throws {
+        let json = """
+        {"kind":"note","title":"会议记录","notes":"### 结论\\n- 下周上线"}
+        """
+        let draft = try AIActionDraftParser.parse(json, timeZone: shanghai)
+        #expect(draft.kind == .note)
+        #expect(draft.title == "会议记录")
+        #expect(draft.start == nil)
+        #expect(draft.notes?.contains("下周上线") == true)
+    }
+
     @Test("A date-only task lands at midnight in the person's zone")
     func testDateOnly() throws {
         let draft = try AIActionDraftParser.parse(

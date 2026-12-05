@@ -1,0 +1,537 @@
+// Sources/PurahUI/Common/PurahThemedDropdown.swift
+import SwiftUI
+import AppKit
+import PurahCore
+
+/// One selectable row in a themed dropdown.
+public struct PurahDropdownItem: Identifiable {
+    public let id: String
+    public let title: String
+    public let systemImage: String?
+    public let iconTint: Color?
+    public let isSelected: Bool
+    public let isDisabled: Bool
+    public let isDestructive: Bool
+    public let showsCheckmark: Bool
+    public let children: [PurahDropdownEntry]
+    public let action: () -> Void
+
+    public init(
+        id: String,
+        title: String,
+        systemImage: String? = nil,
+        iconTint: Color? = nil,
+        isSelected: Bool = false,
+        isDisabled: Bool = false,
+        isDestructive: Bool = false,
+        showsCheckmark: Bool = true,
+        children: [PurahDropdownEntry] = [],
+        action: @escaping () -> Void = {}
+    ) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.iconTint = iconTint
+        self.isSelected = isSelected
+        self.isDisabled = isDisabled
+        self.isDestructive = isDestructive
+        self.showsCheckmark = showsCheckmark
+        self.children = children
+        self.action = action
+    }
+}
+
+/// A row, or a rule between rows. A separator has no action and is not
+/// selectable, so it is a separate case rather than an item with a flag.
+public enum PurahDropdownEntry: Identifiable {
+    case item(PurahDropdownItem)
+    case separator(String)
+
+    public var id: String {
+        switch self {
+        case .item(let item): return "item-\(item.id)"
+        case .separator(let id): return "separator-\(id)"
+        }
+    }
+}
+
+/// Where the panel lives.
+///
+/// A drawer cannot use a system popover: it steals key focus and its transient
+/// window sits outside the drawer's hit rectangle, which makes EdgeMouseMonitor
+/// collapse the drawer while the menu is still open. Settings windows have the
+/// opposite problem — an inline overlay is clipped by the card and scroll view
+/// around it — so the same panel is hosted in a popover there.
+public enum PurahDropdownPresentation {
+    case inline(expandsUpward: Bool = false, alignTrailing: Bool = false)
+    case popover(arrowEdge: Edge? = nil)
+}
+
+struct InDrawerDropdownPanelFramesPreferenceKey: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: [CGRect] = []
+
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+enum InDrawerDropdownFrameMath {
+    static func union(of frames: [CGRect]) -> CGRect? {
+        let validFrames = frames.filter { $0.width > 0 && $0.height > 0 }
+        guard var result = validFrames.first else { return nil }
+        for frame in validFrames.dropFirst() {
+            result = result.union(frame)
+        }
+        return result
+    }
+}
+
+/// The one dropdown surface in the app.
+///
+/// System `Menu` draws its popup with AppKit, so a theme can style the trigger
+/// but never the list behind it. This control owns the list too: the same
+/// `PurahSurfaceTokens` fill, border, grain and typography that the rest of the
+/// window uses. Themes need no extra registration — any pack that renders the
+/// tokens renders this panel.
+public struct PurahDropdown<Trigger: View>: View {
+    public let entries: [PurahDropdownEntry]
+    public var presentation: PurahDropdownPresentation
+    public var panelWidth: CGFloat
+    public var panelMaxHeight: CGFloat
+    public var triggerHeight: CGFloat
+    public var startsExpanded: Bool
+    public var tokensOverride: PurahSurfaceTokens?
+    @ViewBuilder public var trigger: () -> Trigger
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isExpanded = false
+    @State private var submenuPath: [PurahDropdownItem] = []
+    @State private var hoveringOptionID: String?
+    @State private var isHoveringTrigger = false
+    @State private var isHoveringPanel = false
+    @State private var triggerFrame: CGRect = .zero
+    @State private var panelSize: CGSize = .zero
+    @State private var hoverExitTask: Task<Void, Never>?
+    @State private var clickOutsideMonitor: Any?
+    @State private var keyMonitor: Any?
+
+    public init(
+        entries: [PurahDropdownEntry],
+        presentation: PurahDropdownPresentation = .inline(),
+        panelWidth: CGFloat = 180,
+        panelMaxHeight: CGFloat = 320,
+        triggerHeight: CGFloat = 22,
+        startsExpanded: Bool = false,
+        tokensOverride: PurahSurfaceTokens? = nil,
+        @ViewBuilder trigger: @escaping () -> Trigger
+    ) {
+        self.entries = entries
+        self.presentation = presentation
+        self.panelWidth = panelWidth
+        self.panelMaxHeight = panelMaxHeight
+        self.triggerHeight = triggerHeight
+        self.startsExpanded = startsExpanded
+        self.tokensOverride = tokensOverride
+        self.trigger = trigger
+        _isExpanded = State(initialValue: startsExpanded)
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        tokensOverride ?? PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var currentEntries: [PurahDropdownEntry] {
+        submenuPath.last?.children ?? entries
+    }
+
+    public var body: some View {
+        switch presentation {
+        case .inline(let expandsUpward, let alignTrailing):
+            inlineBody(expandsUpward: expandsUpward, alignTrailing: alignTrailing)
+        case .popover(let arrowEdge):
+            popoverBody(arrowEdge: arrowEdge)
+        }
+    }
+
+    private var triggerButton: some View {
+        Button {
+            toggle()
+        } label: {
+            trigger()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func inlineBody(expandsUpward: Bool, alignTrailing: Bool) -> some View {
+        triggerButton
+            .fixedSize()
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { triggerFrame = proxy.frame(in: .global) }
+                        .onChange(of: proxy.frame(in: .global)) { _, frame in
+                            triggerFrame = frame
+                        }
+                }
+            }
+            .onHover { hovering in
+                updatePointerHover(hovering, isPanel: false)
+            }
+            .overlay(alignment: inlineOverlayAlignment(
+                expandsUpward: expandsUpward,
+                alignTrailing: alignTrailing
+            )) {
+                if isExpanded {
+                    panel(inPopover: false)
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear
+                                    .onAppear { panelSize = proxy.size }
+                                    .onChange(of: proxy.size) { _, size in
+                                        panelSize = size
+                                    }
+                            }
+                        }
+                        .offset(y: expandsUpward ? -(triggerHeight + 2) : triggerHeight + 2)
+                        .zIndex(2)
+                        .allowsHitTesting(true)
+                        .onHover { hovering in
+                            updatePointerHover(hovering, isPanel: true)
+                        }
+                        .transition(.opacity.combined(with: .scale(
+                            scale: 0.97,
+                            anchor: inlineScaleAnchor(
+                                expandsUpward: expandsUpward,
+                                alignTrailing: alignTrailing
+                            )
+                        )))
+                }
+            }
+            .zIndex(1)
+            .background {
+                Color.clear.preference(
+                    key: InDrawerDropdownPanelFramesPreferenceKey.self,
+                    value: inlinePanelGlobalFrame.map { [$0] } ?? []
+                )
+            }
+            .onChange(of: isExpanded) { _, expanded in
+                if expanded {
+                    installMonitors()
+                } else {
+                    removeMonitors()
+                    panelSize = .zero
+                    submenuPath = []
+                }
+            }
+            .onDisappear {
+                hoverExitTask?.cancel()
+                hoverExitTask = nil
+                removeMonitors()
+            }
+    }
+
+    private func popoverBody(arrowEdge: Edge?) -> some View {
+        triggerButton
+            .popover(isPresented: $isExpanded, arrowEdge: arrowEdge ?? .bottom) {
+                panel(inPopover: true)
+                    .presentationBackground {
+                        PurahDropdownPanelBackground(tokensOverride: tokensOverride)
+                    }
+                    .onExitCommand {
+                        close()
+                    }
+            }
+            .onChange(of: isExpanded) { _, expanded in
+                if !expanded {
+                    submenuPath = []
+                }
+            }
+    }
+
+    private var inlinePanelGlobalFrame: CGRect? {
+        guard isExpanded, triggerFrame.width > 0, panelSize.width > 0 else {
+            return nil
+        }
+        guard case .inline(let expandsUpward, let alignTrailing) = presentation else { return nil }
+        return CGRect(
+            x: alignTrailing ? triggerFrame.maxX - panelSize.width : triggerFrame.minX,
+            y: expandsUpward
+                ? triggerFrame.maxY - panelSize.height - triggerHeight - 2
+                : triggerFrame.minY + triggerHeight + 2,
+            width: panelSize.width,
+            height: panelSize.height
+        )
+    }
+
+    private func inlineOverlayAlignment(expandsUpward: Bool, alignTrailing: Bool) -> Alignment {
+        switch (expandsUpward, alignTrailing) {
+        case (false, false): return .topLeading
+        case (false, true): return .topTrailing
+        case (true, false): return .bottomLeading
+        case (true, true): return .bottomTrailing
+        }
+    }
+
+    private func inlineScaleAnchor(expandsUpward: Bool, alignTrailing: Bool) -> UnitPoint {
+        switch (expandsUpward, alignTrailing) {
+        case (false, false): return .topLeading
+        case (false, true): return .topTrailing
+        case (true, false): return .bottomLeading
+        case (true, true): return .bottomTrailing
+        }
+    }
+
+    private func panel(inPopover: Bool) -> some View {
+        let height = estimatedPanelHeight
+        return VStack(spacing: 0) {
+            if !submenuPath.isEmpty {
+                submenuBackRow
+            }
+
+            PurahScrollableBody(indicators: .automatic) {
+                VStack(spacing: 0) {
+                    ForEach(currentEntries) { entry in
+                        switch entry {
+                        case .item(let item):
+                            optionButton(item)
+                        case .separator:
+                            Rectangle()
+                                .fill(tokens.hairlineBorder)
+                                .frame(height: 1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                        }
+                    }
+                }
+                .padding(.vertical, 3)
+            }
+            .frame(height: max(height - (submenuPath.isEmpty ? 0 : 24), 24))
+        }
+        .frame(width: panelWidth, height: height)
+        .background {
+            PurahDropdownPanelBackground(tokensOverride: tokensOverride)
+                .shadow(
+                    color: inPopover ? .clear : tokens.contactShadow,
+                    radius: 10,
+                    x: 0,
+                    y: 3
+                )
+        }
+        .clipShape(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+        )
+        .onExitCommand {
+            close()
+        }
+    }
+
+    /// A `ScrollView` has no intrinsic height: with only `maxHeight` to go on it
+    /// collapses to a sliver inside an overlay, so the menu opened with an
+    /// invisible body. Rows are fixed-height, so the panel can state its own
+    /// height and still scroll once the list outgrows `panelMaxHeight`.
+    private var estimatedPanelHeight: CGFloat {
+        let rowHeight: CGFloat = 24
+        let separatorHeight: CGFloat = 7
+        let verticalPadding: CGFloat = 6
+        let backRowHeight: CGFloat = submenuPath.isEmpty ? 0 : 24
+        let rowsHeight = currentEntries.reduce(CGFloat(0)) { partial, entry in
+            switch entry {
+            case .item: return partial + rowHeight
+            case .separator: return partial + separatorHeight
+            }
+        }
+        return min(
+            max(rowsHeight + backRowHeight + verticalPadding, 28),
+            panelMaxHeight
+        )
+    }
+
+    private var submenuBackRow: some View {
+        Button {
+            withAnimation(PurahMotionPolicy.microLight) {
+                _ = submenuPath.popLast()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(submenuPath.last?.title ?? "")
+                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(tokens.hudSecondaryInk)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(tokens.hairlineBorder)
+                .frame(height: 1)
+        }
+    }
+
+    private func optionButton(_ item: PurahDropdownItem) -> some View {
+        Button {
+            if item.children.isEmpty {
+                item.action()
+                close()
+            } else {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    submenuPath.append(item)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if let icon = item.systemImage {
+                    Image(systemName: icon)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(item.iconTint ?? tokens.hudSecondaryInk)
+                        .frame(width: 12)
+                }
+                Text(item.title)
+                    .font(tokens.bodyFont(size: 9.5, weight: item.isSelected ? .bold : .regular))
+                    .lineLimit(1)
+                    .foregroundColor(
+                        item.isDestructive
+                            ? tokens.dangerAccent
+                            : tokens.hudPrimaryInk.opacity(item.isSelected ? 1.0 : 0.82)
+                    )
+                Spacer(minLength: 0)
+                if !item.children.isEmpty {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
+                } else if item.isSelected && item.showsCheckmark {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(tokens.primaryAccent)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .background(
+                hoveringOptionID == item.id
+                    ? tokens.hudPrimaryInk.opacity(0.08)
+                    : Color.clear
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(item.isDisabled)
+        .opacity(item.isDisabled ? 0.45 : 1)
+        .onHover { hovering in
+            hoveringOptionID = hovering ? item.id : nil
+        }
+    }
+
+    private func toggle() {
+        withAnimation(PurahMotionPolicy.microLight) {
+            isExpanded.toggle()
+        }
+    }
+
+    private func close() {
+        hoverExitTask?.cancel()
+        hoverExitTask = nil
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
+            isExpanded = false
+        }
+    }
+
+    private func updatePointerHover(_ hovering: Bool, isPanel: Bool) {
+        if isPanel {
+            isHoveringPanel = hovering
+        } else {
+            isHoveringTrigger = hovering
+        }
+
+        hoverExitTask?.cancel()
+        hoverExitTask = nil
+        guard isExpanded, !isHoveringTrigger, !isHoveringPanel else { return }
+
+        hoverExitTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            close()
+        }
+    }
+
+    private func installMonitors() {
+        removeMonitors()
+        clickOutsideMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            guard isExpanded else { return event }
+            if !eventIsInsideDropdown(event) {
+                close()
+            }
+            return event
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard isExpanded, event.keyCode == 53 else { return event }
+            close()
+            return nil
+        }
+    }
+
+    private func removeMonitors() {
+        if let clickOutsideMonitor {
+            NSEvent.removeMonitor(clickOutsideMonitor)
+            self.clickOutsideMonitor = nil
+        }
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
+    private func eventIsInsideDropdown(_ event: NSEvent) -> Bool {
+        guard let window = event.window, let contentView = window.contentView else {
+            return true
+        }
+        let point = CGPoint(
+            x: event.locationInWindow.x,
+            y: contentView.bounds.height - event.locationInWindow.y
+        )
+        let slop: CGFloat = 6
+        if triggerFrame.width > 0,
+           triggerFrame.insetBy(dx: -slop, dy: -slop).contains(point) {
+            return true
+        }
+        if let panelFrame = inlinePanelGlobalFrame,
+           panelFrame.insetBy(dx: -slop, dy: -slop).contains(point) {
+            return true
+        }
+        return false
+    }
+}
+
+struct PurahDropdownPanelBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+    var tokensOverride: PurahSurfaceTokens?
+
+    var body: some View {
+        let tokens = tokensOverride ?? PurahSurfaceTokens(colorScheme: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+        ZStack {
+            // A menu is a reading surface, not a pane over the desktop. Build
+            // it from the theme's own opaque surface and its elevated control
+            // fill: `cardFill` is translucent by design, so using it alone lets
+            // the wallpaper and the drawer text show through the rows. Every
+            // pack — present and future — gets this without a per-theme branch.
+            shape.fill(tokens.surface1)
+            shape.fill(tokens.controlElevatedFill)
+            PurahMaterialGrainOverlay(
+                texture: tokens.surfaceSpec.texture,
+                themeId: tokens.themeId,
+                isDark: tokens.isDark,
+                intensityScale: 0.55
+            )
+            .clipShape(shape)
+        }
+        .overlay(
+            shape.strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+}

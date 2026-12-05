@@ -78,64 +78,12 @@ struct NotesHeaderNoteMenu: View {
     }
 
     var body: some View {
-        Menu {
-            ForEach(state.noteGroups(currentTag: currentTagName)) { group in
-                Menu {
-                    if group.documents.isEmpty {
-                        Button("notes.noNotesInTag".localized) {}
-                            .disabled(true)
-                    } else {
-                        ForEach(group.documents) { doc in
-                            Button {
-                                state.selectedNoteId = doc.id
-                                state.save()
-                            } label: {
-                                if doc.isFavorite {
-                                    Label(doc.title, systemImage: "star.fill")
-                                } else {
-                                    Text(doc.title)
-                                }
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        _ = state.createNote(tag: group.tag?.name ?? "")
-                    } label: {
-                        Label(
-                            String(
-                                format: "notes.newNoteInTag".localized,
-                                group.tag?.name ?? "notes.untaggedGroup".localized
-                            ),
-                            systemImage: "plus"
-                        )
-                    }
-                } label: {
-                    if let tag = group.tag {
-                        let tint = Color.readableTagTint(hex: tag.colorHex)
-                        Label {
-                            Text(tag.name)
-                                .foregroundColor(tint)
-                        } icon: {
-                            Image(nsImage: Self.tagDotImage(hex: tag.colorHex))
-                                .renderingMode(.original)
-                        }
-                    } else {
-                        Text("notes.untaggedGroup".localized)
-                    }
-                }
-            }
-
-            Divider()
-
-            Button {
-                _ = state.createNote(tag: currentTagName)
-            } label: {
-                Label("notes.newNote".localized, systemImage: "plus")
-            }
-        } label: {
+        PurahDropdown(
+            entries: noteEntries,
+            presentation: .inline(),
+            panelWidth: 230,
+            panelMaxHeight: 360
+        ) {
             PurahHeaderMenuLabel(
                 text: state.currentDocument?.title ?? "Untitled",
                 icon: "doc.text",
@@ -144,11 +92,62 @@ struct NotesHeaderNoteMenu: View {
                 isEmphasized: true
             )
         }
-        .purahHeaderMenuStyle()
         // No `fixedSize`: the note name is the one flexible element in the
         // header, so a long filename ellipsizes here instead of widening the
         // row until "Quick Notes" wraps onto a second line.
         .help("notes.switchNote".localized)
+    }
+
+    private var noteEntries: [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = state.noteGroups(currentTag: currentTagName).map { group in
+            var children: [PurahDropdownEntry] = group.documents.map { doc in
+                .item(PurahDropdownItem(
+                    id: doc.id,
+                    title: doc.title,
+                    systemImage: doc.isFavorite ? "star.fill" : nil,
+                    action: {
+                        state.selectedNoteId = doc.id
+                        state.save()
+                    }
+                ))
+            }
+            if group.documents.isEmpty {
+                children.append(.item(PurahDropdownItem(
+                    id: "\(group.id)-empty",
+                    title: "notes.noNotesInTag".localized,
+                    isDisabled: true,
+                    showsCheckmark: false
+                )))
+            }
+            children.append(.separator("\(group.id)-new"))
+            children.append(.item(PurahDropdownItem(
+                id: "\(group.id)-new-note",
+                title: String(
+                    format: "notes.newNoteInTag".localized,
+                    group.tag?.name ?? "notes.untaggedGroup".localized
+                ),
+                systemImage: "plus",
+                showsCheckmark: false,
+                action: { _ = state.createNote(tag: group.tag?.name ?? "") }
+            )))
+
+            let tint = group.tag.map { Color.readableTagTint(hex: $0.colorHex) }
+            return .item(PurahDropdownItem(
+                id: group.id,
+                title: group.tag?.name ?? "notes.untaggedGroup".localized,
+                iconTint: tint,
+                children: children
+            ))
+        }
+        entries.append(.separator("notes-new"))
+        entries.append(.item(PurahDropdownItem(
+            id: "notes-new-note",
+            title: "notes.newNote".localized,
+            systemImage: "plus",
+            showsCheckmark: false,
+            action: { _ = state.createNote(tag: currentTagName) }
+        )))
+        return entries
     }
 
     @MainActor
@@ -171,7 +170,6 @@ struct NoteTagDotButton: View {
     let state: NotesPluginState
     let accent: Color
 
-    @State private var isShowingTags = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var tokens: PurahSurfaceTokens {
@@ -183,9 +181,12 @@ struct NoteTagDotButton: View {
     }
 
     var body: some View {
-        Button {
-            isShowingTags.toggle()
-        } label: {
+        PurahDropdown(
+            entries: tagEntries,
+            presentation: .popover(),
+            panelWidth: 180,
+            panelMaxHeight: 260
+        ) {
             Circle()
                 .fill(currentTag.map { Color(hex: $0.colorHex) } ?? Color.clear)
                 .overlay(
@@ -198,64 +199,36 @@ struct NoteTagDotButton: View {
                 .frame(width: 16, height: 16)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .help(currentTag?.name ?? "notes.tag.untagged".localized)
         .accessibilityLabel("notes.tag.title".localized)
         .accessibilityValue(currentTag?.name ?? "notes.tag.untagged".localized)
-        .popover(isPresented: $isShowingTags, arrowEdge: .bottom) {
-            tagList
-        }
     }
 
-    private var tagList: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            tagRow(nil)
-            Divider().padding(.vertical, 3)
-            ForEach(state.availableTags) { tag in
-                tagRow(tag)
-            }
+    private var tagEntries: [PurahDropdownEntry] {
+        let currentName = state.currentDocument?.tag ?? ""
+        let untagged = PurahDropdownItem(
+            id: "tag-untagged",
+            title: "notes.tag.untagged".localized,
+            isSelected: currentName.isEmpty,
+            action: { applyTag(nil) }
+        )
+        let tagged = state.availableTags.map { tag in
+            PurahDropdownItem(
+                id: "tag-\(tag.name)",
+                title: tag.name,
+                iconTint: Color.readableTagTint(hex: tag.colorHex),
+                isSelected: currentName == tag.name,
+                action: { applyTag(tag.name) }
+            )
         }
-        .padding(8)
-        .frame(width: 168)
+        return [.item(untagged), .separator("tags")] + tagged.map(PurahDropdownEntry.item)
     }
 
-    private func tagRow(_ tag: NoteTag?) -> some View {
-        let isCurrent = (state.currentDocument?.tag ?? "") == (tag?.name ?? "")
-        return Button {
-            if let doc = state.currentDocument {
-                // One note, one tag — picking a tag replaces the old one.
-                state.setTag(tag?.name, for: doc.id)
-            }
-            isShowingTags = false
-        } label: {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(tag.map { Color(hex: $0.colorHex) } ?? Color.clear)
-                    .overlay(
-                        Circle().strokeBorder(
-                            tag == nil ? tokens.hudSecondaryInk.opacity(0.55) : Color.clear,
-                            lineWidth: 1
-                        )
-                    )
-                    .frame(width: 7, height: 7)
-
-                Text(tag?.name ?? "notes.tag.untagged".localized)
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundColor(tokens.hudPrimaryInk)
-
-                Spacer(minLength: 0)
-
-                if isCurrent {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(accent)
-                }
-            }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
+    private func applyTag(_ name: String?) {
+        if let doc = state.currentDocument {
+            // One note, one tag — picking a tag replaces the old one.
+            state.setTag(name, for: doc.id)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -287,19 +260,21 @@ struct NotesHeaderTools: View {
                 toggleFind()
             }
 
-            PurahHeaderMenuButton(
+            PurahHeaderDropdownButton(
+                entries: NotesAIAction.actions.map { action in
+                    .item(PurahDropdownItem(
+                        id: action.rawValue,
+                        title: NotesAIAction.verb(action),
+                        systemImage: action.systemIcon,
+                        action: { NotesAIAction.run(action, state: state, store: store) }
+                    ))
+                },
                 help: "notes.ai.transform".localized,
                 tint: accent,
-                isEmphasized: true
+                isEmphasized: true,
+                panelWidth: 190,
+                panelMaxHeight: 260
             ) {
-                ForEach(NotesAIAction.actions) { action in
-                    Button {
-                        NotesAIAction.run(action, state: state, store: store)
-                    } label: {
-                        Label(NotesAIAction.verb(action), systemImage: action.systemIcon)
-                    }
-                }
-            } label: {
                 if state.isNoteAITransforming {
                     ProgressView()
                         .controlSize(.mini)
@@ -646,6 +621,42 @@ private struct TypographySettings: View {
             : state.editorFontFamily
     }
 
+    private var fontEntries: [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "font-follow-theme",
+                title: "notes.settings.typography.followTheme".localized,
+                isSelected: state.editorFontFamily.isEmpty,
+                action: { state.setEditorFontFamily(NotesPluginState.followThemeFontSentinel) }
+            )),
+            .separator("font-curated")
+        ]
+
+        entries += installedFontFamilies.map { family in
+            .item(PurahDropdownItem(
+                id: "font-\(family)",
+                title: family,
+                isSelected: state.editorFontFamily == family,
+                action: { state.setEditorFontFamily(family) }
+            ))
+        }
+
+        entries.append(.separator("font-all"))
+        entries.append(.item(PurahDropdownItem(
+            id: "font-all-families",
+            title: "notes.settings.typography.allFonts".localized,
+            children: Self.allSystemFontFamilies.map { family in
+                .item(PurahDropdownItem(
+                    id: "font-all-\(family)",
+                    title: family,
+                    isSelected: state.editorFontFamily == family,
+                    action: { state.setEditorFontFamily(family) }
+                ))
+            }
+        )))
+        return entries
+    }
+
     var body: some View {
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
         VStack(alignment: .leading, spacing: 12) {
@@ -656,50 +667,12 @@ private struct TypographySettings: View {
 
                 Spacer()
 
-                Menu {
-                    Button {
-                        state.setEditorFontFamily(NotesPluginState.followThemeFontSentinel)
-                    } label: {
-                        HStack {
-                            Text("notes.settings.typography.followTheme".localized)
-                            if state.editorFontFamily.isEmpty {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    ForEach(installedFontFamilies, id: \.self) { family in
-                        Button {
-                            state.setEditorFontFamily(family)
-                        } label: {
-                            HStack {
-                                Text(family)
-                                if state.editorFontFamily == family {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Menu("notes.settings.typography.allFonts".localized) {
-                        ForEach(Self.allSystemFontFamilies, id: \.self) { family in
-                            Button {
-                                state.setEditorFontFamily(family)
-                            } label: {
-                                HStack {
-                                    Text(family)
-                                    if state.editorFontFamily == family {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } label: {
+                PurahDropdown(
+                    entries: fontEntries,
+                    presentation: .popover(),
+                    panelWidth: 230,
+                    panelMaxHeight: 320
+                ) {
                     HStack(spacing: 6) {
                         Text(selectedFontTitle)
                             .font(tokens.bodyFont(size: 11, weight: .medium))
@@ -718,7 +691,6 @@ private struct TypographySettings: View {
                             .stroke(tokens.cardBorder, lineWidth: 1)
                     )
                 }
-                .menuStyle(.borderlessButton)
                 .fixedSize()
                 .accessibilityLabel("notes.settings.typography.family".localized)
             }

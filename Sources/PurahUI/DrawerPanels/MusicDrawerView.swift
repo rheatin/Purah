@@ -697,55 +697,12 @@ public struct MusicDrawerView: View {
     // MARK: - In-Drawer Lyrics Control Menu
     @ViewBuilder
     private func lyricsMenu(hasLyrics: Bool) -> some View {
-        Menu {
-            if hasLyrics && !state.track.lyricsCandidates.isEmpty {
-                Section("Switch Lyrics Version") {
-                    ForEach(state.track.lyricsCandidates) { candidate in
-                        Button {
-                            state.selectLyricsCandidate(candidate, store: store)
-                        } label: {
-                            HStack {
-                                Text(candidate.displayLabel)
-                                if candidate.id == state.track.selectedLyricsCandidateId {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if hasLyrics {
-                Section("Timing Adjustment") {
-                    Button("Timing: Earlier (-0.5s)") {
-                        state.adjustLyricsOffset(by: -0.5, store: store)
-                    }
-                    Button("Timing: Later (+0.5s)") {
-                        state.adjustLyricsOffset(by: 0.5, store: store)
-                    }
-                    if abs(state.track.lyricsOffsetSeconds) >= 0.05 {
-                        Button("Reset Timing (\(String(format: "%+.1fs", state.track.lyricsOffsetSeconds)))") {
-                            state.resetLyricsOffset(store: store)
-                        }
-                    }
-                }
-            }
-
-            Section {
-                if state.track.isLyricsHidden {
-                    Button("Show Lyrics") {
-                        state.setLyricsHidden(false, store: store)
-                    }
-                } else if hasLyrics {
-                    Button("Hide Lyrics for This Track") {
-                        state.setLyricsHidden(true, store: store)
-                    }
-                }
-                Button("Re-fetch Lyrics") {
-                    state.reloadLyrics(store: store)
-                }
-            }
-        } label: {
+        PurahDropdown(
+            entries: lyricsEntries(hasLyrics: hasLyrics),
+            presentation: .inline(expandsUpward: true, alignTrailing: true),
+            panelWidth: 220,
+            panelMaxHeight: 300
+        ) {
             HStack(spacing: 3) {
                 Image(systemName: hasLyrics && !state.track.isLyricsHidden ? "quote.bubble.fill" : "quote.bubble")
                     .font(.system(size: 10, weight: .semibold))
@@ -760,10 +717,68 @@ public struct MusicDrawerView: View {
             .background((hasLyrics && !state.track.isLyricsHidden ? musicColor : tokens.hudPrimaryInk).opacity(0.10))
             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .help("Lyrics Options & Timing")
+    }
+
+    private func lyricsEntries(hasLyrics: Bool) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = []
+
+        if hasLyrics && !state.track.lyricsCandidates.isEmpty {
+            entries.append(.item(PurahDropdownItem(
+                id: "lyrics-versions",
+                title: "Switch Lyrics Version",
+                children: state.track.lyricsCandidates.map { candidate in
+                    .item(PurahDropdownItem(
+                        id: "lyrics-\(candidate.id)",
+                        title: candidate.displayLabel,
+                        isSelected: candidate.id == state.track.selectedLyricsCandidateId,
+                        action: { state.selectLyricsCandidate(candidate, store: store) }
+                    ))
+                }
+            )))
+            entries.append(.separator("lyrics-versions-end"))
+        }
+
+        if hasLyrics {
+            entries.append(.item(PurahDropdownItem(
+                id: "lyrics-earlier",
+                title: "Timing: Earlier (-0.5s)",
+                action: { state.adjustLyricsOffset(by: -0.5, store: store) }
+            )))
+            entries.append(.item(PurahDropdownItem(
+                id: "lyrics-later",
+                title: "Timing: Later (+0.5s)",
+                action: { state.adjustLyricsOffset(by: 0.5, store: store) }
+            )))
+            if abs(state.track.lyricsOffsetSeconds) >= 0.05 {
+                entries.append(.item(PurahDropdownItem(
+                    id: "lyrics-reset-timing",
+                    title: "Reset Timing (\(String(format: "%+.1fs", state.track.lyricsOffsetSeconds)))",
+                    action: { state.resetLyricsOffset(store: store) }
+                )))
+            }
+            entries.append(.separator("lyrics-timing-end"))
+        }
+
+        if state.track.isLyricsHidden {
+            entries.append(.item(PurahDropdownItem(
+                id: "lyrics-show",
+                title: "Show Lyrics",
+                action: { state.setLyricsHidden(false, store: store) }
+            )))
+        } else if hasLyrics {
+            entries.append(.item(PurahDropdownItem(
+                id: "lyrics-hide",
+                title: "Hide Lyrics for This Track",
+                action: { state.setLyricsHidden(true, store: store) }
+            )))
+        }
+        entries.append(.item(PurahDropdownItem(
+            id: "lyrics-refetch",
+            title: "Re-fetch Lyrics",
+            action: { state.reloadLyrics(store: store) }
+        )))
+        return entries
     }
 
     // MARK: - Reusable Artwork Thumbnail
@@ -1236,27 +1251,29 @@ public struct AudioOutputDevicePickerView: View {
     }
 
     public var body: some View {
-        Menu {
-            ForEach(deviceManager.outputDevices) { device in
-                Button {
-                    _ = deviceManager.selectOutputDevice(id: device.id)
-                } label: {
-                    HStack {
-                        Image(systemName: device.systemIcon)
-                        Text(device.name)
-                        if device.id == deviceManager.defaultOutputDeviceId {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button {
-                deviceManager.refreshDevices()
-            } label: {
-                Label("Refresh Audio Devices", systemImage: "arrow.clockwise")
-            }
-        } label: {
+        PurahDropdown(
+            entries: deviceManager.outputDevices.map { device in
+                .item(PurahDropdownItem(
+                    id: String(device.id),
+                    title: device.name,
+                    systemImage: device.systemIcon,
+                    isSelected: device.id == deviceManager.defaultOutputDeviceId,
+                    action: { _ = deviceManager.selectOutputDevice(id: device.id) }
+                ))
+            } + [
+                .separator("devices"),
+                .item(PurahDropdownItem(
+                    id: "refresh",
+                    title: "Refresh Audio Devices",
+                    systemImage: "arrow.clockwise",
+                    showsCheckmark: false,
+                    action: { deviceManager.refreshDevices() }
+                ))
+            ],
+            presentation: .inline(),
+            panelWidth: 210,
+            panelMaxHeight: 220
+        ) {
             let current = deviceManager.activeDevice
             PurahHeaderMenuLabel(
                 text: shortDeviceLabel(for: current?.name ?? "Output"),
@@ -1265,7 +1282,6 @@ public struct AudioOutputDevicePickerView: View {
                 maxTextWidth: 96
             )
         }
-        .purahHeaderMenuStyle()
         .fixedSize()
         .help("help.switchAudioOutput".localized)
         .accessibilityLabel("help.switchAudioOutput".localized)

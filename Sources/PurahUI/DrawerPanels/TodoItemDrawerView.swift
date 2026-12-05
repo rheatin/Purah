@@ -268,11 +268,6 @@ public struct TodoItemDrawerView: View {
             } label: {
                 Label("Configure Reminders...", systemImage: "gearshape")
             }
-            Button {
-                onTogglePin()
-            } label: {
-                Label(isPinned ? "Unpin Task" : "Pin Task", systemImage: isPinned ? "pin.slash" : "pin")
-            }
         }
     }
 
