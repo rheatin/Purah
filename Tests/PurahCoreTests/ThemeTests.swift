@@ -164,6 +164,28 @@ struct ThemeTests {
         #expect(darkHex != lightHex)
     }
 
+    @Test("A system-semantic pack still takes surfaces, borders, and ink from its own tokens")
+    func testSystemSemanticPaletteFollowsThemeTokens() throws {
+        let pack = BuiltInThemePacks.liquidNative
+        #expect(pack.usesSystemSemanticPalette)
+        let palette = ThemePalette.palette(for: .native, themePack: pack)
+        let darkAppearance = try #require(NSAppearance(named: .darkAqua))
+        let lightAppearance = try #require(NSAppearance(named: .aqua))
+
+        var darkSurface: String?
+        darkAppearance.performAsCurrentDrawingAppearance {
+            darkSurface = palette.surfaceBackground.toHex()
+        }
+        var lightSurface: String?
+        lightAppearance.performAsCurrentDrawingAppearance {
+            lightSurface = palette.surfaceBackground.toHex()
+        }
+
+        #expect(darkSurface == pack.dark?.surface1Hex)
+        #expect(lightSurface == pack.light?.surface1Hex)
+        #expect(darkSurface != lightSurface)
+    }
+
     @Test("Theme pack selection persists across an isolated store reinitialization")
     func testThemePackPersistenceAcrossReinitialization() throws {
         let defaults = TestDefaults.make(TestDefaults.uniqueName("theme_manager_persist"))
