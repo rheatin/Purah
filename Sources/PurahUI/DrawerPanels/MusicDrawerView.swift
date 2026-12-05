@@ -64,7 +64,7 @@ public struct MusicDrawerView: View {
 
             Text("music.notPlaying".localized)
                 .font(tokens.bodyFont(size: 11, weight: .semibold))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
 
             Button {
                 if let url = URL(string: "music://") {
@@ -161,7 +161,7 @@ public struct MusicDrawerView: View {
                                 if availableHeight >= 34.0 {
                                     Text(state.track.artist)
                                         .font(tokens.bodyFont(size: 8.5, weight: .medium))
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(tokens.hudSecondaryInk)
                                         .lineLimit(1)
                                 }
                             }
@@ -257,7 +257,7 @@ public struct MusicDrawerView: View {
 
                                 Text(state.track.artist)
                                     .font(tokens.bodyFont(size: 9.0, weight: .medium))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .lineLimit(1)
                             }
                         }
@@ -355,7 +355,7 @@ public struct MusicDrawerView: View {
 
                     Text("\(timeString(for: displaySec))/\(timeString(for: state.track.durationSeconds))")
                         .purahCaption(size: 8, weight: .medium, design: .monospaced)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
             }
@@ -385,7 +385,7 @@ public struct MusicDrawerView: View {
 
                             Text(state.track.artist)
                                 .font(tokens.bodyFont(size: 9.5, weight: .medium))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .lineLimit(1)
                         }
                     }
@@ -440,11 +440,11 @@ public struct MusicDrawerView: View {
                 HStack {
                     Text(timeString(for: displaySec))
                         .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     Spacer()
                     Text(timeString(for: state.track.durationSeconds))
                         .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
             .padding(.horizontal, 2)
@@ -460,7 +460,7 @@ public struct MusicDrawerView: View {
                         .frame(width: 30, height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(isBackwardHovered ? Color.primary.opacity(0.10) : Color.clear)
+                                .fill(isBackwardHovered ? tokens.hudPrimaryInk.opacity(0.10) : Color.clear)
                         )
                 }
                 .buttonStyle(MediaNudgeButtonStyle(nudgeOffset: -4))
@@ -496,7 +496,7 @@ public struct MusicDrawerView: View {
                         .frame(width: 30, height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(isForwardHovered ? Color.primary.opacity(0.10) : Color.clear)
+                                .fill(isForwardHovered ? tokens.hudPrimaryInk.opacity(0.10) : Color.clear)
                         )
                 }
                 .buttonStyle(MediaNudgeButtonStyle(nudgeOffset: 4))
@@ -539,7 +539,7 @@ public struct MusicDrawerView: View {
 
                                     Text(state.track.artist)
                                         .font(tokens.bodyFont(size: 9.5, weight: .medium))
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(tokens.hudSecondaryInk)
                                         .lineLimit(1)
                                 }
                             }
@@ -601,7 +601,7 @@ public struct MusicDrawerView: View {
 
                                 Text(state.track.artist)
                                     .font(tokens.bodyFont(size: 10.5, weight: .medium))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .lineLimit(1)
                             }
                         }
@@ -634,11 +634,11 @@ public struct MusicDrawerView: View {
                 HStack {
                     Text(timeString(for: displaySec))
                         .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     Spacer()
                     Text(timeString(for: state.track.durationSeconds))
                         .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
             .padding(.horizontal, 2)
@@ -754,10 +754,10 @@ public struct MusicDrawerView: View {
                         .font(.system(size: 8, weight: .bold, design: .monospaced))
                 }
             }
-            .foregroundColor(hasLyrics && !state.track.isLyricsHidden ? musicColor : .secondary)
+            .foregroundColor(hasLyrics && !state.track.isLyricsHidden ? musicColor : tokens.hudSecondaryInk)
             .padding(.horizontal, 5)
             .padding(.vertical, 2.5)
-            .background((hasLyrics && !state.track.isLyricsHidden ? musicColor : Color.primary).opacity(0.10))
+            .background((hasLyrics && !state.track.isLyricsHidden ? musicColor : tokens.hudPrimaryInk).opacity(0.10))
             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         }
         .menuStyle(.button)
@@ -778,7 +778,7 @@ public struct MusicDrawerView: View {
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .stroke(palette.borderColor.opacity(0.6), lineWidth: 1.0)
+                            .stroke(tokens.cardBorder, lineWidth: 1.0)
                     )
             } else {
                 ZStack {
@@ -806,7 +806,7 @@ public struct MusicDrawerView: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: badgeSize, height: badgeSize)
-                    .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
+                    .shadow(color: tokens.contactShadow, radius: 2, x: 0, y: 1)
                     .offset(x: 3, y: 3)
             } else {
                 ZStack {
@@ -814,13 +814,13 @@ public struct MusicDrawerView: View {
                         .fill(sourceBadgeColor(for: state.track.sourceApp, bundleId: state.track.sourceBundleId))
                         .frame(width: badgeSize, height: badgeSize)
                         .overlay(
-                            Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.5)
+                            Circle().stroke(tokens.innerSpecularBorder, lineWidth: 0.5)
                         )
-                        .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
+                        .shadow(color: tokens.contactShadow, radius: 2, x: 0, y: 1)
 
                     Image(systemName: sourceIconName(for: state.track.sourceApp))
                         .font(.system(size: badgeSize * 0.55, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(sourceBadgeColor(for: state.track.sourceApp, bundleId: state.track.sourceBundleId).highContrastInk)
                 }
                 .offset(x: 3, y: 3)
             }
@@ -953,7 +953,7 @@ public struct HeroPlayPauseButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.spring(response: 0.16, dampingFraction: 0.60), value: configuration.isPressed)
+            .animation(PurahMotionPolicy.press, value: configuration.isPressed)
     }
 }
 
@@ -968,6 +968,11 @@ public struct NativeMediaProgressBar: View {
     @State private var isHovered: Bool = false
     @State private var isScrubbing: Bool = false
     @State private var dragProgress: Double = 0.0
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     public init(
         progress: Double,
@@ -994,7 +999,7 @@ public struct NativeMediaProgressBar: View {
             ZStack(alignment: .leading) {
                 // Background Track
                 Capsule()
-                    .fill(Color.primary.opacity(0.12))
+                    .fill(tokens.recessedWellFill)
                     .frame(width: totalW, height: trackHeight)
 
                 // Elapsed Progress Fill
@@ -1005,9 +1010,9 @@ public struct NativeMediaProgressBar: View {
                 // Playhead Thumb (Expands smoothly on hover/scrub)
                 if isHovered || isScrubbing {
                     Circle()
-                        .fill(Color.white)
+                        .fill(tokens.hudPrimaryInk)
                         .frame(width: thumbDiameter, height: thumbDiameter)
-                        .shadow(color: Color.black.opacity(0.35), radius: 2, x: 0, y: 1)
+                        .shadow(color: tokens.contactShadow, radius: 2, x: 0, y: 1)
                         .offset(x: min(max(fillW - thumbDiameter / 2.0, 0), max(totalW - thumbDiameter, 0)))
                         .transition(.scale.combined(with: .opacity))
                 }

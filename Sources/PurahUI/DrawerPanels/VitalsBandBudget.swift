@@ -32,9 +32,22 @@ public enum VitalsTabLayout {
 
 /// How many process rows fit in the Process Inspector at its real row height.
 public enum VitalsProcessListBudget {
-    /// One row is a name line (11.5), a 2.5pt bar, 2pt of spacing and 7pt of
-    /// vertical padding, plus the 5pt gap to the next row.
-    public static let rowPitch: CGFloat = 28
+    /// The measured height of one row block: a name line (11.2), a 2.5pt bar,
+    /// 2pt of spacing and 7pt of vertical padding. The hairline between rows
+    /// is drawn as an overlay, not added to the stack, so this value is also
+    /// the exact pitch the list lays out at.
+    ///
+    /// This used to read 28 while the real rows measured 27.0. The mismatch
+    /// cost the list a row per screen and left a fractional-row band of dead
+    /// space at the bottom of the card, which read as a rendering bug.
+    public static let rowPitch: CGFloat = 27.0
+    /// The hairline drawn between two rows. It is an overlay inside the row,
+    /// so it does not add to `rowPitch`.
+    public static let separatorHeight: CGFloat = 0.5
+    /// The fixed height of one row. Pinning it to `rowPitch` keeps the layout
+    /// and the budget in lockstep instead of letting natural text metrics
+    /// drift them apart.
+    public static let rowHeight: CGFloat = rowPitch
     /// The tab's title/sort row and its spacing above the first row.
     public static let headerHeight: CGFloat = 28
 

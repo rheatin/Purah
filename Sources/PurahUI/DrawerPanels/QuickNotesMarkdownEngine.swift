@@ -31,6 +31,23 @@ public enum PurahInlineCodeClassifier: Sendable {
     }
 }
 
+/// Ink colors for the AppKit Markdown canvas.
+///
+/// The engine stays theme-agnostic and testable: callers that render inside a
+/// themed drawer pass the active theme's ink, while tests and non-themed
+/// callers keep the system label colors.
+public struct NotesEditorInk: @unchecked Sendable {
+    public let primary: NSColor
+    public let secondary: NSColor
+
+    public init(primary: NSColor, secondary: NSColor) {
+        self.primary = primary
+        self.secondary = secondary
+    }
+
+    public static let system = NotesEditorInk(primary: .labelColor, secondary: .secondaryLabelColor)
+}
+
 public struct NotesEditorTypography: Equatable, Sendable {
     public let preferredFamily: String?
     public let displayFamily: String?
@@ -256,7 +273,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         isHeader: Bool,
         alignment: TableColumnAlignment,
         accentColor: NSColor,
-        typography: NotesEditorTypography = .default
+        typography: NotesEditorTypography = .default,
+        ink: NotesEditorInk = .system
     ) -> NSAttributedString {
         guard !rawCell.isEmpty else {
             return NSAttributedString(string: "")
@@ -276,7 +294,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
         }
 
         let baseFont = typography.tableCellFont(isHeader: isHeader)
-        let baseColor = isHeader ? accentColor : NSColor.labelColor
+        let baseColor = isHeader ? accentColor : ink.primary
         attrString.setAttributes([
             .font: baseFont,
             .foregroundColor: baseColor,
@@ -300,7 +318,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         .purahInlineCodeSpan: true
                     ]
                     if PurahInlineCodeClassifier.shouldUseCapsule(for: innerCode) {
-                        attrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.075)
+                        attrs[.backgroundColor] = ink.primary.withAlphaComponent(0.075)
                         attrs[.purahInlineCodeCapsule] = true
                     } else {
                         attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
@@ -403,7 +421,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         in textStorage: NSTextStorage,
         range: NSRange,
         fullString: NSString,
-        typography: NotesEditorTypography = .default
+        typography: NotesEditorTypography = .default,
+        ink: NotesEditorInk = .system
     ) {
         guard range.length > 0 else { return }
 
@@ -415,7 +434,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
         let functionColor = NSColor(red: 0.38, green: 0.69, blue: 0.94, alpha: 1.0)
         let keywordColor = NSColor(red: 1.0, green: 0.47, blue: 0.78, alpha: 1.0)
         let stringColor = NSColor(red: 0.60, green: 0.76, blue: 0.47, alpha: 1.0)
-        let commentColor = NSColor.secondaryLabelColor
+        let commentColor = ink.secondary
 
         let searchString = fullString as String
 
@@ -916,7 +935,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         _ textStorage: NSTextStorage,
         accentColor: NSColor,
         selectedRange: NSRange? = nil,
-        typography: NotesEditorTypography = .default
+        typography: NotesEditorTypography = .default,
+        ink: NotesEditorInk = .system
     ) {
         let string = textStorage.string
         let fullRange = NSRange(location: 0, length: (string as NSString).length)
@@ -930,7 +950,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
         let baseAttributes: [NSAttributedString.Key: Any] = [
             .font: typography.bodyFont(),
-            .foregroundColor: NSColor.labelColor,
+            .foregroundColor: ink.primary,
             .paragraphStyle: paragraphStyle
         ]
         textStorage.setAttributes(baseAttributes, range: fullRange)
@@ -984,7 +1004,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
             if isCursorOnOpening {
                 textStorage.addAttributes([
                     .font: typography.monoFont(sizeDelta: -1, weight: .semibold),
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: ink.secondary,
                     .paragraphStyle: codeParagraphStyle
                 ], range: block.openingLineRange)
             } else {
@@ -1023,7 +1043,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let innerRange = NSRange(location: innerStart, length: innerEnd - innerStart)
                 textStorage.addAttributes([
                     .font: typography.monoFont(sizeDelta: -0.5),
-                    .foregroundColor: NSColor.labelColor,
+                    .foregroundColor: ink.primary,
                     .paragraphStyle: codeParagraphStyle
                 ], range: innerRange)
 
@@ -1031,7 +1051,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     in: textStorage,
                     range: innerRange,
                     fullString: nsString,
-                    typography: typography
+                    typography: typography,
+                    ink: ink
                 )
             }
 
@@ -1041,7 +1062,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 if hasMultiCharSelection {
                     textStorage.addAttributes([
                         .font: typography.monoFont(sizeDelta: -1, weight: .semibold),
-                        .foregroundColor: NSColor.secondaryLabelColor,
+                        .foregroundColor: ink.secondary,
                         .paragraphStyle: codeParagraphStyle
                     ], range: closingRange)
                 } else {
@@ -1071,7 +1092,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     } else {
                         textStorage.addAttributes([
                             .font: typography.tableCellFont(isHeader: isHeader),
-                            .foregroundColor: isHeader ? accentColor : NSColor.labelColor,
+                            .foregroundColor: isHeader ? accentColor : ink.primary,
                             .backgroundColor: NSColor.clear
                         ], range: rowRange)
 
@@ -1105,8 +1126,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
                                 let openRange = NSRange(location: match.range.location, length: 1)
                                 let closeRange = NSRange(location: match.range.location + match.range.length - 1, length: 1)
-                                textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: openRange)
-                                textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: closeRange)
+                                textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
+                                textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)
                             }
                         }
 
@@ -1118,7 +1139,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                                 }
                                 textStorage.addAttributes([
                                     .font: typography.tableCellFont(isHeader: isHeader, bold: true),
-                                    .foregroundColor: isHeader ? accentColor : NSColor.labelColor
+                                    .foregroundColor: isHeader ? accentColor : ink.primary
                                 ], range: match.range)
                             }
                         }
@@ -1226,7 +1247,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let delimiterRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: delimiterLength)
                 if lineActive {
                     let hashRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 3)
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: hashRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: hashRange)
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: delimiterRange)
                 }
@@ -1237,7 +1258,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let delimiterRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: delimiterLength)
                 if lineActive {
                     let hashRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 2)
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: hashRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: hashRange)
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: delimiterRange)
                 }
@@ -1270,9 +1291,9 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 if textEnd > textStart {
                     let restRange = NSRange(location: textStart, length: textEnd - textStart)
                     textStorage.addAttributes([
-                        .foregroundColor: NSColor.secondaryLabelColor,
+                        .foregroundColor: ink.secondary,
                         .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                        .strikethroughColor: NSColor.secondaryLabelColor
+                        .strikethroughColor: ink.secondary
                     ], range: restRange)
                 }
             } else if trimmedString.hasPrefix("> ") || (trimmedString.hasPrefix(">") && trimmedString.count > 1) {
@@ -1282,7 +1303,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 quoteParagraph.firstLineHeadIndent = 12
 
                 textStorage.addAttributes([
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: ink.secondary,
                     .font: italicFont,
                     .paragraphStyle: quoteParagraph
                 ], range: substringRange)
@@ -1366,8 +1387,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let openRange = NSRange(location: match.range.location, length: 3)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 3, length: 3)
                 if isLineActive(lineRange) {
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: openRange)
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: closeRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: openRange)
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: closeRange)
@@ -1414,8 +1435,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let openRange = NSRange(location: match.range.location, length: 1)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 1, length: 1)
                 if isLineActive(lineRange) {
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: openRange)
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: closeRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: openRange)
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: closeRange)
@@ -1454,8 +1475,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let openRange = NSRange(location: match.range.location, length: 2)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 2, length: 2)
                 if isLineActive(lineRange) {
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: openRange)
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: closeRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: openRange)
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: closeRange)
@@ -1475,8 +1496,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let openRange = NSRange(location: match.range.location, length: 1)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 1, length: 1)
                 if isLineActive(lineRange) {
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: openRange)
-                    textStorage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: closeRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: openRange)
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: closeRange)

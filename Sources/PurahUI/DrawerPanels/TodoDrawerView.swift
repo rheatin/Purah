@@ -139,7 +139,7 @@ struct TodoOverviewRow: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 10))
-                        .foregroundColor(.gray.opacity(0.6))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.6))
                 }
                 .buttonStyle(.tactile)
                 .help("todo.delete".localized)
@@ -241,7 +241,7 @@ public struct TodoDrawerView: View {
                     Spacer()
                     Image(systemName: remindersConnected ? "checkmark.circle.badge.questionmark" : "bell.slash")
                         .font(.system(size: 26))
-                        .foregroundColor(palette.borderColor)
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.55))
 
                     if remindersConnected {
                         Text("todo.empty.title".localized)
@@ -250,7 +250,7 @@ public struct TodoDrawerView: View {
 
                         Text("todo.empty.subtitle".localized)
                             .font(.system(size: 10))
-                            .foregroundColor(.gray)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     } else {
                         // "Nothing to do" and "Purah cannot see your reminders"
                         // looked identical here. The second is something the
@@ -261,7 +261,7 @@ public struct TodoDrawerView: View {
 
                         Text("todo.permission.subtitle".localized)
                             .font(.system(size: 10))
-                            .foregroundColor(.gray)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 12)
 
@@ -278,13 +278,13 @@ public struct TodoDrawerView: View {
                                 Text("todo.permission.connect".localized)
                                     .font(tokens.bodyFont(size: 9, weight: .bold))
                             }
-                            .foregroundColor(.orange)
+                            .foregroundColor(tokens.warningAccent)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.orange.opacity(0.14)))
+                            .background(Capsule().fill(tokens.warningAccent.opacity(0.14)))
                             .overlay(
                                 Capsule()
-                                    .stroke(Color.orange.opacity(0.35), lineWidth: 0.8)
+                                    .stroke(tokens.warningAccent.opacity(0.35), lineWidth: 0.8)
                             )
                         }
                         .buttonStyle(.tactile)
@@ -305,7 +305,7 @@ public struct TodoDrawerView: View {
                     if visibleTodos.isEmpty {
                         Text(state.showsCompleted ? "todo.empty.completed".localized : "todo.empty.title".localized)
                             .font(tokens.bodyFont(size: 9.5))
-                            .foregroundColor(.secondary.opacity(0.7))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                     }

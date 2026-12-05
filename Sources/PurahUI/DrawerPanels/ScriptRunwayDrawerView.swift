@@ -63,7 +63,7 @@ public struct ScriptRunwayDrawerView: View {
 
                                 Text(action.description.isEmpty ? action.command : action.description)
                                     .font(.system(size: 9, design: .monospaced))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
@@ -151,9 +151,9 @@ public struct ScriptRunwayDrawerView: View {
                     HStack(spacing: 3) {
                         if anyRunning {
                             Circle()
-                                .fill(Color.green)
+                                .fill(tokens.successAccent)
                                 .frame(width: 4.5, height: 4.5)
-                                .shadow(color: Color.green.opacity(0.8), radius: 3)
+                                .shadow(color: tokens.successAccent.opacity(0.8), radius: 3)
                         }
                         if isShowingDiagnosis {
                             Image(systemName: "sparkles")
@@ -162,14 +162,14 @@ public struct ScriptRunwayDrawerView: View {
                         } else {
                             Text("$")
                                 .font(.system(size: 8, weight: .bold, design: .monospaced))
-                                .foregroundColor(.green.opacity(0.9))
+                                .foregroundColor(tokens.successAccent.opacity(0.9))
                         }
                     }
                     .padding(.top, 1)
 
                     Text(isShowingDiagnosis ? (diagnosis ?? "") : msg)
                         .font(.system(size: 8, design: .monospaced))
-                        .foregroundColor(.primary.opacity(0.85))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                         .lineLimit(isShowingDiagnosis ? 6 : 3)
                         .multilineTextAlignment(.leading)
                         .textSelection(.enabled)
@@ -186,7 +186,7 @@ public struct ScriptRunwayDrawerView: View {
                             } label: {
                                 Image(systemName: "text.alignleft")
                                     .font(.system(size: 8))
-                                    .foregroundColor(.secondary.opacity(0.7))
+                                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
                             }
                             .buttonStyle(.plain)
                             .help("runway.ai.showOutput".localized)
@@ -222,14 +222,14 @@ public struct ScriptRunwayDrawerView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 8))
-                            .foregroundColor(.secondary.opacity(0.5))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
                     }
                     .buttonStyle(.plain)
                     .help("runway.clearOutput".localized)
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.04))
+                .background(tokens.hudPrimaryInk.opacity(0.04))
                         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .overlay(
                     RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
@@ -315,11 +315,11 @@ public struct ScriptRunwayDrawerView: View {
     private func badgeForType(_ type: ScriptCommandType, color: Color) -> some View {
         let (text, badgeColor) = switch type {
         case .shortcut:
-            ("SHORTCUT", Color.purple)
+            ("SHORTCUT", tokens.primaryAccent)
         case .appleScript:
-            ("APPLESCRIPT", Color.orange)
+            ("APPLESCRIPT", tokens.warningAccent)
         case .shell:
-            ("SHELL", Color.cyan)
+            ("SHELL", tokens.successAccent)
         }
         Text(text)
             .font(.system(size: 6.5, weight: .bold, design: .monospaced))

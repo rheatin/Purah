@@ -153,6 +153,11 @@ struct VitalsColumnStrip: View {
     var showsHover = true
     var onCycle: (() -> Void)?
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -181,11 +186,11 @@ struct VitalsColumnStrip: View {
                         width: size.width
                     )
                     Rectangle()
-                        .fill(Color.primary.opacity(0.55))
+                        .fill(tokens.hudPrimaryInk.opacity(0.55))
                         .frame(width: 0.6, height: size.height)
                         .position(x: x, y: size.height / 2)
                     Circle()
-                        .fill(Color.white)
+                        .fill(tokens.hudPrimaryInk)
                         .frame(width: 3, height: 3)
                         .position(
                             x: x,
@@ -470,13 +475,13 @@ struct VitalsMetricColumnBand: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
                     .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                    .foregroundColor(Color.primary.opacity(0.85))
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 if !headerDetail.isEmpty {
                     Text(headerDetail)
                         .font(.system(size: 7.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 2)
@@ -542,13 +547,13 @@ struct VitalsMetricColumnBand: View {
         HStack(spacing: 5) {
             if let liveFooter, !liveFooter.isEmpty {
                 Text(liveFooter)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
             }
             Spacer(minLength: 2)
             if !rangeFooter.isEmpty {
                 Text(rangeFooter)
-                    .foregroundColor(.secondary.opacity(0.8))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
                     .lineLimit(1)
             }
         }
@@ -853,12 +858,12 @@ struct VitalsThroughputBand: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
                     .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                    .foregroundColor(Color.primary.opacity(0.85))
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                     .lineLimit(1)
                 if !detail.isEmpty {
                     Text(detail)
                         .font(.system(size: 7.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 2)
@@ -909,7 +914,7 @@ struct VitalsThroughputBand: View {
                                 .foregroundColor(row.tint)
                             Text(leadingValue(row: row, index: index))
                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color.primary.opacity(0.88))
+                                .foregroundColor(tokens.hudPrimaryInk.opacity(0.88))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
@@ -919,7 +924,7 @@ struct VitalsThroughputBand: View {
 
                         Text(row.total)
                             .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .frame(width: 62, alignment: .trailing)
                             .lineLimit(1)
                     }
@@ -956,11 +961,11 @@ struct VitalsThroughputBand: View {
     private var footer: some View {
         HStack(spacing: 5) {
             Text(hoveredBucket.map { VitalsColumnFormatting.time($0.start, scope: scope) } ?? nowLabel)
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             Spacer(minLength: 2)
             if !rangeFooter.isEmpty {
                 Text(rangeFooter)
-                    .foregroundColor(.secondary.opacity(0.8))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
                     .lineLimit(1)
             }
         }
@@ -975,6 +980,11 @@ struct VitalsStateRibbon: View {
     var hoveredIndex: Binding<Int?>? = nil
     /// Render/test seam: highlights one cell without a pointer.
     var previewHoveredIndex: Int? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     private var effectiveHoveredIndex: Int? {
         hoveredIndex?.wrappedValue ?? previewHoveredIndex
@@ -984,15 +994,15 @@ struct VitalsStateRibbon: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
+                    .fill(tokens.hudPrimaryInk.opacity(0.06))
                 HStack(spacing: 2) {
                     ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
                         Rectangle()
-                            .fill(Self.color(for: cell.state))
+                            .fill(Self.color(for: cell.state, tokens: tokens))
                             .overlay {
                                 if index == effectiveHoveredIndex {
                                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                        .stroke(Color.primary.opacity(0.85), lineWidth: 1)
+                                        .stroke(tokens.hudPrimaryInk.opacity(0.85), lineWidth: 1)
                                 }
                             }
                     }
@@ -1017,17 +1027,23 @@ struct VitalsStateRibbon: View {
         }
     }
 
-    static func color(for state: Int?) -> Color {
+    static func color(for state: Int?, tokens: PurahSurfaceTokens) -> Color {
         switch state {
         case 1: return VitalsColorResolver.powerIdentity
         case 2: return VitalsColorResolver.batteryFullIdentity
-        case 0: return Color.primary.opacity(0.28)
+        case 0: return tokens.hudPrimaryInk.opacity(0.28)
         default: return .clear
         }
     }
 }
 
 struct VitalsStateRibbonLegend: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
     var body: some View {
         HStack(spacing: 9) {
             item("vitals.power.charging".localized, state: 1)
@@ -1040,11 +1056,11 @@ struct VitalsStateRibbonLegend: View {
     private func item(_ label: String, state: Int) -> some View {
         HStack(spacing: 3) {
             RoundedRectangle(cornerRadius: 1)
-                .fill(VitalsStateRibbon.color(for: state))
+                .fill(VitalsStateRibbon.color(for: state, tokens: tokens))
                 .frame(width: 7, height: 4)
             Text(label)
                 .font(.system(size: 6.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
         }
         .fixedSize(horizontal: true, vertical: false)

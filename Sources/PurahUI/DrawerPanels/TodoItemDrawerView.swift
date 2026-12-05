@@ -177,15 +177,15 @@ public struct TodoItemDrawerView: View {
                             }
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(Color.primary.opacity(0.06))
-                            .foregroundColor(.secondary)
+                            .background(tokens.hudPrimaryInk.opacity(0.06))
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
 
                         if let due = todo.dueDate {
                             Text(due.formatted(date: .abbreviated, time: .shortened))
                                 .font(.system(size: 8, design: .monospaced))
-                                .foregroundColor(.secondary.opacity(0.85))
+                                .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
                                 .lineLimit(1)
                         }
                     }

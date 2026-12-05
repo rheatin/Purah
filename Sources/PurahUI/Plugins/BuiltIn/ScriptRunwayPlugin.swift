@@ -206,11 +206,13 @@ public struct ScriptRunwayPlugin: PurahPodPlugin {
 public struct ScriptsPluginSettingsView: View {
     public let state: ScriptsPluginState
     public let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
     private var runway: ScriptRunwayService { ScriptRunwayService.shared }
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     @State private var newActionName: String = ""
     @State private var newCommandType: ScriptCommandType = .shortcut
@@ -257,7 +259,7 @@ public struct ScriptsPluginSettingsView: View {
         content()
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.05))
+            .background(tokens.hudPrimaryInk.opacity(0.05))
             .cornerRadius(6)
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
@@ -279,7 +281,7 @@ public struct ScriptsPluginSettingsView: View {
                     if text.wrappedValue.isEmpty {
                         Text("Command or Script")
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .allowsHitTesting(false)
@@ -322,10 +324,10 @@ public struct ScriptsPluginSettingsView: View {
                     Button(action: generateDraft) {
                         Text("runway.draft.generate".localized)
                             .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundColor(canDraft ? .white : .secondary)
+                            .foregroundColor(canDraft ? palette.primaryAccent.contrastingSolidInk : tokens.hudSecondaryInk)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(canDraft ? palette.primaryAccent : Color.primary.opacity(0.1))
+                            .background(canDraft ? palette.primaryAccent : tokens.hudPrimaryInk.opacity(0.1))
                             .cornerRadius(5)
                     }
                     .buttonStyle(.tactile)
@@ -336,7 +338,7 @@ public struct ScriptsPluginSettingsView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.05))
+            .background(tokens.hudPrimaryInk.opacity(0.05))
             .cornerRadius(6)
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
@@ -438,7 +440,7 @@ public struct ScriptsPluginSettingsView: View {
                 title: "Rail Mode & Stepped Action Chips",
                 subtitle: "Configure individual script execution chips along the screen edge",
                 icon: "rectangle.split.1x2.fill",
-                iconColor: Color(hex: "#FF9F0A")
+                iconColor: tokens.warningAccent
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     let isStacked = store.isInSharedMajorPod(podId: "scripts")
@@ -467,7 +469,7 @@ public struct ScriptsPluginSettingsView: View {
 
                             Text("runway.railSlotLimit.desc".localized)
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
 
                             let hiddenScripts = max(state.enabledActions.count - min(state.maxRailActions, state.enabledActions.count), 0)
                             if hiddenScripts > 0 {
@@ -477,11 +479,11 @@ public struct ScriptsPluginSettingsView: View {
                                     Text("\(hiddenScripts) enabled script\(hiddenScripts == 1 ? "" : "s") hidden — raise the limit or disable scripts to show them.")
                                         .font(.system(size: 9.5, weight: .medium))
                                 }
-                                .foregroundColor(.orange)
+                                .foregroundColor(tokens.warningAccent)
                             }
                         }
                         .padding(9)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.hudPrimaryInk.opacity(0.025))
                         .cornerRadius(7)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
@@ -492,7 +494,7 @@ public struct ScriptsPluginSettingsView: View {
                             HStack {
                                 Text("runway.visibleSteppedChips".localized)
                                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Spacer()
                                 Text(String(format: "runway.activeActions".localized, effectiveEnabledActionIds.count))
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -543,14 +545,14 @@ public struct ScriptsPluginSettingsView: View {
                                                 .font(.system(size: 8, weight: .bold, design: .monospaced))
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 2)
-                                                .background(Color.primary.opacity(0.06))
+                                                .background(tokens.hudPrimaryInk.opacity(0.06))
                                                 .cornerRadius(4)
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 7)
                                         .background(
                                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(isIncluded ? palette.primaryAccent.opacity(0.10) : Color.primary.opacity(0.025))
+                                                .fill(isIncluded ? palette.primaryAccent.opacity(0.10) : tokens.hudPrimaryInk.opacity(0.025))
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -588,7 +590,7 @@ public struct ScriptsPluginSettingsView: View {
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.04))
+                        .background(tokens.hudPrimaryInk.opacity(0.04))
                         .cornerRadius(6)
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
@@ -614,7 +616,7 @@ public struct ScriptsPluginSettingsView: View {
                         .foregroundColor(isAddingAction ? .secondary : palette.primaryAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(isAddingAction ? Color.primary.opacity(0.05) : palette.primaryAccent.opacity(0.12))
+                        .background(isAddingAction ? tokens.hudPrimaryInk.opacity(0.05) : palette.primaryAccent.opacity(0.12))
                         .cornerRadius(6)
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
@@ -689,10 +691,10 @@ public struct ScriptsPluginSettingsView: View {
                                 } label: {
                                     Text("runway.save".localized)
                                         .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundColor(newActionName.trimmingCharacters(in: .whitespaces).isEmpty || newScriptContent.trimmingCharacters(in: .whitespaces).isEmpty ? .secondary : .white)
+                                        .foregroundColor(newActionName.trimmingCharacters(in: .whitespaces).isEmpty || newScriptContent.trimmingCharacters(in: .whitespaces).isEmpty ? tokens.hudSecondaryInk : palette.primaryAccent.contrastingSolidInk)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .background(newActionName.trimmingCharacters(in: .whitespaces).isEmpty || newScriptContent.trimmingCharacters(in: .whitespaces).isEmpty ? Color.primary.opacity(0.1) : palette.primaryAccent)
+                                        .background(newActionName.trimmingCharacters(in: .whitespaces).isEmpty || newScriptContent.trimmingCharacters(in: .whitespaces).isEmpty ? tokens.hudPrimaryInk.opacity(0.1) : palette.primaryAccent)
                                         .cornerRadius(6)
                                 }
                                 .buttonStyle(.tactile)
@@ -700,7 +702,7 @@ public struct ScriptsPluginSettingsView: View {
                             }
                         }
                         .padding(10)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.hudPrimaryInk.opacity(0.025))
                         .cornerRadius(8)
                         .overlay(
                             RoundedRectangle(cornerRadius: 8)
@@ -723,7 +725,7 @@ public struct ScriptsPluginSettingsView: View {
                                             .font(.system(size: 11, weight: .semibold, design: .rounded))
                                         Text(action.scriptContent)
                                             .font(.system(size: 9.5, design: .monospaced))
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(tokens.hudSecondaryInk)
                                             .lineLimit(1)
                                     }
 
@@ -733,7 +735,7 @@ public struct ScriptsPluginSettingsView: View {
                                         .font(.system(size: 8, weight: .bold, design: .monospaced))
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 2)
-                                        .background(Color.primary.opacity(0.08))
+                                        .background(tokens.hudPrimaryInk.opacity(0.08))
                                         .cornerRadius(4)
 
                                     Image(systemName: action.showNotification ? "bell.fill" : "bell.slash")
@@ -778,7 +780,7 @@ public struct ScriptsPluginSettingsView: View {
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.system(size: 10))
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(tokens.hudSecondaryInk)
                                             .frame(width: 20, height: 20)
                                     }
                                     .buttonStyle(.plain)
@@ -834,10 +836,10 @@ public struct ScriptsPluginSettingsView: View {
                                             } label: {
                                                 Text("runway.cancel".localized)
                                                     .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                                    .foregroundColor(.secondary)
+                                                    .foregroundColor(tokens.hudSecondaryInk)
                                                     .padding(.horizontal, 8)
                                                     .padding(.vertical, 4)
-                                                    .background(Color.primary.opacity(0.04))
+                                                    .background(tokens.hudPrimaryInk.opacity(0.04))
                                                     .cornerRadius(6)
                                             }
                                             .buttonStyle(.tactile)
@@ -864,10 +866,10 @@ public struct ScriptsPluginSettingsView: View {
                                             } label: {
                                                 Text("runway.saveChanges".localized)
                                                     .font(.system(size: 10, weight: .bold, design: .rounded))
-                                                    .foregroundColor(isEditSaveDisabled ? .secondary : .white)
+                                                    .foregroundColor(isEditSaveDisabled ? tokens.hudSecondaryInk : palette.primaryAccent.contrastingSolidInk)
                                                     .padding(.horizontal, 9)
                                                     .padding(.vertical, 4)
-                                                    .background(isEditSaveDisabled ? Color.primary.opacity(0.1) : palette.primaryAccent)
+                                                    .background(isEditSaveDisabled ? tokens.hudPrimaryInk.opacity(0.1) : palette.primaryAccent)
                                                     .cornerRadius(6)
                                             }
                                             .buttonStyle(.tactile)
@@ -875,12 +877,12 @@ public struct ScriptsPluginSettingsView: View {
                                         }
                                     }
                                     .padding(8)
-                                    .background(Color.primary.opacity(0.02))
+                                    .background(tokens.hudPrimaryInk.opacity(0.02))
                                 }
                             }
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.primary.opacity(0.025))
+                                    .fill(tokens.hudPrimaryInk.opacity(0.025))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)

@@ -37,7 +37,7 @@ public struct WaveMeterAmbientView: View {
         self.samples = samples
         self.isPlaying = isPlaying
         self.isAnimated = isAnimated
-        self.accentColor = accentColor ?? Color(hex: "#FF2D55")
+        self.accentColor = accentColor ?? ThemeManager.shared.palette.primaryAccent
         self.height = height
         self.barWidth = barWidth
     }

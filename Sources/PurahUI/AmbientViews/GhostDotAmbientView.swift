@@ -34,7 +34,8 @@ public struct RailBarAmbientView: View {
 public typealias GhostDotAmbientView = RailBarAmbientView
 
 public extension RailBarAmbientView {
+    @MainActor
     init(hasContent: Bool) {
-        self.init(type: .generic, hasContent: hasContent, color: Color.orange)
+        self.init(type: .generic, hasContent: hasContent, color: ThemeManager.shared.palette.warningAccent)
     }
 }

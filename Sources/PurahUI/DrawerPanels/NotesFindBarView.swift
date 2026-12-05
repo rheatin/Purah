@@ -145,7 +145,7 @@ struct NotesFindBarView: View {
                 if scope == .current && showsReplace {
                     Image(systemName: "arrow.turn.down.right")
                         .font(.system(size: 8))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
 
                     TextField("notes.replace.placeholder".localized, text: $replacement)
                         .textFieldStyle(.plain)
@@ -174,7 +174,7 @@ struct NotesFindBarView: View {
         // translucent surface in this part of the panel.
         .background(
             LinearGradient(
-                colors: [accentColor.opacity(0.065), Color.primary.opacity(0.025)],
+                colors: [accentColor.opacity(0.065), tokens.hudPrimaryInk.opacity(0.025)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
@@ -212,7 +212,7 @@ struct NotesFindBarView: View {
         .padding(1)
         .background(
             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                .fill(Color.primary.opacity(0.06))
+                .fill(tokens.hudPrimaryInk.opacity(0.06))
         )
     }
 

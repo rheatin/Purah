@@ -104,6 +104,7 @@ public struct TerminalPlugin: PurahPodPlugin {
 public struct TerminalPluginSettingsView: View {
     public let state: TerminalPluginState
     public let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
     /// Mirrors the persisted preference so the toggle repaints; the shell reads
     /// `UserDefaults` when it launches, not this view.
     @State private var isCommandSuggestEnabled = TerminalShellIntegration.isEnabled
@@ -114,6 +115,7 @@ public struct TerminalPluginSettingsView: View {
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     private var availableFonts: [String] {
         TerminalFontManager.availableFamilies()
@@ -159,11 +161,11 @@ public struct TerminalPluginSettingsView: View {
                                     .foregroundColor(palette.primaryAccent)
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.system(size: 9))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.04))
+                            .background(tokens.hudPrimaryInk.opacity(0.04))
                             .cornerRadius(6)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6)
@@ -175,7 +177,7 @@ public struct TerminalPluginSettingsView: View {
 
                     Text("terminal.nerdFontNote".localized)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -206,12 +208,12 @@ public struct TerminalPluginSettingsView: View {
                 title: "Persistent Shell Session",
                 subtitle: "PTY subprocess execution and GPU buffer lifecycle",
                 icon: "apple.terminal.fill",
-                iconColor: Color(hex: "#34C759")
+                iconColor: tokens.successAccent
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(state.isProcessRunning ? Color.green : Color.red)
+                            .fill(state.isProcessRunning ? tokens.successAccent : tokens.dangerAccent)
                             .frame(width: 8, height: 8)
 
                         Text(state.shellName.uppercased())
@@ -224,12 +226,12 @@ public struct TerminalPluginSettingsView: View {
 
                         Text(state.isProcessRunning ? "Active & Running (Metal GPU)" : "Exited")
                             .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
 
                         Spacer()
                     }
                     .padding(8)
-                    .background(Color.primary.opacity(0.03))
+                    .background(tokens.hudPrimaryInk.opacity(0.03))
                     .cornerRadius(7)
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
@@ -248,7 +250,7 @@ public struct TerminalPluginSettingsView: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Color.primary.opacity(0.05))
+                            .background(tokens.hudPrimaryInk.opacity(0.05))
                             .cornerRadius(6)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6)
@@ -294,7 +296,7 @@ public struct TerminalPluginSettingsView: View {
 
                     Text("terminal.suggest.note".localized)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

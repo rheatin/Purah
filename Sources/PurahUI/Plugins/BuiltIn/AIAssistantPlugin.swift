@@ -196,7 +196,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                 PurahHeaderButton(
                     systemImage: isFavorite ? "star.fill" : "star",
                     help: "help.favoriteSession".localized,
-                    tint: Color(hex: "#FF9F0A"),
+                    tint: context.palette.warningAccent,
                     isActive: isFavorite
                 ) {
                     state.toggleFavoriteSession(id: state.activeSessionId)
@@ -386,6 +386,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
 public struct AIAssistantPluginSettingsView: View {
     @Bindable public var state: AIAssistantPluginState
     public let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var expandedRoleId: String? = nil
     @State private var isAddingRole: Bool = false
@@ -410,6 +411,7 @@ public struct AIAssistantPluginSettingsView: View {
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(state: AIAssistantPluginState, store: PurahWorkspaceStore) {
         self.state = state
@@ -472,12 +474,12 @@ public struct AIAssistantPluginSettingsView: View {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
                         .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundColor(.primary)
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     if let subtitle = subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                 }
 
@@ -505,7 +507,7 @@ public struct AIAssistantPluginSettingsView: View {
         content()
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.05))
+            .background(tokens.hudPrimaryInk.opacity(0.05))
             .cornerRadius(6)
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
@@ -528,25 +530,25 @@ public struct AIAssistantPluginSettingsView: View {
                     ForEach(AIProviderKind.allCases) { provider in
                         let isSelected = state.selectedProvider == provider
                         Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
+                            withAnimation(PurahMotionPolicy.tabSwitch) {
                                 state.selectedProvider = provider
                             }
                         } label: {
                             VStack(spacing: 4) {
                                 Image(systemName: provider.systemIcon)
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(isSelected ? palette.primaryAccent : .secondary)
+                                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
 
                                 Text(provider.shortTitle)
                                     .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                    .foregroundColor(isSelected ? palette.primaryAccent : .primary)
+                                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.03))
+                                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -586,7 +588,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Image(systemName: "apple.intelligence")
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(status.isAvailable ? .purple : .orange)
+                    .foregroundColor(status.isAvailable ? palette.secondaryAccent : tokens.warningAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text("ai.settings.appleOnDevice".localized)
@@ -595,36 +597,36 @@ public struct AIAssistantPluginSettingsView: View {
                         if status.isAvailable {
                             HStack(spacing: 3) {
                                 Circle()
-                                    .fill(Color.green)
+                                    .fill(tokens.successAccent)
                                     .frame(width: 5, height: 5)
                                 Text("ai.settings.available".localized)
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(.green)
+                                    .foregroundColor(tokens.successAccent)
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.green.opacity(0.12))
+                            .background(tokens.successAccent.opacity(0.12))
                             .cornerRadius(4)
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.green.opacity(0.3), lineWidth: 0.6))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(tokens.successAccent.opacity(0.3), lineWidth: 0.6))
                         } else {
                             HStack(spacing: 3) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .font(.system(size: 8))
-                                    .foregroundColor(.orange)
+                                    .foregroundColor(tokens.warningAccent)
                                 Text("ai.settings.unavailableOnThisMac".localized)
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(.orange)
+                                    .foregroundColor(tokens.warningAccent)
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.12))
+                            .background(tokens.warningAccent.opacity(0.12))
                             .cornerRadius(4)
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.orange.opacity(0.3), lineWidth: 0.6))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(tokens.warningAccent.opacity(0.3), lineWidth: 0.6))
                         }
                     }
                     Text("ai.settings.appleBlurb".localized)
                         .font(.system(size: 10))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 Spacer()
             }
@@ -634,11 +636,11 @@ public struct AIAssistantPluginSettingsView: View {
                     HStack(alignment: .top, spacing: 5) {
                         Image(systemName: "info.circle")
                             .font(.system(size: 9.5))
-                            .foregroundColor(.orange)
+                            .foregroundColor(tokens.warningAccent)
                             .padding(.top, 1)
                         Text(reason)
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                     if reason.contains("System Settings") || reason.contains("not enabled") {
@@ -655,33 +657,33 @@ public struct AIAssistantPluginSettingsView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
-                            .background(Color.orange.opacity(0.15))
-                            .foregroundColor(.orange)
+                            .background(tokens.warningAccent.opacity(0.15))
+                            .foregroundColor(tokens.warningAccent)
                             .cornerRadius(5)
-                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.orange.opacity(0.3), lineWidth: 0.8))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(tokens.warningAccent.opacity(0.3), lineWidth: 0.8))
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.06))
+                .background(tokens.warningAccent.opacity(0.06))
                 .cornerRadius(6)
             }
 
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 9))
-                    .foregroundColor(.purple)
+                    .foregroundColor(palette.secondaryAccent)
                 Text("ai.settings.customPromptNote".localized)
                     .font(.system(size: 9))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
         }
         .padding(10)
-        .background(Color.purple.opacity(0.08))
+        .background(palette.secondaryAccent.opacity(0.08))
         .cornerRadius(8)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.2), lineWidth: 0.8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.secondaryAccent.opacity(0.2), lineWidth: 0.8))
     }
 
     // MARK: - Local CLI Panel
@@ -693,7 +695,7 @@ public struct AIAssistantPluginSettingsView: View {
                 ForEach(AICLIExecutable.allCases) { cli in
                     let isSelected = state.selectedCLI == cli
                     Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
+                        withAnimation(PurahMotionPolicy.tabSwitch) {
                             state.selectedCLI = cli
                         }
                         if cli == .custom {
@@ -713,13 +715,13 @@ public struct AIAssistantPluginSettingsView: View {
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSelected ? palette.primaryAccent.opacity(0.15) : Color.primary.opacity(0.03))
+                                .fill(isSelected ? palette.primaryAccent.opacity(0.15) : tokens.hudPrimaryInk.opacity(0.03))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.8)
                         )
-                        .foregroundColor(isSelected ? palette.primaryAccent : .secondary)
+                        .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
                     }
                     .buttonStyle(.plain)
                 }
@@ -733,21 +735,21 @@ public struct AIAssistantPluginSettingsView: View {
                 HStack(alignment: .top, spacing: 5) {
                     Image(systemName: "exclamationmark.shield")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundColor(Color(hex: "#F59E0B"))
+                        .foregroundColor(tokens.warningAccent)
                     Text("ai.cli.noPermissionGate".localized)
                         .font(.system(size: 9))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(hex: "#F59E0B").opacity(0.08))
+                .background(tokens.warningAccent.opacity(0.08))
                 .cornerRadius(6)
             }
             HStack(spacing: 8) {
                 Text("ai.settings.executablePath".localized)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 110, alignment: .leading)
 
                 customInputCapsule {
@@ -772,7 +774,7 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Color.primary.opacity(0.06))
+                    .background(tokens.hudPrimaryInk.opacity(0.06))
                     .cornerRadius(6)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
@@ -789,7 +791,7 @@ public struct AIAssistantPluginSettingsView: View {
                 HStack(spacing: 8) {
                     Text("ai.settings.argumentsTemplate".localized)
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .frame(width: 110, alignment: .leading)
 
                     customInputCapsule {
@@ -850,7 +852,7 @@ public struct AIAssistantPluginSettingsView: View {
                             .font(.system(size: 9))
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .padding(.leading, 118)
                 }
 
@@ -858,7 +860,7 @@ public struct AIAssistantPluginSettingsView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("ai.inferTemplate.fromHelp".localized)
                             .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                         LazyVGrid(
                             columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
                             spacing: 5
@@ -891,11 +893,11 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 6) {
                 Image(systemName: isFound ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(isFound ? .green : .orange)
+                    .foregroundColor(isFound ? tokens.successAccent : tokens.warningAccent)
 
                 Text(resolvedPath ?? "Executable binary not found in search paths")
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(isFound ? .primary : .secondary)
+                    .foregroundColor(isFound ? tokens.hudPrimaryInk : tokens.hudSecondaryInk)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
@@ -905,18 +907,18 @@ public struct AIAssistantPluginSettingsView: View {
                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background((isFound ? Color.green : Color.orange).opacity(0.18))
-                    .foregroundColor(isFound ? .green : .orange)
+                    .background((isFound ? tokens.successAccent : tokens.warningAccent).opacity(0.18))
+                    .foregroundColor(isFound ? tokens.successAccent : tokens.warningAccent)
                     .cornerRadius(3)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background((isFound ? Color.green : Color.orange).opacity(0.10))
+            .background((isFound ? tokens.successAccent : tokens.warningAccent).opacity(0.10))
             .cornerRadius(6)
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
-                    .stroke((isFound ? Color.green : Color.orange).opacity(0.25), lineWidth: 0.8)
+                    .stroke((isFound ? tokens.successAccent : tokens.warningAccent).opacity(0.25), lineWidth: 0.8)
             )
         }
     }
@@ -928,7 +930,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("ai.settings.baseURL".localized)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 90, alignment: .leading)
 
                 customInputCapsule {
@@ -941,7 +943,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("ai.settings.apiKey".localized)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 90, alignment: .leading)
 
                 customInputCapsule {
@@ -967,7 +969,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("ai.settings.apiKey".localized)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 90, alignment: .leading)
 
                 customInputCapsule {
@@ -1012,7 +1014,7 @@ public struct AIAssistantPluginSettingsView: View {
             .textSelection(.enabled)
         }
         .font(.system(size: 9.5))
-        .foregroundColor(.secondary)
+        .foregroundColor(tokens.hudSecondaryInk)
         .padding(.leading, 98)
     }
 
@@ -1022,7 +1024,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("ai.settings.baseURL".localized)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 90, alignment: .leading)
 
                 customInputCapsule {
@@ -1057,20 +1059,20 @@ public struct AIAssistantPluginSettingsView: View {
                 Spacer(minLength: 2)
                 Text(label)
                     .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(isSelected ? palette.primaryAccent : .secondary)
+                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4.5)
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(isSelected ? palette.primaryAccent.opacity(0.12) : Color.primary.opacity(0.035))
+                    .fill(isSelected ? palette.primaryAccent.opacity(0.12) : tokens.hudPrimaryInk.opacity(0.035))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .stroke(isSelected ? palette.primaryAccent.opacity(0.6) : palette.borderColor.opacity(0.2), lineWidth: 0.8)
             )
-            .foregroundColor(isSelected ? palette.primaryAccent : .primary)
+            .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
         }
         .buttonStyle(.plain)
         .help(String(format: "help.quickFillTemplate".localized, template))
@@ -1097,13 +1099,13 @@ public struct AIAssistantPluginSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isSelected ? palette.primaryAccent.opacity(0.12) : Color.primary.opacity(0.035))
+                        .fill(isSelected ? palette.primaryAccent.opacity(0.12) : tokens.hudPrimaryInk.opacity(0.035))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .stroke(isSelected ? palette.primaryAccent.opacity(0.6) : palette.borderColor.opacity(0.2), lineWidth: 0.8)
                 )
-                .foregroundColor(isSelected ? palette.primaryAccent : .primary)
+                .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
         }
         .buttonStyle(.plain)
         .help(candidate.reason)
@@ -1177,7 +1179,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 90, alignment: .leading)
 
                 customInputCapsule {
@@ -1201,13 +1203,13 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 5)
-                    .background(Color.primary.opacity(0.06))
+                    .background(tokens.hudPrimaryInk.opacity(0.06))
                     .cornerRadius(6)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                     )
-                    .foregroundColor(.primary)
+                    .foregroundColor(tokens.hudPrimaryInk)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -1252,10 +1254,10 @@ public struct AIAssistantPluginSettingsView: View {
                 HStack(spacing: 4) {
                     Image(systemName: statusMsg.hasPrefix("Failed") ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 8.5))
-                        .foregroundColor(statusMsg.hasPrefix("Failed") ? .orange : .green)
+                        .foregroundColor(statusMsg.hasPrefix("Failed") ? tokens.warningAccent : tokens.successAccent)
                     Text(statusMsg)
                         .font(.system(size: 9))
-                        .foregroundColor(statusMsg.hasPrefix("Failed") ? .orange : .secondary)
+                        .foregroundColor(statusMsg.hasPrefix("Failed") ? tokens.warningAccent : tokens.hudSecondaryInk)
                 }
                 .padding(.leading, 98)
             }
@@ -1306,7 +1308,7 @@ public struct AIAssistantPluginSettingsView: View {
 
                         Text("ai.settings.maxVisibleRolesHint".localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
 
                         let hiddenRoles = max(state.enabledRoles.count - state.maxRailRoles, 0)
                         if hiddenRoles > 0 {
@@ -1316,11 +1318,11 @@ public struct AIAssistantPluginSettingsView: View {
                                 Text(String(format: "ai.settings.hiddenRoles".localized, hiddenRoles))
                                     .font(.system(size: 9.5, weight: .medium))
                             }
-                            .foregroundColor(.orange)
+                            .foregroundColor(tokens.warningAccent)
                         }
                     }
                     .padding(9)
-                    .background(Color.primary.opacity(0.025))
+                    .background(tokens.hudPrimaryInk.opacity(0.025))
                     .cornerRadius(7)
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
@@ -1420,8 +1422,8 @@ public struct AIAssistantPluginSettingsView: View {
                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.12))
-                    .foregroundColor(.secondary)
+                    .background(tokens.hudSecondaryInk.opacity(0.12))
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .cornerRadius(3)
 
                 if role.isTransform {
@@ -1429,8 +1431,8 @@ public struct AIAssistantPluginSettingsView: View {
                         .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(Color.cyan.opacity(0.18))
-                        .foregroundColor(.cyan)
+                        .background(palette.secondaryAccent.opacity(0.18))
+                        .foregroundColor(palette.secondaryAccent)
                         .cornerRadius(3)
                 }
 
@@ -1451,13 +1453,13 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Color.primary.opacity(0.05))
+                    .background(tokens.hudPrimaryInk.opacity(0.05))
                     .cornerRadius(4)
                     .overlay(
                         RoundedRectangle(cornerRadius: 4)
                             .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.6)
                     )
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
 
@@ -1467,7 +1469,7 @@ public struct AIAssistantPluginSettingsView: View {
                     } label: {
                         Image(systemName: "arrow.counterclockwise")
                             .font(.system(size: 9))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .buttonStyle(.tactile)
                     .help("help.resetPrompt".localized)
@@ -1478,7 +1480,7 @@ public struct AIAssistantPluginSettingsView: View {
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 9))
-                            .foregroundColor(.red)
+                            .foregroundColor(tokens.dangerAccent)
                     }
                     .buttonStyle(.tactile)
                     .help("help.deleteCustomRole".localized)
@@ -1493,7 +1495,7 @@ public struct AIAssistantPluginSettingsView: View {
                         HStack(spacing: 4) {
                             Text("ai.settings.titleField".localized)
                                 .font(.system(size: 9.5, weight: .medium))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             customInputCapsule {
                                 TextField("Title", text: Binding(
                                     get: { role.title },
@@ -1507,7 +1509,7 @@ public struct AIAssistantPluginSettingsView: View {
                         HStack(spacing: 4) {
                             Text("ai.settings.iconField".localized)
                                 .font(.system(size: 9.5, weight: .medium))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             customInputCapsule {
                                 TextField("SF Symbol", text: Binding(
                                     get: { role.systemIcon },
@@ -1528,7 +1530,7 @@ public struct AIAssistantPluginSettingsView: View {
 
                     Text("ai.settings.systemPromptLabel".localized)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
 
                     TextEditor(text: Binding(
                         get: { role.systemPrompt },
@@ -1537,7 +1539,7 @@ public struct AIAssistantPluginSettingsView: View {
                     .font(.system(size: 9.5, design: .monospaced))
                     .frame(minHeight: 80, maxHeight: 150)
                     .padding(6)
-                    .background(Color.primary.opacity(0.04))
+                    .background(tokens.hudPrimaryInk.opacity(0.04))
                     .cornerRadius(6)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
@@ -1545,12 +1547,12 @@ public struct AIAssistantPluginSettingsView: View {
                     )
                 }
                 .padding(8)
-                .background(Color.primary.opacity(0.025))
+                .background(tokens.hudPrimaryInk.opacity(0.025))
                 .cornerRadius(6)
             }
         }
         .padding(8)
-        .background(Color.primary.opacity(0.03))
+        .background(tokens.hudPrimaryInk.opacity(0.03))
         .cornerRadius(7)
         .overlay(
             RoundedRectangle(cornerRadius: 7)
@@ -1585,13 +1587,13 @@ public struct AIAssistantPluginSettingsView: View {
 
             Text("ai.settings.systemPromptLabel".localized)
                 .font(.system(size: 9.5, weight: .medium))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
 
             TextEditor(text: $newRolePrompt)
                 .font(.system(size: 9.5, design: .monospaced))
                 .frame(minHeight: 70, maxHeight: 120)
                 .padding(6)
-                .background(Color.primary.opacity(0.04))
+                .background(tokens.hudPrimaryInk.opacity(0.04))
                 .cornerRadius(6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
@@ -1651,7 +1653,7 @@ public struct AIAssistantPluginSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("ai.skills.builtin.title".localized)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundColor(.primary)
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -1660,7 +1662,7 @@ public struct AIAssistantPluginSettingsView: View {
                                     .font(.system(size: 10.5, weight: .medium))
                                 Text("ai.skills.builtin.fileRead.desc".localized)
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             Toggle("", isOn: $state.skillConfig.enableFileReadSkill)
@@ -1678,7 +1680,7 @@ public struct AIAssistantPluginSettingsView: View {
                                     .font(.system(size: 10.5, weight: .medium))
                                 Text("ai.skills.builtin.dirList.desc".localized)
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             Toggle("", isOn: $state.skillConfig.enableDirectoryListSkill)
@@ -1689,7 +1691,7 @@ public struct AIAssistantPluginSettingsView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .padding(10)
-                    .background(Color.primary.opacity(0.03))
+                    .background(tokens.hudPrimaryInk.opacity(0.03))
                     .cornerRadius(8)
                 }
 
@@ -1706,10 +1708,10 @@ public struct AIAssistantPluginSettingsView: View {
                         VStack(alignment: .leading, spacing: 1.5) {
                             Text("ai.settings.mcpServers".localized)
                                 .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundColor(.primary)
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Text("ai.settings.mcpBlurb".localized)
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
 
                         Spacer()
@@ -1730,7 +1732,7 @@ public struct AIAssistantPluginSettingsView: View {
                             }
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3.5)
-                            .background(Color.primary.opacity(0.06))
+                            .background(tokens.hudPrimaryInk.opacity(0.06))
                             .cornerRadius(5)
                         }
                         .buttonStyle(.plain)
@@ -1763,14 +1765,14 @@ public struct AIAssistantPluginSettingsView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "tray")
                                 .font(.system(size: 11))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             Text("ai.settings.noMCPServers".localized)
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.hudPrimaryInk.opacity(0.025))
                         .cornerRadius(6)
                     } else {
                         VStack(spacing: 6) {
@@ -1803,21 +1805,21 @@ public struct AIAssistantPluginSettingsView: View {
                 HStack(spacing: 5) {
                     Text(server.name)
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundColor(.primary)
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     Text(server.isEnabled ? "ACTIVE" : "DISABLED")
                         .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background((server.isEnabled ? Color.green : Color.secondary).opacity(0.15))
-                        .foregroundColor(server.isEnabled ? .green : .secondary)
+                        .background((server.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk).opacity(0.15))
+                        .foregroundColor(server.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk)
                         .cornerRadius(3)
                 }
 
                 let commandLine = "\(server.command) \(server.arguments)".trimmingCharacters(in: .whitespaces)
                 Text(commandLine)
                     .font(.system(size: 9, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -1829,9 +1831,9 @@ public struct AIAssistantPluginSettingsView: View {
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 9.5))
-                    .foregroundColor(Color.red.opacity(0.75))
+                    .foregroundColor(tokens.dangerAccent.opacity(0.75))
                     .frame(width: 20, height: 20)
-                    .background(Color.red.opacity(0.08))
+                    .background(tokens.dangerAccent.opacity(0.08))
                     .cornerRadius(4)
             }
             .buttonStyle(.plain)
@@ -1839,7 +1841,7 @@ public struct AIAssistantPluginSettingsView: View {
             .accessibilityLabel("help.deleteMCPServer".localized)
         }
         .padding(8)
-        .background(Color.primary.opacity(0.035))
+        .background(tokens.hudPrimaryInk.opacity(0.035))
         .cornerRadius(6)
         .overlay(
             RoundedRectangle(cornerRadius: 6)
@@ -1857,7 +1859,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("ai.settings.name".localized)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 60, alignment: .leading)
 
                 customInputCapsule {
@@ -1870,7 +1872,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("ai.settings.command".localized)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 60, alignment: .leading)
 
                 customInputCapsule {
@@ -1883,7 +1885,7 @@ public struct AIAssistantPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("ai.settings.arguments".localized)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 60, alignment: .leading)
 
                 customInputCapsule {
@@ -1946,7 +1948,7 @@ public struct AIAssistantPluginSettingsView: View {
                     HStack(spacing: 6) {
                         Text("ai.skills.local.title".localized)
                             .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundColor(.primary)
+                            .foregroundColor(tokens.hudPrimaryInk)
 
                         if state.skillConfig.enableLocalSkills {
                             Text(String(format: "ai.skills.local.count".localized, state.localSkills.count))
@@ -1961,7 +1963,7 @@ public struct AIAssistantPluginSettingsView: View {
 
                     Text("ai.skills.local.subtitle".localized)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
 
                 Spacer()
@@ -1986,7 +1988,7 @@ public struct AIAssistantPluginSettingsView: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.06))
+                        .background(tokens.hudPrimaryInk.opacity(0.06))
                         .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
@@ -2016,14 +2018,14 @@ public struct AIAssistantPluginSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("ai.skills.local.customDirectories".localized)
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
 
                         ForEach(state.skillConfig.customSkillDirectories, id: \.self) { dir in
                             customSkillDirectoryRow(path: dir)
                         }
                     }
                     .padding(8)
-                    .background(Color.primary.opacity(0.025))
+                    .background(tokens.hudPrimaryInk.opacity(0.025))
                     .cornerRadius(6)
                 }
 
@@ -2032,14 +2034,14 @@ public struct AIAssistantPluginSettingsView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "bolt.slash")
                             .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                         Text("ai.skills.local.noSkills".localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.025))
+                    .background(tokens.hudPrimaryInk.opacity(0.025))
                     .cornerRadius(6)
                 } else {
                     VStack(spacing: 6) {
@@ -2052,14 +2054,14 @@ public struct AIAssistantPluginSettingsView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
                         .font(.system(size: 10))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     Text("ai.skills.local.disabledNotice".localized)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.02))
+                .background(tokens.hudPrimaryInk.opacity(0.02))
                 .cornerRadius(6)
             }
         }
@@ -2081,13 +2083,13 @@ public struct AIAssistantPluginSettingsView: View {
                 HStack(spacing: 5) {
                     Text(skill.name)
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundColor(.primary)
+                        .foregroundColor(tokens.hudPrimaryInk)
 
                     Text("/\(skill.trigger)")
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
-                        .background(Color.primary.opacity(0.07))
+                        .background(tokens.hudPrimaryInk.opacity(0.07))
                         .foregroundColor(palette.primaryAccent)
                         .cornerRadius(3.5)
 
@@ -2099,25 +2101,25 @@ public struct AIAssistantPluginSettingsView: View {
                         .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background((skill.isEnabled ? Color.green : Color.secondary).opacity(0.15))
-                        .foregroundColor(skill.isEnabled ? .green : .secondary)
+                        .background((skill.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk).opacity(0.15))
+                        .foregroundColor(skill.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk)
                         .cornerRadius(3)
                 }
 
                 if !skill.description.isEmpty {
                     Text(skill.description)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(2)
                 }
             }
         }
         .padding(8)
-        .background(Color.primary.opacity(0.025))
+        .background(tokens.hudPrimaryInk.opacity(0.025))
         .cornerRadius(6)
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 0.8)
+                .stroke(tokens.hudPrimaryInk.opacity(0.06), lineWidth: 0.8)
         )
         .help(skill.directoryPath)
         .accessibilityLabel(skill.directoryPath)
@@ -2128,13 +2130,13 @@ public struct AIAssistantPluginSettingsView: View {
         let (color, bg): (Color, Color) = {
             switch source {
             case .optimus:
-                return (Color(hex: "#A855F7"), Color.purple.opacity(0.15))
+                return (palette.secondaryAccent, palette.secondaryAccent.opacity(0.15))
             case .claude:
-                return (Color(hex: "#F97316"), Color.orange.opacity(0.15))
+                return (tokens.warningAccent, tokens.warningAccent.opacity(0.15))
             case .purah:
                 return (palette.primaryAccent, palette.primaryAccent.opacity(0.15))
             case .custom:
-                return (Color.blue, Color.blue.opacity(0.15))
+                return (tokens.primaryAccent, tokens.primaryAccent.opacity(0.15))
             }
         }()
         Text(source.displayName)
@@ -2155,7 +2157,7 @@ public struct AIAssistantPluginSettingsView: View {
 
             Text(path)
                 .font(.system(size: 9, design: .monospaced))
-                .foregroundColor(.primary)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
@@ -2166,7 +2168,7 @@ public struct AIAssistantPluginSettingsView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
             .buttonStyle(.plain)
             .help("help.removeDirectory".localized)
@@ -2174,7 +2176,7 @@ public struct AIAssistantPluginSettingsView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.03))
+        .background(tokens.hudPrimaryInk.opacity(0.03))
         .cornerRadius(5)
     }
 
@@ -2204,7 +2206,7 @@ public struct AIAssistantPluginSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("ai.settings.retentionPeriod".localized)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
 
                     let periods: [(PurahRetentionPeriod, String)] = [
                         (.oneHour, "1h"),
@@ -2218,7 +2220,7 @@ public struct AIAssistantPluginSettingsView: View {
                         ForEach(periods, id: \.0) { item in
                             let isSelected = state.retentionPeriod == item.0
                             Button {
-                                withAnimation(.easeInOut(duration: 0.15)) {
+                                withAnimation(PurahMotionPolicy.tabSwitch) {
                                     state.retentionPeriod = item.0
                                 }
                             } label: {
@@ -2228,13 +2230,13 @@ public struct AIAssistantPluginSettingsView: View {
                                     .padding(.vertical, 5)
                                     .background(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(isSelected ? palette.primaryAccent.opacity(0.15) : Color.primary.opacity(0.035))
+                                            .fill(isSelected ? palette.primaryAccent.opacity(0.15) : tokens.hudPrimaryInk.opacity(0.035))
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.8)
                                     )
-                                    .foregroundColor(isSelected ? palette.primaryAccent : .secondary)
+                                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
                             }
                             .buttonStyle(.plain)
                         }
@@ -2253,7 +2255,7 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
-                    .background(Color.primary.opacity(0.04))
+                    .background(tokens.hudPrimaryInk.opacity(0.04))
                     .cornerRadius(5)
 
                     Spacer()
@@ -2271,19 +2273,19 @@ public struct AIAssistantPluginSettingsView: View {
                 // Immunity Banner
                 HStack(alignment: .center, spacing: 6) {
                     Image(systemName: "star.fill")
-                        .foregroundColor(.yellow)
+                        .foregroundColor(tokens.warningAccent)
                         .font(.system(size: 10))
                     Text("ai.settings.starredImmune".localized)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.yellow.opacity(0.08))
+                .background(tokens.warningAccent.opacity(0.08))
                 .cornerRadius(6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.yellow.opacity(0.25), lineWidth: 0.8)
+                        .stroke(tokens.warningAccent.opacity(0.25), lineWidth: 0.8)
                 )
             }
         }

@@ -168,10 +168,10 @@ public struct ScriptItemDrawerView: View {
                             HStack(spacing: 3) {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 8 * scale))
-                                    .foregroundColor(.green)
+                                    .foregroundColor(tokens.successAccent)
                                 Text(output)
                                     .purahCaption(size: 8.5 * scale, weight: .regular, design: .monospaced)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
@@ -179,7 +179,7 @@ public struct ScriptItemDrawerView: View {
                             let preview = !action.description.isEmpty ? action.description : (action.commandType == .shortcut ? "Click to run shortcut" : action.scriptContent)
                             Text(preview)
                                 .purahCaption(size: 8.5 * scale, weight: .regular, design: .monospaced)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -195,7 +195,7 @@ public struct ScriptItemDrawerView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 3)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.primary.opacity(0.045))
+                                    .background(tokens.hudPrimaryInk.opacity(0.045))
                                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             }
                         }

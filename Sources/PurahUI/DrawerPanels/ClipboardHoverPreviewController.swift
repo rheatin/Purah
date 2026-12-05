@@ -96,7 +96,7 @@ public struct ClipboardHoverApertureView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 13))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
                 .help("help.closePreview".localized)
@@ -133,7 +133,7 @@ public struct ClipboardHoverApertureView: View {
                 .frame(height: 70)
                 .overlay(
                     RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                        .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                        .stroke(tokens.innerSpecularBorder, lineWidth: 1)
                 )
                 .shadow(color: Color(hex: hex).opacity(0.35), radius: 6, x: 0, y: 3)
 
@@ -141,7 +141,7 @@ public struct ClipboardHoverApertureView: View {
                 HStack {
                     Text("Hex:")
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     Text(hex.uppercased())
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
                         .foregroundColor(tokens.hudPrimaryInk)
@@ -150,17 +150,17 @@ public struct ClipboardHoverApertureView: View {
                 HStack {
                     Text("RGB:")
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     Text("\(Int(r * 255)), \(Int(g * 255)), \(Int(b * 255))" + (a < 0.999 ? " (Alpha: \(Int(a * 100))%)" : ""))
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
 
                 if let snippet = item?.swiftUIColorSnippet {
                     HStack {
                         Text("SwiftUI:")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                         Text(snippet)
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundColor(palette.primaryAccent)
@@ -197,8 +197,8 @@ public struct ClipboardHoverApertureView: View {
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.blue.opacity(0.18))
-                    .foregroundColor(.blue)
+                    .background(tokens.primaryAccent.opacity(0.18))
+                    .foregroundColor(tokens.primaryAccent)
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 pinnedHeaderBadge
@@ -209,7 +209,7 @@ public struct ClipboardHoverApertureView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: 340, maxHeight: 240)
-                    .background(isDark ? Color.black.opacity(0.45) : Color.black.opacity(0.05))
+                    .background(tokens.recessedWellFill)
                     .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                     .overlay(
                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
@@ -221,7 +221,7 @@ public struct ClipboardHoverApertureView: View {
                 let formatText = shelfFile != nil ? "\((shelfFile?.fileExtension.isEmpty == false ? shelfFile!.fileExtension.uppercased() : "IMAGE")) File" : "PNG Disk Cache"
                 Text(String(format: "clipboard.preview.sizeAndType".localized, max(bytes / 1024, 1), formatText))
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Spacer()
                 Text(isPinned ? "Scroll or select text · Pin to keep open" : (shelfFile?.filePath ?? "Drag thumbnail to export"))
                     .font(.system(size: 9))
@@ -248,8 +248,8 @@ public struct ClipboardHoverApertureView: View {
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(Color.secondary.opacity(0.15))
-                    .foregroundColor(.secondary)
+                    .background(tokens.hudSecondaryInk.opacity(0.15))
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                 pinnedHeaderBadge
@@ -270,7 +270,7 @@ public struct ClipboardHoverApertureView: View {
             }
             .frame(minWidth: 260, idealWidth: 336, maxWidth: 360)
             .frame(minHeight: bodyHeight, idealHeight: bodyHeight, maxHeight: 220)
-            .background(isDark ? Color.black.opacity(0.20) : Color.black.opacity(0.04))
+            .background(tokens.recessedWellFill.opacity(0.70))
             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
@@ -281,7 +281,7 @@ public struct ClipboardHoverApertureView: View {
                 let lines = text.split(separator: "\n").count
                 Text(String(format: "clipboard.preview.lineCount".localized, lines))
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Spacer()
                 Text(isPinned ? "Scroll or select text · Pin to keep open" : (shelfFile?.filePath ?? "Click card to copy all"))
                     .font(.system(size: 9))
@@ -303,7 +303,7 @@ public struct ClipboardHoverApertureView: View {
                 Text(file.name)
                     .font(tokens.displayFont(size: 12, weight: .bold))
                     .tracking(tokens.titleTracking)
-                    .foregroundColor(.primary)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                 Spacer()
                 let ext = (file.fileExtension.isEmpty ? url.pathExtension : file.fileExtension).uppercased()
@@ -326,7 +326,7 @@ public struct ClipboardHoverApertureView: View {
             HStack {
                 Text(file.sizeDescription)
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Spacer()
                 Text(isPinned ? "Scroll or select text · Pin to keep open" : url.path)
                     .font(.system(size: 9, design: isPinned ? .default : .monospaced))
@@ -350,7 +350,6 @@ private struct FilePreviewThumbnailView: View {
 
 
     var body: some View {
-        let isDark = colorScheme == .dark
         let baseImage = thumbnail
             ?? ShelfThumbnailCache.shared.cachedThumbnail(for: url.standardizedFileURL.path, size: CGSize(width: 240, height: 180))
             ?? ShelfThumbnailCache.shared.cachedThumbnail(for: url.standardizedFileURL.path)
@@ -362,11 +361,11 @@ private struct FilePreviewThumbnailView: View {
             .frame(maxWidth: 240, maxHeight: 180)
             .frame(maxWidth: .infinity, minHeight: 84, alignment: .center)
             .padding(8)
-            .background(isDark ? Color.black.opacity(0.25) : Color.black.opacity(0.045))
+            .background(tokens.recessedWellFill)
             .cornerRadius(CGFloat(tokens.geometry.cardRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                    .stroke(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.085), lineWidth: 0.9)
+                    .stroke(tokens.cardBorder, lineWidth: 0.9)
             )
             .onAppear {
                 ShelfThumbnailCache.shared.loadThumbnail(for: url, size: CGSize(width: 240, height: 180)) { img in

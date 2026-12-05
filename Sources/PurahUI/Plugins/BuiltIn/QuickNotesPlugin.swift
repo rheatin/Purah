@@ -172,6 +172,11 @@ struct NoteTagDotButton: View {
     let accent: Color
 
     @State private var isShowingTags = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
 
     private var currentTag: NoteTag? {
         state.tag(named: state.currentDocument?.tag ?? "")
@@ -185,7 +190,7 @@ struct NoteTagDotButton: View {
                 .fill(currentTag.map { Color(hex: $0.colorHex) } ?? Color.clear)
                 .overlay(
                     Circle().strokeBorder(
-                        currentTag == nil ? Color.secondary.opacity(0.55) : Color.clear,
+                        currentTag == nil ? tokens.hudSecondaryInk.opacity(0.55) : Color.clear,
                         lineWidth: 1
                     )
                 )
@@ -228,7 +233,7 @@ struct NoteTagDotButton: View {
                     .fill(tag.map { Color(hex: $0.colorHex) } ?? Color.clear)
                     .overlay(
                         Circle().strokeBorder(
-                            tag == nil ? Color.secondary.opacity(0.55) : Color.clear,
+                            tag == nil ? tokens.hudSecondaryInk.opacity(0.55) : Color.clear,
                             lineWidth: 1
                         )
                     )
@@ -236,7 +241,7 @@ struct NoteTagDotButton: View {
 
                 Text(tag?.name ?? "notes.tag.untagged".localized)
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundColor(.primary)
+                    .foregroundColor(tokens.hudPrimaryInk)
 
                 Spacer(minLength: 0)
 
@@ -310,7 +315,7 @@ struct NotesHeaderTools: View {
                 PurahHeaderButton(
                     systemImage: doc.isFavorite ? "star.fill" : "star",
                     help: doc.isFavorite ? "notes.unstar".localized : "notes.star".localized,
-                    tint: Color(hex: "#FF9F0A"),
+                    tint: ThemeManager.shared.palette.warningAccent,
                     isActive: doc.isFavorite
                 ) {
                     state.toggleFavorite(id: doc.id)
@@ -416,10 +421,13 @@ public struct NotesPluginSettingsView: View {
     public let store: PurahWorkspaceStore
     @State private var newTagName: String = ""
     @State private var newTagColor: String = NotesPluginState.tagPalette[0]
+    @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(state: NotesPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
@@ -450,15 +458,15 @@ public struct NotesPluginSettingsView: View {
 
                                 Text(tag.name)
                                     .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(tokens.hudPrimaryInk)
 
                                 let count = state.tagCount(tag.name)
                                 Text(String(format: "notes.noteCount".localized, count))
                                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.06))
+                                    .background(tokens.hudPrimaryInk.opacity(0.06))
                                     .cornerRadius(4)
 
                                 Spacer()
@@ -468,7 +476,7 @@ public struct NotesPluginSettingsView: View {
                                 } label: {
                                     Image(systemName: "trash")
                                         .font(.system(size: 10))
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(tokens.hudSecondaryInk)
                                         .frame(width: 20, height: 20)
                                 }
                                 .buttonStyle(.plain)
@@ -479,7 +487,7 @@ public struct NotesPluginSettingsView: View {
                             .padding(.vertical, 7)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.primary.opacity(0.025))
+                                    .fill(tokens.hudPrimaryInk.opacity(0.025))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -492,14 +500,14 @@ public struct NotesPluginSettingsView: View {
                         HStack {
                             Image(systemName: "tag.badge.plus")
                                 .font(.system(size: 11))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             TextField("notes.settings.newTagPlaceholder".localized, text: $newTagName)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 11))
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.05))
+                        .background(tokens.hudPrimaryInk.opacity(0.05))
                         .cornerRadius(6)
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
@@ -521,7 +529,7 @@ public struct NotesPluginSettingsView: View {
                             .foregroundColor(canAddTag ? palette.primaryAccent.contrastingSolidInk : .white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(canAddTag ? palette.primaryAccent : Color.secondary.opacity(0.4))
+                            .background(canAddTag ? palette.primaryAccent : tokens.hudSecondaryInk.opacity(0.4))
                             .cornerRadius(6)
                         }
                         .buttonStyle(.plain)
@@ -576,7 +584,7 @@ public struct NotesPluginSettingsView: View {
                         .frame(width: 13, height: 13)
                         .overlay(
                             Circle().strokeBorder(
-                                newTagColor == hex ? Color.primary.opacity(0.8) : Color.clear,
+                                newTagColor == hex ? tokens.hudPrimaryInk.opacity(0.8) : Color.clear,
                                 lineWidth: 1.5
                             )
                         )

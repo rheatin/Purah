@@ -856,7 +856,7 @@ public struct AISessionHistoryManagerView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     TextField("ai.history.searchPlaceholder".localized, text: $searchQuery)
                         .textFieldStyle(.plain)
                         .font(tokens.bodyFont(size: 10.5, weight: .regular))
@@ -867,7 +867,7 @@ public struct AISessionHistoryManagerView: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 9))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         .buttonStyle(.plain)
                         .help("help.clearSearch".localized)
@@ -1002,7 +1002,7 @@ public struct AISessionHistoryManagerView: View {
                 } label: {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 13))
-                        .foregroundColor(.green)
+                        .foregroundColor(tokens.successAccent)
                 }
                 .buttonStyle(.plain)
                 .help("help.confirmRename".localized)
@@ -1012,7 +1012,7 @@ public struct AISessionHistoryManagerView: View {
                         if session.isFavorite {
                             Image(systemName: "star.fill")
                                 .font(.system(size: 8.5))
-                                .foregroundColor(.yellow)
+                                .foregroundColor(tokens.warningAccent)
                         }
                         Text(session.title)
                             .font(tokens.displayFont(size: 11, weight: isSelected ? .bold : .medium))
@@ -1023,7 +1023,7 @@ public struct AISessionHistoryManagerView: View {
 
                     Text(sessionSubtitle(session))
                         .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -1044,7 +1044,7 @@ public struct AISessionHistoryManagerView: View {
                     } label: {
                         Image(systemName: "pencil")
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .frame(width: 20, height: 20)
                             .background(ink.opacity(0.04))
                             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
@@ -1089,7 +1089,7 @@ public struct AISessionHistoryManagerView: View {
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 9))
-                            .foregroundColor(.red.opacity(0.8))
+                            .foregroundColor(tokens.dangerAccent.opacity(0.8))
                             .frame(width: 20, height: 20)
                             .background(ink.opacity(0.04))
                             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
@@ -1195,7 +1195,7 @@ struct AIShimmerSingleLineView: View {
                                 stops: [
                                     .init(color: .clear, location: max(0, phase - 0.25)),
                                     .init(color: roleColor.opacity(0.40), location: phase),
-                                    .init(color: (isDark ? Color.white : roleColor).opacity(0.65), location: min(1, phase + 0.1)),
+                                    .init(color: (isDark ? tokens.innerSpecularBorder : roleColor).opacity(0.65), location: min(1, phase + 0.1)),
                                     .init(color: roleColor.opacity(0.40), location: min(1, phase + 0.2)),
                                     .init(color: .clear, location: min(1, phase + 0.4))
                                 ],
@@ -1385,7 +1385,7 @@ struct InDrawerDropdown<Trigger: View>: View {
             .frame(width: panelWidth)
             .frame(maxHeight: 190)
             .background(panelBackground)
-            .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.16), radius: 10, x: 0, y: 3)
+            .shadow(color: tokens.contactShadow, radius: 10, x: 0, y: 3)
             // Anchor the panel flush against the trigger's outer edge, growing into the card.
             .offset(y: expandsUpward ? -(triggerHeight + 2) : triggerHeight + 2)
     }

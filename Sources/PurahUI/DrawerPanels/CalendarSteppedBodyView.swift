@@ -52,7 +52,7 @@ public struct CalendarSteppedRowAccessory: View {
                     Circle()
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.28), Color.clear],
+                                colors: [tokens.innerSpecularBorder, Color.clear],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
@@ -76,7 +76,7 @@ public struct CalendarSteppedRowAccessory: View {
             Image(systemName: "arrow.up.forward.app")
                 .font(.system(size: 9 * rowScale, weight: .semibold))
                 .frame(width: 18 * rowScale, height: 18 * rowScale)
-                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                .background(Capsule().fill(tokens.hudPrimaryInk.opacity(0.07)))
                 .foregroundColor(calColor)
         }
         .buttonStyle(.plain)
@@ -130,7 +130,7 @@ public struct CalendarSteppedBodyView: View {
                             Spacer()
                             Text(String(format: "calendar.remainingMinutes".localized, remainingMins))
                                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
@@ -163,7 +163,7 @@ public struct CalendarSteppedBodyView: View {
 
                     Text(event.timeRangeLabel)
                         .font(tokens.monoFont(size: 8.5, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
@@ -176,7 +176,7 @@ public struct CalendarSteppedBodyView: View {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                     Spacer(minLength: 0)

@@ -108,9 +108,9 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
             state.setHeaderMetric(metric)
         } else if actionId.hasPrefix("tab:"),
                   let tab = VitalsDashboardTab(rawValue: String(actionId.dropFirst("tab:".count))) {
-            withAnimation(PurahMotionPolicy.surfaceSoft) { state.dashboardTab = tab }
+            withAnimation(PurahMotionPolicy.tabSwitch) { state.dashboardTab = tab }
         } else if let tab = VitalsDashboardTab(rawValue: actionId) {
-            withAnimation(PurahMotionPolicy.surfaceSoft) { state.dashboardTab = tab }
+            withAnimation(PurahMotionPolicy.tabSwitch) { state.dashboardTab = tab }
         } else if let metric = VitalsMetricType(rawValue: actionId) {
             state.setHeaderMetric(metric)
         }
@@ -394,10 +394,12 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
 public struct VitalsPluginSettingsView: View {
     public let state: VitalsPluginState
     public let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(state: VitalsPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
@@ -417,7 +419,7 @@ public struct VitalsPluginSettingsView: View {
                 title: "Stepped Rail Chips & Active Metrics",
                 subtitle: "Configure individual hardware monitor chips on the rail bezel",
                 icon: "waveform.path.ecg",
-                iconColor: Color(hex: "#34C759")
+                iconColor: tokens.successAccent
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     let isStacked = store.isInSharedMajorPod(podId: "vitals")
@@ -449,7 +451,7 @@ public struct VitalsPluginSettingsView: View {
 
                             Text("vitals.railSlotLimit.desc".localized)
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
 
                             let hiddenMetrics = max(state.enabledMetrics.count - min(state.maxRailMetrics, state.enabledMetrics.count), 0)
                             if hiddenMetrics > 0 {
@@ -459,11 +461,11 @@ public struct VitalsPluginSettingsView: View {
                                     Text("\(hiddenMetrics) enabled metric\(hiddenMetrics == 1 ? "" : "s") hidden — raise the limit or disable metrics to show them.")
                                         .font(.system(size: 9.5, weight: .medium))
                                 }
-                                .foregroundColor(.orange)
+                                .foregroundColor(tokens.warningAccent)
                             }
                         }
                         .padding(9)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.hudPrimaryInk.opacity(0.025))
                         .cornerRadius(7)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
@@ -474,7 +476,7 @@ public struct VitalsPluginSettingsView: View {
                             HStack {
                                 Text("vitals.visibleSubMetrics".localized)
                                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Spacer()
                                 Text(String(format: "vitals.activeCount".localized, state.enabledMetrics.count))
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -527,7 +529,7 @@ public struct VitalsPluginSettingsView: View {
                                         .padding(8)
                                         .background(
                                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(isIncluded ? palette.primaryAccent.opacity(0.12) : Color.primary.opacity(0.03))
+                                                .fill(isIncluded ? palette.primaryAccent.opacity(0.12) : tokens.hudPrimaryInk.opacity(0.03))
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -546,7 +548,7 @@ public struct VitalsPluginSettingsView: View {
                 title: "vitals.sampling.title".localized,
                 subtitle: "vitals.sampling.caption".localized,
                 icon: "timer",
-                iconColor: Color(hex: "#0A84FF")
+                iconColor: tokens.primaryAccent
             ) {
                 HStack(spacing: 8) {
                     ForEach(VitalsPluginState.samplingIntervalOptions, id: \.self) { seconds in
@@ -573,7 +575,7 @@ public struct VitalsPluginSettingsView: View {
                                         .fill(
                                             isSelected
                                                 ? palette.primaryAccent.opacity(0.14)
-                                                : Color.primary.opacity(0.03)
+                                                : tokens.hudPrimaryInk.opacity(0.03)
                                         )
                                 )
                                 .overlay(
@@ -599,7 +601,7 @@ public struct VitalsPluginSettingsView: View {
                 title: "Dynamic Telemetry Color Thresholds",
                 subtitle: "Real-time green / amber / red boundary calibration",
                 icon: "slider.horizontal.3",
-                iconColor: Color(hex: "#FF9F0A"),
+                iconColor: tokens.warningAccent,
                 trailing: Button {
                     withAnimation(PurahMotionPolicy.confirm) {
                         state.resetThresholds()
@@ -615,7 +617,7 @@ public struct VitalsPluginSettingsView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.05))
+                    .background(tokens.hudPrimaryInk.opacity(0.05))
                     .cornerRadius(6)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
@@ -630,11 +632,11 @@ public struct VitalsPluginSettingsView: View {
                         HStack {
                             Text("vitals.colorProgression".localized)
                                 .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             Spacer()
                             Text("0% → \(Int(state.thresholds.cpuWarning * 100))% → \(Int(state.thresholds.cpuDanger * 100))% → 100%")
                                 .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
 
                         GeometryReader { geo in
@@ -665,26 +667,26 @@ public struct VitalsPluginSettingsView: View {
                                 Circle().fill(VitalsColorResolver.healthyGreen).frame(width: 8, height: 8)
                                 Text(String(format: "vitals.threshold.green".localized, Int(state.thresholds.cpuWarning * 100)))
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             HStack(spacing: 4) {
                                 Circle().fill(VitalsColorResolver.warningYellow).frame(width: 8, height: 8)
                                 Text(String(format: "vitals.threshold.amber".localized, Int(state.thresholds.cpuWarning * 100), Int(state.thresholds.cpuDanger * 100)))
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             HStack(spacing: 4) {
                                 Circle().fill(VitalsColorResolver.dangerRed).frame(width: 8, height: 8)
                                 Text(String(format: "vitals.threshold.red".localized, Int(state.thresholds.cpuDanger * 100)))
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                         }
                     }
                     .padding(10)
-                    .background(Color.primary.opacity(0.03))
+                    .background(tokens.hudPrimaryInk.opacity(0.03))
                     .cornerRadius(7)
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
@@ -737,7 +739,7 @@ public struct VitalsPluginSettingsView: View {
                             HStack(spacing: 8) {
                                 Text("vitals.level".localized)
                                     .font(.system(size: 10))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .frame(width: 32, alignment: .leading)
                                 Slider(
                                     value: Binding(
@@ -756,7 +758,7 @@ public struct VitalsPluginSettingsView: View {
                             }
                         }
                         .padding(9)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.hudPrimaryInk.opacity(0.025))
                         .cornerRadius(7)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
@@ -774,7 +776,7 @@ public struct VitalsPluginSettingsView: View {
                                     .foregroundColor(VitalsColorResolver.warningYellow)
                                 Text("•")
                                     .font(.system(size: 10))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                 Text(String(format: "vitals.networkDangerMB".localized, Int(state.thresholds.networkDangerMB)))
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     .foregroundColor(VitalsColorResolver.dangerRed)
@@ -783,7 +785,7 @@ public struct VitalsPluginSettingsView: View {
                             HStack(spacing: 8) {
                                 Text("vitals.warn".localized)
                                     .font(.system(size: 10))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .frame(width: 32, alignment: .leading)
                                 Slider(
                                     value: Binding(
@@ -802,7 +804,7 @@ public struct VitalsPluginSettingsView: View {
 
                                 Text("vitals.danger".localized)
                                     .font(.system(size: 10))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                     .frame(width: 42, alignment: .leading)
                                 Slider(
                                     value: Binding(
@@ -821,7 +823,7 @@ public struct VitalsPluginSettingsView: View {
                             }
                         }
                         .padding(9)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.hudPrimaryInk.opacity(0.025))
                         .cornerRadius(7)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
@@ -859,7 +861,7 @@ public struct VitalsPluginSettingsView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .padding(.top, 4)
                 }
             }
@@ -904,7 +906,7 @@ public struct VitalsPluginSettingsView: View {
                     .foregroundColor(VitalsColorResolver.warningYellow)
                 Text("•")
                     .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Text(String(format: "vitals.dangerValue".localized, dangerLabel))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(VitalsColorResolver.dangerRed)
@@ -913,14 +915,14 @@ public struct VitalsPluginSettingsView: View {
             HStack(spacing: 8) {
                 Text("vitals.warn".localized)
                     .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 32, alignment: .leading)
                 Slider(value: warningValue, in: warningRange, step: 1)
                 .accessibilityLabel("vitals.warn".localized)
 
                 Text("vitals.danger".localized)
                     .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 42, alignment: .leading)
                 Slider(value: dangerValue, in: dangerRange, step: 1)
                 .accessibilityLabel("vitals.danger".localized)

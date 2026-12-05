@@ -197,7 +197,7 @@ public struct DropShelfDrawerView: View {
                             icon: "paperplane.fill",
                             titleKey: "dropshelf.dropToAirDrop",
                             hintKey: "dropshelf.dropToAirDropHint",
-                            tint: Color.blue,
+                            tint: tokens.primaryAccent,
                             isTargeted: isAirDropTargeted,
                             isCompact: isCompact,
                             showsHint: showsHint
@@ -366,8 +366,8 @@ public struct DropShelfDrawerView: View {
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .stroke(
                                     isAirDropTargeted
-                                        ? Color.white.opacity(0.55)
-                                        : Color.white.opacity(0.12),
+                                        ? tokens.innerSpecularBorder
+                                        : tokens.innerSpecularBorder.opacity(0.55),
                                     lineWidth: isAirDropTargeted ? 1.2 : 0.8
                                 )
                         )
@@ -464,13 +464,13 @@ public struct DropShelfDrawerView: View {
                 icon: "paperplane.fill",
                 titleKey: "dropshelf.dropToAirDrop",
                 hintKey: "dropshelf.dropToAirDropHint",
-                tint: Color.blue,
+                tint: tokens.primaryAccent,
                 isCompact: isCompact,
                 showsHint: showsHint
             )
         }
         .padding(ShelfDropZoneGeometry.padding)
-        .background(tokens.surface1.opacity(tokens.isDark ? 0.72 : 0.82))
+        .background(tokens.recessedWellFill.opacity(0.55))
         .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .animation(PurahMotionPolicy.surface, value: activeZone)
     }
@@ -513,7 +513,7 @@ public struct DropShelfDrawerView: View {
                         // Says what the drop does to the file. The box keeps
                         // `maxHeight: .infinity`, so this never decides its height.
                         Text(hintKey.localized)
-                            .font(.system(size: 9.5))
+                            .font(tokens.bodyFont(size: 9.5))
                             .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -522,12 +522,17 @@ public struct DropShelfDrawerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(isTargeted ? tint.opacity(0.16) : tint.opacity(0.04))
+        .background {
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(tokens.controlFill.opacity(0.55))
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(tint.opacity(isTargeted ? 0.16 : 0.05))
+        }
         .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(
             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(
-                    isTargeted ? tint : tint.opacity(0.35),
+                    isTargeted ? tint : tint.opacity(0.45),
                     style: StrokeStyle(lineWidth: isTargeted ? 1.8 : 1.2, dash: [4, 4])
                 )
         )
@@ -653,7 +658,7 @@ public struct DropShelfDrawerView: View {
                         .padding(.horizontal, 12)
                     if showsHint {
                         Text(hintKey.localized)
-                            .font(.system(size: 9.5))
+                            .font(tokens.bodyFont(size: 9.5))
                             .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -1807,7 +1812,7 @@ public struct ShelfFileRowView: View {
                         .lineLimit(1)
                     Text(file.sizeDescription)
                         .purahCaption(size: 8)
-                        .foregroundColor(.gray)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
             .frame(maxWidth: 155, alignment: .leading)
@@ -1886,7 +1891,7 @@ public struct ShelfFileRowView: View {
                     Button(action: onReveal) {
                         Image(systemName: "folder.fill")
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.gray.opacity(1.0))
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)
@@ -1896,7 +1901,7 @@ public struct ShelfFileRowView: View {
                     Button(action: onRemove) {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.gray.opacity(0.8))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)

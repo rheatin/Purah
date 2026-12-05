@@ -45,11 +45,11 @@ public struct MarkdownTipsPopoverView: View {
         HStack {
             Text(syntax)
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(.primary)
+                .foregroundColor(tokens.hudPrimaryInk)
             Spacer()
             Text(meaning)
                 .font(tokens.monoFont(size: 9, weight: .regular))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
         }
     }
 }
@@ -160,7 +160,7 @@ public struct InteractiveMarkdownPreviewView: View {
     public init(
         content: Binding<String>,
         fontSize: CGFloat = 11.5,
-        accentColor: Color = Color(hex: "#A78BFA"),
+        accentColor: Color = ThemeManager.shared.palette.secondaryAccent,
         showsScrollToBottomButton: Bool = true,
         autoFollowTail: Bool = true,
         onToggleChecklist: @escaping (Int) -> Void = { _ in },
@@ -207,7 +207,7 @@ public struct InteractiveMarkdownPreviewView: View {
                                     Text("notes.empty".localized)
                                         .font(tokens.displayFont(size: 11, weight: .regular))
                                         .tracking(tokens.titleTracking)
-                                        .foregroundColor(.secondary.opacity(0.5))
+                                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
                                 }
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -360,7 +360,7 @@ public struct InteractiveMarkdownPreviewView: View {
                 } label: {
                     Image(systemName: "square")
                         .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
                 .help("notes.toggleChecklist".localized)
@@ -385,23 +385,23 @@ public struct InteractiveMarkdownPreviewView: View {
 
                 renderInlineMarkdown(itemText, fontSize: fontSize)
                     .strikethrough(true, color: .secondary.opacity(0.6))
-                    .foregroundColor(.secondary.opacity(0.7))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else if trimmed.hasPrefix("###") {
             let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
             renderInlineMarkdown(content, fontSize: 11.5, isBold: true)
-                .foregroundColor(.primary)
+                .foregroundColor(tokens.hudPrimaryInk)
         } else if trimmed.hasPrefix("##") {
             let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
             renderInlineMarkdown(content, fontSize: 12.5, isBold: true)
-                .foregroundColor(.primary)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .padding(.top, 1)
         } else if trimmed.hasPrefix("#") {
             let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
             renderInlineMarkdown(content, fontSize: 13.5, isBold: true)
-                .foregroundColor(.primary)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .padding(.top, 2)
         } else if trimmed.hasPrefix(">") {
             let content = String(trimmed.drop(while: { $0 == ">" || $0.isWhitespace }))
@@ -1305,7 +1305,7 @@ public struct QuickNoteDrawerView: View {
                         if matches.isEmpty {
                             Text("notes.noMatches".localized)
                                 .font(tokens.bodyFont(size: 9, weight: .regular))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
                         } else {
@@ -1325,7 +1325,7 @@ public struct QuickNoteDrawerView: View {
                                         Text(doc.title)
                                             .font(tokens.displayFont(size: 9.5, weight: .semibold))
                                             .tracking(tokens.titleTracking)
-                                            .foregroundColor(.primary)
+                                            .foregroundColor(tokens.hudPrimaryInk)
                                             .lineLimit(1)
                                         Spacer()
                                         if let tag = state.tag(named: doc.tag) {
@@ -1343,7 +1343,7 @@ public struct QuickNoteDrawerView: View {
                                     .padding(.vertical, 5)
                                     .background(
                                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                            .fill(Color.primary.opacity(0.035))
+                                            .fill(tokens.hudPrimaryInk.opacity(0.035))
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -1367,7 +1367,7 @@ public struct QuickNoteDrawerView: View {
             showsReplace: $state.showsReplace,
             scope: state.findScope,
             onScopeChange: { scope in
-                withAnimation(PurahMotionPolicy.confirm) { state.findScope = scope }
+                withAnimation(PurahMotionPolicy.tabSwitch) { state.findScope = scope }
                 state.findIndex = 0
                 if scope == .current { selectCurrentMatch() }
             },
@@ -1492,7 +1492,7 @@ public struct QuickNoteDrawerView: View {
                     Text("notes.empty".localized)
                         .font(tokens.displayFont(size: 11, weight: .regular))
                         .tracking(tokens.titleTracking)
-                        .foregroundColor(.secondary.opacity(0.45))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.45))
                 }
                 // The editor's text container starts at the same 8pt inset, so
                 // the caret was landing on the pencil. Clear it by a caret's
@@ -1564,7 +1564,7 @@ public struct QuickNoteDrawerView: View {
                 if let noteAIHint = state.noteAIHint {
                     Text(noteAIHint)
                         .font(tokens.bodyFont(size: 8, weight: .regular))
-                        .foregroundColor(.orange.opacity(0.9))
+                        .foregroundColor(tokens.warningAccent.opacity(0.9))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 } else {
@@ -1573,7 +1573,7 @@ public struct QuickNoteDrawerView: View {
                         .frame(width: 4.5, height: 4.5)
                     Text(String(format: "notes.savedTime".localized, state.noteContent.lastModified.formatted(date: .omitted, time: .shortened)))
                         .font(tokens.monoFont(size: 8, weight: .regular))
-                        .foregroundColor(.secondary.opacity(0.7))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
@@ -1637,7 +1637,7 @@ public struct QuickNoteDrawerView: View {
             .frame(height: 24)
             .background(
                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .fill(isCopied ? Color.green : noteColor)
+                    .fill(isCopied ? tokens.successAccent : noteColor)
             )
             .foregroundColor(isCopied ? Color.slateInk : noteColor.highContrastInk)
         }
@@ -1666,9 +1666,9 @@ public struct QuickNoteDrawerView: View {
             .frame(height: 24)
             .background(
                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .fill(Color.primary.opacity(0.08))
+                    .fill(tokens.hudPrimaryInk.opacity(0.08))
             )
-            .foregroundColor(.primary)
+            .foregroundColor(tokens.hudPrimaryInk)
         }
         .buttonStyle(.tactile)
         .disabled(currentText.isEmpty)

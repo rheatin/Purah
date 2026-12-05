@@ -17,6 +17,7 @@ public struct SteppedRailContainerView: View {
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(
         plugin: any PurahPodPlugin,
@@ -470,14 +471,14 @@ public struct SteppedRailContainerView: View {
                 // round (a "DI…" chip says nothing).
                 Text(subItem.title)
                     .font(.system(size: 10.5 * scale, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 
                 if let subtitle = subItem.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: 8.5 * scale, design: .monospaced))
-                        .foregroundColor(.secondary.opacity(0.85))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
@@ -557,7 +558,7 @@ public struct SteppedRailContainerView: View {
                 if let subtitle = subItem.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(tokens.monoFont(size: subtitleSize, weight: .regular))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -712,7 +713,7 @@ public struct SteppedRailContainerView: View {
                         .allowsHitTesting(false)
                 } else {
                     Circle()
-                        .fill(Color.white)
+                        .fill(tokens.hudPrimaryInk)
                         .frame(width: min(max(barW - 2, 3), 5), height: min(max(barW - 2, 3), 5))
                         .padding(.bottom, itemH / 2 - 2.5)
                 }
@@ -772,7 +773,7 @@ public struct SteppedRailContainerView: View {
                 if let subtitle = subItem.subtitle {
                     Text(subtitle)
                         .font(palette.fontMono)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
             }

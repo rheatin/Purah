@@ -196,7 +196,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
             }
         )
-        .shadow(color: showRoleSwitcher ? .clear : Color.black.opacity(isDark ? 0.45 : 0.14), radius: 14, x: 0, y: 5)
+        .shadow(color: showRoleSwitcher ? .clear : tokens.contactShadow, radius: 14, x: 0, y: 5)
         .overlay {
             // Decoration only: the single drop target lives on the card so the overlay can never
             // steal the drag session or cancel the parent target.
@@ -1773,7 +1773,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                             RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                 .strokeBorder(
                                     LinearGradient(
-                                        colors: [Color.white.opacity(0.28), Color.clear],
+                                        colors: [tokens.innerSpecularBorder, Color.clear],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     ),
@@ -1884,7 +1884,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                             RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                 .strokeBorder(
                                     LinearGradient(
-                                        colors: [Color.white.opacity(0.28), Color.clear],
+                                        colors: [tokens.innerSpecularBorder, Color.clear],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     ),

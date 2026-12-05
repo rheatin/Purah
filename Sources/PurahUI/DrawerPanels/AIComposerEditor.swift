@@ -160,6 +160,7 @@ public final class PurahAIComposerTextView: NSTextView {
 /// SwiftUI focus.
 public struct PurahAIComposerEditor: NSViewRepresentable {
     @Binding private var text: String
+    @Environment(\.colorScheme) private var colorScheme
     private let fontSize: CGFloat
     private let focusRequest: Int
     private let autoFocus: Bool
@@ -207,6 +208,10 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         Coordinator(parent: self)
     }
 
+    private var ink: NSColor {
+        NSColor(PurahSurfaceTokens(colorScheme: colorScheme).hudPrimaryInk)
+    }
+
     public func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false
@@ -237,11 +242,11 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainerInset = NSSize(width: 1, height: 2)
         textView.font = .systemFont(ofSize: fontSize)
-        textView.textColor = .labelColor
-        textView.insertionPointColor = .labelColor
+        textView.textColor = ink
+        textView.insertionPointColor = ink
         textView.typingAttributes = [
             .font: NSFont.systemFont(ofSize: fontSize),
-            .foregroundColor: NSColor.labelColor
+            .foregroundColor: ink
         ]
         textView.string = text
         textView.onSubmit = onSubmit
@@ -276,8 +281,8 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         if textView.font?.pointSize != fontSize {
             textView.font = .systemFont(ofSize: fontSize)
         }
-        textView.textColor = .labelColor
-        textView.insertionPointColor = .labelColor
+        textView.textColor = ink
+        textView.insertionPointColor = ink
         if textView.string != text, !textView.hasMarkedText() {
             let savedRanges = textView.selectedRanges
             textView.string = text
@@ -293,7 +298,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
             }
             textView.typingAttributes = [
                 .font: NSFont.systemFont(ofSize: fontSize),
-                .foregroundColor: NSColor.labelColor
+                .foregroundColor: ink
             ]
         }
 

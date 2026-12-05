@@ -716,10 +716,10 @@ public struct HardwareVitalsDrawerView: View {
             HStack(spacing: 2) {
                 Image(systemName: icon)
                     .font(.system(size: 7.5))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Text(title)
                     .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                 Spacer()
                 Text(value)
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -728,7 +728,7 @@ public struct HardwareVitalsDrawerView: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.primary.opacity(0.08))
+                        .fill(tokens.hudPrimaryInk.opacity(0.08))
                     Capsule()
                         .fill(color)
                         .frame(width: max(geo.size.width * CGFloat(min(max(ratio, 0.0), 1.0)), 2))
@@ -738,12 +738,12 @@ public struct HardwareVitalsDrawerView: View {
 
             Text(detail)
                 .font(.system(size: 7.5, design: .monospaced))
-                .foregroundColor(.secondary.opacity(0.8))
+                .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
                 .lineLimit(1)
         }
         .padding(.horizontal, 5)
         .padding(.vertical, 3.5)
-        .background(Color.primary.opacity(0.035))
+        .background(tokens.hudPrimaryInk.opacity(0.035))
         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         .overlay(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius)).stroke(palette.borderColor.opacity(0.16), lineWidth: 0.6))
     }
@@ -807,7 +807,7 @@ public struct HardwareVitalsDrawerView: View {
             points: batteryStatePointsForDisplay
         )
         let batteryColors = batteryStates.map {
-            VitalsStateRibbon.color(for: $0 ?? 0)
+            VitalsStateRibbon.color(for: $0 ?? 0, tokens: tokens)
         }
 
         let instruments = VStack(spacing: Self.vitalsTileGap) {
@@ -963,7 +963,7 @@ public struct HardwareVitalsDrawerView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
                     .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 Text(displayedValue)
@@ -979,7 +979,7 @@ public struct HardwareVitalsDrawerView: View {
 
             Text(displayedDetail)
                 .font(.system(size: 7.5, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
@@ -1148,7 +1148,7 @@ public struct HardwareVitalsDrawerView: View {
         HStack(spacing: 8) {
             Text(label)
                 .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
             Text(formatSpeed(speed))
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
@@ -1167,7 +1167,7 @@ public struct HardwareVitalsDrawerView: View {
             .frame(maxWidth: .infinity)
             Text(String(format: "Σ %.1f G", total))
                 .font(.system(size: 7.5, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
                 .frame(width: 62, alignment: .trailing)
         }
@@ -1256,10 +1256,10 @@ public struct HardwareVitalsDrawerView: View {
         HStack(spacing: 4) {
             Image(systemName: icon)
                 .font(.system(size: 9))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             Text(value)
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(.primary)
+                .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -1296,7 +1296,7 @@ public struct HardwareVitalsDrawerView: View {
         let wash = isDark ? 0.14 : 0.08
         let stroke = isDark ? 0.16 : 0.12
         let neutralFill = isDark ? 0.035 : 0.03
-        let tileFill = spec.hudPillElevated ? Color.primary.opacity(neutralFill) : tokens.cardFill
+        let tileFill = spec.hudPillElevated ? tokens.hudPrimaryInk.opacity(neutralFill) : tokens.cardFill
         let hasBorderPass = spec.cardStrokes.contains { $0.colorRole == .border }
         let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .elevatedCard)
 
@@ -1395,12 +1395,12 @@ public struct HardwareVitalsDrawerView: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title)
                 .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                .foregroundColor(Color.primary.opacity(0.85))
+                .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                 .lineLimit(1)
             if !detail.isEmpty {
                 Text(detail)
                     .font(.system(size: 7.5, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
             }
             Spacer(minLength: 2)
@@ -1449,11 +1449,11 @@ public struct HardwareVitalsDrawerView: View {
                         .frame(width: 4.5, height: 4.5)
                     Text(item.0)
                         .font(.system(size: 6.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                     Text(item.1)
                         .font(.system(size: 7, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color.primary.opacity(0.8))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.8))
                         .lineLimit(1)
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -1482,7 +1482,7 @@ public struct HardwareVitalsDrawerView: View {
 
     private var vitalsHairline: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.10))
+            .fill(tokens.hudPrimaryInk.opacity(0.10))
             .frame(height: 0.6)
     }
 
@@ -1492,11 +1492,11 @@ public struct HardwareVitalsDrawerView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(cell.0)
                         .font(.system(size: 6.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                     Text(cell.1)
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color.primary.opacity(0.85))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
@@ -1598,11 +1598,11 @@ public struct HardwareVitalsDrawerView: View {
                             vitalsLegend([
                                 ("USR", "\(Int(metrics.cpuUserUsage * 100))", cpuColor),
                                 ("SYS", "\(Int(metrics.cpuSystemUsage * 100))", VitalsColorResolver.warningYellow),
-                                ("IDLE", "\(Int(metrics.cpuIdleUsage * 100))", Color.primary.opacity(0.35)),
+                                ("IDLE", "\(Int(metrics.cpuIdleUsage * 100))", tokens.hudPrimaryInk.opacity(0.35)),
                                 (
                                     "vitals.compute.thermal".localized,
                                     localizedThermalState(metrics.thermalStateLabel),
-                                    Color.primary.opacity(0.8)
+                                    tokens.hudPrimaryInk.opacity(0.8)
                                 )
                             ])
                         }
@@ -1649,8 +1649,8 @@ public struct HardwareVitalsDrawerView: View {
                             )
                             vitalsLegend([
                                 ("RENDERER", "\(Int(metrics.gpuRendererUsage * 100))", gpuColor),
-                                ("TILER", "\(Int(metrics.gpuTilerUsage * 100))", Color.primary.opacity(0.45)),
-                                ("MEM", gpuMemory, Color.primary.opacity(0.8))
+                                ("TILER", "\(Int(metrics.gpuTilerUsage * 100))", tokens.hudPrimaryInk.opacity(0.45)),
+                                ("MEM", gpuMemory, tokens.hudPrimaryInk.opacity(0.8))
                             ])
                         }
                     ),
@@ -1693,17 +1693,17 @@ public struct HardwareVitalsDrawerView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             vitalsCompositionBar(segments: [
                                 (metrics.memoryActiveGB, ramColor.opacity(0.9)),
-                                (metrics.memoryWiredGB, Color.primary.opacity(0.42)),
+                                (metrics.memoryWiredGB, tokens.hudPrimaryInk.opacity(0.42)),
                                 (metrics.memoryCompressedGB, VitalsColorResolver.warningYellow.opacity(0.85)),
-                                (metrics.memoryCachedGB, Color.primary.opacity(0.20)),
-                                (metrics.memoryFreeGB, Color.primary.opacity(0.08))
+                                (metrics.memoryCachedGB, tokens.hudPrimaryInk.opacity(0.20)),
+                                (metrics.memoryFreeGB, tokens.hudPrimaryInk.opacity(0.08))
                             ])
                             vitalsLegend([
                                 ("ACTIVE", compactGB(metrics.memoryActiveGB), ramColor),
-                                ("WIRED", compactGB(metrics.memoryWiredGB), Color.primary.opacity(0.55)),
+                                ("WIRED", compactGB(metrics.memoryWiredGB), tokens.hudPrimaryInk.opacity(0.55)),
                                 ("COMPR", compactGB(metrics.memoryCompressedGB), VitalsColorResolver.warningYellow),
-                                ("CACHED", compactGB(metrics.memoryCachedGB), Color.primary.opacity(0.30)),
-                                ("FREE", compactGB(metrics.memoryFreeGB), Color.primary.opacity(0.16))
+                                ("CACHED", compactGB(metrics.memoryCachedGB), tokens.hudPrimaryInk.opacity(0.30)),
+                                ("FREE", compactGB(metrics.memoryFreeGB), tokens.hudPrimaryInk.opacity(0.16))
                             ])
                         }
                     ),
@@ -1764,7 +1764,7 @@ public struct HardwareVitalsDrawerView: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 8.5, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 Text(temperatureText(current))
@@ -1792,7 +1792,7 @@ public struct HardwareVitalsDrawerView: View {
     }
 
     private func thermalTint(_ value: Double?, fallback: Color) -> Color {
-        guard let value, value > 0 else { return .secondary }
+        guard let value, value > 0 else { return tokens.hudSecondaryInk }
         if value >= 80 { return palette.dangerAccent }
         if value >= 65 { return VitalsColorResolver.warningYellow }
         return fallback
@@ -1868,7 +1868,7 @@ public struct HardwareVitalsDrawerView: View {
                 ForEach(Array(usages.enumerated()), id: \.offset) { offset, usage in
                     ZStack(alignment: .bottom) {
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(Color.primary.opacity(0.055))
+                            .fill(tokens.hudPrimaryInk.opacity(0.055))
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                             .fill(tint.opacity(alpha))
                             .frame(height: max(50 * CGFloat(min(max(usage, 0), 1)), 2))
@@ -1893,7 +1893,7 @@ public struct HardwareVitalsDrawerView: View {
                                 weight: .semibold,
                                 design: .monospaced
                             ))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .frame(width: blockWidth)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
@@ -1927,7 +1927,7 @@ public struct HardwareVitalsDrawerView: View {
         netColor: Color
     ) -> some View {
         let upColor = tokens.primaryAccent
-        let writeColor = Color.primary.opacity(0.5)
+        let writeColor = tokens.hudPrimaryInk.opacity(0.5)
         let usedGB = max(metrics.diskTotalGB - metrics.diskFreeGB, 0)
         let usedRatio = metrics.diskTotalGB > 0 ? usedGB / metrics.diskTotalGB : 0
         let scope = state.scope(for: .io)
@@ -2039,12 +2039,12 @@ public struct HardwareVitalsDrawerView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             vitalsCompositionBar(segments: [
                                 (usedGB, diskColor.opacity(0.75)),
-                                (metrics.diskFreeGB, Color.primary.opacity(0.08))
+                                (metrics.diskFreeGB, tokens.hudPrimaryInk.opacity(0.08))
                             ])
                             vitalsLegend([
                                 ("USED", "\(compactGB(usedGB)) G", diskColor),
-                                ("FREE", "\(compactGB(metrics.diskFreeGB)) G", Color.primary.opacity(0.8)),
-                                ("TOTAL", "\(compactGB(metrics.diskTotalGB)) G", Color.primary.opacity(0.3))
+                                ("FREE", "\(compactGB(metrics.diskFreeGB)) G", tokens.hudPrimaryInk.opacity(0.8)),
+                                ("TOTAL", "\(compactGB(metrics.diskTotalGB)) G", tokens.hudPrimaryInk.opacity(0.3))
                             ])
                         }
                     ),
@@ -2124,7 +2124,7 @@ public struct HardwareVitalsDrawerView: View {
             HStack(spacing: 6) {
                 Image(systemName: "wifi")
                     .font(.system(size: 10))
-                    .foregroundColor(associated ? netColor : .secondary)
+                    .foregroundColor(associated ? netColor : tokens.hudSecondaryInk)
                 Text(networkName)
                     .font(tokens.bodyFont(size: 11, weight: .semibold))
                     .lineLimit(1)
@@ -2199,7 +2199,7 @@ public struct HardwareVitalsDrawerView: View {
     }
 
     private func wifiTint(_ rssi: Int, associated: Bool) -> Color {
-        guard associated, rssi < 0 else { return .secondary }
+        guard associated, rssi < 0 else { return tokens.hudSecondaryInk }
         if rssi >= -50 { return tokens.successAccent }
         if rssi >= -70 { return VitalsColorResolver.warningYellow }
         return palette.dangerAccent
@@ -2209,10 +2209,10 @@ public struct HardwareVitalsDrawerView: View {
         HStack(spacing: 3) {
             Text(label)
                 .font(.system(size: 8.5))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             Text(value)
                 .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(Color.primary.opacity(0.8))
+                .foregroundColor(tokens.hudPrimaryInk.opacity(0.8))
         }
     }
 
@@ -2359,7 +2359,7 @@ public struct HardwareVitalsDrawerView: View {
             vitalsCompositionBar(
                 segments: [
                     (Double(metrics.batteryLevel) / 100.0, powerColor),
-                    (1.0 - Double(metrics.batteryLevel) / 100.0, Color.primary.opacity(0.12))
+                    (1.0 - Double(metrics.batteryLevel) / 100.0, tokens.hudPrimaryInk.opacity(0.12))
                 ]
             )
             VitalsStateRibbon(
@@ -2375,7 +2375,7 @@ public struct HardwareVitalsDrawerView: View {
             VitalsStateRibbonLegend()
             HStack(spacing: 5) {
                 Text(footerText)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -2429,7 +2429,7 @@ public struct HardwareVitalsDrawerView: View {
                         ? formatAdapterWatts(metrics.powerAdapterWatts)
                         : "—",
                     caption: "vitals.power.adapterCaption".localized,
-                    tint: Color.primary.opacity(0.55)
+                    tint: tokens.hudPrimaryInk.opacity(0.55)
                 )
                 powerFlowColumn(
                     label: "vitals.power.system".localized,
@@ -2458,7 +2458,7 @@ public struct HardwareVitalsDrawerView: View {
                 }
             }
             .font(.system(size: 7.5, design: .monospaced))
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
         }
@@ -2476,7 +2476,7 @@ public struct HardwareVitalsDrawerView: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
                 .font(.system(size: 6.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
             Text(value)
                 .font(.system(size: 14, weight: .bold, design: .monospaced))
@@ -2485,7 +2485,7 @@ public struct HardwareVitalsDrawerView: View {
                 .minimumScaleFactor(0.6)
             Text(caption)
                 .font(.system(size: 7.5, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
@@ -2526,7 +2526,7 @@ public struct HardwareVitalsDrawerView: View {
         let lostWh = max(designWh - maxWh, 0)
         var segments: [(Double, Color)] = [(maxWh, powerColor.opacity(0.85))]
         if lostWh > 0 {
-            segments.append((lostWh, Color.primary.opacity(0.10)))
+            segments.append((lostWh, tokens.hudPrimaryInk.opacity(0.10)))
         }
 
         return VStack(alignment: .leading, spacing: 5) {
@@ -2538,8 +2538,8 @@ public struct HardwareVitalsDrawerView: View {
             vitalsCompositionBar(segments: segments)
             vitalsLegend([
                 ("vitals.power.maxLabel".localized, "\(formatWh(maxWh)) Wh", powerColor),
-                ("vitals.power.designLabel".localized, "\(formatWh(designWh)) Wh", Color.primary.opacity(0.35)),
-                ("vitals.power.lostLabel".localized, "\(formatWh(lostWh)) Wh", Color.primary.opacity(0.2))
+                ("vitals.power.designLabel".localized, "\(formatWh(designWh)) Wh", tokens.hudPrimaryInk.opacity(0.35)),
+                ("vitals.power.lostLabel".localized, "\(formatWh(lostWh)) Wh", tokens.hudPrimaryInk.opacity(0.2))
             ])
         }
         .padding(.horizontal, 10)
@@ -2595,7 +2595,7 @@ public struct HardwareVitalsDrawerView: View {
                 metrics.thermalStateLabel
             ))
             .font(.system(size: 7.5, design: .monospaced))
-            .foregroundColor(.secondary)
+            .foregroundColor(tokens.hudSecondaryInk)
             .lineLimit(2)
         }
         .padding(.horizontal, 10)
@@ -2688,7 +2688,7 @@ public struct HardwareVitalsDrawerView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("vitals.topProcesses".localized)
                             .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                            .foregroundColor(Color.primary.opacity(0.85))
+                            .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                             .lineLimit(1)
                         Text(String(
                             format: "vitals.process.summary".localized,
@@ -2696,7 +2696,7 @@ public struct HardwareVitalsDrawerView: View {
                             state.samplingIntervalSeconds
                         ))
                         .font(.system(size: 7.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                     }
 
@@ -2755,7 +2755,7 @@ public struct HardwareVitalsDrawerView: View {
                 .foregroundColor(tint.opacity(0.7))
             Text("vitals.process.empty".localized)
                 .font(tokens.bodyFont(size: 9, weight: .medium))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -2767,12 +2767,6 @@ public struct HardwareVitalsDrawerView: View {
         scale: Double
     ) -> some View {
         ForEach(Array(rows.enumerated()), id: \.element.id) { index, proc in
-            if index > 0 {
-                Rectangle()
-                    .fill(tokens.cardBorder.opacity(0.55))
-                    .frame(height: 0.5)
-                    .padding(.leading, 22)
-            }
             processRow(
                 proc,
                 rank: index + 1,
@@ -2780,6 +2774,19 @@ public struct HardwareVitalsDrawerView: View {
                 scale: scale,
                 isHovered: hoveredProcessID == proc.id
             )
+            // The row carries the separator as an overlay so the pitch the
+            // budget divides by is exactly the pitch the list lays out at.
+            // A stacked hairline used to add 0.5pt per row, which drifted the
+            // list off the budget and left a dead band at the card's bottom.
+            .overlay(alignment: .top) {
+                if index > 0 {
+                    Rectangle()
+                        .fill(tokens.cardBorder.opacity(0.55))
+                        .frame(height: VitalsProcessListBudget.separatorHeight)
+                        .padding(.leading, 22)
+                }
+            }
+            .frame(height: VitalsProcessListBudget.rowHeight)
             .onHover { hovering in
                 if hovering {
                     hoveredProcessID = proc.id
@@ -2823,7 +2830,7 @@ public struct HardwareVitalsDrawerView: View {
                         state.samplingIntervalSeconds
                     ))
                     .font(.system(size: 7, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                 }
 
@@ -2839,7 +2846,7 @@ public struct HardwareVitalsDrawerView: View {
                 Spacer(minLength: 4)
 
                 Button {
-                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                    withAnimation(PurahMotionPolicy.tabSwitch) {
                         state.dashboardTab = .processes
                     }
                 } label: {
@@ -2887,7 +2894,7 @@ public struct HardwareVitalsDrawerView: View {
         return HStack(spacing: 6) {
             Text(String(format: "%02d", rank))
                 .font(.system(size: 7.5, weight: .medium, design: .monospaced))
-                .foregroundColor(.secondary.opacity(0.65))
+                .foregroundColor(tokens.hudSecondaryInk.opacity(0.65))
                 .frame(width: 16, alignment: .trailing)
 
             Circle()
@@ -2901,13 +2908,13 @@ public struct HardwareVitalsDrawerView: View {
                         .lineLimit(1)
                     Text("pid \(proc.id)")
                         .font(.system(size: 7.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.06))
+                        Capsule().fill(tokens.hudPrimaryInk.opacity(0.06))
                         if let split, let splitColors, alarmColor == nil {
                             let widths = ProcessBarSplitter.widths(
                                 first: split.first,
@@ -2951,12 +2958,12 @@ public struct HardwareVitalsDrawerView: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(primaryProcessValue(for: proc, metric: metric))
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(.primary)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text(secondaryProcessValue(for: proc, metric: metric))
                     .font(.system(size: 7.5, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -2987,7 +2994,7 @@ public struct HardwareVitalsDrawerView: View {
                 cornerRadius: CGFloat(tokens.geometry.controlRadius),
                 style: .continuous
             )
-            .fill(Color.primary.opacity(isHovered ? 0.055 : 0))
+            .fill(tokens.hudPrimaryInk.opacity(isHovered ? 0.055 : 0))
         )
         .contentShape(Rectangle())
     }
@@ -3137,7 +3144,7 @@ public struct HardwareVitalsDrawerView: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
                 .font(.system(size: 7.5, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
             Text(value)
                 .font(.system(size: 7.5, weight: .bold, design: .monospaced))
@@ -3147,7 +3154,7 @@ public struct HardwareVitalsDrawerView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
         .padding(.vertical, 2.5)
-        .background(Color.primary.opacity(0.03))
+        .background(tokens.hudPrimaryInk.opacity(0.03))
         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
     }
 
@@ -3157,7 +3164,7 @@ public struct HardwareVitalsDrawerView: View {
             Circle().fill(color).frame(width: 4, height: 4)
             Text("\(title): \(value)")
                 .font(.system(size: 7.5, design: .monospaced))
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
         }
     }
 }

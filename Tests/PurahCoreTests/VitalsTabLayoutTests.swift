@@ -44,7 +44,7 @@ struct VitalsTabLayoutTests {
 struct VitalsProcessListBudgetTests {
     @Test("The inspector shows what fits, never fewer than twelve")
     func rowCounts() {
-        #expect(VitalsProcessListBudget.visibleRowCount(available: 1200, total: 646) == 41)
+        #expect(VitalsProcessListBudget.visibleRowCount(available: 1200, total: 646) == 43)
         #expect(VitalsProcessListBudget.visibleRowCount(available: 1200, total: 20) == 20)
         #expect(VitalsProcessListBudget.visibleRowCount(available: 120, total: 646) == 12)
     }

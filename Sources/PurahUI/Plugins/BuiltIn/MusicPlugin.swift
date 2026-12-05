@@ -120,9 +120,12 @@ public struct MusicPluginSettingsView: View {
     public let state: MusicPluginState
     public let store: PurahWorkspaceStore
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(state: MusicPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
@@ -138,7 +141,7 @@ public struct MusicPluginSettingsView: View {
     private func styleTile(title: String, icon: String, style: MusicRailStyle) -> some View {
         let isSelected = state.railStyle == style
         Button {
-            withAnimation(PurahMotionPolicy.micro) {
+            withAnimation(PurahMotionPolicy.tabSwitch) {
                 state.railStyle = style
                 state.save()
             }
@@ -146,22 +149,22 @@ public struct MusicPluginSettingsView: View {
             VStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(isSelected ? palette.primaryAccent : .secondary)
+                    .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudSecondaryInk)
 
                 Text(title)
                     .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                    .foregroundColor(isSelected ? palette.primaryAccent : .primary)
+                    .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudPrimaryInk)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? palette.primaryAccent.opacity(0.12) : Color.primary.opacity(0.03))
+                    .fill(isSelected ? tokens.primaryAccent.opacity(0.12) : tokens.controlFill.opacity(0.55))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.4 : 0.8)
+                    .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.4 : 0.8)
             )
         }
         .buttonStyle(.plain)
@@ -174,7 +177,7 @@ public struct MusicPluginSettingsView: View {
                 title: "Rail Bar Visualizer Style",
                 subtitle: "Choose bezel visualization and rendering style",
                 icon: "waveform",
-                iconColor: palette.primaryAccent
+                iconColor: tokens.primaryAccent
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
@@ -186,19 +189,19 @@ public struct MusicPluginSettingsView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "info.circle")
                             .font(.system(size: 10))
-                            .foregroundColor(palette.primaryAccent)
+                            .foregroundColor(tokens.primaryAccent)
                         Text(styleDescription(for: state.railStyle))
                             .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.025))
+                    .background(tokens.recessedWellFill.opacity(0.55))
                     .cornerRadius(6)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
-                            .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
+                            .stroke(tokens.cardBorder, lineWidth: 0.8)
                     )
                 }
             }
@@ -209,7 +212,7 @@ public struct MusicPluginSettingsView: View {
                     title: "Dynamic Rhythm & Latency Calibration",
                     subtitle: "Fine-tune audio wave responsiveness and visualizer scheme",
                     icon: "sparkles",
-                    iconColor: Color(hex: "#BF5AF2")
+                    iconColor: palette.secondaryAccent
                 ) {
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -219,30 +222,30 @@ public struct MusicPluginSettingsView: View {
                                 Spacer()
                                 Text(state.dynamicSubStyle.displayName)
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(palette.primaryAccent)
+                                    .foregroundColor(tokens.primaryAccent)
                             }
 
                             HStack(spacing: 6) {
                                 ForEach(DynamicWaveformSubStyle.allCases, id: \.self) { sub in
                                     let isSelected = state.dynamicSubStyle == sub
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                        withAnimation(PurahMotionPolicy.tabSwitch) {
                                             state.dynamicSubStyle = sub
                                             state.save()
                                         }
                                     } label: {
                                         Text(sub.displayName)
                                             .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                                            .foregroundColor(isSelected ? palette.primaryAccent : .primary)
+                                            .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudPrimaryInk)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
                                             .background(
                                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                    .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
                                             )
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                    .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.6)
+                                                    .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
                                             )
                                     }
                                     .buttonStyle(.plain)
@@ -251,26 +254,26 @@ public struct MusicPluginSettingsView: View {
 
                             Text(dynamicSubStyleDescription(for: state.dynamicSubStyle))
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
 
                         HStack(alignment: .top, spacing: 7) {
                             Image(systemName: "bolt.circle.fill")
                                 .font(.system(size: 11))
-                                .foregroundColor(Color(hex: "#FF9F0A"))
+                                .foregroundColor(tokens.warningAccent)
                                 .padding(.top, 1)
                             Text("music.dynamicWave.powerNotice".localized)
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(hex: "#FF9F0A").opacity(0.08))
+                        .background(tokens.warningAccent.opacity(0.08))
                         .cornerRadius(7)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
-                                .stroke(Color(hex: "#FF9F0A").opacity(0.24), lineWidth: 0.8)
+                                .stroke(tokens.warningAccent.opacity(0.24), lineWidth: 0.8)
                         )
 
                         VStack(alignment: .leading, spacing: 5) {
@@ -285,7 +288,7 @@ public struct MusicPluginSettingsView: View {
                                         : (state.rhythmOffsetMs <= 0 ? "0 ms (Auto)" : String(format: "+%.0f ms", state.rhythmOffsetMs))
                                 )
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(palette.primaryAccent)
+                                    .foregroundColor(tokens.primaryAccent)
                             }
 
                             Slider(value: Binding(
@@ -301,29 +304,29 @@ public struct MusicPluginSettingsView: View {
                             HStack {
                                 Text("music.outputSpeakers".localized)
                                     .font(.system(size: 9))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                                 Spacer()
                                 Text("music.outputAirPods".localized)
                                     .font(.system(size: 9))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                         }
                         .padding(9)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.recessedWellFill.opacity(0.55))
                         .cornerRadius(7)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
-                                .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
+                                .stroke(tokens.cardBorder, lineWidth: 0.8)
                         )
 
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("music.rhythmAnimation".localized)
                                     .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(tokens.hudPrimaryInk)
                                 Text("music.rhythmAnimation.desc".localized)
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
                             Toggle("", isOn: Binding(
@@ -342,11 +345,11 @@ public struct MusicPluginSettingsView: View {
                         .padding(9)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.03))
+                                .fill(tokens.controlFill.opacity(0.55))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
+                                .stroke(tokens.cardBorder, lineWidth: 0.8)
                         )
                     }
                 }
@@ -357,17 +360,17 @@ public struct MusicPluginSettingsView: View {
                 title: "Live Audio Source",
                 subtitle: "Currently detected system media player",
                 icon: "speaker.wave.2.fill",
-                iconColor: Color(hex: "#34C759")
+                iconColor: tokens.successAccent
             ) {
                 HStack(spacing: 8) {
                     let currentSource = !store._musicTrack.sourceApp.isEmpty ? store._musicTrack.sourceApp : state.track.sourceApp
                     HStack(spacing: 6) {
                         Image(systemName: "music.note")
                             .font(.system(size: 11))
-                            .foregroundColor(palette.primaryAccent)
+                            .foregroundColor(tokens.primaryAccent)
                         Text("Player: \(currentSource.isEmpty ? "None" : currentSource)")
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundColor(.primary)
+                            .foregroundColor(tokens.hudPrimaryInk)
                     }
 
                     Spacer()
@@ -375,19 +378,19 @@ public struct MusicPluginSettingsView: View {
                     let isPlaying = store._musicTrack.isPlaying
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(isPlaying ? Color.green : Color.secondary)
+                            .fill(isPlaying ? tokens.successAccent : tokens.hudSecondaryInk)
                             .frame(width: 7, height: 7)
                         Text(isPlaying ? "Playing" : "Paused")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundColor(isPlaying ? .green : .secondary)
+                            .foregroundColor(isPlaying ? tokens.successAccent : tokens.hudSecondaryInk)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(isPlaying ? Color.green.opacity(0.1) : Color.primary.opacity(0.05))
+                    .background(isPlaying ? tokens.successAccent.opacity(0.1) : tokens.hudPrimaryInk.opacity(0.05))
                     .cornerRadius(6)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
-                            .stroke(isPlaying ? Color.green.opacity(0.25) : palette.borderColor.opacity(0.2), lineWidth: 0.8)
+                            .stroke(isPlaying ? tokens.successAccent.opacity(0.25) : tokens.cardBorder.opacity(0.2), lineWidth: 0.8)
                     )
                 }
             }

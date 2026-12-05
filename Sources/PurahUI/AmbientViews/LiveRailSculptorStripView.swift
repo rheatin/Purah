@@ -423,12 +423,12 @@ public struct LiveRailSculptorStripView: View {
                             .padding(.vertical, 3.5)
                             .background(
                                 Capsule()
-                                    .fill(isSelected ? palette.primaryAccent : (isPagePillHighlighted ? Color.orange.opacity(0.3) : tokens.controlFill))
+                                    .fill(isSelected ? palette.primaryAccent : (isPagePillHighlighted ? tokens.warningAccent.opacity(0.3) : tokens.controlFill))
                             )
                             .overlay(
                                 Capsule()
                                     .stroke(
-                                        isPagePillHighlighted ? Color.orange : palette.primaryAccent.opacity(isSelected ? 1.0 : 0.35),
+                                        isPagePillHighlighted ? tokens.warningAccent : palette.primaryAccent.opacity(isSelected ? 1.0 : 0.35),
                                         lineWidth: isPagePillHighlighted ? 1.8 : 0.8
                                     )
                             )
@@ -453,11 +453,11 @@ public struct LiveRailSculptorStripView: View {
                             .padding(.vertical, 3.5)
                             .background(
                                 Capsule()
-                                    .fill(isCreatePageHighlighted ? Color.orange : palette.primaryAccent.opacity(canSplitNewPage ? 0.16 : 0.06))
+                                    .fill(isCreatePageHighlighted ? tokens.warningAccent : palette.primaryAccent.opacity(canSplitNewPage ? 0.16 : 0.06))
                             )
                             .overlay(
                                 Capsule()
-                                    .stroke(isCreatePageHighlighted ? Color.orange : palette.primaryAccent.opacity(canSplitNewPage ? 0.55 : 0.2), lineWidth: isCreatePageHighlighted ? 1.8 : 0.8)
+                                    .stroke(isCreatePageHighlighted ? tokens.warningAccent : palette.primaryAccent.opacity(canSplitNewPage ? 0.55 : 0.2), lineWidth: isCreatePageHighlighted ? 1.8 : 0.8)
                             )
                     }
                     .buttonStyle(.tactile)
@@ -471,10 +471,10 @@ public struct LiveRailSculptorStripView: View {
                 if !store.onboardingDidCreatePage {
                     Text("onboarding.step4.createPageHint".localized)
                         .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(.black)
+                        .foregroundColor(tokens.warningAccent.highContrastInk)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange))
+                        .background(Capsule().fill(tokens.warningAccent))
                 } else if !store.onboardingDidSwitchPage {
                     Text("onboarding.step4.switchPageHint".localized)
                         .font(.system(size: 8, weight: .bold, design: .rounded))
@@ -489,7 +489,7 @@ public struct LiveRailSculptorStripView: View {
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isDark ? Color.black.opacity(0.65) : Color.white.opacity(0.84))
+                .fill(tokens.hudStrongFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .stroke(isDark ? palette.primaryAccent.opacity(0.65) : tokens.cardBorder, lineWidth: 1.0)
@@ -516,7 +516,7 @@ public struct LiveRailSculptorStripView: View {
             } else {
                 Text("Empty \(edge == .left ? "Left" : "Right") Rail · Click +L / +R in the top dock to mount plugins")
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 10)
             }
@@ -663,11 +663,11 @@ public struct LiveSculptMajorClusterBoxView: View {
             if isStackTargetHighlighted {
                 Text("sculptor.stackHint".localized)
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.black)
+                    .foregroundColor(tokens.warningAccent.highContrastInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.orange))
-                    .shadow(color: Color.black.opacity(0.45), radius: 5)
+                    .background(Capsule().fill(tokens.warningAccent))
+                    .shadow(color: tokens.contactShadow, radius: 5)
             }
         }
         .onChange(of: isStackTargetHighlighted) { _, highlighted in
@@ -693,10 +693,10 @@ public struct LiveSculptMajorClusterBoxView: View {
                 HStack(spacing: 3) {
                     Text("onboarding.step3.successBadge".localized)
                         .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(.black)
+                        .foregroundColor(tokens.successAccent.highContrastInk)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
-                        .background(Capsule().fill(Color.green))
+                        .background(Capsule().fill(tokens.successAccent))
                 }
                 .padding(.horizontal, 7)
                 .padding(.top, 2)
@@ -741,7 +741,7 @@ public struct LiveSculptMajorClusterBoxView: View {
         HStack(spacing: 4) {
             Text(String(format: "sculptor.stackSummary".localized, cluster.pods.count, Int(cluster.drawerSpanH)))
                 .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundColor(.orange)
+                .foregroundColor(tokens.warningAccent)
                 .lineLimit(1)
 
             Spacer(minLength: 2)
@@ -754,10 +754,10 @@ public struct LiveSculptMajorClusterBoxView: View {
             } label: {
                 Text("sculptor.unstackAll".localized)
                     .font(.system(size: 8, weight: .bold, design: .rounded))
-                    .foregroundColor(.orange)
+                    .foregroundColor(tokens.warningAccent)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.20))
+                    .background(tokens.warningAccent.opacity(0.20))
                     .cornerRadius(4)
             }
             .buttonStyle(.tactile)
@@ -766,7 +766,7 @@ public struct LiveSculptMajorClusterBoxView: View {
         }
         .padding(.horizontal, 7)
         .frame(height: m.headerH)
-        .background(Color.orange.opacity(0.14))
+        .background(tokens.warningAccent.opacity(0.14))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .global)
@@ -835,11 +835,11 @@ public struct LiveSculptMajorClusterBoxView: View {
             if isDraggingSub && isSubPodPulledOutside {
                 Text("sculptor.detachHint".localized)
                     .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.black)
+                    .foregroundColor(palette.primaryAccent.highContrastInk)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(Capsule().fill(palette.primaryAccent))
-                    .shadow(color: Color.black.opacity(0.45), radius: 4)
+                    .shadow(color: tokens.contactShadow, radius: 4)
             }
         }
         .scaleEffect(isDraggingSub ? (isSubPodPulledOutside ? 1.05 : 1.02) : 1.0)
@@ -1010,7 +1010,7 @@ public struct LiveSculptMajorClusterBoxView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.red.opacity(0.9))
+                    .foregroundColor(tokens.dangerAccent.opacity(0.9))
             }
             .buttonStyle(.tactile)
             .help(String(format: "help.unmountFromRail".localized, pod.name))
@@ -1072,10 +1072,10 @@ public struct LiveSculptMajorClusterBoxView: View {
                     Text("sculptor.split".localized)
                         .font(.system(size: 8, weight: .bold, design: .rounded))
                 }
-                .foregroundColor(.orange)
+                .foregroundColor(tokens.warningAccent)
                 .padding(.horizontal, 5)
                 .frame(height: 17)
-                .background(Color.orange.opacity(0.22))
+                .background(tokens.warningAccent.opacity(0.22))
                 .cornerRadius(4)
             }
             .buttonStyle(.tactile)
@@ -1414,7 +1414,7 @@ public struct LiveSculptPodCapsuleView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 11.5, weight: .bold))
-                    .foregroundColor(.red.opacity(0.9))
+                    .foregroundColor(tokens.dangerAccent.opacity(0.9))
             }
             .buttonStyle(.tactile)
             .help(String(format: "help.unmountFromRail".localized, pod.name))
@@ -1574,10 +1574,10 @@ public struct LiveSculptPodCapsuleView: View {
                 } label: {
                     Text("sculptor.splitEmoji".localized)
                         .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
                         .padding(.horizontal, 4)
                         .frame(height: 17)
-                        .background(Color.orange.opacity(0.20))
+                        .background(tokens.warningAccent.opacity(0.20))
                         .cornerRadius(4)
                 }
                 .buttonStyle(.tactile)
@@ -1674,13 +1674,13 @@ public struct LiveSculptPodCapsuleView: View {
             .padding(.vertical, 3.5)
             .background(
                 Capsule()
-                    .fill(isDecomp ? Color.cyan : Color.yellow)
+                    .fill(isDecomp ? palette.secondaryAccent : tokens.warningAccent)
             )
             .overlay(
                 Capsule()
-                    .stroke(Color.white, lineWidth: arrowBounce ? 1.8 : 0.8)
+                    .stroke(tokens.innerSpecularBorder, lineWidth: arrowBounce ? 1.8 : 0.8)
             )
-            .shadow(color: (isDecomp ? Color.cyan : Color.yellow).opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 8 : 3)
+            .shadow(color: (isDecomp ? palette.secondaryAccent : tokens.warningAccent).opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 8 : 3)
             .offset(y: arrowBounce ? 3 : -3)
             .padding(.top, 4)
 
@@ -1703,13 +1703,13 @@ public struct LiveSculptPodCapsuleView: View {
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isDecomp ? Color.green : Color.yellow)
+                        .fill(isDecomp ? tokens.successAccent : tokens.warningAccent)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(Color.white, lineWidth: arrowBounce ? 2.2 : 1.0)
+                        .stroke(tokens.innerSpecularBorder, lineWidth: arrowBounce ? 2.2 : 1.0)
                 )
-                .shadow(color: (isDecomp ? Color.green : Color.yellow).opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 10 : 4)
+                .shadow(color: (isDecomp ? tokens.successAccent : tokens.warningAccent).opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 10 : 4)
                 .scaleEffect(arrowBounce ? 1.04 : 0.98)
             }
             .buttonStyle(.tactile)
@@ -1746,20 +1746,20 @@ public struct LiveSculptPodCapsuleView: View {
                         .foregroundColor(podColor)
                     Text("·")
                         .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(.white.opacity(0.4))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.4))
                     Text(chip.1)
                         .font(.system(size: 8, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.9))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.9))
                     Spacer()
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 7.5))
-                        .foregroundColor(.green.opacity(0.8))
+                        .foregroundColor(tokens.successAccent.opacity(0.8))
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background(
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
+                        .fill(tokens.hudPrimaryInk.opacity(0.08))
                         .overlay(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .stroke(podColor.opacity(0.35), lineWidth: 0.5)
@@ -1885,19 +1885,19 @@ public struct LiveSculptPodCapsuleView: View {
         if isStackTargetHighlighted {
             Text("sculptor.stackHint".localized)
                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundColor(.black)
+                .foregroundColor(tokens.warningAccent.highContrastInk)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
-                .background(Capsule().fill(Color.orange))
-                .shadow(color: Color.black.opacity(0.45), radius: 5)
+                .background(Capsule().fill(tokens.warningAccent))
+                .shadow(color: tokens.contactShadow, radius: 5)
         } else if onboardingStackRole == .target {
             Text("onboarding.step3.targetBadge".localized)
                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                .foregroundColor(.black)
+                .foregroundColor(tokens.warningAccent.highContrastInk)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.orange))
-                .shadow(color: Color.black.opacity(0.45), radius: 5)
+                .background(Capsule().fill(tokens.warningAccent))
+                .shadow(color: tokens.contactShadow, radius: 5)
         } else if onboardingStackRole == .source {
             Text("onboarding.step3.sourceBadge".localized)
                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
@@ -1905,7 +1905,7 @@ public struct LiveSculptPodCapsuleView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(palette.primaryAccent))
-                .shadow(color: Color.black.opacity(0.45), radius: 5)
+                .shadow(color: tokens.contactShadow, radius: 5)
         } else if store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "decompose" && (pod.id == "vitals" || pod.id == "scripts") {
             Text("onboarding.step2.capsuleCallout".localized)
                 .font(.system(size: 8, weight: .bold, design: .rounded))
@@ -1913,7 +1913,7 @@ public struct LiveSculptPodCapsuleView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background(Capsule().fill(palette.primaryAccent))
-                .shadow(color: Color.black.opacity(0.35), radius: 4)
+                .shadow(color: tokens.contactShadow, radius: 4)
         }
     }
 }

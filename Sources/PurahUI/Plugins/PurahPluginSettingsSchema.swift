@@ -323,7 +323,7 @@ public struct PurahDeclarativeSettingsView: View {
                     if let sub = item.subtitle, !sub.isEmpty {
                         Text(sub)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                 }
 

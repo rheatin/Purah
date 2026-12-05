@@ -78,7 +78,7 @@ public struct PersistentTerminalDrawerView: View {
 
                     Text("·")
                         .font(.system(size: 7.5, design: .monospaced))
-                        .foregroundColor(.secondary.opacity(0.5))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
 
                     // `???` needs no composed input, so it is a legend rather
                     // than a button: a click would either demand a second Return
@@ -135,11 +135,11 @@ public struct PersistentTerminalDrawerView: View {
     private func aiIconColor(_ availability: AIAssistantAvailability) -> Color {
         switch availability.state {
         case .ready:
-            return availability.provider == .appleIntelligence ? .purple : terminalColor.opacity(0.9)
+            return availability.provider == .appleIntelligence ? palette.secondaryAccent : terminalColor.opacity(0.9)
         case .configuredUnverified:
             return terminalColor.opacity(0.7)
         case .unavailable:
-            return .orange
+            return tokens.warningAccent
         }
     }
 
@@ -150,11 +150,11 @@ public struct PersistentTerminalDrawerView: View {
         Group {
             switch state {
             case .ready:
-                Circle().fill(Color.green)
+                Circle().fill(tokens.successAccent)
             case .configuredUnverified:
-                Circle().stroke(Color.secondary.opacity(0.8), lineWidth: 0.8)
+                Circle().stroke(tokens.hudSecondaryInk.opacity(0.8), lineWidth: 0.8)
             case .unavailable:
-                Circle().fill(Color.orange)
+                Circle().fill(tokens.warningAccent)
             }
         }
         .frame(width: 4.5, height: 4.5)
@@ -165,6 +165,9 @@ public struct TerminalHeaderAccessoryView: View {
     public let state: TerminalPluginState
     public let color: Color
     @ObservedObject private var manager = TerminalManager.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(state: TerminalPluginState, color: Color) {
         self.state = state
@@ -177,7 +180,7 @@ public struct TerminalHeaderAccessoryView: View {
                 PurahHeaderChip(tint: color, isSelected: true) {
                     HStack(spacing: 3) {
                         Circle()
-                            .fill(manager.isProcessRunning ? Color.green : Color.red)
+                            .fill(manager.isProcessRunning ? tokens.successAccent : tokens.dangerAccent)
                             .frame(width: 4.5, height: 4.5)
                         Text("\(manager.shellName) 1")
                             .font(.system(size: PurahHeaderMetrics.pillFontSize, weight: .bold, design: .monospaced))
@@ -195,7 +198,7 @@ public struct TerminalHeaderAccessoryView: View {
                                 HStack(spacing: 3) {
                                     if isActive {
                                         Circle()
-                                            .fill((tab.isRunning || manager.isProcessRunning) ? Color.green : Color.red)
+                                            .fill((tab.isRunning || manager.isProcessRunning) ? tokens.successAccent : tokens.dangerAccent)
                                             .frame(width: 4.5, height: 4.5)
                                     }
                                     Text(tab.title)
@@ -326,20 +329,20 @@ private struct TerminalFontSizePanel: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("terminal.fontSize".localized)
                     .font(tokens.bodyFont(size: 10, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 Spacer(minLength: 0)
 
                 Text(String(format: "%.1f pt", state.fontSize))
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(.primary)
+                    .foregroundColor(tokens.hudPrimaryInk)
                     .contentTransition(.numericText())
             }
 
             HStack(spacing: 7) {
                 Text("A")
                     .font(tokens.bodyFont(size: 9, weight: .medium))
-                    .foregroundColor(.secondary.opacity(0.7))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
 
                 Slider(value: $state.fontSize, in: 9...22, step: 0.5)
                 .controlSize(.small)
@@ -348,7 +351,7 @@ private struct TerminalFontSizePanel: View {
 
                 Text("A")
                     .font(tokens.bodyFont(size: 13, weight: .medium))
-                    .foregroundColor(.secondary.opacity(0.7))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
             }
 
             HStack(spacing: 6) {

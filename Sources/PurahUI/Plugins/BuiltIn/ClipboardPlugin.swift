@@ -227,11 +227,7 @@ public struct ClipboardPlugin: PurahPodPlugin {
                 boundaryColor: context.accentColor,
                 primary: {
                     if primaryItems.isEmpty {
-                        Text("clipboard.empty.subtitle".localized)
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                        ClipboardOverviewEmptyLabel(text: "clipboard.empty.subtitle".localized)
                     } else {
                         ForEach(primaryItems) { item in
                             ClipboardOverviewRow(item: item, state: state, context: context)
@@ -358,7 +354,7 @@ public struct ClipboardItemDrawerView: View {
                         .frame(width: 32, height: 32)
                         .overlay(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .stroke(Color.white.opacity(0.25), lineWidth: 1)
+                                .stroke(tokens.innerSpecularBorder, lineWidth: 1)
                         )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(hex.uppercased())
@@ -366,7 +362,7 @@ public struct ClipboardItemDrawerView: View {
                             .foregroundColor(tokens.hudPrimaryInk)
                         Text("clipboard.hint.hex".localized)
                             .font(.system(size: 9))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                 case .image(let path, let thumbPath, let w, let h, _):
@@ -381,7 +377,7 @@ public struct ClipboardItemDrawerView: View {
                         Image(systemName: "photo")
                             .font(.system(size: 14))
                             .frame(width: 32, height: 32)
-                            .background(Color.secondary.opacity(0.1))
+                            .background(tokens.hudSecondaryInk.opacity(0.1))
                             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     VStack(alignment: .leading, spacing: 2) {
@@ -390,7 +386,7 @@ public struct ClipboardItemDrawerView: View {
                             .foregroundColor(tokens.hudPrimaryInk)
                         Text("clipboard.hint.file".localized)
                             .font(.system(size: 9))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                 case .text(let text):
@@ -409,14 +405,14 @@ public struct ClipboardItemDrawerView: View {
                         } else {
                             Text(String(format: "clipboard.hint.text".localized, text.count))
                                 .font(.system(size: 9))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                     }
                 }
             } else {
                 Text("clipboard.empty.title".localized)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
             }
 
             Spacer()
@@ -510,6 +506,21 @@ public struct ClipboardItemDrawerView: View {
     }
 }
 
+/// Empty-state label for Clipboard's `+N More` Merged Overview. It is a view
+/// so the token comes from the environment instead of a non-view builder.
+private struct ClipboardOverviewEmptyLabel: View {
+    let text: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundColor(PurahSurfaceTokens(colorScheme: colorScheme).hudSecondaryInk)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+    }
+}
+
 /// Compact tactile row rendered inside Clipboard's `+N More` Merged Overview.
 private struct ClipboardOverviewRow: View {
     let item: ClipboardItem
@@ -537,7 +548,7 @@ private struct ClipboardOverviewRow: View {
                     .frame(width: 24, height: 24)
                     .overlay(
                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .stroke(Color.white.opacity(0.30), lineWidth: 0.9)
+                            .stroke(tokens.innerSpecularBorder, lineWidth: 0.9)
                     )
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(hex.uppercased())
@@ -546,7 +557,7 @@ private struct ClipboardOverviewRow: View {
                         .lineLimit(1)
                     Text("RGB(\(Int(r * 255)), \(Int(g * 255)), \(Int(b * 255)))")
                         .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
 
@@ -562,7 +573,7 @@ private struct ClipboardOverviewRow: View {
                     Image(systemName: "photo")
                         .font(.system(size: 12))
                         .frame(width: 26, height: 26)
-                        .background(Color.secondary.opacity(0.12))
+                        .background(tokens.hudSecondaryInk.opacity(0.12))
                         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 VStack(alignment: .leading, spacing: 1.5) {
@@ -572,7 +583,7 @@ private struct ClipboardOverviewRow: View {
                         .lineLimit(1)
                     Text(String(format: "clipboard.imageMeta".localized, w, h, max(bytes / 1024, 1)))
                         .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
 
@@ -585,7 +596,7 @@ private struct ClipboardOverviewRow: View {
                         .truncationMode(.tail)
                     Text(String(format: "clipboard.preview.charCount".localized, text.count))
                         .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
                 }
             }
@@ -804,11 +815,11 @@ public struct ClipboardFullDrawerView: View {
             Spacer()
             Image(systemName: "magnifyingglass")
                 .font(.system(size: isCompact ? 18 : 26))
-                .foregroundColor(.secondary.opacity(0.6))
+                .foregroundColor(tokens.hudSecondaryInk.opacity(0.6))
             Text(String(format: "clipboard.noResults".localized, state.searchText))
                 .font(tokens.displayFont(size: isCompact ? 10.5 : 12, weight: .semibold))
                 .tracking(tokens.titleTracking)
-                .foregroundColor(.secondary)
+                .foregroundColor(tokens.hudSecondaryInk)
             Button {
                 state.clearFilters()
             } label: {
@@ -837,7 +848,7 @@ public struct ClipboardFullDrawerView: View {
                         .frame(width: isCompact ? 24 : 42, height: isCompact ? 24 : 42)
                         .overlay(
                             RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                                .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                                .stroke(tokens.innerSpecularBorder, lineWidth: 1)
                         )
                         .shadow(color: Color(hex: hex).opacity(0.35), radius: 2, x: 0, y: 1)
 
@@ -861,7 +872,7 @@ public struct ClipboardFullDrawerView: View {
 
                         Text("RGB(\(Int(r * 255)), \(Int(g * 255)), \(Int(b * 255)))" + (a < 0.999 ? " • \(Int(a * 100))%" : ""))
                             .font(.system(size: isCompact ? 8.5 : 9.5, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
 
                     Spacer(minLength: 0)
@@ -913,7 +924,7 @@ public struct ClipboardFullDrawerView: View {
                         } label: {
                             Image(systemName: "doc.on.doc")
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         .buttonStyle(.tactile)
                         .help("clipboard.copyHex".localized)
@@ -931,13 +942,13 @@ public struct ClipboardFullDrawerView: View {
                             .clipped()
                             .overlay(
                                 RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
-                                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                                    .stroke(tokens.innerSpecularBorder, lineWidth: 1)
                             )
                     } else {
                         Image(systemName: "photo")
                             .font(.system(size: isCompact ? 14 : 18))
                             .frame(width: isCompact ? 28 : 46, height: isCompact ? 28 : 46)
-                            .background(Color.secondary.opacity(0.12))
+                            .background(tokens.hudSecondaryInk.opacity(0.12))
                             .cornerRadius(isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
                     }
 
@@ -951,15 +962,15 @@ public struct ClipboardFullDrawerView: View {
                                 .font(.system(size: isCompact ? 7.5 : 8.5, weight: .bold, design: .monospaced))
                                 .padding(.horizontal, 3.5)
                                 .padding(.vertical, 0.5)
-                                .background(Color.blue.opacity(0.15))
-                                .foregroundColor(.blue)
+                                .background(tokens.primaryAccent.opacity(0.15))
+                                .foregroundColor(tokens.primaryAccent)
                                 .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .padding(.trailing, 38)
 
                         Text(String(format: "clipboard.imageMeta".localized, w, h, max(bytes / 1024, 1)))
                             .font(.system(size: isCompact ? 8.5 : 9.5, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
 
                         if !isCompact {
                             Text("clipboard.hint.hover".localized)
@@ -983,13 +994,13 @@ public struct ClipboardFullDrawerView: View {
                     HStack {
                         Text(String(format: "clipboard.preview.charCount".localized, text.count))
                             .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
 
                         let lines = text.split(separator: "\n").count
                         if lines > 1 {
                             Text(String(format: "clipboard.linesPrefixed".localized, lines))
                                 .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
 
                         Spacer()
@@ -1226,10 +1237,10 @@ public struct ClipboardPluginSettingsView: View {
 
                         Text("clipboard.maxInRailItems.desc".localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .padding(9)
-                    .background(Color.primary.opacity(0.025))
+                    .background(tokens.hudPrimaryInk.opacity(0.025))
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
@@ -1373,7 +1384,7 @@ private struct ClipboardSearchPanel: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .buttonStyle(.plain)
                     .help("Clear search")
@@ -1407,7 +1418,7 @@ private struct ClipboardSearchPanel: View {
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(state.selectedFilter == filter
                                       ? accentColor.opacity(0.2)
-                                      : Color.primary.opacity(0.04))
+                                      : tokens.hudPrimaryInk.opacity(0.04))
                         )
                         .foregroundColor(state.selectedFilter == filter ? accentColor : .secondary)
                         .contentShape(Rectangle())
@@ -1420,7 +1431,7 @@ private struct ClipboardSearchPanel: View {
             HStack(spacing: 6) {
                 Text("\(state.filteredItems.count)/\(state.items.count)")
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(tokens.hudSecondaryInk)
 
                 Spacer(minLength: 0)
 

@@ -479,9 +479,12 @@ public struct CalendarPluginSettingsView: View {
     public let state: CalendarPluginState
     public let store: PurahWorkspaceStore
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(state: CalendarPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
@@ -499,14 +502,14 @@ public struct CalendarPluginSettingsView: View {
             if !state.isUsingRealCalendar || PermissionManager.shared.calendarStatus != .authorized {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.orange)
+                        .foregroundColor(tokens.warningAccent)
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("calendar.sampleBanner".localized)
                             .font(.system(size: 11, weight: .bold, design: .rounded))
                         Text("calendar.connectPrompt".localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     Spacer()
                     Button("Connect") {
@@ -522,7 +525,7 @@ public struct CalendarPluginSettingsView: View {
                     .controlSize(.small)
                 }
                 .padding(8)
-                .background(Color.orange.opacity(0.12))
+                .background(tokens.warningAccent.opacity(0.12))
                 .cornerRadius(8)
             }
 
@@ -531,7 +534,7 @@ public struct CalendarPluginSettingsView: View {
                 title: "Timeline Overflow & Rail Capacity",
                 subtitle: "Display density, time window, and overflow strategy",
                 icon: "calendar",
-                iconColor: palette.primaryAccent
+                iconColor: tokens.primaryAccent
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     // Calendar Scope
@@ -542,14 +545,14 @@ public struct CalendarPluginSettingsView: View {
                             Spacer()
                             Text(state.scope.title)
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(palette.primaryAccent)
+                                .foregroundColor(tokens.primaryAccent)
                         }
 
                         HStack(spacing: 6) {
                             ForEach(CalendarTimeScope.allCases) { scope in
                                 let isSelected = state.scope == scope
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                    withAnimation(PurahMotionPolicy.tabSwitch) {
                                         state.scope = scope
                                         state.save()
                                         store.calendarScope = scope
@@ -558,16 +561,16 @@ public struct CalendarPluginSettingsView: View {
                                 } label: {
                                     Text(scope.title)
                                         .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                                        .foregroundColor(isSelected ? palette.primaryAccent : .primary)
+                                        .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudPrimaryInk)
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 5)
                                         .background(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.6)
+                                                .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -585,7 +588,7 @@ public struct CalendarPluginSettingsView: View {
                                 Spacer()
                                 Text(String(format: "calendar.eventCount".localized, state.maxRailEvents))
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(palette.primaryAccent)
+                                    .foregroundColor(tokens.primaryAccent)
                             }
 
                             Slider(
@@ -607,14 +610,14 @@ public struct CalendarPluginSettingsView: View {
 
                             Text("calendar.maxRailEvents.desc".localized)
                                 .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
                         .padding(9)
-                        .background(Color.primary.opacity(0.025))
+                        .background(tokens.recessedWellFill.opacity(0.55))
                         .cornerRadius(7)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
-                                .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
+                                .stroke(tokens.cardBorder, lineWidth: 0.8)
                         )
                     }
                 }
@@ -630,7 +633,7 @@ public struct CalendarPluginSettingsView: View {
                 title: "calendar.advanceNotice.title".localized,
                 subtitle: "calendar.advanceNotice.subtitle".localized,
                 icon: "bell.badge.fill",
-                iconColor: Color(hex: "#FF9F0A")
+                iconColor: tokens.warningAccent
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     // Advance Notice horizontal pill selector
@@ -641,7 +644,7 @@ public struct CalendarPluginSettingsView: View {
                             Spacer()
                             Text(state.alertLeadTime.localizedDisplayName)
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(palette.primaryAccent)
+                                .foregroundColor(tokens.primaryAccent)
                         }
 
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -649,7 +652,7 @@ public struct CalendarPluginSettingsView: View {
                                 ForEach(CalendarAlertLeadTime.allCases) { lead in
                                     let isSelected = state.alertLeadTime == lead
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                        withAnimation(PurahMotionPolicy.tabSwitch) {
                                             state.alertLeadTime = lead
                                             state.save()
                                             state.checkUpcomingAlerts(store: store)
@@ -657,16 +660,16 @@ public struct CalendarPluginSettingsView: View {
                                     } label: {
                                         Text(lead.localizedDisplayName)
                                             .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                                            .foregroundColor(isSelected ? palette.primaryAccent : .primary)
+                                            .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudPrimaryInk)
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 4)
                                             .background(
                                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                    .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
                                             )
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                    .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.6)
+                                                    .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
                                             )
                                     }
                                     .buttonStyle(.plain)

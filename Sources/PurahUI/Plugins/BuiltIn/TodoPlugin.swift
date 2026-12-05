@@ -297,10 +297,13 @@ public struct TodoPlugin: PurahPodPlugin {
 public struct TodoPluginSettingsView: View {
     public let state: TodoPluginState
     public let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
+
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
     public init(state: TodoPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
@@ -337,7 +340,7 @@ public struct TodoPluginSettingsView: View {
                             ForEach(RemindersScope.allCases) { scope in
                                 let isSelected = state.scope == scope
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                    withAnimation(PurahMotionPolicy.tabSwitch) {
                                         state.scope = scope
                                         state.save()
                                         store.remindersScope = scope
@@ -353,7 +356,7 @@ public struct TodoPluginSettingsView: View {
                                         .padding(.vertical, 5)
                                         .background(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.04))
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -397,10 +400,10 @@ public struct TodoPluginSettingsView: View {
 
                         Text("todo.maxVisibleTasks.desc".localized)
                             .font(.system(size: 9.5))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .padding(9)
-                    .background(Color.primary.opacity(0.025))
+                    .background(tokens.hudPrimaryInk.opacity(0.025))
                     .cornerRadius(7)
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
@@ -415,14 +418,14 @@ public struct TodoPluginSettingsView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "clock.badge.checkmark")
                                 .font(.system(size: 10))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(tokens.hudSecondaryInk)
                             Text(String(format: "todo.pendingTasks".localized, pendingCount))
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.primary)
+                                .foregroundColor(tokens.hudPrimaryInk)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.04))
+                        .background(tokens.hudPrimaryInk.opacity(0.04))
                         .cornerRadius(6)
 
                         Spacer()
