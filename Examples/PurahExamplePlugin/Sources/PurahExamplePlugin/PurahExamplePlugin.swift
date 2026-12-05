@@ -208,47 +208,6 @@ struct ZenDrawerView: View {
     }
 }
 
-struct ZenHeaderAccessoryView: View {
-    private var state = ZenCounterState.shared
-    private let accentColor = Color(hex: "#FF6B6B")
-
-    var body: some View {
-        Text("\(state.count) ZEN")
-            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(accentColor.opacity(0.18))
-            .foregroundColor(accentColor)
-            .cornerRadius(3)
-    }
-}
-
-struct ZenHeaderTrailingView: View {
-    private var state = ZenCounterState.shared
-    private let accentColor = Color(hex: "#FF6B6B")
-
-    var body: some View {
-        Button {
-            PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "alignment")
-            state.increment()
-        } label: {
-            HStack(spacing: 2) {
-                Image(systemName: "plus")
-                    .font(.system(size: 8, weight: .bold))
-                Text("\(state.stepSize)")
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-            }
-            .padding(.horizontal, 4.5)
-            .padding(.vertical, 1.5)
-            .background(accentColor.opacity(0.16))
-            .foregroundColor(accentColor)
-            .cornerRadius(3.5)
-        }
-        .buttonStyle(.plain)
-        .help("Quick increment +\(state.stepSize)")
-    }
-}
-
 struct ZenSettingsView: View {
     @Bindable private var state = ZenCounterState.shared
     let session: ZenViewSession
@@ -341,7 +300,7 @@ private let manifestJSON = """
 
 @_cdecl("purahPluginABIVersion")
 public func purahPluginABIVersion() -> UnsafePointer<CChar> {
-    return PurahCStringPool.internStatic("1")
+    return PurahExternalPluginABI.abiVersion()
 }
 
 @_cdecl("purahPluginManifestJSON")
@@ -397,18 +356,6 @@ public func purahCreateSettingsViewWithContext(contextJSON: UnsafePointer<CChar>
     return ZenViewSession.retain(context: context) { session in
         ZenSettingsView(session: session)
     }
-}
-
-@MainActor
-@_cdecl("purahCreateHeaderAccessoryView")
-public func purahCreateHeaderAccessoryView() -> UnsafeMutableRawPointer {
-    PurahViewHost.retain(ZenHeaderAccessoryView())
-}
-
-@MainActor
-@_cdecl("purahCreateHeaderTrailingView")
-public func purahCreateHeaderTrailingView() -> UnsafeMutableRawPointer {
-    PurahViewHost.retain(ZenHeaderTrailingView())
 }
 
 @MainActor

@@ -3,6 +3,47 @@ import SwiftUI
 import AppKit
 import Foundation
 
+// MARK: - ABI Generation
+
+/// The ABI generation this SDK is written against.
+///
+/// Export it from `purahPluginABIVersion`. The host accepts every generation
+/// in `PurahPluginABI.supportedMajorVersions`, so an old plugin keeps loading
+/// while a new one can rely on `context.capabilities` instead of guessing.
+public enum PurahExternalPluginABI {
+    public static let current = "3"
+
+    /// Capability names the v3 SDK knows about. The authoritative list is the
+    /// host's `context.capabilities`; this is only the compile-time vocabulary.
+    public static let capabilities: [String] = [
+        "context.live",
+        "context.themeTokens",
+        "context.grantedPermissions",
+        "drawer.composite",
+        "drawer.stepped",
+        "drawer.overview",
+        "header.accessory",
+        "header.trailing",
+        "settings.schema",
+        "rail.state",
+        "rail.dynamicColor",
+        "polling.hostTimer",
+        "ai.ask",
+        "alerts.edge"
+    ]
+
+    public static func abiVersion() -> UnsafePointer<CChar> {
+        PurahCStringPool.internStatic(current)
+    }
+
+    /// `true` when the host advertised a capability. Use this instead of
+    /// comparing `hostABIVersion`, because a capability may be added without
+    /// moving the generation.
+    public static func host(_ context: PurahExternalContext?, supports capability: String) -> Bool {
+        context?.capabilities.contains(capability) ?? false
+    }
+}
+
 // MARK: - C-ABI String Lifetime Pool
 
 /// Keeps ABI strings alive until either the process exits (stable metadata) or
@@ -388,6 +429,10 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
 
 public struct PurahExternalContext: Codable, Sendable {
     public let pluginId: String
+    /// The ABI generation of the host that produced this payload.
+    public let hostABIVersion: String
+    /// Capability names the host actually implements.
+    public let capabilities: [String]
     public let edge: String            // "left" or "right"
     public let railWidth: Double
     public let slotHeight: Double
@@ -412,6 +457,8 @@ public struct PurahExternalContext: Codable, Sendable {
 
     public init(
         pluginId: String,
+        hostABIVersion: String = "3",
+        capabilities: [String] = PurahExternalPluginABI.capabilities,
         edge: String,
         railWidth: Double,
         slotHeight: Double,
@@ -430,6 +477,8 @@ public struct PurahExternalContext: Codable, Sendable {
         theme: PurahExternalThemeTokens? = nil
     ) {
         self.pluginId = pluginId
+        self.hostABIVersion = hostABIVersion
+        self.capabilities = capabilities
         self.edge = edge
         self.railWidth = railWidth
         self.slotHeight = slotHeight
@@ -449,7 +498,8 @@ public struct PurahExternalContext: Codable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case pluginId, edge, railWidth, slotHeight, drawerWidth
+        case pluginId, hostABIVersion, capabilities
+        case edge, railWidth, slotHeight, drawerWidth
         case isExpanded, isPinned, isDark, accentColorHex, storageDirectoryPath
         case visibleSubItemIds, isDecomposed, paletteStyle, primaryAccentHex, borderColorHex
         case grantedPermissions, theme
@@ -458,6 +508,8 @@ public struct PurahExternalContext: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.pluginId = try c.decode(String.self, forKey: .pluginId)
+        self.hostABIVersion = try c.decodeIfPresent(String.self, forKey: .hostABIVersion) ?? "1"
+        self.capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? []
         self.edge = try c.decodeIfPresent(String.self, forKey: .edge) ?? "right"
         self.railWidth = try c.decodeIfPresent(Double.self, forKey: .railWidth) ?? 8.0
         self.slotHeight = try c.decodeIfPresent(Double.self, forKey: .slotHeight) ?? 60.0

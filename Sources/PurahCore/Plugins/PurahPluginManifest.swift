@@ -110,6 +110,14 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
 }
 
 public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
+    /// Fastest interval the host will run `onPollingTick`.
+    ///
+    /// The host owns the timer, and each tick can re-encode a context payload
+    /// and redraw a rail chip. A plugin that declares `0.001` would turn the
+    /// main actor into a spin loop, so every entry point clamps to this floor
+    /// instead of trusting the declared value.
+    public static let minimumPollingInterval: TimeInterval = 1.0
+
     public let id: String
     public var displayName: String
     public var systemIcon: String

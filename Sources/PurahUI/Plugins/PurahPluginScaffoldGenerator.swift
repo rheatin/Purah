@@ -213,8 +213,10 @@ public enum PurahPluginScaffoldGenerator {
             "systemIcon": "\(options.systemIcon)",
             "defaultColorHex": "\(options.defaultColorHex)",
             "defaultEdge": "\(edgeString)",
+            "preferredZone": "glance",
+            "ergonomicWeight": 28.0,
+            "minLengthRatio": 0.14,
             "category": "Lightweight",
-            "supportedDrawerModes": ["composite"],
             "minimumDrawerHeight": 120.0,
             "preferredDrawerHeight": 280.0
         }
@@ -223,7 +225,7 @@ public enum PurahPluginScaffoldGenerator {
         @MainActor
         @_cdecl("purahPluginABIVersion")
         public func purahPluginABIVersion() -> UnsafePointer<CChar> {
-            return PurahCStringPool.internStatic("1")
+            return PurahExternalPluginABI.abiVersion()
         }
 
         @MainActor

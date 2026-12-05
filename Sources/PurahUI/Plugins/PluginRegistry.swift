@@ -144,7 +144,8 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
 
     private func startPollingIfNeeded(for plugin: any PurahPodPlugin, store: PurahWorkspaceStore) {
         stopPolling(for: plugin.manifest.id)
-        guard let interval = plugin.preferredPollingInterval, interval > 0 else { return }
+        guard let declared = plugin.preferredPollingInterval, declared > 0 else { return }
+        let interval = max(declared, PurahPluginManifest.minimumPollingInterval)
         let pluginId = plugin.manifest.id
         guard store.pods.first(where: { $0.id == pluginId })?.isEnabled ?? true else { return }
         pollingTasks[pluginId] = Task { [weak store] in

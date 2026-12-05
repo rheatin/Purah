@@ -51,24 +51,6 @@ public enum PluginDynamicLoadError: LocalizedError, Sendable {
     }
 }
 
-/// Version of the zero-dependency C ABI an external plugin must target.
-///
-/// Plugins export `purahPluginABIVersion` returning a C string. A missing
-/// symbol is treated as legacy ABI 1 so already-built developer plugins keep
-/// loading; anything newer than the host is rejected instead of being called
-/// through an incompatible function table.
-public enum PurahPluginABI {
-    public static let current = "1"
-    public static let versionSymbol = "purahPluginABIVersion"
-    public static let manifestSymbol = "purahPluginManifestJSON"
-
-    public static func isCompatible(_ value: String) -> Bool {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let major = Int(trimmed.split(separator: ".").first ?? "") else { return trimmed == current }
-        return major <= Int(current) ?? 1
-    }
-}
-
 public struct PendingExternalPluginLoad: Codable, Equatable, Sendable {
     public let dylibPath: String
     public let packagePath: String?
@@ -84,15 +66,13 @@ public struct PendingExternalPluginLoad: Codable, Equatable, Sendable {
 public final class PluginDynamicLoader {
     public static let shared = PluginDynamicLoader()
 
-    /// Fallback store for callers that never registered a per-plugin binding
-    /// (settings windows, tests, single-store builds).
-    public weak var currentStore: PurahWorkspaceStore?
-
-    /// Store each external plugin was last rendered against. Binding is
-    /// per-plugin so a second screen (or a second store) cannot silently
-    /// re-route every external plugin's host actions to the newest store —
-    /// with a single `currentStore` the last writer won, and an external pod
-    /// on screen A could end up expanding a pod on screen B.
+    /// Store each external plugin was last rendered against.
+    ///
+    /// There is deliberately no global fallback. A dylib runs in-process, so
+    /// the plugin id it sends through the action bridge is attacker-controlled
+    /// input, not a capability. Routing an unknown id to "whatever store was
+    /// registered last" let one plugin drive another pod on another screen.
+    /// An unbound id is now a no-op.
     private var pluginStores: [String: WeakStore] = [:]
 
     private struct WeakStore {
@@ -299,20 +279,51 @@ public final class PluginDynamicLoader {
         steppedItemCache[pluginId] ?? []
     }
 
-    public func registerStore(_ store: PurahWorkspaceStore) {
-        self.currentStore = store
-    }
-
     public func registerStore(_ store: PurahWorkspaceStore, for pluginId: String) {
-        self.currentStore = store
         self.pluginStores[pluginId] = WeakStore(value: store)
     }
 
     public func store(for pluginId: String) -> PurahWorkspaceStore? {
-        pluginStores[pluginId]?.value ?? currentStore
+        pluginStores[pluginId]?.value
     }
 
+    /// Whether this id belongs to a plugin this process actually loaded.
+    ///
+    /// The action bridge receives the plugin id from inside the dylib, so it
+    /// is caller-supplied. Refusing ids the host never loaded stops a plugin
+    /// from inventing a pod, and from reaching a built-in that has no dylib
+    /// behind it.
+    public func isLoadedPlugin(_ pluginId: String) -> Bool {
+        if loadedHandles[pluginId] != nil { return true }
+        #if DEBUG
+        return testingLoadedIds.contains(pluginId)
+        #else
+        return false
+        #endif
+    }
+
+    #if DEBUG
+    private var testingLoadedIds: Set<String> = []
+
+    /// Marks an id as loaded for bridge-routing tests.
+    ///
+    /// Production only reaches the action bridge through `loadPlugin`, which
+    /// records a real handle. A test that exercises routing without compiling
+    /// a dylib needs the same precondition without a fake handle, so this hook
+    /// is compiled out of release builds.
+    func markLoadedForTesting(id: String) {
+        testingLoadedIds.insert(id)
+    }
+    #endif
+
     public func handleExternalPluginAction(pluginId: String, action: String, payload: String?) {
+        guard isLoadedPlugin(pluginId) else {
+            DiagnosticLogger.shared.warn(
+                "Plugin",
+                "Rejected host action '\(action)' for unloaded plugin id '\(pluginId)'."
+            )
+            return
+        }
         guard let store = store(for: pluginId) else { return }
         switch action {
         case "expand":
@@ -431,7 +442,10 @@ public final class PluginDynamicLoader {
         // directory this process owns and load from there.
         try verifySignature(of: dylibURL)
 
-        guard let handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL) else {
+        // `RTLD_LOCAL` matches the theme loader. A plugin has no reason to
+        // publish symbols into the host's global namespace, and doing so let
+        // one plugin interpose another plugin's or the app's symbols.
+        guard let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
             let errorMsg = dlerror().map { String(cString: $0) } ?? "Unknown dlopen error"
             throw PluginDynamicLoadError.dlopenFailed(errorMsg)
         }
@@ -452,8 +466,11 @@ public final class PluginDynamicLoader {
                 guard PurahPluginFileStorage.isValidPluginId(plugin.manifest.id) else {
                     throw PluginDynamicLoadError.invalidPluginId(plugin.manifest.id)
                 }
+                guard !PurahPluginFileStorage.isReservedBuiltInId(plugin.manifest.id) else {
+                    throw PluginDynamicLoadError.invalidPluginId(plugin.manifest.id)
+                }
                 try rejectDuplicate(id: plugin.manifest.id, path: path)
-                if let bridgeSym = dlsym(handle, "purahSetHostActionBridge") {
+                if let bridgeSym = dlsym(handle, PurahPluginABISymbols.hostActionBridge) {
                     typealias SetBridgeFunc = @convention(c) (PurahABIHostActionCallback) -> Void
                     let setBridgeFn = unsafeBitCast(bridgeSym, to: SetBridgeFunc.self)
                     setBridgeFn(purahHostActionBridgeDispatcher)
@@ -464,7 +481,7 @@ public final class PluginDynamicLoader {
             }
         }
 
-        // Strategy B: Zero-dependency ABI C bridge (purahPluginManifestJSON + purahCreateRailView + purahCreateDrawerView)
+        // Strategy B: Zero-dependency ABI C bridge (purahPluginManifestJSON + purahCreateDrawerView)
         if let manifestSym = dlsym(handle, PurahPluginABI.manifestSymbol) {
             typealias ManifestFunc = @convention(c) () -> UnsafePointer<CChar>?
             let manifestFn = unsafeBitCast(manifestSym, to: ManifestFunc.self)
@@ -479,9 +496,12 @@ public final class PluginDynamicLoader {
             guard PurahPluginFileStorage.isValidPluginId(manifest.id) else {
                 throw PluginDynamicLoadError.invalidPluginId(manifest.id)
             }
+            guard !PurahPluginFileStorage.isReservedBuiltInId(manifest.id) else {
+                throw PluginDynamicLoadError.invalidPluginId(manifest.id)
+            }
             try rejectDuplicate(id: manifest.id, path: path)
 
-            if let bridgeSym = dlsym(handle, "purahSetHostActionBridge") {
+            if let bridgeSym = dlsym(handle, PurahPluginABISymbols.hostActionBridge) {
                 typealias SetBridgeFunc = @convention(c) (PurahABIHostActionCallback) -> Void
                 let setBridgeFn = unsafeBitCast(bridgeSym, to: SetBridgeFunc.self)
                 setBridgeFn(purahHostActionBridgeDispatcher)
@@ -491,24 +511,15 @@ public final class PluginDynamicLoader {
             typealias ZeroArgViewFunc = @convention(c) () -> UnsafeMutableRawPointer
             typealias VoidFunc = @convention(c) () -> Void
 
-            let railViewWithContextFn = dlsym(handle, "purahCreateRailViewWithContext").map { unsafeBitCast($0, to: ContextViewFunc.self) }
-            let railViewFn = dlsym(handle, "purahCreateRailView").map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
+            let drawerViewWithContextFn = dlsym(handle, PurahPluginABISymbols.createDrawerViewWithContext).map { unsafeBitCast($0, to: ContextViewFunc.self) }
+            let drawerViewFn = dlsym(handle, PurahPluginABISymbols.createDrawerView).map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
 
-            let drawerViewWithContextFn = dlsym(handle, "purahCreateDrawerViewWithContext").map { unsafeBitCast($0, to: ContextViewFunc.self) }
-            let drawerViewFn = dlsym(handle, "purahCreateDrawerView").map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
+            let settingsViewWithContextFn = dlsym(handle, PurahPluginABISymbols.createSettingsViewWithContext).map { unsafeBitCast($0, to: ContextViewFunc.self) }
+            let settingsViewFn = dlsym(handle, PurahPluginABISymbols.createSettingsView).map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
 
-            let settingsViewWithContextFn = dlsym(handle, "purahCreateSettingsViewWithContext").map { unsafeBitCast($0, to: ContextViewFunc.self) }
-            let settingsViewFn = dlsym(handle, "purahCreateSettingsView").map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
-
-            let accessoryWithContextFn = dlsym(handle, "purahCreateHeaderAccessoryViewWithContext").map { unsafeBitCast($0, to: ContextViewFunc.self) }
-            let accessoryFn = dlsym(handle, "purahCreateHeaderAccessoryView").map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
-
-            let trailingWithContextFn = dlsym(handle, "purahCreateHeaderTrailingViewWithContext").map { unsafeBitCast($0, to: ContextViewFunc.self) }
-            let trailingFn = dlsym(handle, "purahCreateHeaderTrailingView").map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
-
-            let tapFn = dlsym(handle, "purahOnRailBarTap").map { unsafeBitCast($0, to: VoidFunc.self) }
-            let mountFn = dlsym(handle, "purahOnMount").map { unsafeBitCast($0, to: VoidFunc.self) }
-            let unmountFn = dlsym(handle, "purahOnUnmount").map { unsafeBitCast($0, to: VoidFunc.self) }
+            let tapFn = dlsym(handle, PurahPluginABISymbols.onRailBarTap).map { unsafeBitCast($0, to: VoidFunc.self) }
+            let mountFn = dlsym(handle, PurahPluginABISymbols.onMount).map { unsafeBitCast($0, to: VoidFunc.self) }
+            let unmountFn = dlsym(handle, PurahPluginABISymbols.onUnmount).map { unsafeBitCast($0, to: VoidFunc.self) }
 
             // Optional capability symbols. Their absence is meaningful: a plugin
             // that exports no stepped symbols has no stepped mode, and one with
@@ -517,34 +528,36 @@ public final class PluginDynamicLoader {
             typealias ContextOptionalViewFunc = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
             typealias SteppedViewFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
 
-            let steppedItemsFn = dlsym(handle, "purahSteppedItemsJSON").map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let steppedDrawerViewFn = (dlsym(handle, "purahCreateSteppedDrawerContentWithContext") ?? dlsym(handle, "purahCreateSteppedDrawerViewWithContext")).map { unsafeBitCast($0, to: SteppedViewFunc.self) }
-            let steppedRowAccessoryFn = dlsym(handle, "purahCreateSteppedRowAccessoryWithContext").map { unsafeBitCast($0, to: SteppedViewFunc.self) }
-            let overviewContentFn = dlsym(handle, "purahCreateOverviewDrawerContentWithContext").map { unsafeBitCast($0, to: ContextOptionalViewFunc.self) }
-            let policyFn = dlsym(handle, "purahDecomposedPolicyJSON").map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let settingsSchemaJSONFn = dlsym(handle, "purahSettingsSchemaJSON").map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let steppedItemsFn = dlsym(handle, PurahPluginABISymbols.steppedItems).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let steppedDrawerViewFn = (dlsym(handle, PurahPluginABISymbols.createSteppedDrawerContentWithContext)
+                ?? dlsym(handle, PurahPluginABISymbols.createSteppedDrawerViewWithContext))
+                .map { unsafeBitCast($0, to: SteppedViewFunc.self) }
+            let steppedRowAccessoryFn = dlsym(handle, PurahPluginABISymbols.createSteppedRowAccessoryWithContext).map { unsafeBitCast($0, to: SteppedViewFunc.self) }
+            let overviewContentFn = dlsym(handle, PurahPluginABISymbols.createOverviewDrawerContentWithContext).map { unsafeBitCast($0, to: ContextOptionalViewFunc.self) }
+            let policyFn = dlsym(handle, PurahPluginABISymbols.decomposedPolicy).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let settingsSchemaJSONFn = dlsym(handle, PurahPluginABISymbols.settingsSchema).map { unsafeBitCast($0, to: JSONOutFunc.self) }
             typealias SettingChangedFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void
-            let onSettingChangedFn = dlsym(handle, "purahOnSettingChanged").map { unsafeBitCast($0, to: SettingChangedFunc.self) }
+            let onSettingChangedFn = dlsym(handle, PurahPluginABISymbols.onSettingChanged).map { unsafeBitCast($0, to: SettingChangedFunc.self) }
 
-            let headerAccessoryJSONFn = dlsym(handle, "purahHeaderAccessoryJSON").map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let headerTrailingItemsJSONFn = dlsym(handle, "purahHeaderTrailingItemsJSON").map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let headerAccessoryJSONFn = dlsym(handle, PurahPluginABISymbols.headerAccessory).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let headerTrailingItemsJSONFn = dlsym(handle, PurahPluginABISymbols.headerTrailingItems).map { unsafeBitCast($0, to: JSONOutFunc.self) }
             typealias HeaderActionFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void
-            let onHeaderActionFn = dlsym(handle, "purahOnHeaderAction").map { unsafeBitCast($0, to: HeaderActionFunc.self) }
+            let onHeaderActionFn = dlsym(handle, PurahPluginABISymbols.onHeaderAction).map { unsafeBitCast($0, to: HeaderActionFunc.self) }
 
-            let railBarStateFn = dlsym(handle, "purahRailBarStateJSON").map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let barColorFn = dlsym(handle, "purahDynamicBarColorHex").map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let accentColorFn = dlsym(handle, "purahDynamicAccentColorHex").map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let railBarStateFn = dlsym(handle, PurahPluginABISymbols.railBarState).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let barColorFn = dlsym(handle, PurahPluginABISymbols.dynamicBarColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+            let accentColorFn = dlsym(handle, PurahPluginABISymbols.dynamicAccentColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
 
             typealias UpdateViewFunc = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
             typealias TapWithContextFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
             typealias PollingFunc = @convention(c) (UnsafePointer<CChar>) -> Void
 
-            let updateViewFn = dlsym(handle, "purahUpdateContext").map { unsafeBitCast($0, to: UpdateViewFunc.self) }
-            let tapWithContextFn = dlsym(handle, "purahOnRailBarTapWithContext").map { unsafeBitCast($0, to: TapWithContextFunc.self) }
-            let pollingFn = dlsym(handle, "purahOnPollingTick").map { unsafeBitCast($0, to: PollingFunc.self) }
+            let updateViewFn = dlsym(handle, PurahPluginABISymbols.updateContext).map { unsafeBitCast($0, to: UpdateViewFunc.self) }
+            let tapWithContextFn = dlsym(handle, PurahPluginABISymbols.onRailBarTapWithContext).map { unsafeBitCast($0, to: TapWithContextFunc.self) }
+            let pollingFn = dlsym(handle, PurahPluginABISymbols.onPollingTick).map { unsafeBitCast($0, to: PollingFunc.self) }
 
             typealias AIResponseFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
-            let aiResponseFn = dlsym(handle, "purahHandleAIResponse").map { unsafeBitCast($0, to: AIResponseFunc.self) }
+            let aiResponseFn = dlsym(handle, PurahPluginABISymbols.handleAIResponse).map { unsafeBitCast($0, to: AIResponseFunc.self) }
 
             // The policy is static, so resolve it once at load rather than
             // calling into the plugin on every layout pass.
@@ -559,17 +572,11 @@ public final class PluginDynamicLoader {
             let plugin = DynamicABIPodPlugin(
                 manifest: manifest,
                 railBarStateFn: railBarStateFn,
-                makeRailViewFn: railViewFn,
                 makeDrawerViewFn: drawerViewFn,
-                makeAccessoryViewFn: accessoryFn,
-                makeTrailingViewFn: trailingFn,
                 onRailTapFn: tapFn,
-                makeRailViewWithContextFn: railViewWithContextFn,
                 makeDrawerViewWithContextFn: drawerViewWithContextFn,
                 makeSettingsViewFn: settingsViewFn,
                 makeSettingsViewWithContextFn: settingsViewWithContextFn,
-                makeAccessoryViewWithContextFn: accessoryWithContextFn,
-                makeTrailingViewWithContextFn: trailingWithContextFn,
                 onMountFn: mountFn,
                 onUnmountFn: unmountFn,
                 steppedItemsFn: steppedItemsFn,

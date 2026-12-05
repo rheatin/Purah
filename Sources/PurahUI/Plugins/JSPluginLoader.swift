@@ -131,6 +131,9 @@ public final class JSPluginLoader {
         guard PurahPluginFileStorage.isValidPluginId(manifest.id) else {
             throw JSPluginLoadError.invalidPluginId(manifest.id)
         }
+        guard !PurahPluginFileStorage.isReservedBuiltInId(manifest.id) else {
+            throw JSPluginLoadError.invalidPluginId(manifest.id)
+        }
 
         let entryScriptURL: URL
         if let declared = manifest.entry?.trimmingCharacters(in: .whitespacesAndNewlines), !declared.isEmpty {
