@@ -206,6 +206,10 @@ public protocol PurahPodPlugin: PurahPodCapabilityProvider, Identifiable, Sendab
     // 11. Declarative Settings Schema
     func settingsSections(store: PurahWorkspaceStore) -> [PurahPluginSettingSection]
     func onSettingChanged(key: String, value: String, store: PurahWorkspaceStore)
+
+    // 12. Cross-Pod Handoff (Send to… & Rail Drop)
+    var handoffTargets: [PurahHandoffTarget] { get }
+    func receiveHandoff(_ payload: PurahHandoffPayload, targetId: String, context: PurahPluginContext) -> Bool
 }
 
 public extension PurahPodPlugin {
@@ -319,5 +323,13 @@ public extension PurahPodPlugin {
     /// actions. A default Pin here made every context menu show it twice.
     func contextMenuActions(subItemId: String?, context: PurahPluginContext) -> [PurahMenuAction] {
         []
+    }
+
+    var handoffTargets: [PurahHandoffTarget] {
+        manifest.handoffTargets ?? []
+    }
+
+    func receiveHandoff(_ payload: PurahHandoffPayload, targetId: String, context: PurahPluginContext) -> Bool {
+        false
     }
 }

@@ -148,6 +148,21 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                 store.invalidateLayoutCache()
             }
         }
+        sandbox.onHandoffSend = { [weak self] envelopeJSON in
+            guard let self,
+                  let store = self.boundStore,
+                  let data = envelopeJSON.data(using: .utf8),
+                  let envelope = try? JSONDecoder().decode(PurahHandoffSendEnvelope.self, from: data) else {
+                return false
+            }
+            let stamped = envelope.payload.withSourcePluginId(pluginId)
+            return PurahHandoffRouter.deliver(
+                stamped,
+                toPluginId: envelope.targetPluginId,
+                targetId: envelope.targetId,
+                store: store
+            )
+        }
     }
 
     public func bumpRenderRevision() {
@@ -497,6 +512,44 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         guard sandbox.hasExport("dynamicAccentColorHex"), let store else { return nil }
         let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
         return sandbox.callString("dynamicAccentColorHex", contextPayload: payload).map { Color(hex: $0) }
+    }
+
+    // MARK: - Cross-Pod Handoff
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        if sandbox.hasExport("handoffTargets") {
+            let ctx = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+            if let json = sandbox.callJSON("handoffTargets", contextPayload: ctx),
+               let data = json.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode([PurahHandoffTarget].self, from: data) {
+                return decoded
+            }
+        }
+        return manifest.handoffTargets ?? []
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        boundStore = context.store
+        guard sandbox.hasExport("onReceiveHandoff") else { return false }
+        guard let payloadData = try? JSONEncoder().encode(payload),
+              let payloadObject = try? JSONSerialization.jsonObject(with: payloadData) else {
+            return false
+        }
+        let ctxPayload = PurahABIContextPayload.from(context: context)
+        let accepted = sandbox.callBool(
+            "onReceiveHandoff",
+            extraArgs: [targetId, payloadObject],
+            contextPayload: ctxPayload
+        )
+        if accepted {
+            bumpRenderRevision()
+            context.store.invalidateLayoutCache()
+        }
+        return accepted
     }
 }
 

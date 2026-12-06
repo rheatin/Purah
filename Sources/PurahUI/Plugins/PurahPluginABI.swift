@@ -39,7 +39,9 @@ public enum PurahPluginABI {
         "rail.dynamicColor",
         "polling.hostTimer",
         "ai.ask",
-        "alerts.edge"
+        "alerts.edge",
+        "handoff.receive",
+        "handoff.send"
     ]
 
     public static func isCompatible(_ value: String) -> Bool {
@@ -114,6 +116,8 @@ public enum PurahPluginABISymbols {
     public static let dynamicAccentColor = "purahDynamicAccentColorHex"
     public static let onPollingTick = "purahOnPollingTick"
     public static let handleAIResponse = "purahHandleAIResponse"
+    public static let handoffTargets = "purahHandoffTargetsJSON"
+    public static let receiveHandoff = "purahReceiveHandoff"
 
     public static let all: [Descriptor] = [
         .init(name: manifest, requirement: .required, exampleExports: true),
@@ -139,6 +143,8 @@ public enum PurahPluginABISymbols {
         .init(name: dynamicBarColor, requirement: .optional, exampleExports: true),
         .init(name: dynamicAccentColor, requirement: .optional, exampleExports: true),
         .init(name: onPollingTick, requirement: .optional, exampleExports: true),
-        .init(name: handleAIResponse, requirement: .optional, exampleExports: false)
+        .init(name: handleAIResponse, requirement: .optional, exampleExports: false),
+        .init(name: handoffTargets, requirement: .optional, exampleExports: true),
+        .init(name: receiveHandoff, requirement: .optional, exampleExports: true)
     ]
 }

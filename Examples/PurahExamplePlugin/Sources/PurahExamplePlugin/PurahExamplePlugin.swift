@@ -391,6 +391,43 @@ public func purahOnUnmount() {
     // Optional unmount lifecycle hook
 }
 
+// MARK: - Cross-Pod Handoff (Receive text as current focus intention)
+
+@MainActor
+@_cdecl("purahHandoffTargetsJSON")
+public func purahHandoffTargetsJSON(contextJSON: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
+    _ = PurahExternalContext.decode(from: contextJSON)
+    let targets = [
+        PurahExternalHandoffTarget(
+            id: "set_intention",
+            title: "Set Focus Intention",
+            systemImage: "scope",
+            acceptedKinds: ["text", "url"],
+            autoExpandDrawer: true
+        )
+    ]
+    return PurahExternalHandoffTarget.encodeListToCString(targets)
+}
+
+@MainActor
+@_cdecl("purahReceiveHandoff")
+public func purahReceiveHandoff(
+    contextJSON: UnsafePointer<CChar>,
+    targetIdPtr: UnsafePointer<CChar>,
+    payloadJSON: UnsafePointer<CChar>
+) -> Int32 {
+    _ = PurahExternalContext.decode(from: contextJSON)
+    let targetId = String(cString: targetIdPtr)
+    guard targetId == "set_intention",
+          let payload = PurahExternalHandoffPayload.decode(from: payloadJSON) else {
+        return 0
+    }
+    let incoming = (payload.text ?? payload.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !incoming.isEmpty else { return 0 }
+    ZenCounterState.shared.focusIntention = incoming
+    return 1
+}
+
 // MARK: - Host-driven polling & context updates
 //
 // The host owns the timer. It stops ticking when the pod is disabled,

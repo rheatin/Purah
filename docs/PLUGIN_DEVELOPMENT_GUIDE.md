@@ -767,11 +767,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-宿主公布 14 项能力名：`context.live`、`context.themeTokens`、
+宿主公布 16 项能力名：`context.live`、`context.themeTokens`、
 `context.grantedPermissions`、`drawer.composite`、`drawer.stepped`、
 `drawer.overview`、`header.accessory`、`header.trailing`、
 `settings.schema`、`rail.state`、`rail.dynamicColor`、`polling.hostTimer`、
-`ai.ask`、`alerts.edge`。唯一权威列表在 `PurahPluginABI.capabilities`；
+`ai.ask`、`alerts.edge`、`handoff.receive`、`handoff.send`。唯一权威列表在 `PurahPluginABI.capabilities`；
 SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 
 ### 5.1 C-ABI 导出符号全表（`PluginDynamicLoader` 通过 `dlsym` 发现）
@@ -800,6 +800,8 @@ SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 | `purahDynamicBarColorHex` / `purahDynamicAccentColorHex` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `"#RRGGBB"` 覆盖动态轨条色或强调色（空串或 `nil` 回退清单颜色） |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | 可选 | 宿主代管定时回调（配合清单 `pollingInterval` 使用；禁止插件私自创建 `Timer`） |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | 可选 | `(requestId, answer, error)` — 接收 `PurahHostBridge.shared.askAI` 的异步回复 |
+| `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalHandoffTarget]` JSON，声明本插件可接收的跨模块联动目标（自动接入右键「发送到…」与边缘轨条拖放） |
+| `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | 可选 | `(contextJSON, targetId, payloadJSON)` — 接收跨模块联动载荷；返回非零 (`1`) 表示已处理 |
 
 > **宿主独占外壳规则**：轨条、顶栏配件与顶栏工具均由宿主统一绘制，插件只返回 JSON 描述（`purahRailBarStateJSON`、`purahHeaderAccessoryJSON`、`purahHeaderTrailingItemsJSON`），不要尝试导出自定义轨条或顶栏视图工厂。
 
@@ -874,6 +876,7 @@ PurahExternalDecomposedPolicy(
 - `performHaptic(pluginId:type:)`（`"alignment"` 或 `"levelChange"`）
 - `setDecomposed(pluginId:_:)`（切换并持久化复合/分档模式）
 - `askAI(pluginId:requestId:prompt:system:privacy:)`（`privacy`: `"remote"` 或 `"localOnly"`）
+- `sendHandoff(pluginId:payload:targetPluginId:targetId:)`（向另一已启用 Pod 发送跨模块联动载荷；JS 插件对应 `purah.sendHandoff(payload, targetPluginId, targetId)` 以及导出 `handoffTargets(ctx)` 与 `onReceiveHandoff(targetId, payload, ctx)`）
 
 **借用宿主 AI 助理规则**：
 1. 清单必须声明 `"usesAI": true`（否则宿主直接返回错误回复，不消费 API 额度）。

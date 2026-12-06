@@ -367,6 +367,19 @@ public final class PluginDynamicLoader {
             store.togglePodDecomposedIfNeeded(podId: pluginId, decomposed: wantsChips)
         case "askAI":
             answerAIRequest(pluginId: pluginId, payload: payload)
+        case "handoff_send":
+            guard let payload,
+                  let data = payload.data(using: .utf8),
+                  let envelope = try? JSONDecoder().decode(PurahHandoffSendEnvelope.self, from: data) else {
+                return
+            }
+            let stamped = envelope.payload.withSourcePluginId(pluginId)
+            _ = PurahHandoffRouter.deliver(
+                stamped,
+                toPluginId: envelope.targetPluginId,
+                targetId: envelope.targetId,
+                store: store
+            )
         default:
             break
         }
@@ -529,6 +542,20 @@ public final class PluginDynamicLoader {
         typealias AIResponseFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
         let aiResponseFn = dlsym(handle, PurahPluginABISymbols.handleAIResponse).map { unsafeBitCast($0, to: AIResponseFunc.self) }
 
+        typealias ReceiveHandoffFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
+        let handoffTargetsFn = dlsym(handle, PurahPluginABISymbols.handoffTargets).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let receiveHandoffFn = dlsym(handle, PurahPluginABISymbols.receiveHandoff).map { unsafeBitCast($0, to: ReceiveHandoffFunc.self) }
+
+        let declaredHandoffTargets: [PurahHandoffTarget]? = handoffTargetsFn.flatMap { fn in
+            PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+                .withJSONCString { cStr -> [PurahHandoffTarget]? in
+                    guard let out = fn(cStr) else { return nil }
+                    let json = String(cString: out)
+                    guard let data = json.data(using: .utf8) else { return nil }
+                    return try? JSONDecoder().decode([PurahHandoffTarget].self, from: data)
+                } ?? nil
+        }
+
         // The policy is static, so resolve it once at load rather than
         // calling into the plugin on every layout pass.
         let declaredPolicy: PurahDecomposedPolicy? = policyFn.flatMap { fn in
@@ -562,6 +589,9 @@ public final class PluginDynamicLoader {
             onRailTapWithContextFn: tapWithContextFn,
             onPollingTickFn: pollingFn,
             aiResponseFn: aiResponseFn,
+            handoffTargetsFn: handoffTargetsFn,
+            receiveHandoffFn: receiveHandoffFn,
+            declaredHandoffTargets: declaredHandoffTargets,
             declaredDecomposedPolicy: declaredPolicy
         )
 

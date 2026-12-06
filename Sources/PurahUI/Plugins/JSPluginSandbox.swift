@@ -42,6 +42,7 @@ public final class JSPluginSandbox {
     public var onRefresh: (@MainActor () -> Void)?
     public var onOpenSettings: (@MainActor () -> Void)?
     public var onDismiss: (@MainActor () -> Void)?
+    public var onHandoffSend: (@MainActor (String) -> Bool)?
 
     private var virtualMachine: JSVirtualMachine?
     private var context: JSContext?
@@ -118,6 +119,7 @@ public final class JSPluginSandbox {
         onRefresh = nil
         onOpenSettings = nil
         onDismiss = nil
+        onHandoffSend = nil
 
         if let ctx = context {
             ctx.exceptionHandler = nil
@@ -130,6 +132,7 @@ public final class JSPluginSandbox {
             ctx.setObject(nil, forKeyedSubscript: "__purahRefresh" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "__purahOpenSettings" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "__purahDismiss" as NSString)
+            ctx.setObject(nil, forKeyedSubscript: "__purahSendHandoff" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "__purahLog" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "purah" as NSString)
         }
@@ -374,6 +377,18 @@ public final class JSPluginSandbox {
                 self?.onDismiss?()
             }
         }
+        let sendHandoffBlock: @convention(block) (String) -> Bool = { [weak self] envelopeJSON in
+            guard let self else { return false }
+            if Thread.isMainThread {
+                return MainActor.assumeIsolated {
+                    self.onHandoffSend?(envelopeJSON) ?? false
+                }
+            }
+            Task { @MainActor [weak self] in
+                _ = self?.onHandoffSend?(envelopeJSON)
+            }
+            return true
+        }
         let logBlock: @convention(block) (String) -> Void = { message in
             guard logLimiter.consume() else {
                 if logLimiter.consumeSuppressionNotice() {
@@ -396,6 +411,7 @@ public final class JSPluginSandbox {
         ctx.setObject(unsafeBitCast(refreshBlock, to: AnyObject.self), forKeyedSubscript: "__purahRefresh" as NSString)
         ctx.setObject(unsafeBitCast(openSettingsBlock, to: AnyObject.self), forKeyedSubscript: "__purahOpenSettings" as NSString)
         ctx.setObject(unsafeBitCast(dismissBlock, to: AnyObject.self), forKeyedSubscript: "__purahDismiss" as NSString)
+        ctx.setObject(unsafeBitCast(sendHandoffBlock, to: AnyObject.self), forKeyedSubscript: "__purahSendHandoff" as NSString)
         ctx.setObject(unsafeBitCast(logBlock, to: AnyObject.self), forKeyedSubscript: "__purahLog" as NSString)
     }
 
@@ -444,6 +460,15 @@ public final class JSPluginSandbox {
             },
             dismiss: function() {
                 __purahDismiss();
+            },
+            sendHandoff: function(payload, targetPluginId, targetId) {
+                if (!payload || !targetPluginId) return false;
+                var envelope = {
+                    payload: payload,
+                    targetPluginId: String(targetPluginId),
+                    targetId: targetId ? String(targetId) : null
+                };
+                return Boolean(__purahSendHandoff(JSON.stringify(envelope)));
             },
             log: function(message) {
                 __purahLog(String(message == null ? "" : message));

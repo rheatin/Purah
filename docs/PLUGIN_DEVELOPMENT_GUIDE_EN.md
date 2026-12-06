@@ -761,11 +761,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-The 14 advertised capability names are `context.live`,
+The 16 advertised capability names are `context.live`,
 `context.themeTokens`, `context.grantedPermissions`, `drawer.composite`,
 `drawer.stepped`, `drawer.overview`, `header.accessory`, `header.trailing`,
 `settings.schema`, `rail.state`, `rail.dynamicColor`, `polling.hostTimer`,
-`ai.ask`, and `alerts.edge`. They are the single list in
+`ai.ask`, `alerts.edge`, `handoff.receive`, and `handoff.send`. They are the single list in
 `PurahPluginABI.capabilities`; the SDK's `PurahExternalPluginABI.capabilities`
 is only the compile-time vocabulary.
 
@@ -795,6 +795,8 @@ is only the compile-time vocabulary.
 | `purahDynamicBarColorHex` / `purahDynamicAccentColorHex` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Live `"#RRGGBB"` color override for rail bar or drawer accent |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | Optional | Host-managed timer tick (requires `pollingInterval` in manifest; never spawn private `Timer`s) |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | Optional | `(requestId, answer, error)` return leg for `PurahHostBridge.shared.askAI` |
+| `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalHandoffTarget]` JSON declaring cross-pod handoff targets (automatically exposed in "Send to…" submenus and rail drops) |
+| `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | Optional | `(contextJSON, targetId, payloadJSON)` receives a validated cross-pod handoff payload; return `1` if handled |
 
 > **Host-owned chrome rule.** The rail bar, header accessory, and header trailing tools are drawn exclusively by the host; plugins return JSON descriptors (`purahRailBarStateJSON`, `purahHeaderAccessoryJSON`, `purahHeaderTrailingItemsJSON`) instead of custom chrome views.
 
@@ -870,6 +872,7 @@ PurahExternalDecomposedPolicy(
 - `performHaptic(pluginId:type:)` (`"alignment"` or `"levelChange"`)
 - `setDecomposed(pluginId:_:)` (toggles and persists composite vs stepped mode)
 - `askAI(pluginId:requestId:prompt:system:privacy:)` (`privacy`: `"remote"` or `"localOnly"`)
+- `sendHandoff(pluginId:payload:targetPluginId:targetId:)` (sends a validated handoff payload to another enabled pod; JS plugins use `purah.sendHandoff(payload, targetPluginId, targetId)` and export `handoffTargets(ctx)` / `onReceiveHandoff(targetId, payload, ctx)`)
 
 **Calling AI Rules**:
 1. Declare `"usesAI": true` in `purahPluginManifestJSON` (otherwise the host replies with an error and never hits the provider).

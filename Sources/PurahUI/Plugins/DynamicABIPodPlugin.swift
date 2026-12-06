@@ -842,6 +842,12 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     /// and the bridge itself is fire-and-forget, so this is the return leg.
     private let aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
 
+    /// `purahHandoffTargetsJSON(contextJSON) -> JSON` — optional dynamic handoff targets.
+    private let handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    /// `purahReceiveHandoff(contextJSON, targetId, payloadJSON) -> Int32` — non-zero means handled.
+    private let receiveHandoffFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)?
+    private let declaredHandoffTargets: [PurahHandoffTarget]?
+
     /// Fallback when the plugin declares no stepped policy. Matches the host's
     /// standard composite policy so an ABI plugin without one behaves exactly
     /// like a plugin that never opted into stepped mode.
@@ -871,6 +877,9 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         onRailTapWithContextFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)? = nil,
         onPollingTickFn: (@convention(c) (UnsafePointer<CChar>) -> Void)? = nil,
         aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)? = nil,
+        handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
+        receiveHandoffFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)? = nil,
+        declaredHandoffTargets: [PurahHandoffTarget]? = nil,
         declaredDecomposedPolicy: PurahDecomposedPolicy? = nil,
         hostBridge: DynamicABIHostBridge = .live()
     ) {
@@ -896,6 +905,9 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         self.onRailTapWithContextFn = onRailTapWithContextFn
         self.onPollingTickFn = onPollingTickFn
         self.aiResponseFn = aiResponseFn
+        self.handoffTargetsFn = handoffTargetsFn
+        self.receiveHandoffFn = receiveHandoffFn
+        self.declaredHandoffTargets = declaredHandoffTargets
         self.declaredDecomposedPolicy = declaredDecomposedPolicy
         self.hostBridge = hostBridge
     }
@@ -1359,6 +1371,44 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return value.isEmpty ? nil : value
         } ?? nil
         return hex.flatMap { Color(hex: $0) }
+    }
+
+    // MARK: - Cross-Pod Handoff
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        if let handoffTargetsFn {
+            let payload = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+            if let json = payload.withJSONCString({ cStr -> String? in
+                guard let out = handoffTargetsFn(cStr) else { return nil }
+                return autoreleasepool { String(cString: out) }
+            }) ?? nil,
+               let data = json.data(using: .utf8),
+               let decoded = try? PurahABIJSON.decoder.decode([PurahHandoffTarget].self, from: data) {
+                return decoded
+            }
+        }
+        return declaredHandoffTargets ?? manifest.handoffTargets ?? []
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard let receiveHandoffFn else { return false }
+        hostBridge.registerStore(context.store, for: manifest.id)
+        let ctxPayload = PurahABIContextPayload.from(context: context)
+        guard let payloadData = try? PurahABIJSON.encoder.encode(payload),
+              let payloadJSON = String(data: payloadData, encoding: .utf8) else {
+            return false
+        }
+        return ctxPayload.withJSONCString { ctxPtr -> Bool in
+            targetId.withCString { targetPtr in
+                payloadJSON.withCString { bodyPtr in
+                    receiveHandoffFn(ctxPtr, targetPtr, bodyPtr) != 0
+                }
+            }
+        } ?? false
     }
 }
 
