@@ -398,16 +398,16 @@ public struct InteractiveMarkdownPreviewView: View {
             }
         } else if trimmed.hasPrefix("###") {
             let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
-            renderInlineMarkdown(content, fontSize: 11.5, isBold: true)
+            renderInlineMarkdown(content, fontSize: 11.5, isBold: true, usesDisplayFamily: true)
                 .foregroundColor(tokens.hudPrimaryInk)
         } else if trimmed.hasPrefix("##") {
             let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
-            renderInlineMarkdown(content, fontSize: 12.5, isBold: true)
+            renderInlineMarkdown(content, fontSize: 12.5, isBold: true, usesDisplayFamily: true)
                 .foregroundColor(tokens.hudPrimaryInk)
                 .padding(.top, 1)
         } else if trimmed.hasPrefix("#") {
             let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
-            renderInlineMarkdown(content, fontSize: 13.5, isBold: true)
+            renderInlineMarkdown(content, fontSize: 13.5, isBold: true, usesDisplayFamily: true)
                 .foregroundColor(tokens.hudPrimaryInk)
                 .padding(.top, 2)
         } else if trimmed.hasPrefix(">") {
@@ -440,13 +440,16 @@ public struct InteractiveMarkdownPreviewView: View {
         _ text: String,
         fontSize: CGFloat,
         isBold: Bool = false,
-        baseColor: Color? = nil
+        baseColor: Color? = nil,
+        usesDisplayFamily: Bool = false
     ) -> Text {
         guard !text.isEmpty else { return Text("") }
         return Self.composeInlineMarkdown(
             text, fontSize: fontSize, isBold: isBold,
-            baseColor: baseColor, accentColor: accentColor,
-            typography: editorTypography
+            baseColor: baseColor, primaryInk: tokens.hudPrimaryInk,
+            accentColor: accentColor,
+            typography: editorTypography,
+            usesDisplayFamily: usesDisplayFamily
         )
     }
 
@@ -461,8 +464,10 @@ public struct InteractiveMarkdownPreviewView: View {
         fontSize: CGFloat,
         isBold: Bool = false,
         baseColor: Color? = nil,
+        primaryInk: Color = .primary,
         accentColor: Color,
-        typography: NotesEditorTypography? = nil
+        typography: NotesEditorTypography? = nil,
+        usesDisplayFamily: Bool = false
     ) -> Text {
         let segments = splitInlineSegments(text)
         guard !segments.isEmpty else { return Text("") }
@@ -521,8 +526,10 @@ public struct InteractiveMarkdownPreviewView: View {
                         fontSize: fontSize,
                         isBold: isBold,
                         baseColor: baseColor,
+                        primaryInk: primaryInk,
                         accentColor: accentColor,
-                        typography: typography
+                        typography: typography,
+                        usesDisplayFamily: usesDisplayFamily
                     )
                     parts.append(Text(run))
                     if let last = segment.rawText.last {
@@ -544,8 +551,10 @@ public struct InteractiveMarkdownPreviewView: View {
                     fontSize: fontSize,
                     isBold: isBold,
                     baseColor: baseColor,
+                    primaryInk: primaryInk,
                     accentColor: accentColor,
-                    typography: typography
+                    typography: typography,
+                    usesDisplayFamily: usesDisplayFamily
                 )
             }
             return Text(composed)
@@ -562,36 +571,45 @@ public struct InteractiveMarkdownPreviewView: View {
         fontSize: CGFloat,
         isBold: Bool,
         baseColor: Color?,
+        primaryInk: Color = .primary,
         accentColor: Color,
-        typography: NotesEditorTypography?
+        typography: NotesEditorTypography?,
+        usesDisplayFamily: Bool = false
     ) -> AttributedString {
         var run: AttributedString
         switch segment {
         case .plain(let str):
             run = AttributedString(str)
-            run.swiftUI.font = bodyFont(
+            run.swiftUI.font = familyFont(
                 typography,
                 size: fontSize,
-                weight: isBold ? .bold : .regular
+                weight: isBold ? .bold : .regular,
+                usesDisplayFamily: usesDisplayFamily
             )
-            run.swiftUI.foregroundColor = baseColor ?? .primary.opacity(0.86)
+            run.swiftUI.foregroundColor = baseColor ?? primaryInk.opacity(0.86)
 
         case .bold(let str):
             run = AttributedString(str)
             run.inlinePresentationIntent = .stronglyEmphasized
-            run.swiftUI.font = bodyFont(typography, size: fontSize, weight: .bold)
-            run.swiftUI.foregroundColor = baseColor ?? .primary
+            run.swiftUI.font = familyFont(
+                typography,
+                size: fontSize,
+                weight: .bold,
+                usesDisplayFamily: usesDisplayFamily
+            )
+            run.swiftUI.foregroundColor = baseColor ?? primaryInk
 
         case .italic(let str):
             run = AttributedString(str)
             run.inlinePresentationIntent = .emphasized
-            run.swiftUI.font = bodyFont(
+            run.swiftUI.font = familyFont(
                 typography,
                 size: fontSize,
                 weight: isBold ? .bold : .regular,
-                italic: true
+                italic: true,
+                usesDisplayFamily: usesDisplayFamily
             )
-            run.swiftUI.foregroundColor = baseColor ?? .primary.opacity(0.86)
+            run.swiftUI.foregroundColor = baseColor ?? primaryInk.opacity(0.86)
 
         case .code(let str):
             run = AttributedString(str)
@@ -611,11 +629,28 @@ public struct InteractiveMarkdownPreviewView: View {
             run.link = url
             run.swiftUI.font = isCode
                 ? monoFont(typography, size: fontSize * 0.90, weight: .medium)
-                : bodyFont(typography, size: fontSize, weight: isBold ? .bold : .medium)
+                : familyFont(
+                    typography,
+                    size: fontSize,
+                    weight: isBold ? .bold : .medium,
+                    usesDisplayFamily: usesDisplayFamily
+                )
             run.swiftUI.foregroundColor = accentColor
             run.swiftUI.underlineStyle = Text.LineStyle(pattern: .solid, color: accentColor.opacity(0.55))
         }
         return run
+    }
+
+    private static func familyFont(
+        _ typography: NotesEditorTypography?,
+        size: CGFloat,
+        weight: Font.Weight,
+        italic: Bool = false,
+        usesDisplayFamily: Bool
+    ) -> Font {
+        usesDisplayFamily
+            ? displayFont(typography, size: size, weight: weight)
+            : bodyFont(typography, size: size, weight: weight, italic: italic)
     }
 
     private static func bodyFont(
@@ -651,6 +686,21 @@ public struct InteractiveMarkdownPreviewView: View {
             sizeDelta: size - typography.bodySize,
             weight: nsWeight(weight)
         ))
+    }
+
+    /// Headings use the theme's display family, matching the live editor's
+    /// `headingFont(level:)`. Falling back to the body family here made Sheikah
+    /// Slate render a heading in Avenir Next in the preview and Menlo in the
+    /// editor.
+    private static func displayFont(
+        _ typography: NotesEditorTypography?,
+        size: CGFloat,
+        weight: Font.Weight
+    ) -> Font {
+        guard let typography else {
+            return .system(size: size, weight: weight)
+        }
+        return Font(typography.displayFont(size: size, weight: nsWeight(weight)))
     }
 
     private static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
@@ -1450,13 +1500,14 @@ public struct QuickNoteDrawerView: View {
                                             .lineLimit(1)
                                         Spacer()
                                         if let tag = state.tag(named: doc.tag) {
+                                            let tagTint = Color.readableTagTint(hex: tag.colorHex)
                                             HStack(spacing: 3) {
                                                 Circle()
-                                                    .fill(Color(hex: tag.colorHex))
+                                                    .fill(tagTint)
                                                     .frame(width: 5, height: 5)
                                                 Text(tag.name)
                                                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                                                    .foregroundColor(Color(hex: tag.colorHex))
+                                                    .foregroundColor(tagTint)
                                             }
                                         }
                                     }

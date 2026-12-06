@@ -36,6 +36,14 @@ struct ThemeVisualSnapshotTests {
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.appearance = appearance
 
+        // The harness renders through the real `NSApp`, so whatever appearance
+        // the Mac happens to be in leaks into dynamic colors. Without this lock
+        // a light capture on a dark-mode machine came out inverted — the notes
+        // body measured 1.47:1 in `07_drawers_light_liquid-native.png`.
+        let previousAppearance = NSApp?.appearance
+        NSApp?.appearance = appearance
+        defer { NSApp?.appearance = previousAppearance }
+
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -379,23 +387,21 @@ struct ThemeVisualSnapshotTests {
                     )
                     .frame(height: 180)
 
-                    if isDark {
-                        Text("EDITOR")
-                            .font(tokens.monoFont(size: 8.5, weight: .bold))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                        NotesMarkdownEditorView(
-                            text: markdown,
-                            accentColor: accent,
-                            onTextChange: { _ in },
-                            typography: typography
-                        )
-                        .frame(height: 180)
-                    }
+                    Text("EDITOR")
+                        .font(tokens.monoFont(size: 8.5, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    NotesMarkdownEditorView(
+                        text: markdown,
+                        accentColor: accent,
+                        onTextChange: { _ in },
+                        typography: typography
+                    )
+                    .frame(height: 180)
                 }
                 .padding(12)
                 .background(tokens.surface0)
                 .tint(accent),
-                size: CGSize(width: 460, height: 430),
+                size: CGSize(width: 460, height: 620),
                 isDark: isDark,
                 to: dir.appendingPathComponent("13_markdown_emphasis_\(index)_\(themeId).png")
             )

@@ -691,10 +691,11 @@ struct QuickNotesTests {
         let storage = NSTextStorage(string: code)
         QuickNotesMarkdownHelper.highlightCodeSyntax(in: storage, range: NSRange(location: 0, length: nsCode.length), fullString: nsCode)
 
-        let pinkKeywordColor = NSColor(red: 1.0, green: 0.47, blue: 0.78, alpha: 1.0)
-        let orangeNumberColor = NSColor(red: 0.82, green: 0.60, blue: 0.40, alpha: 1.0)
-        let blueFuncColor = NSColor(red: 0.38, green: 0.69, blue: 0.94, alpha: 1.0)
-        let greenStringColor = NSColor(red: 0.60, green: 0.76, blue: 0.47, alpha: 1.0)
+        let palette = QuickNotesMarkdownHelper.codeSyntaxPalette(isDark: true, ink: .system)
+        let pinkKeywordColor = palette.keyword
+        let orangeNumberColor = palette.number
+        let blueFuncColor = palette.function
+        let greenStringColor = palette.string
 
         // 1. Verify keyword "local", "for", "end" in pink
         let localLoc = nsCode.range(of: "local").location
@@ -734,10 +735,13 @@ struct QuickNotesTests {
         let strColor = storage.attribute(.foregroundColor, at: strLoc, effectiveRange: nil) as? NSColor
         #expect(strColor == greenStringColor)
 
-        // 5. Verify comment "-- note" in secondaryLabelColor
+        // 5. Verify comment "-- note" uses the palette's comment hue
         let commentLoc = nsCode.range(of: "-- note").location
         let commentColor = storage.attribute(.foregroundColor, at: commentLoc, effectiveRange: nil) as? NSColor
-        #expect(commentColor == NSColor.secondaryLabelColor)
+        let expectedComment = QuickNotesMarkdownHelper
+            .codeSyntaxPalette(isDark: true, ink: .system)
+            .comment
+        #expect(commentColor == expectedComment)
     }
 
     @Test("QuickNotesMarkdownHelper parseBlocks identifies TableBlocks, separator rows, column counts, and handles per-row active rendering")
@@ -1190,5 +1194,65 @@ struct QuickNotesTests {
         #expect(button.accentColor == .blue)
         button.action()
         #expect(didClick == true)
+    }
+
+    @Test("Code syntax palette clears 4.5:1 on every built-in theme's code well")
+    func testCodeSyntaxPaletteContrast() throws {
+        func components(_ color: NSColor) throws -> HexColor.Components {
+            let srgb = try #require(color.usingColorSpace(.sRGB))
+            return HexColor.Components(
+                red: Double(srgb.redComponent),
+                green: Double(srgb.greenComponent),
+                blue: Double(srgb.blueComponent),
+                alpha: Double(srgb.alphaComponent)
+            )
+        }
+
+        for pack in BuiltInThemePacks.all {
+            for isDark in [true, false] {
+                let tokens = PurahSurfaceTokens(themePack: pack, colorScheme: isDark ? .dark : .light)
+                let appearance = try #require(NSAppearance(named: isDark ? .darkAqua : .aqua))
+                appearance.performAsCurrentDrawingAppearance {
+                    // `recessedWellFill` carries the pack's opacity; a contrast
+                    // ratio is only meaningful once it is composited onto the
+                    // surface behind it.
+                    let wellColor = try? components(NSColor(tokens.recessedWellFill))
+                    let backdrop = try? components(NSColor(tokens.surface0))
+                    let well: HexColor.Components? = {
+                        guard let wellColor, let backdrop else { return nil }
+                        let alpha = wellColor.alpha
+                        return HexColor.Components(
+                            red: wellColor.red * alpha + backdrop.red * (1 - alpha),
+                            green: wellColor.green * alpha + backdrop.green * (1 - alpha),
+                            blue: wellColor.blue * alpha + backdrop.blue * (1 - alpha),
+                            alpha: 1
+                        )
+                    }()
+                    let ink = NotesEditorInk(
+                        primary: NSColor(tokens.hudPrimaryInk),
+                        secondary: NSColor(tokens.hudSecondaryInk)
+                    )
+                    let palette = QuickNotesMarkdownHelper.codeSyntaxPalette(isDark: isDark, ink: ink)
+
+                    for (name, color) in [
+                        ("number", palette.number),
+                        ("function", palette.function),
+                        ("keyword", palette.keyword),
+                        ("string", palette.string),
+                        ("comment", palette.comment)
+                    ] {
+                        guard let well, let foreground = try? components(color) else { continue }
+                        let ratio = TagTintContrast.contrastRatio(
+                            foreground: foreground,
+                            background: well
+                        )
+                        #expect(
+                            ratio >= 4.5,
+                            "\(pack.id) (\(isDark ? "dark" : "light")) \(name) contrast \(ratio) must be >= 4.5"
+                        )
+                    }
+                }
+            }
+        }
     }
 }

@@ -80,7 +80,7 @@ struct NotesHeaderNoteMenu: View {
     var body: some View {
         PurahDropdown(
             entries: noteEntries,
-            presentation: .inline(),
+            presentation: .inline(expandsUpward: false, alignTrailing: false),
             panelWidth: 230,
             panelMaxHeight: 360
         ) {
@@ -135,7 +135,7 @@ struct NotesHeaderNoteMenu: View {
             return .item(PurahDropdownItem(
                 id: group.id,
                 title: group.tag?.name ?? "notes.untaggedGroup".localized,
-                iconTint: tint,
+                swatchColor: tint,
                 children: children
             ))
         }
@@ -183,7 +183,7 @@ struct NoteTagDotButton: View {
     var body: some View {
         PurahDropdown(
             entries: tagEntries,
-            presentation: .popover(),
+            presentation: .inline(expandsUpward: false, alignTrailing: true),
             panelWidth: 180,
             panelMaxHeight: 260
         ) {
@@ -216,7 +216,7 @@ struct NoteTagDotButton: View {
             PurahDropdownItem(
                 id: "tag-\(tag.name)",
                 title: tag.name,
-                iconTint: Color.readableTagTint(hex: tag.colorHex),
+                swatchColor: Color.readableTagTint(hex: tag.colorHex),
                 isSelected: currentName == tag.name,
                 action: { applyTag(tag.name) }
             )
