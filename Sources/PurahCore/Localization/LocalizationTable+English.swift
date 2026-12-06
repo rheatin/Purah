@@ -1225,5 +1225,7 @@ extension LocalizationTables {
         "handoff.target.add_to_shelf": "Add to Shelf",
         "handoff.target.send_to_terminal": "Send to Terminal",
         "handoff.target.new_todo": "New Todo",
+        "menu.switchProfile": "Switch Profile",
+        "menu.switchTheme": "Switch Theme",
     ]
 }

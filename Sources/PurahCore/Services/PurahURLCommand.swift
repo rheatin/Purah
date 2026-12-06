@@ -13,6 +13,8 @@ public enum PurahURLCommand: Equatable, Sendable {
     case openSettings(tab: String?, pluginId: String?)
     case createNote(title: String?, content: String, tag: String)
     case askAI(prompt: String, autoSend: Bool)
+    case switchProfile(nameOrId: String)
+    case switchTheme(themeId: String)
 
     public static let scheme = "purah"
 
@@ -87,6 +89,18 @@ public enum PurahURLCommand: Equatable, Sendable {
             guard !prompt.isEmpty else { return nil }
             let autoSend = queryBool("send", "run", "submit")
             return .askAI(prompt: prompt, autoSend: autoSend)
+
+        case "profile", "profiles":
+            let raw = (pathSegments.first ?? queryValue("name", "id") ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty, raw.count <= 128 else { return nil }
+            return .switchProfile(nameOrId: raw)
+
+        case "theme", "themes":
+            let raw = (pathSegments.first ?? queryValue("id", "name") ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let themeId = sanitizedIdentifier(raw) else { return nil }
+            return .switchTheme(themeId: themeId)
 
         default:
             return nil

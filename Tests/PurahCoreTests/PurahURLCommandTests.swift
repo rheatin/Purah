@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 @testable import PurahCore
+@testable import PurahApp
 
 @Suite("Purah URL Scheme Automation")
 struct PurahURLCommandTests {
@@ -58,5 +59,54 @@ struct PurahURLCommandTests {
         let urlTypes = try #require(plist["CFBundleURLTypes"] as? [[String: Any]])
         let schemes = urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
         #expect(schemes.contains("purah"))
+    }
+
+    @Test("Parses profile and theme quick-switch routes")
+    func parsesProfileAndThemeRoutes() throws {
+        #expect(
+            PurahURLCommand.parse(try #require(URL(string: "purah://profile/Deep%20Work")))
+                == .switchProfile(nameOrId: "Deep Work")
+        )
+        #expect(
+            PurahURLCommand.parse(try #require(URL(string: "purah://profile?name=Coding")))
+                == .switchProfile(nameOrId: "Coding")
+        )
+        #expect(
+            PurahURLCommand.parse(try #require(URL(string: "purah://theme/sheikah-slate")))
+                == .switchTheme(themeId: "sheikah-slate")
+        )
+        #expect(
+            PurahURLCommand.parse(try #require(URL(string: "purah://theme?id=daylight-paper")))
+                == .switchTheme(themeId: "daylight-paper")
+        )
+        #expect(PurahURLCommand.parse(try #require(URL(string: "purah://theme/../bad"))) == nil)
+    }
+
+    @Test("AppIntents delegate cleanly through PurahAppIntentsDispatcher")
+    @MainActor
+    func appIntentsDelegateToDispatcher() async throws {
+        var recorded: [PurahURLCommand] = []
+        let previous = PurahAppIntentsDispatcher.commandHandler
+        PurahAppIntentsDispatcher.commandHandler = { command in
+            recorded.append(command)
+            return true
+        }
+        defer { PurahAppIntentsDispatcher.commandHandler = previous }
+
+        _ = try await OpenPurahDrawerIntent(podId: "notes").perform()
+        _ = try await ClosePurahDrawerIntent().perform()
+        _ = try await CreatePurahNoteIntent(noteTitle: "Daily", content: "Ship v0.10.0", tag: "Work").perform()
+        _ = try await AskPurahAIIntent(prompt: "Draft changelog", autoSend: false).perform()
+        _ = try await TogglePurahFreezeIntent().perform()
+        _ = try await SwitchPurahProfileIntent(profileName: "Focus").perform()
+
+        #expect(recorded == [
+            .openDrawer(podId: "notes"),
+            .closeDrawer,
+            .createNote(title: "Daily", content: "Ship v0.10.0", tag: "Work"),
+            .askAI(prompt: "Draft changelog", autoSend: false),
+            .toggleFreeze,
+            .switchProfile(nameOrId: "Focus")
+        ])
     }
 }

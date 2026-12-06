@@ -1225,5 +1225,7 @@ extension LocalizationTables {
         "handoff.target.add_to_shelf": "放入暂存架",
         "handoff.target.send_to_terminal": "发送到终端",
         "handoff.target.new_todo": "新建待办",
+        "menu.switchProfile": "切换场景配置",
+        "menu.switchTheme": "切换主题",
     ]
 }

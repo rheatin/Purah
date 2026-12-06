@@ -6,6 +6,8 @@ import PurahUI
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    public weak static var active: AppDelegate?
+
     public let store = PurahWorkspaceStore()
     var coordinator: ScreenEdgeCoordinator?
     var mouseMonitor: EdgeMouseMonitor?
@@ -27,6 +29,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.active = self
         NSApp.setActivationPolicy(.accessory) // Persistent menu bar accessory app without dock icon
         ThemeManager.shared.applySystemAppearance()
         setupMainMenu()
@@ -264,6 +267,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                     aiPlugin.state.currentInputText = prompt
                 }
             }
+
+        case .switchProfile(let nameOrId):
+            let trimmed = nameOrId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let profiles = store.contextProfiles.profiles
+            let match = profiles.first(where: { $0.id.uuidString.caseInsensitiveCompare(trimmed) == .orderedSame })
+                ?? profiles.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame })
+            guard let match else { return }
+            store.applyProfile(id: match.id)
+            rebuildMenu()
+
+        case .switchTheme(let themeId):
+            let packs = ThemeManager.shared.packStore.allPacks
+            let match = packs.first(where: { $0.id.caseInsensitiveCompare(themeId) == .orderedSame })
+                ?? packs.first(where: { $0.name.caseInsensitiveCompare(themeId) == .orderedSame })
+            guard let match else { return }
+            ThemeManager.shared.selectThemePack(id: match.id)
+            rebuildMenu()
         }
     }
 
@@ -362,6 +383,47 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         freezeItem.target = self
         menu.addItem(freezeItem)
 
+        // Mouse-first quick-switchers (Context Profiles & Themes — 2 clicks, zero keyboard)
+        let savedProfiles = store.contextProfiles.profiles
+        if !savedProfiles.isEmpty {
+            let profileParent = NSMenuItem(title: "menu.switchProfile".localized, action: nil, keyEquivalent: "")
+            let profileSubmenu = NSMenu(title: "menu.switchProfile".localized)
+            let activeProfileId = store.contextProfiles.activeProfileId
+            for profile in savedProfiles {
+                let item = NSMenuItem(
+                    title: profile.name,
+                    action: #selector(selectProfileFromMenu(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = profile.id.uuidString
+                item.state = (profile.id == activeProfileId) ? .on : .off
+                profileSubmenu.addItem(item)
+            }
+            profileParent.submenu = profileSubmenu
+            menu.addItem(profileParent)
+        }
+
+        let themePacks = ThemeManager.shared.packStore.allPacks
+        if !themePacks.isEmpty {
+            let themeParent = NSMenuItem(title: "menu.switchTheme".localized, action: nil, keyEquivalent: "")
+            let themeSubmenu = NSMenu(title: "menu.switchTheme".localized)
+            let activeThemeId = ThemeManager.shared.activeThemePackId
+            for pack in themePacks {
+                let item = NSMenuItem(
+                    title: pack.name,
+                    action: #selector(selectThemeFromMenu(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = pack.id
+                item.state = (pack.id == activeThemeId) ? .on : .off
+                themeSubmenu.addItem(item)
+            }
+            themeParent.submenu = themeSubmenu
+            menu.addItem(themeParent)
+        }
+
         // Check for updates
         let updateItem = NSMenuItem(title: "menu.checkUpdates".localized, action: #selector(openUpdater), keyEquivalent: "u")
         updateItem.target = self
@@ -395,6 +457,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func toggleLiveRailSculptor() {
         store.toggleLiveRailEditingMode()
         DiagnosticLogger.shared.info("Lifecycle", "Live rail sculptor toggled: \(store.isLiveRailEditingMode ? "active" : "inactive")")
+    }
+
+    @objc private func selectProfileFromMenu(_ sender: NSMenuItem) {
+        guard let idString = sender.representedObject as? String,
+              let uuid = UUID(uuidString: idString) else { return }
+        store.applyProfile(id: uuid)
+        rebuildMenu()
+    }
+
+    @objc private func selectThemeFromMenu(_ sender: NSMenuItem) {
+        guard let themeId = sender.representedObject as? String else { return }
+        ThemeManager.shared.selectThemePack(id: themeId)
+        rebuildMenu()
     }
 
     private func showPreferences(initialTab: PreferencesTab, initialPluginId: String? = nil) {
