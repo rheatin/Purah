@@ -88,7 +88,10 @@ open class PurahTerminalView: LocalProcessTerminalView {
     open override func viewDidMoveToWindow() {
         guard !PurahWorkspaceStore.isTestingEnvironment else { return }
         super.viewDidMoveToWindow()
-        guard window != nil else { return }
+        guard window != nil else {
+            PurahContextMenuController.shared.dismiss(ifOwnedBy: self)
+            return
+        }
         setupMouseDragMonitorIfNeeded()
         TerminalManager.shared.refreshAppearanceForEffectiveAppearance(of: self)
         syncProcessWindowSize(force: true)
@@ -215,31 +218,58 @@ open class PurahTerminalView: LocalProcessTerminalView {
         return super.performKeyEquivalent(with: event)
     }
 
-    // MARK: - Native Context Menu
+    // MARK: - Themed Context Menu
     open override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = NSMenu()
+        nil
+    }
+
+    public func contextMenuEntries() -> [PurahDropdownEntry] {
         let hasSelection = selectionActive || (getSelection()?.isEmpty == false)
+        return [
+            .item(PurahDropdownItem(
+                id: "terminal-copy",
+                title: "Copy",
+                systemImage: "doc.on.doc",
+                isDisabled: !hasSelection,
+                showsCheckmark: false,
+                action: { [weak self] in self?.copyAction() }
+            )),
+            .item(PurahDropdownItem(
+                id: "terminal-paste",
+                title: "Paste",
+                systemImage: "doc.on.clipboard",
+                showsCheckmark: false,
+                action: { [weak self] in self?.pasteAction() }
+            )),
+            .separator("terminal-edit-sep"),
+            .item(PurahDropdownItem(
+                id: "terminal-select-all",
+                title: "Select All",
+                systemImage: "selection.pin.in.out",
+                showsCheckmark: false,
+                action: { [weak self] in self?.selectAllAction() }
+            )),
+            .item(PurahDropdownItem(
+                id: "terminal-clear",
+                title: "Clear Buffer",
+                systemImage: "trash",
+                showsCheckmark: false,
+                action: { [weak self] in self?.clearBufferAction() }
+            ))
+        ]
+    }
 
-        let copyItem = NSMenuItem(title: "Copy", action: #selector(copyAction), keyEquivalent: "c")
-        copyItem.target = self
-        copyItem.isEnabled = hasSelection
-        menu.addItem(copyItem)
-
-        let pasteItem = NSMenuItem(title: "Paste", action: #selector(pasteAction), keyEquivalent: "v")
-        pasteItem.target = self
-        menu.addItem(pasteItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let selectAllItem = NSMenuItem(title: "Select All", action: #selector(selectAllAction), keyEquivalent: "a")
-        selectAllItem.target = self
-        menu.addItem(selectAllItem)
-
-        let clearItem = NSMenuItem(title: "Clear Buffer", action: #selector(clearBufferAction), keyEquivalent: "k")
-        clearItem.target = self
-        menu.addItem(clearItem)
-
-        return menu
+    open override func rightMouseDown(with event: NSEvent) {
+        let screenPoint = window?.convertPoint(toScreen: event.locationInWindow)
+            ?? NSEvent.mouseLocation
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        PurahContextMenuController.shared.show(
+            entries: contextMenuEntries(),
+            at: screenPoint,
+            store: TerminalManager.shared.workspaceStore,
+            colorScheme: isDark ? .dark : .light,
+            ownerView: self
+        )
     }
 
     @objc private func copyAction() {
@@ -345,6 +375,7 @@ public final class TerminalManager: ObservableObject {
     private var cachedResolvedFont: NSFont?
     private var lastAppliedPalette: ThemePalette = ThemePalette.palette(for: .native)
     private var lastAppliedThemeKeyByView: [ObjectIdentifier: String] = [:]
+    public weak var workspaceStore: PurahWorkspaceStore?
     private var recycledViews: [PurahTerminalView] = []
 
     private init() {
@@ -777,12 +808,20 @@ public struct SwiftTermRepresentable: NSViewRepresentable {
     public let fontSize: Double
     public let palette: ThemePalette
     public let isDark: Bool?
+    public let store: PurahWorkspaceStore?
 
-    public init(fontFamily: String, fontSize: Double, palette: ThemePalette, isDark: Bool? = nil) {
+    public init(
+        fontFamily: String,
+        fontSize: Double,
+        palette: ThemePalette,
+        isDark: Bool? = nil,
+        store: PurahWorkspaceStore? = nil
+    ) {
         self.fontFamily = fontFamily
         self.fontSize = fontSize
         self.palette = palette
         self.isDark = isDark
+        self.store = store
     }
 
     public func makeCoordinator() -> TerminalManagerCoordinator {
@@ -791,6 +830,7 @@ public struct SwiftTermRepresentable: NSViewRepresentable {
 
     public func makeNSView(context: Context) -> NSView {
         let manager = TerminalManager.shared
+        if let store { manager.workspaceStore = store }
         manager.ensureTerminalView(
             delegate: context.coordinator,
             fontFamily: fontFamily,
@@ -806,6 +846,7 @@ public struct SwiftTermRepresentable: NSViewRepresentable {
 
     public func updateNSView(_ nsView: NSView, context: Context) {
         let manager = TerminalManager.shared
+        if let store { manager.workspaceStore = store }
         manager.ensureTerminalView(
             delegate: context.coordinator,
             fontFamily: fontFamily,

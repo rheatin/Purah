@@ -415,7 +415,10 @@ private struct PurahCheckboxToggleBody: View {
 
     var body: some View {
         let shape = RoundedRectangle(
-            cornerRadius: min(4, CGFloat(tokens.geometry.controlRadius)),
+            // Track the theme's control radius instead of pinning 4pt: on
+            // Tactile Studio (8pt controls) a 4pt checkbox read as a different
+            // control family. Capped at 6 so a 14pt box never becomes a circle.
+            cornerRadius: min(CGFloat(tokens.geometry.controlRadius), 6),
             style: .continuous
         )
         let ink = tokens.primaryAccent.adaptiveInk(for: colorScheme)
@@ -433,7 +436,7 @@ private struct PurahCheckboxToggleBody: View {
                         shape.strokeBorder(
                             configuration.isOn
                                 ? tokens.primaryAccent.opacity(0.9)
-                                : tokens.hudSecondaryInk.opacity(0.55),
+                                : tokens.hudSecondaryInk.opacity(0.9),
                             lineWidth: max(0.75, tokens.geometry.borderWidth)
                         )
                     )

@@ -42,6 +42,67 @@ struct ArchitectureGuardrailTests {
         return results
     }
 
+    /// Returns each `PurahDropdown(...)` argument list by walking balanced
+    /// parentheses, so a call can be asserted as a unit.
+    private static func dropdownCalls(in text: String) -> [String] {
+        var calls: [String] = []
+        var searchStart = text.startIndex
+        while let start = text.range(of: "PurahDropdown(", range: searchStart..<text.endIndex) {
+            var index = start.upperBound
+            var depth = 1
+            while index < text.endIndex, depth > 0 {
+                switch text[index] {
+                case "(": depth += 1
+                case ")": depth -= 1
+                default: break
+                }
+                index = text.index(after: index)
+            }
+            calls.append(String(text[start.lowerBound..<index]))
+            searchStart = index
+        }
+        return calls
+    }
+
+    private static func typeBody(named name: String, in raw: String) throws -> String {
+        let start = try #require(raw.range(of: "struct \(name)"))
+        let remainder = raw[start.upperBound...]
+        let end = remainder.range(of: "\nstruct ")?.lowerBound ?? raw.endIndex
+        return String(raw[start.lowerBound..<end])
+    }
+
+    @Test("Drawer dropdowns expand inside the drawer and never open a popover window")
+    func testDrawerDropdownsStayInsideDrawer() throws {
+        var sections: [(name: String, calls: [String])] = []
+
+        for (url, codeOnly) in try Self.swiftSources(under: "Sources/PurahUI/DrawerPanels") {
+            sections.append((url.lastPathComponent, Self.dropdownCalls(in: codeOnly)))
+        }
+
+        let notesURL = Self.repoRoot.appendingPathComponent("Sources/PurahUI/Plugins/BuiltIn/QuickNotesPlugin.swift")
+        let notesRaw = try String(contentsOf: notesURL, encoding: .utf8)
+        for name in ["NotesHeaderNoteMenu", "NoteTagDotButton"] {
+            let body = try Self.typeBody(named: name, in: notesRaw)
+            sections.append((name, Self.dropdownCalls(in: body)))
+        }
+
+        var checked = 0
+        for section in sections {
+            for call in section.calls {
+                checked += 1
+                #expect(
+                    call.contains("presentation: .inline"),
+                    "\(section.name) must expand its dropdown inside the drawer; a popover window escapes the rail's hit region and collapses the drawer"
+                )
+                #expect(
+                    !call.contains(".popover"),
+                    "\(section.name) must not use a popover for a drawer dropdown; expand it inward instead"
+                )
+            }
+        }
+        #expect(checked >= 6, "Expected to guard all drawer dropdown call sites; found \(checked)")
+    }
+
     @Test("PurahUI never branches on built-in theme IDs for visual decisions")
     func testZeroThemeIDBranchingInPurahUI() throws {
         let themeFiles = try Self.swiftSources(under: "Sources/PurahUI/Theme")

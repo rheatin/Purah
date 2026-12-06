@@ -1959,18 +1959,26 @@ public struct ShelfFileRowView: View {
         // The row's controls only exist while the pointer is on it, which
         // leaves keyboard and VoiceOver users no way to reach them. A context
         // menu adds that path without changing the resting row.
-        .contextMenu {
-            Button {
-                onReveal()
-            } label: {
-                Label("dropshelf.reveal".localized, systemImage: "folder")
-            }
-            Button(role: .destructive) {
-                onRemove()
-            } label: {
-                Label("dropshelf.remove".localized, systemImage: "trash")
-            }
-        }
+        .purahContextMenu(
+            [
+                .item(PurahDropdownItem(
+                    id: "shelf-reveal",
+                    title: "dropshelf.reveal".localized,
+                    systemImage: "folder",
+                    showsCheckmark: false,
+                    action: onReveal
+                )),
+                .item(PurahDropdownItem(
+                    id: "shelf-remove",
+                    title: "dropshelf.remove".localized,
+                    systemImage: "trash",
+                    isDestructive: true,
+                    showsCheckmark: false,
+                    action: onRemove
+                ))
+            ],
+            store: store
+        )
         .onChange(of: isRowHovered) { _, hovered in
             if hovered {
                 if !isDragging {

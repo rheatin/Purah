@@ -320,18 +320,20 @@ struct TerminalPluginTests {
         #expect(termFrame.contains(farLeftPinPoint), "Pin button region (510pt from right bezel) must be covered by card frame")
     }
 
-    @Test("PurahTerminalView routes ⌘C, ⌘V, ⌘A, ⌘K shortcuts and generates native context menu")
+    @Test("PurahTerminalView routes ⌘C, ⌘V, ⌘A, ⌘K shortcuts and exposes themed context menu entries")
     @MainActor
     func testPurahTerminalViewShortcutsAndMenu() {
         let terminalView = PurahTerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
 
-        // Context menu inspection
-        let menu = terminalView.menu(for: NSEvent())
-        #expect(menu != nil)
-        #expect(menu?.items.contains(where: { $0.title == "Copy" }) == true)
-        #expect(menu?.items.contains(where: { $0.title == "Paste" }) == true)
-        #expect(menu?.items.contains(where: { $0.title == "Select All" }) == true)
-        #expect(menu?.items.contains(where: { $0.title == "Clear Buffer" }) == true)
+        // Native AppKit menu is suppressed so right-clicks render the themed PurahContextMenu.
+        #expect(terminalView.menu(for: NSEvent()) == nil)
+
+        let items = terminalView.contextMenuEntries().compactMap { entry -> PurahDropdownItem? in
+            if case .item(let item) = entry { return item }
+            return nil
+        }
+        #expect(items.map(\.title) == ["Copy", "Paste", "Select All", "Clear Buffer"])
+        #expect(items.first(where: { $0.id == "terminal-copy" })?.isDisabled == true)
 
         // Simulate ⌘A (Select All)
         let selectAllEvent = NSEvent.keyEvent(

@@ -266,6 +266,13 @@ public final class PurahWorkspaceStore {
     /// An open in-drawer dropdown can extend past its drawer card. While it
     /// does, that transient panel is part of the interactive hit region too.
     public var activeDropdownScreenFrame: CGRect? = nil
+    /// A themed right-click menu lives in its own floating panel, outside the
+    /// rail window. The edge monitor has to count it as interactive for the
+    /// same reason it counts an open dropdown.
+    public var activeContextMenuScreenFrame: CGRect? = nil
+    /// Non-SwiftUI callback invoked by `dismissActiveDrawer()` so a floating
+    /// `PurahContextMenuController` panel closes in lockstep with its drawer.
+    public var onDismissContextMenu: (@MainActor () -> Void)? = nil
 
     @ObservationIgnored
     public var onDismissPreviewPanel: (@MainActor () -> Void)? = nil
@@ -1148,8 +1155,10 @@ public final class PurahWorkspaceStore {
     public func dismissActiveDrawer() {
         DiagnosticLogger.shared.info("Store", "Active drawer dismissed")
         onDismissPreviewPanel?()
+        onDismissContextMenu?()
         activePreviewScreenFrame = nil
         activeDropdownScreenFrame = nil
+        activeContextMenuScreenFrame = nil
         pendingHoverPodId = nil
         activeDrawerPodId = nil
         activeDrawerItemId = nil
