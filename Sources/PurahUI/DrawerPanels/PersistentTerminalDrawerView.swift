@@ -43,7 +43,8 @@ public struct PersistentTerminalDrawerView: View {
                 fontFamily: state.fontFamily,
                 fontSize: state.fontSize,
                 palette: palette,
-                isDark: colorScheme == .dark
+                isDark: colorScheme == .dark,
+                store: store
             )
             .clipShape(RoundedRectangle(cornerRadius: PurahItemRhythm.rowCornerRadius, style: .continuous))
             .overlay(

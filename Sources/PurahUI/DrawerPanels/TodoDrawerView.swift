@@ -157,16 +157,24 @@ struct TodoOverviewRow: View {
         // The row's controls appear on hover, which leaves keyboard and
         // VoiceOver users with no way to delete. A context menu adds that path
         // without adding a pixel to the resting row.
-        .contextMenu {
-            Button(role: .destructive) {
-                withAnimation(PurahMotionPolicy.microLight) {
-                    state.remove(id: todo.id)
-                    store._todos.removeAll { $0.id == todo.id }
-                }
-            } label: {
-                Label("todo.delete".localized, systemImage: "trash")
-            }
-        }
+        .purahContextMenu(
+            [
+                .item(PurahDropdownItem(
+                    id: "todo-delete",
+                    title: "todo.delete".localized,
+                    systemImage: "trash",
+                    isDestructive: true,
+                    showsCheckmark: false,
+                    action: {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.remove(id: todo.id)
+                            store._todos.removeAll { $0.id == todo.id }
+                        }
+                    }
+                ))
+            ],
+            store: store
+        )
     }
 
     private func dueDateEntries(for todoId: String) -> [PurahDropdownEntry] {

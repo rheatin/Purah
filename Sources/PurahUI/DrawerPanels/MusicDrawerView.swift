@@ -553,6 +553,9 @@ public struct MusicDrawerView: View {
                         lyricsMenu(hasLyrics: true)
                     }
                     .padding(.horizontal, 2)
+                    // The lyrics menu overlays the artwork and title below it.
+                    // Without a z-index the later siblings paint over the menu.
+                    .zIndex(10)
 
                     let lyricsText = state.track.syncedLyrics ?? state.track.lyrics ?? lyrics
                     LyricsDisplayView(
@@ -577,6 +580,7 @@ public struct MusicDrawerView: View {
                         lyricsMenu(hasLyrics: hasLyrics)
                     }
                     .padding(.horizontal, 4)
+                    .zIndex(10)
 
                     Button {
                         activateMusicPlayerApp()
@@ -699,7 +703,9 @@ public struct MusicDrawerView: View {
     private func lyricsMenu(hasLyrics: Bool) -> some View {
         PurahDropdown(
             entries: lyricsEntries(hasLyrics: hasLyrics),
-            presentation: .inline(expandsUpward: true, alignTrailing: true),
+            // Drawer menus expand into the drawer, never into a separate
+            // popover window: leaving the drawer's hit region collapses it.
+            presentation: .inline(expandsUpward: false, alignTrailing: true),
             panelWidth: 220,
             panelMaxHeight: 300
         ) {

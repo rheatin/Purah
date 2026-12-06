@@ -225,13 +225,18 @@ public struct ScriptItemDrawerView: View {
             )
         )
         .animation(PurahMotionPolicy.hover, value: isHovered)
-        .contextMenu {
-            Button {
-                store.openPluginSettings(id: "scripts")
-            } label: {
-                Label("Configure Scripts Runway...", systemImage: "gearshape")
-            }
-        }
+        .purahContextMenu(
+            [
+                .item(PurahDropdownItem(
+                    id: "scripts-configure",
+                    title: "Configure Scripts Runway...",
+                    systemImage: "gearshape",
+                    showsCheckmark: false,
+                    action: { store.openPluginSettings(id: "scripts") }
+                ))
+            ],
+            store: store
+        )
     }
 
     private var drawerShape: UnevenRoundedRectangle {

@@ -9,6 +9,10 @@ public struct PurahDropdownItem: Identifiable {
     public let title: String
     public let systemImage: String?
     public let iconTint: Color?
+    /// A colour chip in the leading slot when there is no glyph to tint.
+    /// Tag rows carry identity in their colour, not in a symbol, so a tinted
+    /// SF Symbol would either invent an icon or drop the colour entirely.
+    public let swatchColor: Color?
     public let isSelected: Bool
     public let isDisabled: Bool
     public let isDestructive: Bool
@@ -21,6 +25,7 @@ public struct PurahDropdownItem: Identifiable {
         title: String,
         systemImage: String? = nil,
         iconTint: Color? = nil,
+        swatchColor: Color? = nil,
         isSelected: Bool = false,
         isDisabled: Bool = false,
         isDestructive: Bool = false,
@@ -32,6 +37,7 @@ public struct PurahDropdownItem: Identifiable {
         self.title = title
         self.systemImage = systemImage
         self.iconTint = iconTint
+        self.swatchColor = swatchColor
         self.isSelected = isSelected
         self.isDisabled = isDisabled
         self.isDestructive = isDestructive
@@ -84,6 +90,56 @@ enum InDrawerDropdownFrameMath {
         }
         return result
     }
+
+    /// Converts a SwiftUI `.global` rect (top-left origin) into AppKit window
+    /// coordinates (bottom-left origin). `NSHostingView` is already flipped
+    /// (`isFlipped == true`), so flipping `y` manually before calling
+    /// `convert(_:to:nil)` flips twice and mirrors bottom menus to the top.
+    @MainActor
+    static func windowRect(fromGlobalTopLeft rect: CGRect, in contentView: NSView) -> CGRect {
+        let localRect: NSRect
+        if contentView.isFlipped {
+            localRect = rect
+        } else {
+            localRect = NSRect(
+                x: rect.minX,
+                y: contentView.bounds.height - rect.maxY,
+                width: rect.width,
+                height: rect.height
+            )
+        }
+        return contentView.convert(localRect, to: nil)
+    }
+
+    /// Hit-tests an AppKit window point against an inline dropdown's trigger
+    /// and panel frames (both in SwiftUI `.global` top-left coordinates).
+    @MainActor
+    static func containsWindowPoint(
+        _ point: NSPoint,
+        triggerFrame: CGRect,
+        panelFrame: CGRect?,
+        in contentView: NSView,
+        slop: CGFloat = 6
+    ) -> Bool {
+        if triggerFrame.width > 0,
+           windowRect(fromGlobalTopLeft: triggerFrame, in: contentView)
+               .insetBy(dx: -slop, dy: -slop)
+               .contains(point) {
+            return true
+        }
+        if let panelFrame,
+           panelFrame.width > 0,
+           windowRect(fromGlobalTopLeft: panelFrame, in: contentView)
+               .insetBy(dx: -slop, dy: -slop)
+               .contains(point) {
+            return true
+        }
+        return false
+    }
+}
+
+enum PurahDropdownCoordinator {
+    static let didOpenNotification = Notification.Name("PurahDropdown.didOpen")
 }
 
 /// The one dropdown surface in the app.
@@ -104,6 +160,7 @@ public struct PurahDropdown<Trigger: View>: View {
     @ViewBuilder public var trigger: () -> Trigger
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var instanceID = UUID()
     @State private var isExpanded = false
     @State private var submenuPath: [PurahDropdownItem] = []
     @State private var hoveringOptionID: String?
@@ -216,12 +273,21 @@ public struct PurahDropdown<Trigger: View>: View {
             }
             .onChange(of: isExpanded) { _, expanded in
                 if expanded {
+                    PurahContextMenuController.shared.dismiss()
+                    NotificationCenter.default.post(
+                        name: PurahDropdownCoordinator.didOpenNotification,
+                        object: instanceID
+                    )
                     installMonitors()
                 } else {
                     removeMonitors()
                     panelSize = .zero
                     submenuPath = []
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: PurahDropdownCoordinator.didOpenNotification)) { note in
+                guard isExpanded, (note.object as? UUID) != instanceID else { return }
+                close()
             }
             .onDisappear {
                 hoverExitTask?.cancel()
@@ -242,9 +308,19 @@ public struct PurahDropdown<Trigger: View>: View {
                     }
             }
             .onChange(of: isExpanded) { _, expanded in
-                if !expanded {
+                if expanded {
+                    PurahContextMenuController.shared.dismiss()
+                    NotificationCenter.default.post(
+                        name: PurahDropdownCoordinator.didOpenNotification,
+                        object: instanceID
+                    )
+                } else {
                     submenuPath = []
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: PurahDropdownCoordinator.didOpenNotification)) { note in
+                guard isExpanded, (note.object as? UUID) != instanceID else { return }
+                close()
             }
     }
 
@@ -348,6 +424,9 @@ public struct PurahDropdown<Trigger: View>: View {
 
     private var submenuBackRow: some View {
         Button {
+            guard isExpanded else { return }
+            hoverExitTask?.cancel()
+            hoverExitTask = nil
             withAnimation(PurahMotionPolicy.microLight) {
                 _ = submenuPath.popLast()
             }
@@ -379,6 +458,9 @@ public struct PurahDropdown<Trigger: View>: View {
                 item.action()
                 close()
             } else {
+                guard isExpanded else { return }
+                hoverExitTask?.cancel()
+                hoverExitTask = nil
                 withAnimation(PurahMotionPolicy.microLight) {
                     submenuPath.append(item)
                 }
@@ -389,6 +471,14 @@ public struct PurahDropdown<Trigger: View>: View {
                     Image(systemName: icon)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundColor(item.iconTint ?? tokens.hudSecondaryInk)
+                        .frame(width: 12)
+                } else if let swatch = item.swatchColor {
+                    Circle()
+                        .fill(swatch)
+                        .frame(width: 7, height: 7)
+                        .overlay(
+                            Circle().strokeBorder(tokens.innerSpecularBorder, lineWidth: 0.5)
+                        )
                         .frame(width: 12)
                 }
                 Text(item.title)
@@ -428,6 +518,11 @@ public struct PurahDropdown<Trigger: View>: View {
     }
 
     private func toggle() {
+        hoverExitTask?.cancel()
+        hoverExitTask = nil
+        if !isExpanded {
+            submenuPath = []
+        }
         withAnimation(PurahMotionPolicy.microLight) {
             isExpanded.toggle()
         }
@@ -490,20 +585,12 @@ public struct PurahDropdown<Trigger: View>: View {
         guard let window = event.window, let contentView = window.contentView else {
             return true
         }
-        let point = CGPoint(
-            x: event.locationInWindow.x,
-            y: contentView.bounds.height - event.locationInWindow.y
+        return InDrawerDropdownFrameMath.containsWindowPoint(
+            event.locationInWindow,
+            triggerFrame: triggerFrame,
+            panelFrame: inlinePanelGlobalFrame,
+            in: contentView
         )
-        let slop: CGFloat = 6
-        if triggerFrame.width > 0,
-           triggerFrame.insetBy(dx: -slop, dy: -slop).contains(point) {
-            return true
-        }
-        if let panelFrame = inlinePanelGlobalFrame,
-           panelFrame.insetBy(dx: -slop, dy: -slop).contains(point) {
-            return true
-        }
-        return false
     }
 }
 

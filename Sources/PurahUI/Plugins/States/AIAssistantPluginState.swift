@@ -116,33 +116,67 @@ public final class AIAssistantPluginState: Sendable {
         selectedCLI
     }
 
-    public var customCLIPath: String {
+    /// Per-pill harnesses. A path or template typed under Custom must not run
+    /// when the person switches to Claude, Pi, or Codex.
+    public var cliHarnesses: [String: CLIHarnessSettings] {
         didSet {
-            storage.set(customCLIPath, forKey: "customCLIPath")
+            CLIHarnessStore.save(cliHarnesses, to: storage)
         }
     }
 
+    public var customCLIPath: String {
+        get { harness(for: selectedCLI).path }
+        set { updateHarness(for: selectedCLI) { $0.path = newValue } }
+    }
+
     public var customCLIArguments: String {
-        didSet {
-            storage.set(customCLIArguments, forKey: "customCLIArguments")
-        }
+        get { harness(for: selectedCLI).arguments }
+        set { updateHarness(for: selectedCLI) { $0.arguments = newValue } }
     }
 
     /// Whether the current template came from CLI inference rather than the
     /// person. The text alone cannot answer that: an inferred Codex template
     /// and a hand-typed one can be identical.
     public var customCLIArgumentsAreInferred: Bool {
-        didSet {
-            storage.set(
-                customCLIArgumentsAreInferred ? "inferred" : "user",
-                forKey: "customCLIArgumentsSource"
-            )
-        }
+        get { harness(for: selectedCLI).argumentsAreInferred }
+        set { updateHarness(for: selectedCLI) { $0.argumentsAreInferred = newValue } }
     }
 
     public func setCustomCLIArguments(_ value: String, inferred: Bool) {
-        customCLIArguments = value
-        customCLIArgumentsAreInferred = inferred
+        updateHarness(for: selectedCLI) {
+            $0.arguments = value
+            $0.argumentsAreInferred = inferred
+        }
+    }
+
+    private func harness(for cli: AICLIExecutable) -> CLIHarnessSettings {
+        cliHarnesses[cli.rawValue] ?? .empty
+    }
+
+    private func updateHarness(
+        for cli: AICLIExecutable,
+        _ update: (inout CLIHarnessSettings) -> Void
+    ) {
+        var all = cliHarnesses
+        var current = all[cli.rawValue] ?? .empty
+        update(&current)
+        if current.isEmpty {
+            all.removeValue(forKey: cli.rawValue)
+        } else {
+            all[cli.rawValue] = current
+        }
+        cliHarnesses = all
+
+        // Keep the legacy Custom keys in sync for readers and backups written
+        // before per-CLI storage existed.
+        if cli == .custom {
+            storage.set(current.path, forKey: "customCLIPath")
+            storage.set(current.arguments, forKey: "customCLIArguments")
+            storage.set(
+                current.argumentsAreInferred ? "inferred" : "user",
+                forKey: "customCLIArgumentsSource"
+            )
+        }
     }
 
     public var retentionPeriod: PurahRetentionPeriod {
@@ -852,23 +886,55 @@ public final class AIAssistantPluginState: Sendable {
         let resolvedCLI = AICLIExecutable.resolved(fromStored: storage.string(forKey: "selectedCLI"))
         self.selectedCLI = resolvedCLI
 
-        self.customCLIPath = storage.string(forKey: "customCLIPath") ?? ""
-        let storedArguments = storage.string(forKey: "customCLIArguments") ?? "{prompt}"
-        let inferred: Bool
-        if let source = storage.string(forKey: "customCLIArgumentsSource") {
-            inferred = source == "inferred"
-        } else {
-            // Upgrade path for templates inference already wrote before this
-            // provenance flag existed. Matching a known family default is the
-            // only evidence available; hand edits still become explicit on the
-            // first new edit.
-            let familyPath = storedCLIPath.isEmpty ? resolvedCLI.executableName : storedCLIPath
-            let knownTemplate = CLITemplateProbe.knownFamily(for: familyPath)?.template
-            inferred = knownTemplate != nil && storedArguments == knownTemplate
-            storage.set(inferred ? "inferred" : "user", forKey: "customCLIArgumentsSource")
+        var harnesses = CLIHarnessStore.loadAll(from: storage)
+        if harnesses.isEmpty, storage.string(forKey: "customCLIArguments") != nil {
+            // The pre-per-pill pair was one override shared by every pill. It
+            // belongs to Custom unless the binary is that selected pill's own:
+            // `/opt/homebrew/bin/codex` under Codex is Codex's row, while
+            // `/Users/…/agy` under Pi was always a Custom override.
+            let storedArguments = storage.string(forKey: "customCLIArguments") ?? "{prompt}"
+            let inferred: Bool
+            if let source = storage.string(forKey: "customCLIArgumentsSource") {
+                inferred = source == "inferred"
+            } else {
+                // Upgrade path for templates inference already wrote before this
+                // provenance flag existed. Matching a known family default is the
+                // only evidence available; hand edits still become explicit on the
+                // first new edit.
+                let familyPath = storedCLIPath.isEmpty ? resolvedCLI.executableName : storedCLIPath
+                let knownTemplate = CLITemplateProbe.knownFamily(for: familyPath)?.template
+                inferred = knownTemplate != nil && storedArguments == knownTemplate
+                storage.set(inferred ? "inferred" : "user", forKey: "customCLIArgumentsSource")
+            }
+            if !storedCLIPath.isEmpty || !storedArguments.isEmpty {
+                let home = CLIHarnessStore.legacyHome(forPath: storedCLIPath, selectedCLI: resolvedCLI)
+                harnesses[home.rawValue] = CLIHarnessSettings(
+                    path: storedCLIPath,
+                    arguments: storedArguments,
+                    argumentsAreInferred: inferred
+                )
+                CLIHarnessStore.save(harnesses, to: storage)
+            }
+        } else if harnesses[AICLIExecutable.custom.rawValue] == nil,
+                  !storedCLIPath.isEmpty,
+                  let legacyArguments = storage.string(forKey: "customCLIArguments"),
+                  let misplaced = harnesses.first(where: { key, harness in
+                      guard key != AICLIExecutable.custom.rawValue,
+                            let pill = AICLIExecutable(rawValue: key),
+                            harness.path == storedCLIPath,
+                            harness.arguments == legacyArguments else { return false }
+                      // A build that shipped per-pill storage filed the
+                      // shared pair under whichever pill was selected. The
+                      // legacy keys still hold the original values, so an
+                      // exact match plus a binary that is not that pill's own
+                      // identifies the misplaced row.
+                      return CLIHarnessStore.legacyHome(forPath: harness.path, selectedCLI: pill) == .custom
+                  }) {
+            harnesses[AICLIExecutable.custom.rawValue] = misplaced.value
+            harnesses.removeValue(forKey: misplaced.key)
+            CLIHarnessStore.save(harnesses, to: storage)
         }
-        self.customCLIArguments = storedArguments
-        self.customCLIArgumentsAreInferred = inferred
+        self.cliHarnesses = harnesses
 
         let resolvedRetention: PurahRetentionPeriod
         if let retStr = storage.string(forKey: "retentionPeriod"),

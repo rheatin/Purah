@@ -1135,40 +1135,76 @@ public struct ClipboardFullDrawerView: View {
             context.showToast("Copied to Clipboard", nil)
             context.requestDismiss()
         }
-        .contextMenu {
-            Button(item.isFavorite ? "Unstar Item" : "Star Item") {
-                state.toggleFavorite(id: item.id)
-                context.performHaptic(.alignment)
-            }
-            Divider()
-            Button("Copy to Clipboard") {
-                state.copyItem(item)
-                context.showToast("Copied to Clipboard", nil)
-            }
-            if case .text(let text) = item.type {
-                Button("Save to Quick Notes") {
+        .purahContextMenu(
+            clipboardContextEntries(for: item),
+            store: context.store
+        )
+    }
+
+    private func clipboardContextEntries(for item: ClipboardItem) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "clipboard-favorite",
+                title: item.isFavorite ? "Unstar Item" : "Star Item",
+                showsCheckmark: false,
+                action: {
+                    state.toggleFavorite(id: item.id)
+                    context.performHaptic(.alignment)
+                }
+            )),
+            .separator("clipboard-copy-group"),
+            .item(PurahDropdownItem(
+                id: "clipboard-copy",
+                title: "Copy to Clipboard",
+                showsCheckmark: false,
+                action: {
+                    state.copyItem(item)
+                    context.showToast("Copied to Clipboard", nil)
+                }
+            ))
+        ]
+
+        if case .text(let text) = item.type {
+            entries.append(.item(PurahDropdownItem(
+                id: "clipboard-save-note",
+                title: "Save to Quick Notes",
+                showsCheckmark: false,
+                action: {
                     guard let notes = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
                         return
                     }
                     _ = notes.state.createNote(content: text)
                     context.showToast("Saved to Quick Notes", nil)
                 }
-            }
-            if let snippet = item.swiftUIColorSnippet {
-                Button("Copy as SwiftUI Code (\(snippet))") {
+            )))
+        }
+
+        if let snippet = item.swiftUIColorSnippet {
+            entries.append(.item(PurahDropdownItem(
+                id: "clipboard-copy-swift",
+                title: "Copy as SwiftUI Code (\(snippet))",
+                showsCheckmark: false,
+                action: {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(snippet, forType: .string)
                     context.showToast("Copied SwiftUI Code", nil)
                 }
-            }
-            Divider()
-            Button(role: .destructive) {
+            )))
+        }
+
+        entries.append(.separator("clipboard-delete-group"))
+        entries.append(.item(PurahDropdownItem(
+            id: "clipboard-delete",
+            title: "Delete",
+            systemImage: "trash",
+            isDestructive: true,
+            showsCheckmark: false,
+            action: {
                 state.deleteItem(id: item.id)
                 context.store.unpinItem(id: "clipboard-\(item.id)")
-            } label: {
-                Label("Delete", systemImage: "trash")
             }
-        }
+        )))
+        return entries
     }
 
     private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {

@@ -208,67 +208,87 @@ public struct TodoItemDrawerView: View {
         // the list name off.
         .frame(width: store.effectiveDrawerWidth(for: todo.title, baseWidth: 280.0, podId: "todo"), height: cardH)
         .liquidDrawerBackground(shape: drawerShape, accentColor: listColor.opacity(isDone ? 0.35 : 1.0))
-        .contextMenu {
-            Button("Due Today (18:00)") {
-                let target = TodoPluginState.dueTodayAt18()
-                (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.setDueDate(id: todo.id, date: target)
-                if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
-                    store._todos[idx].dueDate = target
-                }
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-            }
-            Button("Due Tomorrow (09:00)") {
-                let target = TodoPluginState.dueTomorrowAt09()
-                (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.setDueDate(id: todo.id, date: target)
-                if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
-                    store._todos[idx].dueDate = target
-                }
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-            }
-            Button("Clear Due Date") {
-                (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.setDueDate(id: todo.id, date: nil)
-                if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
-                    store._todos[idx].dueDate = nil
-                }
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-            }
-            Divider()
-            Menu {
-                Button {
-                    applyRecurrence(nil)
-                } label: {
-                    if todo.recurrence == nil {
-                        Label("todo.repeat.none".localized, systemImage: "checkmark")
-                    } else {
-                        Text("todo.repeat.none".localized)
+        .purahContextMenu(contextMenuEntries, store: store)
+    }
+
+    private var contextMenuEntries: [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "todo-due-today",
+                title: "Due Today (18:00)",
+                showsCheckmark: false,
+                action: {
+                    let target = TodoPluginState.dueTodayAt18()
+                    (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.setDueDate(id: todo.id, date: target)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
+                        store._todos[idx].dueDate = target
                     }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 }
-                Divider()
-                ForEach(RecurrenceFrequency.allCases) { frequency in
-                    Button {
-                        applyRecurrence(TodoRecurrence(frequency: frequency))
-                    } label: {
-                        if todo.recurrence?.frequency == frequency {
-                            Label(frequency.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(frequency.displayName)
-                        }
+            )),
+            .item(PurahDropdownItem(
+                id: "todo-due-tomorrow",
+                title: "Due Tomorrow (09:00)",
+                showsCheckmark: false,
+                action: {
+                    let target = TodoPluginState.dueTomorrowAt09()
+                    (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.setDueDate(id: todo.id, date: target)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
+                        store._todos[idx].dueDate = target
                     }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 }
-            } label: {
-                if let recurrence = todo.recurrence {
-                    Label(recurrence.badgeText, systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
-                } else {
-                    Label("todo.repeat.title".localized, systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
+            )),
+            .item(PurahDropdownItem(
+                id: "todo-due-clear",
+                title: "Clear Due Date",
+                showsCheckmark: false,
+                action: {
+                    (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.setDueDate(id: todo.id, date: nil)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
+                        store._todos[idx].dueDate = nil
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
                 }
-            }
-            Divider()
-            Button {
-                store.openPluginSettings(id: "todo")
-            } label: {
-                Label("Configure Reminders...", systemImage: "gearshape")
-            }
-        }
+            )),
+            .separator("todo-repeat-group")
+        ]
+
+        var recurrenceEntries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "todo-repeat-none",
+                title: "todo.repeat.none".localized,
+                isSelected: todo.recurrence == nil,
+                showsCheckmark: true,
+                action: { applyRecurrence(nil) }
+            )),
+            .separator("todo-repeat-frequencies")
+        ]
+        recurrenceEntries.append(contentsOf: RecurrenceFrequency.allCases.map { frequency in
+            .item(PurahDropdownItem(
+                id: "todo-repeat-\(frequency.rawValue)",
+                title: frequency.displayName,
+                isSelected: todo.recurrence?.frequency == frequency,
+                showsCheckmark: true,
+                action: { applyRecurrence(TodoRecurrence(frequency: frequency)) }
+            ))
+        })
+        entries.append(.item(PurahDropdownItem(
+            id: "todo-repeat",
+            title: todo.recurrence?.badgeText ?? "todo.repeat.title".localized,
+            systemImage: "arrow.trianglehead.2.clockwise.rotate.90",
+            children: recurrenceEntries
+        )))
+
+        entries.append(.separator("todo-configure-group"))
+        entries.append(.item(PurahDropdownItem(
+            id: "todo-configure",
+            title: "Configure Reminders...",
+            systemImage: "gearshape",
+            showsCheckmark: false,
+            action: { store.openPluginSettings(id: "todo") }
+        )))
+        return entries
     }
 
     private func statusPresentation() -> (text: String, color: Color)? {

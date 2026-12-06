@@ -100,13 +100,10 @@ public struct AmbientRailStripView: View {
             return
         }
 
-        let contentRect = NSRect(
-            x: frame.minX,
-            y: contentView.bounds.height - frame.maxY,
-            width: frame.width,
-            height: frame.height
+        let windowRect = InDrawerDropdownFrameMath.windowRect(
+            fromGlobalTopLeft: frame,
+            in: contentView
         )
-        let windowRect = contentView.convert(contentRect, to: nil)
         store.activeDropdownScreenFrame = window.convertToScreen(windowRect)
             .insetBy(dx: -4, dy: -4)
     }
@@ -409,38 +406,18 @@ public struct AmbientRailStripView: View {
         )
         .clipped()
         .liquidDrawerBackground(shape: drawerShape, accentColor: color)
-        .contextMenu {
-            ForEach(plugin.contextMenuActions(subItemId: nil, context: context)) { menuAction in
-                Button(role: menuAction.isDestructive ? .destructive : nil) {
-                    menuAction.action()
-                } label: {
-                    if let icon = menuAction.systemImage {
-                        Label(menuAction.title, systemImage: icon)
-                    } else {
-                        Text(menuAction.title)
-                    }
-                }
-            }
-            if !plugin.contextMenuActions(subItemId: nil, context: context).isEmpty {
-                Divider()
-            }
-            Button {
-                store.openPluginSettings(id: pod.id)
-            } label: {
-                Label("Configure \(plugin.manifest.displayName)...", systemImage: "gearshape")
-            }
-            Button {
-                store.togglePinItem(id: pod.id)
-            } label: {
-                Label(isPinned ? "Unpin Drawer" : "Pin Drawer", systemImage: isPinned ? "pin.slash" : "pin")
-            }
-            Divider()
-            Button(role: .destructive) {
-                store.togglePodEnabled(id: pod.id)
-            } label: {
-                Label("Unmount from Rail", systemImage: "xmark.circle")
-            }
-        }
+        .purahContextMenu(
+            PurahContextMenuBuilder.hostEntries(
+                pluginActions: plugin.contextMenuActions(subItemId: nil, context: context),
+                displayName: plugin.manifest.displayName,
+                isPinned: isPinned,
+                pinTitle: "Pin Drawer",
+                onConfigure: { store.openPluginSettings(id: pod.id) },
+                onTogglePin: { store.togglePinItem(id: pod.id) },
+                onUnmount: { store.togglePodEnabled(id: pod.id) }
+            ),
+            store: store
+        )
     }
 
     @ViewBuilder
@@ -864,38 +841,18 @@ private struct PluginRailPodSlotView: View {
         )
         .clipped()
         .liquidDrawerBackground(shape: drawerShape, accentColor: color)
-        .contextMenu {
-            ForEach(plugin.contextMenuActions(subItemId: nil, context: context)) { menuAction in
-                Button(role: menuAction.isDestructive ? .destructive : nil) {
-                    menuAction.action()
-                } label: {
-                    if let icon = menuAction.systemImage {
-                        Label(menuAction.title, systemImage: icon)
-                    } else {
-                        Text(menuAction.title)
-                    }
-                }
-            }
-            if !plugin.contextMenuActions(subItemId: nil, context: context).isEmpty {
-                Divider()
-            }
-            Button {
-                store.openPluginSettings(id: pod.id)
-            } label: {
-                Label("Configure \(plugin.manifest.displayName)...", systemImage: "gearshape")
-            }
-            Button {
-                store.togglePinItem(id: pod.id)
-            } label: {
-                Label(isPinned ? "Unpin Drawer" : "Pin Drawer", systemImage: isPinned ? "pin.slash" : "pin")
-            }
-            Divider()
-            Button(role: .destructive) {
-                store.togglePodEnabled(id: pod.id)
-            } label: {
-                Label("Unmount from Rail", systemImage: "xmark.circle")
-            }
-        }
+        .purahContextMenu(
+            PurahContextMenuBuilder.hostEntries(
+                pluginActions: plugin.contextMenuActions(subItemId: nil, context: context),
+                displayName: plugin.manifest.displayName,
+                isPinned: isPinned,
+                pinTitle: "Pin Drawer",
+                onConfigure: { store.openPluginSettings(id: pod.id) },
+                onTogglePin: { store.togglePinItem(id: pod.id) },
+                onUnmount: { store.togglePodEnabled(id: pod.id) }
+            ),
+            store: store
+        )
     }
 
     @ViewBuilder

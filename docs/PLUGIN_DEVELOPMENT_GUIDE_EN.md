@@ -487,6 +487,17 @@ Every node object requires a flat `"type"` string discriminator. Malformed paylo
 - **Density and clamping**: `barChart.bars[].ratio` is clamped to `0.0...1.0` (keep `5-7` bars max in a 260-300pt drawer); keep `buttonRow` to `2-3` items; omitting `lineLimit` on `text` allows multi-line wrapping.
 - **No inline text input**: Track 1 v1 has no inline text-field node; use `settingsSchema` for configuration or Track 2 for text editors.
 
+### 3.6.1 Component coverage and extension policy
+
+Track 1 is a **stable semantic subset**, not a full UI framework. Its 12 nodes cover cards, text, badges, metric rings, bar charts, progress rows, buttons, button rows, dividers, and spacing. List rows, section headers, empty states, icon buttons, toggles, pickers, sliders, text fields, grids, and images are not declarative nodes yet.
+
+That is a boundary, not an oversight:
+
+1. **Keep Track 1 small and stable.** Add a node only when at least two real plugins need the same semantic component and the host can theme it safely. Do not pre-build a parallel SwiftUI widget tree for hypothetical future use.
+2. **Track 2 is the arbitrary-layout escape hatch.** External Swift plugins can write SwiftUI directly, read the semantic tokens in `context.theme`, and use `PurahExternalElevatedCard`, `PurahExternalRecessedField`, `PurahExternalTactileButton`, and the settings rows. New layouts do not require a host change as long as they do not hardcode theme IDs or fixed colors.
+3. **Components must accept theme tokens.** Every plugin-facing component should take `PurahExternalThemeTokens` as an optional input and resolve color, font design, radius, border, and control accent from it. System `.accentColor`, `.red`, and `.primary` are fallbacks for older hosts or missing themes only.
+4. **Future themes do not need per-component adaptation.** Themes provide `PurahSurfaceTokens` / `surfaceSpec` and semantic tokens; components consume them, so new themes apply automatically. Extra work is only needed when a component bypasses the tokens or hardcodes a material or color.
+
 ### 3.7 Height budget, scrolling contract, and theme-first styling (Essential)
 
 1. **Co-planar height budget and mandatory scrollability (Composite, Stepped, and `+N more`)**:

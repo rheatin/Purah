@@ -1063,6 +1063,8 @@ extension LocalizationTables {
         "updater.upToDate": "已是最新版本！Purah Pad 目前為最新版。",
         "updater.newVersion": "Purah Pad 有新版本可用！",
         "updater.button.check": "檢查更新",
+        "updater.button.close": "關閉",
+        "updater.button.updateRestart": "更新並重新啟動",
         "ai.settings.baseURL": "基礎 URL",
         "ai.settings.apiKey": "API 金鑰",
         "ai.settings.decomposition": "拆解為快速操作軌道晶片",

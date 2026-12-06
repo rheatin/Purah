@@ -925,19 +925,26 @@ public struct CalendarAgendaOverviewDrawerView: View {
             onAction: { launchAppleCalendar() },
             scrollAnchor: $overviewAnchorID
         )
-.contextMenu {
-            Button {
-                store.openPluginSettings(id: "calendar")
-            } label: {
-                Label("Configure Calendar...", systemImage: "gearshape")
-            }
-            Divider()
-            Button {
-                openInSystemCalendar()
-            } label: {
-                Label("Open in Apple Calendar", systemImage: "calendar")
-            }
-        }
+        .purahContextMenu(
+            [
+                .item(PurahDropdownItem(
+                    id: "calendar-configure",
+                    title: "Configure Calendar...",
+                    systemImage: "gearshape",
+                    showsCheckmark: false,
+                    action: { store.openPluginSettings(id: "calendar") }
+                )),
+                .separator("calendar-open-group"),
+                .item(PurahDropdownItem(
+                    id: "calendar-open",
+                    title: "Open in Apple Calendar",
+                    systemImage: "calendar",
+                    showsCheckmark: false,
+                    action: { openInSystemCalendar() }
+                ))
+            ],
+            store: store
+        )
     }
 
     /// Sample-mode connect prompt shows only before the system calendar is linked.

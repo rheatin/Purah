@@ -520,6 +520,8 @@ extension LocalizationTables {
         "updater.upToDate": "You are up to date! Purah Pad is currently on the latest version.",
         "updater.newVersion": "A new version of Purah Pad is available!",
         "updater.button.check": "Check for Updates",
+        "updater.button.close": "Close",
+        "updater.button.updateRestart": "Update & Restart",
 
         // Sensory Feedback & Sounds
         "sensory.toastSound.title": "Toast Sound Notifications",

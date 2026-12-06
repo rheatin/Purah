@@ -315,6 +315,12 @@ public struct SteppedRailContainerView: View {
         let showsRowFill = subItem.showsRowFill
             && subItem.gaugeStyle == .solid
             && (subItem.gaugeRatio ?? 0) > 0
+        let subCtx = makeSubItemContext(
+            for: subItem,
+            itemH: cardH,
+            isActive: true,
+            isPinned: isPinned
+        )
 
         return VStack(alignment: .leading, spacing: PurahSteppedCardMetrics.rowGap) {
             HStack(alignment: .center, spacing: 8) {
@@ -395,35 +401,21 @@ public struct SteppedRailContainerView: View {
             }
         }
         .liquidDrawerBackground(shape: drawerShape, accentColor: tintColor)
-        .contextMenu {
-            let subCtx = makeSubItemContext(for: subItem, itemH: cardH, isActive: true, isPinned: isPinned)
-            ForEach(plugin.contextMenuActions(subItemId: subItem.id, context: subCtx)) { menuAction in
-                Button(role: menuAction.isDestructive ? .destructive : nil) {
-                    menuAction.action()
-                } label: {
-                    if let icon = menuAction.systemImage {
-                        Label(menuAction.title, systemImage: icon)
-                    } else {
-                        Text(menuAction.title)
+        .purahContextMenu(
+            PurahContextMenuBuilder.hostEntries(
+                pluginActions: plugin.contextMenuActions(subItemId: subItem.id, context: subCtx),
+                displayName: plugin.manifest.displayName,
+                isPinned: isPinned,
+                pinTitle: "Pin Item",
+                onConfigure: { store.openPluginSettings(id: pod.id) },
+                onTogglePin: {
+                    withAnimation(PurahMotionPolicy.pin) {
+                        store.togglePinItem(id: subItem.id)
                     }
                 }
-            }
-            if !plugin.contextMenuActions(subItemId: subItem.id, context: subCtx).isEmpty {
-                Divider()
-            }
-            Button {
-                store.openPluginSettings(id: pod.id)
-            } label: {
-                Label("Configure \(plugin.manifest.displayName)...", systemImage: "gearshape")
-            }
-            Button {
-                withAnimation(PurahMotionPolicy.pin) {
-                    store.togglePinItem(id: subItem.id)
-                }
-            } label: {
-                Label(isPinned ? "Unpin Item" : "Pin Item", systemImage: isPinned ? "pin.slash" : "pin")
-            }
-        }
+            ),
+            store: store
+        )
     }
 
     /// The chip's single row. A chip has no header — this row *is* the card, and
@@ -746,6 +738,12 @@ public struct SteppedRailContainerView: View {
     ) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let effectiveW = store.effectiveDrawerWidth(for: subItem.title, baseWidth: 280.0, podId: pod.id)
+        let subCtx = makeSubItemContext(
+            for: subItem,
+            itemH: cardH,
+            isActive: true,
+            isPinned: isPinned
+        )
 
         HStack(spacing: 8) {
             Image(systemName: subItem.systemIcon)
@@ -797,35 +795,21 @@ public struct SteppedRailContainerView: View {
         .padding(.vertical, 4)
         .frame(width: effectiveW, height: cardH)
         .liquidDrawerBackground(shape: drawerShape, accentColor: tintColor)
-        .contextMenu {
-            let subCtx = makeSubItemContext(for: subItem, itemH: cardH, isActive: true, isPinned: isPinned)
-            ForEach(plugin.contextMenuActions(subItemId: subItem.id, context: subCtx)) { menuAction in
-                Button(role: menuAction.isDestructive ? .destructive : nil) {
-                    menuAction.action()
-                } label: {
-                    if let icon = menuAction.systemImage {
-                        Label(menuAction.title, systemImage: icon)
-                    } else {
-                        Text(menuAction.title)
+        .purahContextMenu(
+            PurahContextMenuBuilder.hostEntries(
+                pluginActions: plugin.contextMenuActions(subItemId: subItem.id, context: subCtx),
+                displayName: plugin.manifest.displayName,
+                isPinned: isPinned,
+                pinTitle: "Pin Item",
+                onConfigure: { store.openPluginSettings(id: pod.id) },
+                onTogglePin: {
+                    withAnimation(PurahMotionPolicy.pin) {
+                        store.togglePinItem(id: subItem.id)
                     }
                 }
-            }
-            if !plugin.contextMenuActions(subItemId: subItem.id, context: subCtx).isEmpty {
-                Divider()
-            }
-            Button {
-                store.openPluginSettings(id: pod.id)
-            } label: {
-                Label("Configure \(plugin.manifest.displayName)...", systemImage: "gearshape")
-            }
-            Button {
-                withAnimation(PurahMotionPolicy.pin) {
-                    store.togglePinItem(id: subItem.id)
-                }
-            } label: {
-                Label(isPinned ? "Unpin Item" : "Pin Item", systemImage: isPinned ? "pin.slash" : "pin")
-            }
-        }
+            ),
+            store: store
+        )
     }
 
     private var drawerShape: UnevenRoundedRectangle {

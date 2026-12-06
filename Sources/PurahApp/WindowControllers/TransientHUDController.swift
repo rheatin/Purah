@@ -27,7 +27,7 @@ public struct TransientHUDCapsuleView: View {
             style: .continuous
         )
 
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
@@ -36,12 +36,26 @@ public struct TransientHUDCapsuleView: View {
             Text(text)
                 .font(tokens.displayFont(size: 13.5, weight: .semibold))
                 .foregroundColor(tokens.hudPrimaryInk)
+                .multilineTextAlignment(.leading)
+                .lineLimit(4)
+                // A maxWidth frame only caps the reported width; it does not
+                // constrain the text's ideal one-line proposal during
+                // `fittingSize`. Give the text a definite width so long
+                // messages actually wrap and report their real height.
+                .frame(width: measuredTextWidth, alignment: .leading)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .liquidDrawerBackground(shape: capsuleShape, accentColor: tokens.primaryAccent, includesOuterShadow: false)
-        .fixedSize(horizontal: true, vertical: true)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        // Finder errors are long. Let the capsule grow in height and wrap
+        // instead of forcing one line that the panel then clips.
+        .frame(maxWidth: 420)
+    }
+
+    private var measuredTextWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let singleLine = (text as NSString).size(withAttributes: [.font: font]).width
+        return min(ceil(singleLine) + 2, 356)
     }
 }
 
@@ -150,8 +164,8 @@ public final class TransientHUDController {
         let fittingSize = hostingView.fittingSize
         let rawW = fittingSize.width.isFinite ? fittingSize.width : minWidth
         let rawH = fittingSize.height.isFinite ? fittingSize.height : 40
-        let width = min(max(ceil(rawW), minWidth), 520)
-        let height = min(max(ceil(rawH), 36), 120)
+        let width = min(max(ceil(rawW), minWidth), 460)
+        let height = min(max(ceil(rawH), 36), 220)
 
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor

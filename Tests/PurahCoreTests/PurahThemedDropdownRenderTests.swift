@@ -21,6 +21,133 @@ struct PurahThemedDropdownRenderTests {
         return root
     }
 
+    @Test("Global-to-window frame conversion handles flipped NSHostingView without double-flipping")
+    func globalToWindowConversionMatchesFlippedAndUnflippedContentViews() {
+        // NSHostingView is flipped (top-left origin), matching SwiftUI's .global space.
+        let hosting = NSHostingView(rootView: Color.clear.frame(width: 400, height: 920))
+        hosting.frame = NSRect(x: 0, y: 0, width: 400, height: 920)
+        #expect(hosting.isFlipped)
+
+        // Music drawer sits near the bottom of the rail (top-left y=650..780).
+        let triggerRect = CGRect(x: 340, y: 620, width: 24, height: 22)
+        let panelRect = CGRect(x: 144, y: 644, width: 220, height: 136)
+
+        let panelWindowRect = InDrawerDropdownFrameMath.windowRect(
+            fromGlobalTopLeft: panelRect,
+            in: hosting
+        )
+        // Bottom-left window y must be 920 - (644 + 136) = 140, NOT 644.
+        #expect(panelWindowRect == CGRect(x: 144, y: 140, width: 220, height: 136))
+
+        // Clicking "Switch Lyrics Version" near the top of the panel (y ≈ 260 in window coords)
+        // must be recognized as inside the dropdown so mouseDown does not close it.
+        #expect(InDrawerDropdownFrameMath.containsWindowPoint(
+            NSPoint(x: 240, y: 260),
+            triggerFrame: triggerRect,
+            panelFrame: panelRect,
+            in: hosting
+        ))
+        // A click near the mirrored top of the window (y ≈ 700) is outside.
+        #expect(!InDrawerDropdownFrameMath.containsWindowPoint(
+            NSPoint(x: 240, y: 700),
+            triggerFrame: triggerRect,
+            panelFrame: panelRect,
+            in: hosting
+        ))
+
+        // Unflipped plain NSView must still map the same top-left rect to y=140.
+        let plain = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 920))
+        #expect(!plain.isFlipped)
+        #expect(InDrawerDropdownFrameMath.windowRect(fromGlobalTopLeft: panelRect, in: plain) == panelWindowRect)
+    }
+
+    @Test("Context menu dismisses synchronously when its drawer collapses or switches")
+    func contextMenuDismissesWithDrawer() async {
+        let suiteName = TestDefaults.uniqueName("test_context_menu_drawer_dismiss")
+        let defaults = TestDefaults.make(suiteName)
+        defer {
+            PurahContextMenuController.shared.dismiss()
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        store.activeDrawerPodId = "music"
+
+        let entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "pin", title: "Pin Drawer", showsCheckmark: false, action: {}))
+        ]
+        let owner = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+
+        // 1. Dismissing the active drawer immediately hides the floating menu.
+        PurahContextMenuController.shared.show(
+            entries: entries,
+            at: NSPoint(x: 200, y: 200),
+            store: store,
+            colorScheme: .dark,
+            ownerView: owner
+        )
+        #expect(PurahContextMenuController.shared.isVisible)
+        #expect(store.activeContextMenuScreenFrame != nil)
+
+        store.dismissActiveDrawer()
+        #expect(!PurahContextMenuController.shared.isVisible)
+        #expect(store.activeContextMenuScreenFrame == nil)
+
+        // 2. Switching to another drawer also dismisses the menu.
+        store.activeDrawerPodId = "music"
+        PurahContextMenuController.shared.show(
+            entries: entries,
+            at: NSPoint(x: 200, y: 200),
+            store: store,
+            colorScheme: .dark,
+            ownerView: owner
+        )
+        #expect(PurahContextMenuController.shared.isVisible)
+
+        store.activeDrawerPodId = "todo"
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(!PurahContextMenuController.shared.isVisible)
+
+        // 3. Unmounting the owning view dismisses the menu (e.g. unpinned drawer card).
+        PurahContextMenuController.shared.show(
+            entries: entries,
+            at: NSPoint(x: 200, y: 200),
+            store: store,
+            colorScheme: .light,
+            ownerView: owner
+        )
+        #expect(PurahContextMenuController.shared.isVisible)
+        let expectedLightAppearance: NSAppearance.Name =
+            PurahSurfaceTokens(colorScheme: .light).isDark ? .darkAqua : .aqua
+        #expect(PurahContextMenuController.shared.currentPanelAppearanceName == expectedLightAppearance)
+        PurahContextMenuController.shared.dismiss(ifOwnedBy: owner)
+        #expect(!PurahContextMenuController.shared.isVisible)
+    }
+
+    @Test("Context menu panel sizes and renders submenu parents and checkmarked items")
+    func contextMenuSubmenuAndCheckmarkLayout() {
+        let tokens = PurahSurfaceTokens(themePack: BuiltInThemePacks.liquidNative, colorScheme: .dark)
+        let children: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "none", title: "Never", isSelected: true, showsCheckmark: true, action: {})),
+            .separator("freq"),
+            .item(PurahDropdownItem(id: "daily", title: "Daily", showsCheckmark: true, action: {})),
+            .item(PurahDropdownItem(id: "weekly", title: "Weekly", showsCheckmark: true, action: {}))
+        ]
+        let entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "repeat", title: "Repeat", systemImage: "repeat", children: children)),
+            .separator("cfg"),
+            .item(PurahDropdownItem(id: "configure", title: "Configure...", showsCheckmark: false, action: {}))
+        ]
+        let hosting = NSHostingView(
+            rootView: PurahContextMenuPanelView(entries: entries, tokens: tokens, onSelect: { _ in })
+                .environment(\.colorScheme, .dark)
+        )
+        hosting.sizingOptions = [.intrinsicContentSize]
+        hosting.layoutSubtreeIfNeeded()
+        // 2 rows (48) + 1 separator (7) + 8 vertical padding = 63pt
+        #expect(hosting.fittingSize.width == 208)
+        #expect(hosting.fittingSize.height == 63)
+    }
+
     @Test("Expanded panel renders rows over an opaque themed surface")
     func expandedPanelRendersRows() throws {
         guard Self.shouldCapture else { return }

@@ -180,7 +180,8 @@ struct LocalizationTests {
             // +1: permissions.signingIdentityChanged for the post-migration TCC re-prompt notice.
             // +10: AI workspace context card, its scope note, source names,
             // and the empty-note draft label.
-            .traditionalChinese: 1136
+            // +2: the updater dialog's Close and Update & Restart buttons.
+            .traditionalChinese: 1138
         ]
 
         for (language, expected) in pinnedCoverage {
