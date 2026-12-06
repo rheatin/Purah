@@ -129,7 +129,11 @@ public final class AmbientRailWindow: NSPanel {
                 return true
             }
             let responderType = self.firstResponder.map { String(describing: type(of: $0)) } ?? ""
-            if !responderType.contains("Terminal") && (store.activeDrawerPodId != nil || store.activeDrawerItemId != nil) {
+            let hasActiveOrPendingDrawer = store.activeDrawerPodId != nil
+                || store.activeDrawerItemId != nil
+                || store.isPendingDrawerActivation(on: .left)
+                || store.isPendingDrawerActivation(on: .right)
+            if !responderType.contains("Terminal") && hasActiveOrPendingDrawer {
                 withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
                     store.dismissActiveDrawer()
                 }

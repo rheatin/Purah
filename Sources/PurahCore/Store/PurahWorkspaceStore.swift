@@ -158,6 +158,9 @@ public final class PurahWorkspaceStore {
     }
     public var hoveredPodId: String? = nil
     @ObservationIgnored private var pendingHoverPodId: String? = nil
+    /// Test-only opt-in to exercise the production Frame-0 -> Frame-1 `DispatchQueue.main.async`
+    /// drawer activation path even when `Self.isTestingEnvironment` is true.
+    @ObservationIgnored public var forcesAsyncFrameSplitForTesting: Bool = false
     public var isDrawerPinned: Bool = false
     @ObservationIgnored private var pinnedRevision: UInt64 = 0
     public var pinnedDrawerItemIds: Set<String> = [] {
@@ -434,7 +437,11 @@ public final class PurahWorkspaceStore {
         }
         guard let idx = pods.firstIndex(where: { $0.id == id }) else { return }
         pods[idx].isEnabled = false
-        if activeDrawerPodId == id {
+        let ownsDrawer = activeDrawerPodId == id
+            || activeDrawerItemId == id
+            || activeDrawerItemId.flatMap { self.pod(forItemId: $0)?.id } == id
+            || pendingHoverPodId == id
+        if ownsDrawer {
             dismissActiveDrawer()
         }
         normalizePageRanges(for: pods[idx].edge)
@@ -1074,6 +1081,71 @@ public final class PurahWorkspaceStore {
         pinnedDrawerItemIds.contains(id)
     }
 
+    /// Returns true while a docked drawer activation is in flight between Frame 0
+    /// (canvas pre-expansion) and Frame 1 (`DispatchQueue.main.async` setting `activeDrawerPodId`).
+    public func isPendingDrawerActivation(on edge: MountEdge) -> Bool {
+        guard let pendingId = pendingHoverPodId,
+              activeDrawerPodId == nil,
+              activeDrawerItemId == nil else {
+            return false
+        }
+        return pods.contains { $0.id == pendingId && $0.edge == edge && $0.isEnabled }
+    }
+
+    /// Returns the effective target drawer width for a pending Frame-0 activation on `edge`.
+    public func pendingActivationDrawerWidth(on edge: MountEdge) -> CGFloat? {
+        guard let pendingId = pendingHoverPodId,
+              activeDrawerPodId == nil,
+              activeDrawerItemId == nil,
+              let pod = pods.first(where: { $0.id == pendingId && $0.edge == edge && $0.isEnabled }) else {
+            return nil
+        }
+        return effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id)
+    }
+
+    /// Returns the strict 2D AppKit window-local bounding box (resolved vertical span ±6pt catch
+    /// margin × drawer width + `activeCatchCorridor`) for an in-flight Frame-0 pending drawer
+    /// activation on `edge`, or `nil` when no pending activation targets that rail.
+    public func pendingActivationCardFrame(
+        for edge: MountEdge,
+        totalHeight: Double,
+        windowWidth: Double = 580.0
+    ) -> CGRect? {
+        guard !isRailsFrozen,
+              let pendingId = pendingHoverPodId,
+              activeDrawerPodId == nil,
+              activeDrawerItemId == nil else {
+            return nil
+        }
+        let layoutItems = resolvedPhysicalLayout(for: edge, totalHeight: totalHeight)
+        guard let item = layoutItems.first(where: { $0.pod.id == pendingId }) else {
+            return nil
+        }
+        let pod = item.pod
+        let corridor = activeCatchCorridor
+        let startY = item.isSharedMajorSubBar ? item.drawerStartY : item.startY
+        let spanH = item.isSharedMajorSubBar ? item.drawerSpanH : item.spanH
+        let topOfPodY = totalHeight - startY
+        let bottomOfPodY = topOfPodY - spanH
+        let minY = max(bottomOfPodY - 6.0, 0.0)
+        let maxY = min(topOfPodY + 6.0, totalHeight)
+        let drawerW = min(Double(effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id)) + corridor, windowWidth)
+        let x = (edge == .right) ? (windowWidth - drawerW) : 0.0
+        return CGRect(x: x, y: minY, width: drawerW, height: max(maxY - minY, 0.0))
+    }
+
+    /// Cancels an in-flight Frame-0 pending drawer activation (for a specific edge or globally).
+    public func clearPendingDrawerActivation(for edge: MountEdge? = nil) {
+        guard let pendingId = pendingHoverPodId else { return }
+        if let edge {
+            if pods.contains(where: { $0.id == pendingId && $0.edge == edge }) {
+                pendingHoverPodId = nil
+            }
+        } else {
+            pendingHoverPodId = nil
+        }
+    }
+
     public func activateDrawer(podId: String, itemId: String? = nil, openedByEdge: Bool = false) {
         DiagnosticLogger.shared.info("Store", "Drawer activated: podId=\(podId), itemId=\(itemId ?? podId)")
         if isGateTelemetryTrackingEnabled {
@@ -1123,6 +1195,7 @@ public final class PurahWorkspaceStore {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
                 guard let self, self.hoveredPodId == podId || self.pendingHoverPodId == podId else { return }
+                self.pendingHoverPodId = nil
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
                     self.activeDrawerPodId = podId
                     self.activeDrawerItemId = targetItemId
@@ -1132,7 +1205,8 @@ public final class PurahWorkspaceStore {
             return
         }
 
-        if isAlreadyExpanded || Self.isTestingEnvironment {
+        if isAlreadyExpanded || (Self.isTestingEnvironment && !forcesAsyncFrameSplitForTesting) {
+            pendingHoverPodId = nil
             onRequestExpandCanvas?(targetEdge)
             withAnimation(.spring(response: 0.30, dampingFraction: 0.80, blendDuration: 0.08)) {
                 activeDrawerPodId = podId
@@ -1148,6 +1222,7 @@ public final class PurahWorkspaceStore {
             // Frame 1 (~16ms): Now that NSPanel is 580pt wide and anchored at final screen coordinates:
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.pendingHoverPodId == podId else { return }
+                self.pendingHoverPodId = nil
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                     self.hoveredPodId = podId
                     self.activeDrawerPodId = podId
@@ -1160,6 +1235,18 @@ public final class PurahWorkspaceStore {
 
     public func dismissActiveDrawer() {
         DiagnosticLogger.shared.info("Store", "Active drawer dismissed")
+        let hadActiveOrPending = (activeDrawerPodId != nil || activeDrawerItemId != nil || pendingHoverPodId != nil)
+        var affectedEdges: Set<MountEdge> = []
+        if let podId = activeDrawerPodId, let edge = pods.first(where: { $0.id == podId })?.edge {
+            affectedEdges.insert(edge)
+        }
+        if let itemId = activeDrawerItemId, let edge = pod(forItemId: itemId)?.edge {
+            affectedEdges.insert(edge)
+        }
+        if let pendingId = pendingHoverPodId, let edge = pods.first(where: { $0.id == pendingId })?.edge {
+            affectedEdges.insert(edge)
+        }
+
         onDismissPreviewPanel?()
         onDismissContextMenu?()
         activePreviewScreenFrame = nil
@@ -1175,6 +1262,11 @@ public final class PurahWorkspaceStore {
             onboardingGateCurrentValue = 0
         }
         invalidateLayoutCache()
+
+        if hadActiveOrPending {
+            let targetEdge: MountEdge? = (affectedEdges.count == 1) ? affectedEdges.first : nil
+            onRequestDismissCanvas?(targetEdge)
+        }
     }
 
     public func hasPinnedItem(on edge: MountEdge) -> Bool {
@@ -1386,6 +1478,10 @@ public final class PurahWorkspaceStore {
            profile.pods.first(where: { $0.id == openPodId })?.isEnabled != true {
             activeDrawerPodId = nil
             activeDrawerItemId = nil
+        }
+        if let pendingId = pendingHoverPodId,
+           profile.pods.first(where: { $0.id == pendingId })?.isEnabled != true {
+            pendingHoverPodId = nil
         }
 
         invalidateLayoutCache()
@@ -2480,6 +2576,8 @@ public final class PurahWorkspaceStore {
     public var onWindowsRebuildNeeded: (@MainActor () -> Void)?
     @ObservationIgnored
     public var onRequestExpandCanvas: (@MainActor (MountEdge) -> Void)?
+    @ObservationIgnored
+    public var onRequestDismissCanvas: (@MainActor (MountEdge?) -> Void)?
     private var lastCapacityAlertTime: Date?
 
     public func notifyCapacityWarningIfNeeded() {
@@ -3968,11 +4066,11 @@ public final class PurahWorkspaceStore {
             let ownsDrawer = activeDrawerPodId == id
                 || activeDrawerItemId == id
                 || activeDrawerItemId.flatMap { self.pod(forItemId: $0)?.id } == id
+                || pendingHoverPodId == id
             if ownsDrawer {
                 dismissActiveDrawer()
             } else if hoveredPodId == id {
                 hoveredPodId = nil
-                pendingHoverPodId = nil
             }
             onPodEnabledChanged?(id, false)
         }
@@ -4007,7 +4105,10 @@ public final class PurahWorkspaceStore {
         guard !orphanIds.isEmpty else { return [] }
 
         let removed = Set(orphanIds)
-        if let activeId = activeDrawerPodId, removed.contains(activeId) {
+        let activeIsRemoved = activeDrawerPodId.map { removed.contains($0) } ?? false
+        let activeItemPodIsRemoved = activeDrawerItemId.flatMap { self.pod(forItemId: $0)?.id }.map { removed.contains($0) } ?? false
+        let pendingIsRemoved = pendingHoverPodId.map { removed.contains($0) } ?? false
+        if activeIsRemoved || activeItemPodIsRemoved || pendingIsRemoved {
             dismissActiveDrawer()
         }
         pinnedDrawerItemIds = pinnedDrawerItemIds.filter { itemId in

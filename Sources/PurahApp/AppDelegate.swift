@@ -123,6 +123,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self?.coordinator?.setInteractive(true, for: edge)
         }
 
+        store.onRequestDismissCanvas = { [weak self] edge in
+            guard let self else { return }
+            let targetEdges: [MountEdge] = edge.map { [$0] } ?? [.left, .right]
+            for targetEdge in targetEdges {
+                if !self.store.hasPinnedItem(on: targetEdge) {
+                    self.coordinator?.setInteractive(false, for: targetEdge)
+                    self.coordinator?.collapseCanvas(for: targetEdge)
+                }
+            }
+        }
+
         // Register global freeze/unfreeze hotkey shortcut
         GlobalHotKeyManager.shared.register(shortcut: store.hotKeyShortcut) { [weak self] in
             self?.toggleFreezeMode()
@@ -567,6 +578,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         alertDeliveryMonitor?.stop()
         SystemAudioLiveMonitor.shared.stop()
         HardwareVitalsService.shared.saveHistoryToDisk()
+        SystemClipboardSyncService.shared.flushPendingSave()
         store.savePersistentState()
         LaunchHealthMarker.noteCleanExit()
     }

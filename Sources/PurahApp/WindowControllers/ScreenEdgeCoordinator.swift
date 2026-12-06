@@ -133,7 +133,7 @@ public final class ScreenEdgeCoordinator {
             if isSculptingRails {
                 leftRailWindow?.setExpanded(true)
                 leftRailWindow?.setInteractive(true)
-            } else if store.hasPinnedItem(on: .left) || store.activePod?.edge == .left {
+            } else if store.hasPinnedItem(on: .left) || store.activePod?.edge == .left || store.isPendingDrawerActivation(on: .left) {
                 leftRailWindow?.setExpanded(true)
                 leftRailWindow?.setInteractive(true)
             } else {
@@ -156,7 +156,7 @@ public final class ScreenEdgeCoordinator {
             if isSculptingRails {
                 rightRailWindow?.setExpanded(true)
                 rightRailWindow?.setInteractive(true)
-            } else if store.hasPinnedItem(on: .right) || store.activePod?.edge == .right {
+            } else if store.hasPinnedItem(on: .right) || store.activePod?.edge == .right || store.isPendingDrawerActivation(on: .right) {
                 rightRailWindow?.setExpanded(true)
                 rightRailWindow?.setInteractive(true)
             } else {
@@ -265,9 +265,13 @@ public final class ScreenEdgeCoordinator {
     /// Dynamically collapses rail canvas back to 28pt compact width when drawers retract, saving ~20MB framebuffer memory
     public func collapseCanvas(for edge: MountEdge) {
         guard isDismissingEdge[edge] != true else { return }
+        let isSculptingRails = store.isLiveRailEditingMode
+            && !store.isRehearsingBreathingInSculptor
+            && !store.isOnboardingGuideShowingAmbientRail
         let hasActive = (store.activePod?.edge == edge) && (store.activeDrawerPodId != nil || store.activeDrawerItemId != nil)
         let hasPinned = store.hasPinnedItem(on: edge)
-        guard !hasActive && !hasPinned else { return }
+        let hasPending = store.isPendingDrawerActivation(on: edge)
+        guard !hasActive && !hasPinned && !hasPending && !isSculptingRails else { return }
 
         if edge == .left {
             leftRailWindow?.setExpanded(false)
@@ -296,6 +300,15 @@ public final class ScreenEdgeCoordinator {
         }
     }
 
+    /// Returns whether the rail window for the given edge is currently accepting mouse events.
+    public func isCanvasInteractive(for edge: MountEdge) -> Bool {
+        if edge == .left {
+            return !(leftRailWindow?.ignoresMouseEvents ?? true)
+        } else {
+            return !(rightRailWindow?.ignoresMouseEvents ?? true)
+        }
+    }
+
     public func dismissDrawer(for edge: MountEdge? = nil) {
         let targetEdges: [MountEdge] = (edge != nil) ? [edge!] : [.left, .right]
 
@@ -304,9 +317,11 @@ public final class ScreenEdgeCoordinator {
             let pod = activeId.flatMap { store.pod(forItemId: $0) }
             let isCurrentOnEdge = (pod?.edge == targetEdge) || (store.activePod?.edge == targetEdge)
             let isPinned = activeId.map { store.isItemPinned(id: $0) } ?? false
+            let isPendingOnEdge = store.isPendingDrawerActivation(on: targetEdge)
 
-            if isCurrentOnEdge && !isPinned {
+            if (isCurrentOnEdge && !isPinned) || isPendingOnEdge {
                 isDismissingEdge[targetEdge] = true
+                store.clearPendingDrawerActivation(for: targetEdge)
                 store.onDismissPreviewPanel?()
                 store.activePreviewScreenFrame = nil
                 store.activeDropdownScreenFrame = nil

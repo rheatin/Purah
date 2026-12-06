@@ -93,6 +93,9 @@ public final class EdgeMouseMonitor {
     private var activePortalEdge: MountEdge?
     private var currentDwellCandidatePodId: String?
     private var currentDwellEdge: MountEdge?
+    /// Tracks an edge whose rail canvas was silently pre-expanded to 580pt at the start of a hover dwell,
+    /// so we can collapse it back to 28pt if the dwell aborts without opening a drawer.
+    private var dwellPreExpandedEdge: MountEdge?
     private var lastCandidatePodId: String?
     private var candidateHoverStartTime: Date?
     private var wasAtAbsoluteBezel: Bool = false
@@ -163,13 +166,28 @@ public final class EdgeMouseMonitor {
         }
     }
 
-    public func cancelInitialDwell() {
+    public func cancelInitialDwell(collapsePreExpandedCanvas: Bool = true) {
         initialDwellTask?.cancel()
         initialDwellTask = nil
         dwellTelemetryTask?.cancel()
         dwellTelemetryTask = nil
         currentDwellCandidatePodId = nil
         currentDwellEdge = nil
+        if collapsePreExpandedCanvas {
+            collapsePreExpandedDwellCanvasIfIdle()
+        }
+    }
+
+    private func collapsePreExpandedDwellCanvasIfIdle() {
+        guard let edge = dwellPreExpandedEdge else { return }
+        dwellPreExpandedEdge = nil
+        let hasActive = (store.activePod?.edge == edge) && (store.activeDrawerPodId != nil || store.activeDrawerItemId != nil)
+        let hasPending = store.isPendingDrawerActivation(on: edge)
+        let hasPinned = store.hasPinnedItem(on: edge)
+        if !hasActive && !hasPending && !hasPinned {
+            coordinator?.setInteractive(false, for: edge)
+            coordinator?.collapseCanvas(for: edge)
+        }
     }
 
     public func cancelPortalHover() {
@@ -227,7 +245,11 @@ public final class EdgeMouseMonitor {
         }
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
-            if event.keyCode == 53 && (self.store.activeDrawerPodId != nil || self.store.activeDrawerItemId != nil) {
+            let hasActiveOrPendingDrawer = self.store.activeDrawerPodId != nil
+                || self.store.activeDrawerItemId != nil
+                || self.store.isPendingDrawerActivation(on: .left)
+                || self.store.isPendingDrawerActivation(on: .right)
+            if event.keyCode == 53 && hasActiveOrPendingDrawer {
                 let responderType = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
                 if !responderType.contains("Terminal") {
                     withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
@@ -240,7 +262,11 @@ public final class EdgeMouseMonitor {
         }
         globalKeyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return }
-            if event.keyCode == 53 && (self.store.activeDrawerPodId != nil || self.store.activeDrawerItemId != nil) {
+            let hasActiveOrPendingDrawer = self.store.activeDrawerPodId != nil
+                || self.store.activeDrawerItemId != nil
+                || self.store.isPendingDrawerActivation(on: .left)
+                || self.store.isPendingDrawerActivation(on: .right)
+            if event.keyCode == 53 && hasActiveOrPendingDrawer {
                 let responderType = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
                 if !responderType.contains("Terminal") {
                     Task { @MainActor [weak self] in
@@ -885,20 +911,46 @@ public final class EdgeMouseMonitor {
         let isInsideLeftDrawer = isPointInsideAnyDrawerCard(point: point, visibleRect: visibleRect, edge: .left)
         let isInsideRightDrawer = isPointInsideAnyDrawerCard(point: point, visibleRect: visibleRect, edge: .right)
 
+        let isPendingLeft = store.isPendingDrawerActivation(on: .left)
+        let isPendingRight = store.isPendingDrawerActivation(on: .right)
+        let maxCanvasW = Double(AmbientRailWindow.maxCanvasWidth)
+
+        let isInsidePendingLeft: Bool = {
+            guard isPendingLeft, isInVerticalBounds,
+                  let pendingFrame = store.pendingActivationCardFrame(
+                    for: .left,
+                    totalHeight: Double(visibleRect.height),
+                    windowWidth: maxCanvasW
+                  ) else { return false }
+            let winPoint = NSPoint(x: point.x - visibleRect.minX, y: point.y - visibleRect.minY)
+            return pendingFrame.contains(winPoint)
+        }()
+        let isInsidePendingRight: Bool = {
+            guard isPendingRight, isInVerticalBounds,
+                  let pendingFrame = store.pendingActivationCardFrame(
+                    for: .right,
+                    totalHeight: Double(visibleRect.height),
+                    windowWidth: maxCanvasW
+                  ) else { return false }
+            let windowMinX = visibleRect.maxX - CGFloat(maxCanvasW)
+            let winPoint = NSPoint(x: point.x - windowMinX, y: point.y - visibleRect.minY)
+            return pendingFrame.contains(winPoint)
+        }()
+
         let isDraggingFromDrawer = store.isDraggingFromDrawer
         let activeEdge = store.activePod?.edge
 
         let isDraggingActiveLeft = isDraggingFromDrawer && (activeEdge == .left || (activeEdge == nil && store.hasPinnedItem(on: .left)) || activeEdge == nil)
         let isDraggingActiveRight = isDraggingFromDrawer && (activeEdge == .right || (activeEdge == nil && store.hasPinnedItem(on: .right)) || activeEdge == nil)
 
-        let shouldBeInteractiveLeft = isAtLeftEdge || isInsideLeftDrawer || isDraggingActiveLeft
-        let shouldBeInteractiveRight = isAtRightEdge || isInsideRightDrawer || isDraggingActiveRight
+        let shouldBeInteractiveLeft = isAtLeftEdge || isInsideLeftDrawer || isInsidePendingLeft || isDraggingActiveLeft
+        let shouldBeInteractiveRight = isAtRightEdge || isInsideRightDrawer || isInsidePendingRight || isDraggingActiveRight
 
         let activeIdLeft = store.activeDrawerItemId ?? store.activeDrawerPodId
-        let isLeftActiveUnpinned = (store.activePod?.edge == .left) && (activeIdLeft != nil && !store.isItemPinned(id: activeIdLeft!))
+        let isLeftActiveUnpinned = ((store.activePod?.edge == .left) && (activeIdLeft != nil && !store.isItemPinned(id: activeIdLeft!))) || isPendingLeft
 
         let activeIdRight = store.activeDrawerItemId ?? store.activeDrawerPodId
-        let isRightActiveUnpinned = (store.activePod?.edge == .right) && (activeIdRight != nil && !store.isItemPinned(id: activeIdRight!))
+        let isRightActiveUnpinned = ((store.activePod?.edge == .right) && (activeIdRight != nil && !store.isItemPinned(id: activeIdRight!))) || isPendingRight
 
         // 1. Manage Left Rail independence
         if shouldBeInteractiveLeft {
@@ -906,6 +958,8 @@ public final class EdgeMouseMonitor {
             leftExitGraceTask = nil
             coordinator?.setInteractive(true, for: .left)
         } else if isLeftActiveUnpinned {
+            // Immediately restore click-through outside the drawer card even during the exit-grace window
+            coordinator?.setInteractive(false, for: .left)
             if leftExitGraceTask == nil {
                 leftExitGraceTask = Task { @MainActor [weak self] in
                     defer {
@@ -932,6 +986,8 @@ public final class EdgeMouseMonitor {
             rightExitGraceTask = nil
             coordinator?.setInteractive(true, for: .right)
         } else if isRightActiveUnpinned {
+            // Immediately restore click-through outside the drawer card even during the exit-grace window
+            coordinator?.setInteractive(false, for: .right)
             if rightExitGraceTask == nil {
                 rightExitGraceTask = Task { @MainActor [weak self] in
                     defer {
@@ -1090,7 +1146,7 @@ public final class EdgeMouseMonitor {
 
         // Hover dwell hysteresis: when moving between pods, require deliberate intent
         if candidate.id != lastCandidatePodId {
-            cancelInitialDwell()
+            cancelInitialDwell(collapsePreExpandedCanvas: dwellPreExpandedEdge != edge)
             lastCandidatePodId = candidate.id
             candidateHoverStartTime = now
         }
@@ -1156,7 +1212,7 @@ public final class EdgeMouseMonitor {
             case .pushForce:
                 // Mode 1: Push force breakthrough trigger (0ms instant trigger upon overcoming barrier)
                 if isPushForceBreakthrough {
-                    cancelInitialDwell()
+                    cancelInitialDwell(collapsePreExpandedCanvas: false)
                     activatePodDrawer(candidate: candidate, matched: matched, currentWindowY: currentWindowY, edge: edge)
                 }
                 return
@@ -1164,7 +1220,7 @@ public final class EdgeMouseMonitor {
             case .hoverDwell:
                 // Agile mode: 0ms instant trigger on hover
                 if store.edgeTriggerSensitivity == .agile {
-                    cancelInitialDwell()
+                    cancelInitialDwell(collapsePreExpandedCanvas: false)
                     activatePodDrawer(candidate: candidate, matched: matched, currentWindowY: currentWindowY, edge: edge)
                     return
                 }
@@ -1179,19 +1235,20 @@ public final class EdgeMouseMonitor {
 
                 // If hover duration already satisfies dwell requirement, trigger immediately
                 if hoverDuration >= requiredDwell {
-                    cancelInitialDwell()
+                    cancelInitialDwell(collapsePreExpandedCanvas: false)
                     activatePodDrawer(candidate: candidate, matched: matched, currentWindowY: currentWindowY, edge: edge)
                     return
                 }
 
                 // Launch asynchronous dwell timer to capture stationary hover
                 if initialDwellTask == nil || currentDwellCandidatePodId != candidate.id {
-                    cancelInitialDwell()
+                    cancelInitialDwell(collapsePreExpandedCanvas: dwellPreExpandedEdge != edge)
                     currentDwellCandidatePodId = candidate.id
                     currentDwellEdge = edge
 
                     // Pre-expand canvas silently on arrival so window frame is already 580pt before drawer spring
                     coordinator?.expandCanvas(for: edge)
+                    dwellPreExpandedEdge = edge
 
                     let remainingDwell = max(requiredDwell - hoverDuration, 0.02)
                     let candidateId = candidate.id
@@ -1219,9 +1276,12 @@ public final class EdgeMouseMonitor {
                     initialDwellTask = Task { @MainActor [weak self] in
                         try? await Task.sleep(for: .seconds(remainingDwell))
                         guard !Task.isCancelled, let self = self else { return }
-                        guard !self.isFrozen, !self.store.isRailsFrozen else { return }
-                        guard self.store.activeDrawerPodId == nil && self.store.activeDrawerItemId == nil else { return }
-                        guard self.store.edgeTriggerMode == .hoverDwell else { return }
+                        guard !self.isFrozen, !self.store.isRailsFrozen,
+                              self.store.activeDrawerPodId == nil && self.store.activeDrawerItemId == nil,
+                              self.store.edgeTriggerMode == .hoverDwell else {
+                            self.cancelInitialDwell()
+                            return
+                        }
 
                         // Re-verify that cursor still resides on edge and target pod
                         let currentPoint = self.customCurrentMouseLocation ?? NSEvent.mouseLocation
@@ -1293,6 +1353,9 @@ public final class EdgeMouseMonitor {
     }
 
     public func activatePodDrawer(candidate: SlotPod, matched: ResolvedPodLayoutItem, currentWindowY: CGFloat, edge: MountEdge) {
+        if dwellPreExpandedEdge == edge {
+            dwellPreExpandedEdge = nil
+        }
         if store.isGateTelemetryTrackingEnabled {
             let targetVal = (store.edgeTriggerMode == .hoverDwell)
                 ? max(Int(store.activeInitialDwellSeconds * 1000), 1)
