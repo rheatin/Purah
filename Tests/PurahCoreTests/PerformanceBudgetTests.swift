@@ -100,13 +100,28 @@ struct PerformanceBudgetTests {
         return user + sys
     }
 
-    @Test("Docked rail windows stay near-zero idle CPU with no runaway timers")
+    /// Samples process CPU % over `duration` using `getrusage(RUSAGE_SELF)`.
+    private static func sampleProcessCPUPercent(over duration: Duration) async throws -> Double {
+        let cpuBefore = currentProcessCPUSeconds()
+        let wallBefore = DispatchTime.now().uptimeNanoseconds
+        try await Task.sleep(for: duration)
+        let cpuDelta = max(currentProcessCPUSeconds() - cpuBefore, 0.0)
+        let wallDelta = max(Double(DispatchTime.now().uptimeNanoseconds - wallBefore) / 1_000_000_000.0, 0.001)
+        return (cpuDelta / wallDelta) * 100.0
+    }
+
+    @Test("Docked rail windows add near-zero idle CPU with no runaway timers")
     @MainActor
     func testDockedIdleCPUBudget() async throws {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let suiteName = TestDefaults.uniqueName("test_idle_cpu_budget")
         let defaults = TestDefaults.make(suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Measure the test-runner process baseline first so background work
+        // left over from earlier suites in a shared xctest run does not look
+        // like AmbientRailWindow idle cost.
+        let baselineCPUPercent = try await Self.sampleProcessCPUPercent(over: .milliseconds(500))
 
         let store = PurahWorkspaceStore(userDefaults: defaults)
         let leftWindow = AmbientRailWindow(edge: .left, screen: screen, store: store)
@@ -119,17 +134,16 @@ struct PerformanceBudgetTests {
         // Let initial layout and SwiftUI hosting settle before sampling idle CPU.
         try await Task.sleep(for: .milliseconds(250))
 
-        let cpuBefore = Self.currentProcessCPUSeconds()
-        let wallBefore = DispatchTime.now().uptimeNanoseconds
-        try await Task.sleep(for: .seconds(1))
-        let cpuDelta = max(Self.currentProcessCPUSeconds() - cpuBefore, 0.0)
-        let wallDelta = max(Double(DispatchTime.now().uptimeNanoseconds - wallBefore) / 1_000_000_000.0, 0.001)
-        let cpuPercent = (cpuDelta / wallDelta) * 100.0
+        let dockedCPUPercent = try await Self.sampleProcessCPUPercent(over: .seconds(1))
+        let addedCPUPercent = max(dockedCPUPercent - baselineCPUPercent, 0.0)
 
         // Generous ceiling for shared CI runners while catching runaway timers
         // or accidental TimelineView loops (which routinely burn 15-40% CPU).
-        #expect(cpuPercent < 8.0, "Docked idle CPU reached \(String(format: "%.2f", cpuPercent))%, budget is 8%")
-        print("Docked idle CPU (1s window): \(String(format: "%.2f", cpuPercent))%")
+        #expect(
+            addedCPUPercent < 8.0,
+            "Docked rail windows added \(String(format: "%.2f", addedCPUPercent))% CPU (baseline \(String(format: "%.2f", baselineCPUPercent))%, docked \(String(format: "%.2f", dockedCPUPercent))%), budget is 8%"
+        )
+        print("Docked idle CPU delta (1s window): +\(String(format: "%.2f", addedCPUPercent))% (baseline \(String(format: "%.2f", baselineCPUPercent))%, docked \(String(format: "%.2f", dockedCPUPercent))%)")
     }
 
     @Test("Revision-keyed rail layout cache stays O(1) across 1,000 hot-path queries")
