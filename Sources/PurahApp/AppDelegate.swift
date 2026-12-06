@@ -218,6 +218,55 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let command = PurahURLCommand.parse(url) else {
+                DiagnosticLogger.shared.info("URLScheme", "Ignored unrecognized URL: \(url.scheme ?? "nil")://\(url.host ?? "")")
+                continue
+            }
+            handleURLCommand(command)
+        }
+    }
+
+    public func handleURLCommand(_ command: PurahURLCommand) {
+        DiagnosticLogger.shared.info("URLScheme", "Executing URL command: \(command)")
+        switch command {
+        case .openDrawer(let podId):
+            guard store.pods.contains(where: { $0.id == podId && $0.isEnabled }) else { return }
+            store.activateDrawer(podId: podId)
+
+        case .closeDrawer:
+            store.dismissActiveDrawer()
+
+        case .toggleFreeze:
+            toggleFreezeMode()
+
+        case .openSettings(let tab, let pluginId):
+            let resolvedTab = tab.flatMap { PreferencesTab(rawValue: $0.lowercased()) } ?? .general
+            showPreferences(initialTab: resolvedTab, initialPluginId: pluginId)
+
+        case .createNote(let title, let content, let tag):
+            if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+                _ = notesPlugin.state.createNote(title: title, tag: tag, content: content)
+            }
+            if store.pods.contains(where: { $0.id == "notes" && $0.isEnabled }) {
+                store.activateDrawer(podId: "notes")
+            }
+
+        case .askAI(let prompt, let autoSend):
+            if store.pods.contains(where: { $0.id == "ai" && $0.isEnabled }) {
+                store.activateDrawer(podId: "ai")
+            }
+            if let aiPlugin = PluginRegistry.shared.plugin(for: "ai") as? AIAssistantPlugin {
+                if autoSend {
+                    aiPlugin.state.sendPrompt(prompt)
+                } else {
+                    aiPlugin.state.currentInputText = prompt
+                }
+            }
+        }
+    }
+
     @objc public func toggleFreezeMode() {
         store.toggleFreezeRails()
         let frozen = store.isRailsFrozen
