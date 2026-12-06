@@ -23,6 +23,10 @@ public final class VitalsPluginState: Sendable {
     /// Which metric the Processes inspector sorts and draws. Like
     /// `headerMetric`, this is a control selection, not disposable view state.
     public var processSortMetric: ProcessSortMetric
+    /// Ephemeral in-memory freeze for inspecting the process list without rows
+    /// jumping under the pointer. Intentionally never persisted to UserDefaults.
+    public var isProcessListPaused: Bool = false
+    public var frozenProcesses: [ProcessInfoItem] = []
     /// One range per dashboard. A tab compares several metrics against the
     /// same window, so the range belongs to the page, not to each band.
     /// "Never chosen" resolves to the default one-hour view; the Overview
@@ -79,6 +83,28 @@ public final class VitalsPluginState: Sendable {
     public func setProcessSortMetric(_ metric: ProcessSortMetric) {
         processSortMetric = metric
         storage.set(metric.rawValue, forKey: "processSortMetric")
+    }
+
+    public func toggleProcessListPause(currentProcesses: [ProcessInfoItem]) {
+        if isProcessListPaused {
+            resumeProcessList()
+        } else {
+            frozenProcesses = currentProcesses
+            isProcessListPaused = true
+        }
+    }
+
+    public func resumeProcessList() {
+        isProcessListPaused = false
+        frozenProcesses = []
+    }
+
+    public func displayedProcesses(live: [ProcessInfoItem]) -> [ProcessInfoItem] {
+        isProcessListPaused ? frozenProcesses : live
+    }
+
+    public func removeFrozenProcess(pid: Int32) {
+        frozenProcesses.removeAll { $0.id == pid }
     }
 
     public func scope(for tab: VitalsDashboardTab) -> VitalsTimeScope {

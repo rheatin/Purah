@@ -272,6 +272,46 @@ struct VitalsDrawerRenderTests {
         )
         let shortBitmap = try render(shortOverview, named: "overview-short.png")
         #expect(inkPixelCount(shortBitmap) > 500)
+
+        // Paused process list renders cleanly on both the Procs tab (filling
+        // down to the bottom band with zero clipping) and the Overview tab.
+        state.toggleProcessListPause(currentProcesses: manyProcesses)
+        #expect(state.isProcessListPaused)
+
+        state.dashboardTab = .processes
+        let pausedProcesses = HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: service,
+            historyOverride: [:]
+        )
+        let pausedProcessesBitmap = try render(pausedProcesses, named: "processes-paused.png")
+        #expect(inkPixelCount(pausedProcessesBitmap) > 500)
+        #expect(
+            inkPixelCount(pausedProcessesBitmap, in: bottomBand) > 100,
+            "the paused process list should fill the card down to its bottom edge"
+        )
+        #expect(
+            differingPixelCount(longProcessesBitmap, pausedProcessesBitmap) > 50,
+            "paused header chrome should visually distinguish paused state from live state"
+        )
+
+        state.dashboardTab = .overview
+        let pausedOverview = HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: service,
+            historyOverride: [
+                .cpu: fiveMinutes,
+                .gpu: fiveMinutes,
+                .ram: fiveMinutes,
+                .power: twelveHours
+            ],
+            batteryStateOverride: states
+        )
+        let pausedOverviewBitmap = try render(pausedOverview, named: "overview-paused.png")
+        #expect(inkPixelCount(pausedOverviewBitmap) > 500)
+        state.resumeProcessList()
     }
 
     private func points(

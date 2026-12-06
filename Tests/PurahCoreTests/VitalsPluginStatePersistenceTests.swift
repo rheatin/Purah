@@ -283,5 +283,107 @@ struct VitalsPluginStatePersistenceTests {
         #expect(state.headerMetric == .power)
         #expect(state.dashboardTab == .power)
     }
+
+    @Test("Pausing freezes the process snapshot, supports sorting and kill removal, and resumes cleanly")
+    func testProcessListPauseFreezeSortKillAndResume() throws {
+        let suite = TestDefaults.uniqueName("vitals_process_pause_lifecycle")
+        let (defaults, storage) = try makeStorage(suite: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let state = VitalsPluginState(storage: storage)
+        let initial = [
+            ProcessInfoItem(
+                id: 101,
+                name: "Compiler",
+                cpuPercent: 85.0,
+                memoryPercent: 1.5,
+                memoryMB: 800,
+                networkDownBytesPerSecond: 10_000,
+                networkUpBytesPerSecond: 2_000,
+                diskReadBytesPerSecond: 1_000_000,
+                diskWriteBytesPerSecond: 500_000,
+                energyWatts: 3.0
+            ),
+            ProcessInfoItem(
+                id: 202,
+                name: "Browser",
+                cpuPercent: 12.0,
+                memoryPercent: 14.0,
+                memoryMB: 7_200,
+                networkDownBytesPerSecond: 25_000_000,
+                networkUpBytesPerSecond: 3_000_000,
+                diskReadBytesPerSecond: 200_000,
+                diskWriteBytesPerSecond: 100_000,
+                energyWatts: 1.2
+            ),
+            ProcessInfoItem(
+                id: 303,
+                name: "Backup",
+                cpuPercent: 5.0,
+                memoryPercent: 2.0,
+                memoryMB: 1_024,
+                networkDownBytesPerSecond: 500_000,
+                networkUpBytesPerSecond: 50_000,
+                diskReadBytesPerSecond: 90_000_000,
+                diskWriteBytesPerSecond: 45_000_000,
+                energyWatts: 6.4
+            )
+        ]
+        let mutatedLive = [
+            ProcessInfoItem(
+                id: 999,
+                name: "FreshLiveProcess",
+                cpuPercent: 99.0,
+                memoryPercent: 20.0,
+                memoryMB: 10_000
+            )
+        ]
+
+        #expect(!state.isProcessListPaused)
+        #expect(state.displayedProcesses(live: initial).map(\.id) == [101, 202, 303])
+
+        // Pause captures the current snapshot and ignores later live mutations.
+        state.toggleProcessListPause(currentProcesses: initial)
+        #expect(state.isProcessListPaused)
+        #expect(state.frozenProcesses.map(\.id) == [101, 202, 303])
+        let frozen = state.displayedProcesses(live: mutatedLive)
+        #expect(frozen.map(\.id) == [101, 202, 303])
+
+        // Re-sorting across all 5 ProcessSortMetric dimensions works on the frozen snapshot.
+        #expect(ProcessInspectorRanking.ranked(frozen, by: .cpu, limit: 3).first?.id == 101)
+        #expect(ProcessInspectorRanking.ranked(frozen, by: .memory, limit: 3).first?.id == 202)
+        #expect(ProcessInspectorRanking.ranked(frozen, by: .network, limit: 3).first?.id == 202)
+        #expect(ProcessInspectorRanking.ranked(frozen, by: .disk, limit: 3).first?.id == 303)
+        #expect(ProcessInspectorRanking.ranked(frozen, by: .power, limit: 3).first?.id == 303)
+
+        // Killing a process while paused immediately drops it from the frozen list.
+        state.removeFrozenProcess(pid: 202)
+        #expect(state.displayedProcesses(live: mutatedLive).map(\.id) == [101, 303])
+
+        // Resuming clears frozen state and returns to live items immediately.
+        state.resumeProcessList()
+        #expect(!state.isProcessListPaused)
+        #expect(state.frozenProcesses.isEmpty)
+        #expect(state.displayedProcesses(live: mutatedLive).map(\.id) == [999])
+    }
+
+    @Test("Process list pause state is ephemeral and never persisted to UserDefaults")
+    func testProcessListPauseIsEphemeral() throws {
+        let suite = TestDefaults.uniqueName("vitals_process_pause_ephemeral")
+        let (defaults, storage) = try makeStorage(suite: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let state = VitalsPluginState(storage: storage)
+        state.toggleProcessListPause(currentProcesses: [
+            ProcessInfoItem(id: 42, name: "SnapshotApp", cpuPercent: 15.0, memoryPercent: 1.0, memoryMB: 256)
+        ])
+        state.save()
+        #expect(state.isProcessListPaused)
+        #expect(state.frozenProcesses.count == 1)
+
+        let reloaded = VitalsPluginState(storage: storage)
+        #expect(!reloaded.isProcessListPaused)
+        #expect(reloaded.frozenProcesses.isEmpty)
+    }
 }
 

@@ -516,11 +516,13 @@ public struct HardwareVitalsDrawerView: View {
             vitals.startMonitoring(interval: TimeInterval(state.samplingIntervalSeconds))
             // Every tab now has a process list under its instruments, so the
             // drawer keeps one process sample warm while it is on screen.
-            vitals.setProcessesTabVisible(true)
-            state.refreshMetrics(includeProcesses: true)
+            let shouldSampleProcesses = !state.isProcessListPaused
+            vitals.setProcessesTabVisible(shouldSampleProcesses)
+            state.refreshMetrics(includeProcesses: shouldSampleProcesses)
         }
         .onDisappear {
             vitals.isDrawerVisible = false
+            state.resumeProcessList()
             vitals.setProcessesTabVisible(false)
         }
     }
@@ -2660,7 +2662,7 @@ public struct HardwareVitalsDrawerView: View {
     ) -> some View {
         let metric = state.processSortMetric
         let contentHeight = max(availableHeight - 14, 0)
-        let processes = processesOverride ?? metrics.topProcesses
+        let processes = processesOverride ?? state.displayedProcesses(live: metrics.topProcesses)
         // The drawer decides whether the list scrolls; the scroll view itself
         // is lazy so all 500+ sampled processes are reachable without building
         // every row up front.
@@ -2684,20 +2686,13 @@ public struct HardwareVitalsDrawerView: View {
 
         return vitalsTile(tint: nil) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("vitals.topProcesses".localized)
                             .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                             .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                             .lineLimit(1)
-                        Text(String(
-                            format: "vitals.process.summary".localized,
-                            processes.count,
-                            state.samplingIntervalSeconds
-                        ))
-                        .font(.system(size: 7.5, design: .monospaced))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .lineLimit(1)
+                        processSummaryText(count: processes.count, fontSize: 7.5)
                     }
 
                     PurahSegmentedTabs(
@@ -2709,6 +2704,8 @@ public struct HardwareVitalsDrawerView: View {
                     ) { candidate in
                         state.setProcessSortMetric(candidate)
                     }
+
+                    processListPauseButton(liveProcesses: metrics.topProcesses)
                 }
 
                 if visibleRows.isEmpty {
@@ -2746,6 +2743,69 @@ public struct HardwareVitalsDrawerView: View {
         // so a minimum would let the tile stretch while its content stayed at
         // its natural height, leaving a void at the bottom of the card.
         .frame(height: max(availableHeight, 0), alignment: .top)
+    }
+
+    private func toggleProcessListPause(liveProcesses: [ProcessInfoItem]) {
+        let current = processesOverride ?? liveProcesses
+        state.toggleProcessListPause(currentProcesses: current)
+        vitals.setProcessesTabVisible(!state.isProcessListPaused)
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+    }
+
+    private func processSummaryText(count: Int, fontSize: CGFloat) -> some View {
+        let isPaused = state.isProcessListPaused
+        let summary = isPaused
+            ? String(format: "vitals.processes.pausedSummary".localized, count)
+            : String(format: "vitals.process.summary".localized, count, state.samplingIntervalSeconds)
+        return Text(summary)
+            .font(.system(size: fontSize, design: .monospaced))
+            .foregroundColor(
+                isPaused
+                    ? tokens.warningAccent.adaptiveInk(for: colorScheme)
+                    : tokens.hudSecondaryInk
+            )
+            .lineLimit(1)
+    }
+
+    private func processListPauseButton(liveProcesses: [ProcessInfoItem]) -> some View {
+        let isPaused = state.isProcessListPaused
+        let pauseTint = tokens.warningAccent.adaptiveInk(for: colorScheme)
+        let helpText = isPaused
+            ? "vitals.processes.resume.help".localized
+            : "vitals.processes.pause.help".localized
+        return Button {
+            toggleProcessListPause(liveProcesses: liveProcesses)
+        } label: {
+            Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(isPaused ? pauseTint : tokens.hudSecondaryInk)
+                .frame(width: 20, height: Self.scopeControlHeight)
+                .background(
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        style: .continuous
+                    )
+                    .fill(
+                        isPaused
+                            ? pauseTint.opacity(PurahHeaderMetrics.selectedFill)
+                            : tokens.hudPrimaryInk.opacity(0.06)
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        style: .continuous
+                    )
+                    .stroke(
+                        isPaused ? pauseTint.opacity(0.45) : tokens.cardBorder.opacity(0.45),
+                        lineWidth: 0.5
+                    )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.tactile)
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     private func processEmptyState(tint: Color) -> some View {
@@ -2806,7 +2866,7 @@ public struct HardwareVitalsDrawerView: View {
         metric: ProcessSortMetric
     ) -> some View {
         let rows = VitalsProcessListBudget.rowsThatFit(available: max(height - 12, 0))
-        let processes = processesOverride ?? metrics.topProcesses
+        let processes = processesOverride ?? state.displayedProcesses(live: metrics.topProcesses)
         let visibleRows = ProcessInspectorRanking.ranked(
             processes,
             by: metric,
@@ -2816,6 +2876,7 @@ public struct HardwareVitalsDrawerView: View {
         let scale = max(largest, 0.000_001)
 
         let tint = processAccent
+        let pauseTint = tokens.warningAccent.adaptiveInk(for: colorScheme)
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
@@ -2824,14 +2885,7 @@ public struct HardwareVitalsDrawerView: View {
                         .font(tokens.bodyFont(size: 9.5, weight: .bold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(String(
-                        format: "vitals.process.summary".localized,
-                        processes.count,
-                        state.samplingIntervalSeconds
-                    ))
-                    .font(.system(size: 7, design: .monospaced))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .lineLimit(1)
+                    processSummaryText(count: processes.count, fontSize: 7)
                 }
 
                 Text(metric.title)
@@ -2843,7 +2897,20 @@ public struct HardwareVitalsDrawerView: View {
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .fixedSize()
 
+                if state.isProcessListPaused {
+                    Text("vitals.processes.pausedBadge".localized)
+                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(pauseTint)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(pauseTint.opacity(0.16))
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .fixedSize()
+                }
+
                 Spacer(minLength: 4)
+
+                processListPauseButton(liveProcesses: metrics.topProcesses)
 
                 Button {
                     withAnimation(PurahMotionPolicy.tabSwitch) {
@@ -2971,6 +3038,9 @@ public struct HardwareVitalsDrawerView: View {
             if proc.id != 1 {
                 Button {
                     vitals.killProcess(pid: proc.id)
+                    if state.isProcessListPaused {
+                        state.removeFrozenProcess(pid: proc.id)
+                    }
                 } label: {
                     Image(systemName: "xmark.circle")
                         .font(.system(size: 10, weight: .semibold))
