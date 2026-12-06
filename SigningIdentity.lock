@@ -13,4 +13,4 @@
 #
 # SHA-1 of the DER-encoded leaf certificate (the same digest
 # `security find-identity -v -p codesigning` prints).
-PURAH_SIGNING_FINGERPRINT=db64b7e20ff13c3b0a4ca3b3ddce3826707155c9
+PURAH_SIGNING_FINGERPRINT=e015c86eeb0fa90dfeddd963199897b155f1ffc1
