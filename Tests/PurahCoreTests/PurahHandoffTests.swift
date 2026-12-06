@@ -282,18 +282,85 @@ struct PurahHandoffTests {
         #expect(receiverMock.received.first?.payload.sourcePluginId == jsManifest.id)
     }
 
-    // MARK: - C-ABI Example Plugin Handoff
+    // MARK: - C-ABI Plugin Handoff (Deterministic + Compiled Example)
 
-    @Test("Compiled example C-ABI plugin exposes handoff targets and receives text handoff")
+    nonisolated private static var builtExampleDylib: URL? {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let candidates = [
+            "Examples/PurahExamplePlugin/.build/release/libPurahExamplePlugin.dylib",
+            "Examples/PurahExamplePlugin/.build/debug/libPurahExamplePlugin.dylib"
+        ]
+        return candidates
+            .map { root.appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    @Test("DynamicABIPodPlugin exposes C-ABI handoff targets and delivers payload via receiveHandoffFn")
+    func testDynamicABIClosureHandoffRoundTrip() {
+        let store = makeIsolatedStore()
+        let manifest = PurahPluginManifest(
+            id: "test.handoff.cabi.plugin",
+            displayName: "C-ABI Handoff",
+            systemIcon: "cpu",
+            description: "C-ABI handoff test double",
+            defaultEdge: .right,
+            preferredZone: .goldenAction,
+            defaultColorHex: "#FF9500"
+        )
+
+        CABIHandOffCapture.reset()
+        let targetsFn: @convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>? = { _ in
+            CABIHandOffCapture.targetsCString
+        }
+        let receiveFn: @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32 = { _, targetPtr, payloadPtr in
+            let target = String(cString: targetPtr)
+            let payloadJSON = String(cString: payloadPtr)
+            return CABIHandOffCapture.record(targetId: target, payloadJSON: payloadJSON) ? 1 : 0
+        }
+
+        let plugin = DynamicABIPodPlugin(
+            manifest: manifest,
+            handoffTargetsFn: targetsFn,
+            receiveHandoffFn: receiveFn
+        )
+        let registry = PluginRegistry.shared
+        registry.register(plugin, store: store)
+        defer {
+            registry.unregister(id: manifest.id, store: store)
+            registry.unregisterCatalog(id: manifest.id)
+        }
+        store.pods = [manifest.makeDefaultSlotPod(isEnabled: true)]
+
+        #expect(plugin.handoffTargets.count == 1)
+        #expect(plugin.handoffTargets.first?.id == "ingest_c")
+
+        let delivered = PurahHandoffRouter.deliver(
+            .text("From C-ABI test", sourcePluginId: "clipboard"),
+            toPluginId: manifest.id,
+            targetId: "ingest_c",
+            store: store,
+            registry: registry
+        )
+        #expect(delivered)
+        #expect(CABIHandOffCapture.lastTargetId == "ingest_c")
+        #expect(CABIHandOffCapture.lastPayloadText == "From C-ABI test")
+    }
+
+    @Test(
+        "Compiled example C-ABI plugin exposes handoff targets and receives text handoff",
+        .enabled(if: PurahHandoffTests.builtExampleDylib != nil, "Build Examples/PurahExamplePlugin first")
+    )
     func testCompiledExamplePluginHandoff() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let releaseDylib = repoRoot.appendingPathComponent("Examples/PurahExamplePlugin/.build/release/libPurahExamplePlugin.dylib")
-        let debugDylib = repoRoot.appendingPathComponent("Examples/PurahExamplePlugin/.build/debug/libPurahExamplePlugin.dylib")
-        let dylibURL = FileManager.default.fileExists(atPath: releaseDylib.path) ? releaseDylib : debugDylib
-        try #require(FileManager.default.fileExists(atPath: dylibURL.path), "Build Examples/PurahExamplePlugin first")
+        let sourceDylib = try #require(Self.builtExampleDylib)
+        let copyDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-handoff-dylib-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: copyDir, withIntermediateDirectories: true)
+        let dylibURL = copyDir.appendingPathComponent(sourceDylib.lastPathComponent)
+        try FileManager.default.copyItem(at: sourceDylib, to: dylibURL)
+        defer { try? FileManager.default.removeItem(at: copyDir) }
 
         let store = makeIsolatedStore()
         let loader = PluginDynamicLoader(userDefaults: UserDefaults(suiteName: "com.purah.tests.handoff.dylib.\(UUID().uuidString)")!)
@@ -461,6 +528,48 @@ struct PurahHandoffTests {
         } else {
             Issue.record("Expected Send to… submenu entry")
         }
+    }
+}
+
+private enum CABIHandOffCapture {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _lastTargetId: String?
+    nonisolated(unsafe) private static var _lastPayloadText: String?
+
+    nonisolated(unsafe) static let targetsCString: UnsafePointer<CChar> = {
+        let json = #"[{"id":"ingest_c","title":"Ingest C","systemImage":"cpu","acceptedKinds":["text"],"autoExpandDrawer":false}]"#
+        return UnsafePointer(strdup(json)!)
+    }()
+
+    static var lastTargetId: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lastTargetId
+    }
+
+    static var lastPayloadText: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lastPayloadText
+    }
+
+    static func reset() {
+        lock.lock()
+        _lastTargetId = nil
+        _lastPayloadText = nil
+        lock.unlock()
+    }
+
+    static func record(targetId: String, payloadJSON: String) -> Bool {
+        guard let data = payloadJSON.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(PurahHandoffPayload.self, from: data) else {
+            return false
+        }
+        lock.lock()
+        _lastTargetId = targetId
+        _lastPayloadText = payload.text
+        lock.unlock()
+        return true
     }
 }
 
