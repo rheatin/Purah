@@ -325,27 +325,11 @@ public func purahRailBarStateJSON(contextJSON: UnsafePointer<CChar>) -> UnsafePo
 }
 
 @MainActor
-@_cdecl("purahCreateDrawerView")
-public func purahCreateDrawerView() -> UnsafeMutableRawPointer {
-    ZenViewSession.retain { session in
-        ZenDrawerView(session: session)
-    }
-}
-
-@MainActor
 @_cdecl("purahCreateDrawerViewWithContext")
 public func purahCreateDrawerViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer {
     let context = PurahExternalContext.decode(from: contextJSON)
     return ZenViewSession.retain(context: context) { session in
         ZenDrawerView(session: session)
-    }
-}
-
-@MainActor
-@_cdecl("purahCreateSettingsView")
-public func purahCreateSettingsView() -> UnsafeMutableRawPointer {
-    ZenViewSession.retain { session in
-        ZenSettingsView(session: session)
     }
 }
 
@@ -393,12 +377,6 @@ public func purahOnHeaderAction(
         PurahHostBridge.shared.performHaptic(pluginId: "com.example.focus", type: "alignment")
         ZenCounterState.shared.increment()
     }
-}
-
-@MainActor
-@_cdecl("purahOnRailBarTap")
-public func purahOnRailBarTap() {
-    ZenCounterState.shared.increment()
 }
 
 @MainActor

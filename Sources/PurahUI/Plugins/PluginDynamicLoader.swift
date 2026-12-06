@@ -30,7 +30,7 @@ public enum PluginDynamicLoadError: LocalizedError, Sendable {
         case .dlopenFailed(let msg):
             return "Failed to load dynamic library: \(msg)"
         case .missingEntrySymbol(let sym):
-            return "Missing plugin entry point symbol '\(sym)' or 'purahPluginManifestJSON'."
+            return "Missing required plugin entry point symbol '\(sym)'."
         case .invalidPluginType:
             return "Exported plugin instance or manifest JSON is invalid."
         case .compilationFailed(let log):
@@ -453,157 +453,121 @@ public final class PluginDynamicLoader {
 
         try verifyABIVersion(handle: handle, path: path)
 
-        // Strategy A: Direct PurahPodPlugin protocol conformance via createPlugin
-        if let sym = dlsym(handle, symbol) {
-            typealias InitFunc = @convention(c) () -> UnsafeMutableRawPointer?
-            let createFn = unsafeBitCast(sym, to: InitFunc.self)
-            guard let rawInstance = createFn() else {
-                throw PluginDynamicLoadError.nullEntryPoint(symbol)
-            }
+        // Zero-dependency C-ABI bridge (`purahPluginManifestJSON` + `purahCreateDrawerViewWithContext`)
+        guard let manifestSym = dlsym(handle, PurahPluginABI.manifestSymbol) else {
+            throw PluginDynamicLoadError.missingEntrySymbol(PurahPluginABI.manifestSymbol)
+        }
+        typealias ManifestFunc = @convention(c) () -> UnsafePointer<CChar>?
+        let manifestFn = unsafeBitCast(manifestSym, to: ManifestFunc.self)
+        guard let cString = manifestFn() else {
+            throw PluginDynamicLoadError.nullEntryPoint(PurahPluginABI.manifestSymbol)
+        }
+        let jsonString = String(cString: cString)
+        guard let jsonData = jsonString.data(using: .utf8),
+              let manifest = try? JSONDecoder().decode(PurahPluginManifest.self, from: jsonData) else {
+            throw PluginDynamicLoadError.invalidPluginType
+        }
+        guard PurahPluginFileStorage.isValidPluginId(manifest.id) else {
+            throw PluginDynamicLoadError.invalidPluginId(manifest.id)
+        }
+        guard !PurahPluginFileStorage.isReservedBuiltInId(manifest.id) else {
+            throw PluginDynamicLoadError.invalidPluginId(manifest.id)
+        }
+        try rejectDuplicate(id: manifest.id, path: path)
 
-            let unmanaged = Unmanaged<AnyObject>.fromOpaque(rawInstance)
-            if let plugin = unmanaged.takeRetainedValue() as? any PurahPodPlugin {
-                guard PurahPluginFileStorage.isValidPluginId(plugin.manifest.id) else {
-                    throw PluginDynamicLoadError.invalidPluginId(plugin.manifest.id)
-                }
-                guard !PurahPluginFileStorage.isReservedBuiltInId(plugin.manifest.id) else {
-                    throw PluginDynamicLoadError.invalidPluginId(plugin.manifest.id)
-                }
-                try rejectDuplicate(id: plugin.manifest.id, path: path)
-                if let bridgeSym = dlsym(handle, PurahPluginABISymbols.hostActionBridge) {
-                    typealias SetBridgeFunc = @convention(c) (PurahABIHostActionCallback) -> Void
-                    let setBridgeFn = unsafeBitCast(bridgeSym, to: SetBridgeFunc.self)
-                    setBridgeFn(purahHostActionBridgeDispatcher)
-                }
-                loadedHandles[plugin.manifest.id] = handle
-                loadedDylibPaths[plugin.manifest.id] = path
-                return plugin
-            }
+        if let bridgeSym = dlsym(handle, PurahPluginABISymbols.hostActionBridge) {
+            typealias SetBridgeFunc = @convention(c) (PurahABIHostActionCallback) -> Void
+            let setBridgeFn = unsafeBitCast(bridgeSym, to: SetBridgeFunc.self)
+            setBridgeFn(purahHostActionBridgeDispatcher)
         }
 
-        // Strategy B: Zero-dependency ABI C bridge (purahPluginManifestJSON + purahCreateDrawerView)
-        if let manifestSym = dlsym(handle, PurahPluginABI.manifestSymbol) {
-            typealias ManifestFunc = @convention(c) () -> UnsafePointer<CChar>?
-            let manifestFn = unsafeBitCast(manifestSym, to: ManifestFunc.self)
-            guard let cString = manifestFn() else {
-                throw PluginDynamicLoadError.nullEntryPoint(PurahPluginABI.manifestSymbol)
-            }
-            let jsonString = String(cString: cString)
-            guard let jsonData = jsonString.data(using: .utf8),
-                  let manifest = try? JSONDecoder().decode(PurahPluginManifest.self, from: jsonData) else {
-                throw PluginDynamicLoadError.invalidPluginType
-            }
-            guard PurahPluginFileStorage.isValidPluginId(manifest.id) else {
-                throw PluginDynamicLoadError.invalidPluginId(manifest.id)
-            }
-            guard !PurahPluginFileStorage.isReservedBuiltInId(manifest.id) else {
-                throw PluginDynamicLoadError.invalidPluginId(manifest.id)
-            }
-            try rejectDuplicate(id: manifest.id, path: path)
+        typealias ContextViewFunc = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer
+        typealias VoidFunc = @convention(c) () -> Void
 
-            if let bridgeSym = dlsym(handle, PurahPluginABISymbols.hostActionBridge) {
-                typealias SetBridgeFunc = @convention(c) (PurahABIHostActionCallback) -> Void
-                let setBridgeFn = unsafeBitCast(bridgeSym, to: SetBridgeFunc.self)
-                setBridgeFn(purahHostActionBridgeDispatcher)
-            }
+        guard let drawerViewSym = dlsym(handle, PurahPluginABISymbols.createDrawerViewWithContext) else {
+            throw PluginDynamicLoadError.missingEntrySymbol(PurahPluginABISymbols.createDrawerViewWithContext)
+        }
+        let drawerViewWithContextFn = unsafeBitCast(drawerViewSym, to: ContextViewFunc.self)
+        let settingsViewWithContextFn = dlsym(handle, PurahPluginABISymbols.createSettingsViewWithContext).map { unsafeBitCast($0, to: ContextViewFunc.self) }
+        let mountFn = dlsym(handle, PurahPluginABISymbols.onMount).map { unsafeBitCast($0, to: VoidFunc.self) }
+        let unmountFn = dlsym(handle, PurahPluginABISymbols.onUnmount).map { unsafeBitCast($0, to: VoidFunc.self) }
 
-            typealias ContextViewFunc = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer
-            typealias ZeroArgViewFunc = @convention(c) () -> UnsafeMutableRawPointer
-            typealias VoidFunc = @convention(c) () -> Void
+        // Optional capability symbols. Their absence is meaningful: a plugin
+        // that exports no stepped symbols has no stepped mode, and one with
+        // no colour symbols keeps the static manifest colour.
+        typealias JSONOutFunc = @convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?
+        typealias ContextOptionalViewFunc = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
+        typealias SteppedViewFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
 
-            let drawerViewWithContextFn = dlsym(handle, PurahPluginABISymbols.createDrawerViewWithContext).map { unsafeBitCast($0, to: ContextViewFunc.self) }
-            let drawerViewFn = dlsym(handle, PurahPluginABISymbols.createDrawerView).map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
+        let steppedItemsFn = dlsym(handle, PurahPluginABISymbols.steppedItems).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let steppedDrawerViewFn = dlsym(handle, PurahPluginABISymbols.createSteppedDrawerContentWithContext)
+            .map { unsafeBitCast($0, to: SteppedViewFunc.self) }
+        let steppedRowAccessoryFn = dlsym(handle, PurahPluginABISymbols.createSteppedRowAccessoryWithContext).map { unsafeBitCast($0, to: SteppedViewFunc.self) }
+        let overviewContentFn = dlsym(handle, PurahPluginABISymbols.createOverviewDrawerContentWithContext).map { unsafeBitCast($0, to: ContextOptionalViewFunc.self) }
+        let policyFn = dlsym(handle, PurahPluginABISymbols.decomposedPolicy).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let settingsSchemaJSONFn = dlsym(handle, PurahPluginABISymbols.settingsSchema).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        typealias SettingChangedFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void
+        let onSettingChangedFn = dlsym(handle, PurahPluginABISymbols.onSettingChanged).map { unsafeBitCast($0, to: SettingChangedFunc.self) }
 
-            let settingsViewWithContextFn = dlsym(handle, PurahPluginABISymbols.createSettingsViewWithContext).map { unsafeBitCast($0, to: ContextViewFunc.self) }
-            let settingsViewFn = dlsym(handle, PurahPluginABISymbols.createSettingsView).map { unsafeBitCast($0, to: ZeroArgViewFunc.self) }
+        let headerAccessoryJSONFn = dlsym(handle, PurahPluginABISymbols.headerAccessory).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let headerTrailingItemsJSONFn = dlsym(handle, PurahPluginABISymbols.headerTrailingItems).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        typealias HeaderActionFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void
+        let onHeaderActionFn = dlsym(handle, PurahPluginABISymbols.onHeaderAction).map { unsafeBitCast($0, to: HeaderActionFunc.self) }
 
-            let tapFn = dlsym(handle, PurahPluginABISymbols.onRailBarTap).map { unsafeBitCast($0, to: VoidFunc.self) }
-            let mountFn = dlsym(handle, PurahPluginABISymbols.onMount).map { unsafeBitCast($0, to: VoidFunc.self) }
-            let unmountFn = dlsym(handle, PurahPluginABISymbols.onUnmount).map { unsafeBitCast($0, to: VoidFunc.self) }
+        let railBarStateFn = dlsym(handle, PurahPluginABISymbols.railBarState).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let barColorFn = dlsym(handle, PurahPluginABISymbols.dynamicBarColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let accentColorFn = dlsym(handle, PurahPluginABISymbols.dynamicAccentColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
 
-            // Optional capability symbols. Their absence is meaningful: a plugin
-            // that exports no stepped symbols has no stepped mode, and one with
-            // no colour symbols keeps the static manifest colour.
-            typealias JSONOutFunc = @convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?
-            typealias ContextOptionalViewFunc = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
-            typealias SteppedViewFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
+        typealias UpdateViewFunc = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
+        typealias TapWithContextFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
+        typealias PollingFunc = @convention(c) (UnsafePointer<CChar>) -> Void
 
-            let steppedItemsFn = dlsym(handle, PurahPluginABISymbols.steppedItems).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let steppedDrawerViewFn = (dlsym(handle, PurahPluginABISymbols.createSteppedDrawerContentWithContext)
-                ?? dlsym(handle, PurahPluginABISymbols.createSteppedDrawerViewWithContext))
-                .map { unsafeBitCast($0, to: SteppedViewFunc.self) }
-            let steppedRowAccessoryFn = dlsym(handle, PurahPluginABISymbols.createSteppedRowAccessoryWithContext).map { unsafeBitCast($0, to: SteppedViewFunc.self) }
-            let overviewContentFn = dlsym(handle, PurahPluginABISymbols.createOverviewDrawerContentWithContext).map { unsafeBitCast($0, to: ContextOptionalViewFunc.self) }
-            let policyFn = dlsym(handle, PurahPluginABISymbols.decomposedPolicy).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let settingsSchemaJSONFn = dlsym(handle, PurahPluginABISymbols.settingsSchema).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            typealias SettingChangedFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void
-            let onSettingChangedFn = dlsym(handle, PurahPluginABISymbols.onSettingChanged).map { unsafeBitCast($0, to: SettingChangedFunc.self) }
+        let updateViewFn = dlsym(handle, PurahPluginABISymbols.updateContext).map { unsafeBitCast($0, to: UpdateViewFunc.self) }
+        let tapWithContextFn = dlsym(handle, PurahPluginABISymbols.onRailBarTapWithContext).map { unsafeBitCast($0, to: TapWithContextFunc.self) }
+        let pollingFn = dlsym(handle, PurahPluginABISymbols.onPollingTick).map { unsafeBitCast($0, to: PollingFunc.self) }
 
-            let headerAccessoryJSONFn = dlsym(handle, PurahPluginABISymbols.headerAccessory).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let headerTrailingItemsJSONFn = dlsym(handle, PurahPluginABISymbols.headerTrailingItems).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            typealias HeaderActionFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void
-            let onHeaderActionFn = dlsym(handle, PurahPluginABISymbols.onHeaderAction).map { unsafeBitCast($0, to: HeaderActionFunc.self) }
+        typealias AIResponseFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
+        let aiResponseFn = dlsym(handle, PurahPluginABISymbols.handleAIResponse).map { unsafeBitCast($0, to: AIResponseFunc.self) }
 
-            let railBarStateFn = dlsym(handle, PurahPluginABISymbols.railBarState).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let barColorFn = dlsym(handle, PurahPluginABISymbols.dynamicBarColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-            let accentColorFn = dlsym(handle, PurahPluginABISymbols.dynamicAccentColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
-
-            typealias UpdateViewFunc = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
-            typealias TapWithContextFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
-            typealias PollingFunc = @convention(c) (UnsafePointer<CChar>) -> Void
-
-            let updateViewFn = dlsym(handle, PurahPluginABISymbols.updateContext).map { unsafeBitCast($0, to: UpdateViewFunc.self) }
-            let tapWithContextFn = dlsym(handle, PurahPluginABISymbols.onRailBarTapWithContext).map { unsafeBitCast($0, to: TapWithContextFunc.self) }
-            let pollingFn = dlsym(handle, PurahPluginABISymbols.onPollingTick).map { unsafeBitCast($0, to: PollingFunc.self) }
-
-            typealias AIResponseFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
-            let aiResponseFn = dlsym(handle, PurahPluginABISymbols.handleAIResponse).map { unsafeBitCast($0, to: AIResponseFunc.self) }
-
-            // The policy is static, so resolve it once at load rather than
-            // calling into the plugin on every layout pass.
-            let declaredPolicy: PurahDecomposedPolicy? = policyFn.flatMap { fn in
-                PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
-                    .withJSONCString { cStr -> PurahDecomposedPolicy? in
-                        guard let out = fn(cStr) else { return nil }
-                        return PurahABIDecomposedPolicy.decode(String(cString: out))
-                    } ?? nil
-            }
-
-            let plugin = DynamicABIPodPlugin(
-                manifest: manifest,
-                railBarStateFn: railBarStateFn,
-                makeDrawerViewFn: drawerViewFn,
-                onRailTapFn: tapFn,
-                makeDrawerViewWithContextFn: drawerViewWithContextFn,
-                makeSettingsViewFn: settingsViewFn,
-                makeSettingsViewWithContextFn: settingsViewWithContextFn,
-                onMountFn: mountFn,
-                onUnmountFn: unmountFn,
-                steppedItemsFn: steppedItemsFn,
-                makeSteppedDrawerViewFn: steppedDrawerViewFn,
-                makeSteppedRowAccessoryFn: steppedRowAccessoryFn,
-                makeOverviewDrawerContentFn: overviewContentFn,
-                decomposedPolicyFn: policyFn,
-                settingsSchemaJSONFn: settingsSchemaJSONFn,
-                onSettingChangedFn: onSettingChangedFn,
-                headerAccessoryJSONFn: headerAccessoryJSONFn,
-                headerTrailingItemsJSONFn: headerTrailingItemsJSONFn,
-                onHeaderActionFn: onHeaderActionFn,
-                dynamicBarColorFn: barColorFn,
-                dynamicAccentColorFn: accentColorFn,
-                updateViewFn: updateViewFn,
-                onRailTapWithContextFn: tapWithContextFn,
-                onPollingTickFn: pollingFn,
-                aiResponseFn: aiResponseFn,
-                declaredDecomposedPolicy: declaredPolicy
-            )
-
-            loadedHandles[plugin.manifest.id] = handle
-            loadedDylibPaths[plugin.manifest.id] = path
-            return plugin
+        // The policy is static, so resolve it once at load rather than
+        // calling into the plugin on every layout pass.
+        let declaredPolicy: PurahDecomposedPolicy? = policyFn.flatMap { fn in
+            PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+                .withJSONCString { cStr -> PurahDecomposedPolicy? in
+                    guard let out = fn(cStr) else { return nil }
+                    return PurahABIDecomposedPolicy.decode(String(cString: out))
+                } ?? nil
         }
 
-        throw PluginDynamicLoadError.missingEntrySymbol(symbol)
+        let plugin = DynamicABIPodPlugin(
+            manifest: manifest,
+            railBarStateFn: railBarStateFn,
+            makeDrawerViewWithContextFn: drawerViewWithContextFn,
+            makeSettingsViewWithContextFn: settingsViewWithContextFn,
+            onMountFn: mountFn,
+            onUnmountFn: unmountFn,
+            steppedItemsFn: steppedItemsFn,
+            makeSteppedDrawerViewFn: steppedDrawerViewFn,
+            makeSteppedRowAccessoryFn: steppedRowAccessoryFn,
+            makeOverviewDrawerContentFn: overviewContentFn,
+            decomposedPolicyFn: policyFn,
+            settingsSchemaJSONFn: settingsSchemaJSONFn,
+            onSettingChangedFn: onSettingChangedFn,
+            headerAccessoryJSONFn: headerAccessoryJSONFn,
+            headerTrailingItemsJSONFn: headerTrailingItemsJSONFn,
+            onHeaderActionFn: onHeaderActionFn,
+            dynamicBarColorFn: barColorFn,
+            dynamicAccentColorFn: accentColorFn,
+            updateViewFn: updateViewFn,
+            onRailTapWithContextFn: tapWithContextFn,
+            onPollingTickFn: pollingFn,
+            aiResponseFn: aiResponseFn,
+            declaredDecomposedPolicy: declaredPolicy
+        )
+
+        loadedHandles[plugin.manifest.id] = handle
+        loadedDylibPaths[plugin.manifest.id] = path
+        return plugin
     }
 
     /// Unloads a dynamically loaded plugin handle.
@@ -640,15 +604,15 @@ public final class PluginDynamicLoader {
         }
     }
 
-    /// Rejects plugins built against an ABI newer than this host.
+    /// Requires plugins to export `purahPluginABIVersion` matching `PurahPluginABI.supportedMajorVersions`.
     private func verifyABIVersion(handle: UnsafeMutableRawPointer, path: String) throws {
         guard let sym = dlsym(handle, PurahPluginABI.versionSymbol) else {
-            return // Legacy plugin predating the version symbol.
+            throw PluginDynamicLoadError.missingEntrySymbol(PurahPluginABI.versionSymbol)
         }
         typealias VersionFunc = @convention(c) () -> UnsafePointer<CChar>?
         let versionFn = unsafeBitCast(sym, to: VersionFunc.self)
         guard let declared = versionFn().map({ String(cString: $0) }), !declared.isEmpty else {
-            return
+            throw PluginDynamicLoadError.nullEntryPoint(PurahPluginABI.versionSymbol)
         }
         guard PurahPluginABI.isCompatible(declared) else {
             throw PluginDynamicLoadError.incompatibleABI(found: declared, expected: PurahPluginABI.current)

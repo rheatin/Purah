@@ -89,16 +89,14 @@ struct ExternalPluginABITests {
         }
     }
 
-    @Test("ABI version negotiation accepts every supported generation")
+    @Test("ABI version negotiation accepts only current clean ABI v1")
     func testABIVersionCompatibility() {
-        #expect(PurahPluginABI.current == "3")
+        #expect(PurahPluginABI.current == "1")
         #expect(PurahPluginABI.isCompatible("1"))
         #expect(PurahPluginABI.isCompatible("1.0"))
-        #expect(PurahPluginABI.isCompatible("2"))
-        #expect(PurahPluginABI.isCompatible("2.0.1"))
-        #expect(PurahPluginABI.isCompatible("3"))
-        #expect(PurahPluginABI.isCompatible("3.7.2"))
-        #expect(!PurahPluginABI.isCompatible("4"))
+        #expect(PurahPluginABI.isCompatible("1.7.2"))
+        #expect(!PurahPluginABI.isCompatible("2"))
+        #expect(!PurahPluginABI.isCompatible("3"))
         #expect(!PurahPluginABI.isCompatible("0"))
         #expect(!PurahPluginABI.isCompatible("abc"))
         #expect(!PurahPluginABI.isCompatible(""))

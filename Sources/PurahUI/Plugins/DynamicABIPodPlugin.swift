@@ -805,11 +805,8 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public nonisolated let manifest: PurahPluginManifest
 
     private let railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let makeDrawerViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
-    private let onRailTapFn: (@convention(c) () -> Void)?
 
     private let makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
-    private let makeSettingsViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
     private let makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
     private let onMountFn: (@convention(c) () -> Void)?
     private let onUnmountFn: (@convention(c) () -> Void)?
@@ -854,10 +851,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public init(
         manifest: PurahPluginManifest,
         railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
-        makeDrawerViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
-        onRailTapFn: (@convention(c) () -> Void)? = nil,
         makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
-        makeSettingsViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
         makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
         onMountFn: (@convention(c) () -> Void)? = nil,
         onUnmountFn: (@convention(c) () -> Void)? = nil,
@@ -882,10 +876,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     ) {
         self.manifest = manifest
         self.railBarStateFn = railBarStateFn
-        self.makeDrawerViewFn = makeDrawerViewFn
-        self.onRailTapFn = onRailTapFn
         self.makeDrawerViewWithContextFn = makeDrawerViewWithContextFn
-        self.makeSettingsViewFn = makeSettingsViewFn
         self.makeSettingsViewWithContextFn = makeSettingsViewWithContextFn
         self.onMountFn = onMountFn
         self.onUnmountFn = onUnmountFn
@@ -964,18 +955,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
                 }
             )
         }
-        if let fn = makeDrawerViewFn {
-            return hosted(
-                payload: payload,
-                makeView: {
-                    let pointer = fn()
-                    return (
-                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
-                        pointer
-                    )
-                }
-            )
-        }
         return AnyView(EmptyView())
     }
 
@@ -990,18 +969,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
                 isSettingsView: true,
                 makeView: {
                     guard let pointer = payload.withJSONCString({ fnWithContext($0) }) else { return nil }
-                    return (
-                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
-                        pointer
-                    )
-                }
-            )
-        } else if let fn = makeSettingsViewFn {
-            customSettingsView = hosted(
-                payload: payload,
-                isSettingsView: true,
-                makeView: {
-                    let pointer = fn()
                     return (
                         Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
                         pointer
@@ -1151,9 +1118,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return
         }
 
-        if let fn = onRailTapFn {
-            fn()
-        }
         context.performHaptic(.levelChange)
         context.requestExpand()
     }

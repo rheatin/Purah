@@ -3,23 +3,18 @@ import Foundation
 
 /// Version of the zero-dependency C ABI an external plugin must target.
 ///
-/// Plugins export `purahPluginABIVersion` returning a C string. A missing
-/// symbol is treated as legacy ABI 1 so already-built developer plugins keep
-/// loading. A declared version outside `supportedMajorVersions` is rejected
-/// instead of being called through an incompatible function table.
+/// Every plugin must export `purahPluginABIVersion` returning a C string whose
+/// major number is in `supportedMajorVersions`. Missing or incompatible
+/// versions are rejected before any other symbol is resolved.
 ///
 /// The number is the *major* ABI generation, not the app version. It moves
 /// only when a change would break a plugin built against an older host.
 public enum PurahPluginABI {
     /// What this host advertises in `purahPluginABIVersion`.
-    public static let current = "3"
+    public static let current = "1"
 
-    /// Every plugin generation this host can still speak.
-    ///
-    /// v1 shipped the composite drawer. v2 added header, settings and stepped
-    /// surfaces. v3 added live context, themed tokens and the AI return leg.
-    /// All three are additive, so a v1 plugin is still safe to load.
-    public static let supportedMajorVersions: ClosedRange<Int> = 1...3
+    /// Plugin ABI major generations this host accepts.
+    public static let supportedMajorVersions: ClosedRange<Int> = 1...1
 
     public static let versionSymbol = PurahPluginABISymbols.version
     public static let manifestSymbol = PurahPluginABISymbols.manifest
@@ -94,11 +89,9 @@ public enum PurahPluginABISymbols {
 
     public static let railBarState = "purahRailBarStateJSON"
 
-    public static let createDrawerView = "purahCreateDrawerView"
     public static let createDrawerViewWithContext = "purahCreateDrawerViewWithContext"
     public static let updateContext = "purahUpdateContext"
 
-    public static let createSettingsView = "purahCreateSettingsView"
     public static let createSettingsViewWithContext = "purahCreateSettingsViewWithContext"
     public static let settingsSchema = "purahSettingsSchemaJSON"
     public static let onSettingChanged = "purahOnSettingChanged"
@@ -107,7 +100,6 @@ public enum PurahPluginABISymbols {
     public static let headerTrailingItems = "purahHeaderTrailingItemsJSON"
     public static let onHeaderAction = "purahOnHeaderAction"
 
-    public static let onRailBarTap = "purahOnRailBarTap"
     public static let onRailBarTapWithContext = "purahOnRailBarTapWithContext"
     public static let onMount = "purahOnMount"
     public static let onUnmount = "purahOnUnmount"
@@ -115,8 +107,6 @@ public enum PurahPluginABISymbols {
     public static let steppedItems = "purahSteppedItemsJSON"
     public static let createSteppedRowAccessoryWithContext = "purahCreateSteppedRowAccessoryWithContext"
     public static let createSteppedDrawerContentWithContext = "purahCreateSteppedDrawerContentWithContext"
-    /// Pre-v2 name. The loader accepts it as an alias of the content factory.
-    public static let createSteppedDrawerViewWithContext = "purahCreateSteppedDrawerViewWithContext"
     public static let createOverviewDrawerContentWithContext = "purahCreateOverviewDrawerContentWithContext"
     public static let decomposedPolicy = "purahDecomposedPolicyJSON"
 
@@ -127,10 +117,9 @@ public enum PurahPluginABISymbols {
 
     public static let all: [Descriptor] = [
         .init(name: manifest, requirement: .required, exampleExports: true),
-        .init(name: version, requirement: .recommended, exampleExports: true),
+        .init(name: version, requirement: .required, exampleExports: true),
         .init(name: hostActionBridge, requirement: .recommended, exampleExports: false),
         .init(name: createDrawerViewWithContext, requirement: .required, exampleExports: true),
-        .init(name: createDrawerView, requirement: .optional, exampleExports: true),
         .init(name: updateContext, requirement: .recommended, exampleExports: true),
         .init(name: railBarState, requirement: .recommended, exampleExports: true),
         .init(name: headerAccessory, requirement: .optional, exampleExports: true),
@@ -139,15 +128,12 @@ public enum PurahPluginABISymbols {
         .init(name: settingsSchema, requirement: .recommended, exampleExports: false),
         .init(name: onSettingChanged, requirement: .recommended, exampleExports: false),
         .init(name: createSettingsViewWithContext, requirement: .optional, exampleExports: true),
-        .init(name: createSettingsView, requirement: .optional, exampleExports: true),
         .init(name: steppedItems, requirement: .optional, exampleExports: true),
         .init(name: decomposedPolicy, requirement: .optional, exampleExports: true),
         .init(name: createSteppedRowAccessoryWithContext, requirement: .optional, exampleExports: true),
         .init(name: createSteppedDrawerContentWithContext, requirement: .optional, exampleExports: true),
-        .init(name: createSteppedDrawerViewWithContext, requirement: .optional, exampleExports: false),
         .init(name: createOverviewDrawerContentWithContext, requirement: .optional, exampleExports: true),
         .init(name: onRailBarTapWithContext, requirement: .optional, exampleExports: true),
-        .init(name: onRailBarTap, requirement: .optional, exampleExports: true),
         .init(name: onMount, requirement: .optional, exampleExports: true),
         .init(name: onUnmount, requirement: .optional, exampleExports: true),
         .init(name: dynamicBarColor, requirement: .optional, exampleExports: true),

@@ -11,9 +11,9 @@ import Foundation
 /// in `PurahPluginABI.supportedMajorVersions`, so an old plugin keeps loading
 /// while a new one can rely on `context.capabilities` instead of guessing.
 public enum PurahExternalPluginABI {
-    public static let current = "3"
+    public static let current = "1"
 
-    /// Capability names the v3 SDK knows about. The authoritative list is the
+    /// Capability names the v1 SDK knows about. The authoritative list is the
     /// host's `context.capabilities`; this is only the compile-time vocabulary.
     public static let capabilities: [String] = [
         "context.live",
@@ -517,7 +517,7 @@ public struct PurahExternalContext: Codable, Sendable {
 
     public init(
         pluginId: String,
-        hostABIVersion: String = "3",
+        hostABIVersion: String = "1",
         capabilities: [String] = PurahExternalPluginABI.capabilities,
         edge: String,
         railWidth: Double,
