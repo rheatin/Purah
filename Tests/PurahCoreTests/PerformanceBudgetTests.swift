@@ -124,6 +124,9 @@ struct PerformanceBudgetTests {
         let baselineCPUPercent = try await Self.sampleProcessCPUPercent(over: .milliseconds(500))
 
         let store = PurahWorkspaceStore(userDefaults: defaults)
+        // Match `testAmbientRailWindowCompactMemory`: measure the quiet docked
+        // rail without an active alert animation left over from earlier suites.
+        store.isAlertMasterEnabled = false
         let leftWindow = AmbientRailWindow(edge: .left, screen: screen, store: store)
         let rightWindow = AmbientRailWindow(edge: .right, screen: screen, store: store)
         defer {
@@ -131,19 +134,28 @@ struct PerformanceBudgetTests {
             rightWindow.close()
         }
 
-        // Let initial layout and SwiftUI hosting settle before sampling idle CPU.
-        try await Task.sleep(for: .milliseconds(250))
+        // Flush initial SwiftUI hosting layout before measuring steady-state
+        // idle CPU so cold first-frame rasterization on slow CI VMs does not
+        // spill into the idle sample.
+        leftWindow.contentView?.layoutSubtreeIfNeeded()
+        rightWindow.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
 
-        let dockedCPUPercent = try await Self.sampleProcessCPUPercent(over: .seconds(1))
+        // Sample two consecutive windows and use the quieter steady-state
+        // window: a runaway timer or TimelineView burns CPU in every window,
+        // whereas a one-shot GC or compositor flush only hits one.
+        let sample1 = try await Self.sampleProcessCPUPercent(over: .milliseconds(600))
+        let sample2 = try await Self.sampleProcessCPUPercent(over: .milliseconds(600))
+        let dockedCPUPercent = min(sample1, sample2)
         let addedCPUPercent = max(dockedCPUPercent - baselineCPUPercent, 0.0)
 
         // Generous ceiling for shared CI runners while catching runaway timers
         // or accidental TimelineView loops (which routinely burn 15-40% CPU).
         #expect(
             addedCPUPercent < 8.0,
-            "Docked rail windows added \(String(format: "%.2f", addedCPUPercent))% CPU (baseline \(String(format: "%.2f", baselineCPUPercent))%, docked \(String(format: "%.2f", dockedCPUPercent))%), budget is 8%"
+            "Docked rail windows added \(String(format: "%.2f", addedCPUPercent))% steady-state CPU (baseline \(String(format: "%.2f", baselineCPUPercent))%, windows \(String(format: "%.2f", sample1))% / \(String(format: "%.2f", sample2))%), budget is 8%"
         )
-        print("Docked idle CPU delta (1s window): +\(String(format: "%.2f", addedCPUPercent))% (baseline \(String(format: "%.2f", baselineCPUPercent))%, docked \(String(format: "%.2f", dockedCPUPercent))%)")
+        print("Docked idle CPU delta: +\(String(format: "%.2f", addedCPUPercent))% (baseline \(String(format: "%.2f", baselineCPUPercent))%, windows \(String(format: "%.2f", sample1))% / \(String(format: "%.2f", sample2))%)")
     }
 
     @Test("Revision-keyed rail layout cache stays O(1) across 1,000 hot-path queries")
