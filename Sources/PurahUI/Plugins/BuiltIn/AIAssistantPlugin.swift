@@ -423,6 +423,39 @@ public struct AIAssistantPluginSettingsView: View {
     }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
+    private var isCustomCLI: Bool { state.selectedCLI == .custom }
+
+    private var resolvedCLIPath: String? {
+        AIAssistantService.shared.resolveCLIPath(
+            for: state.selectedCLI,
+            customPath: isCustomCLI ? state.customCLIPath : nil
+        )
+    }
+
+    private var defaultCLIInvocation: String {
+        state.selectedCLI.convention.fresh
+    }
+
+    private var cliPathBinding: Binding<String> {
+        Binding(
+            get: {
+                let override = state.customCLIPath
+                return override.isEmpty ? (resolvedCLIPath ?? "") : override
+            },
+            set: { state.customCLIPath = $0 }
+        )
+    }
+
+    private var cliArgumentsBinding: Binding<String> {
+        Binding(
+            get: {
+                let override = state.customCLIArguments
+                return override.isEmpty ? defaultCLIInvocation : override
+            },
+            set: { state.setCustomCLIArguments($0, inferred: false) }
+        )
+    }
+
     public init(state: AIAssistantPluginState, store: PurahWorkspaceStore) {
         self.state = state
         self.store = store
@@ -766,13 +799,15 @@ public struct AIAssistantPluginSettingsView: View {
                     .frame(width: 110, alignment: .leading)
 
                 customInputCapsule {
-                    TextField("Path override or custom binary", text: $state.customCLIPath)
+                    TextField("Path override or custom binary", text: cliPathBinding)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11))
                         // The path is the strongest hint available: the binary's
                         // name, then its own --help, decide how it is called.
                         .onChange(of: state.customCLIPath) { _, _ in
-                            scheduleTemplateInference()
+                            if isCustomCLI {
+                                scheduleTemplateInference()
+                            }
                         }
                 }
 
@@ -799,7 +834,7 @@ public struct AIAssistantPluginSettingsView: View {
                 .accessibilityLabel("help.browseExecutable".localized)
             }
 
-            // Arguments Template Row
+            // Invocation Row
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text("ai.settings.argumentsTemplate".localized)
@@ -808,21 +843,15 @@ public struct AIAssistantPluginSettingsView: View {
                         .frame(width: 110, alignment: .leading)
 
                     customInputCapsule {
-                        TextField(
-                            "e.g. {prompt} or run {prompt}",
-                            text: Binding(
-                                get: { state.customCLIArguments },
-                                set: { state.setCustomCLIArguments($0, inferred: false) }
-                            )
-                        )
+                        TextField("e.g. {prompt} or run {prompt}", text: cliArgumentsBinding)
                             .textFieldStyle(.plain)
                             .font(.system(size: 11))
                     }
 
-                    // A custom CLI's flags are the one thing the user cannot
-                    // guess and the binary will not tell them twice. Reading
-                    // `--help` answers it from the binary itself.
-                    if state.selectedCLI == .custom {
+                    if isCustomCLI {
+                        // A custom CLI's flags are the one thing the user cannot
+                        // guess and the binary will not tell them twice. Reading
+                        // `--help` answers it from the binary itself.
                         Button {
                             inferTemplatesFromHelp()
                         } label: {
@@ -857,33 +886,35 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                 }
 
-                if let notice = inferTemplateNotice {
-                    HStack(alignment: .top, spacing: 5) {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 9))
-                        Text(notice)
-                            .font(.system(size: 9))
-                            .fixedSize(horizontal: false, vertical: true)
+                if isCustomCLI {
+                    if let notice = inferTemplateNotice {
+                        HStack(alignment: .top, spacing: 5) {
+                            Image(systemName: "info.circle")
+                                .font(.system(size: 9))
+                            Text(notice)
+                                .font(.system(size: 9))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.leading, 118)
                     }
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .padding(.leading, 118)
-                }
 
-                if inferredTemplates.count > 1 {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("ai.inferTemplate.fromHelp".localized)
-                            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                        LazyVGrid(
-                            columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
-                            spacing: 5
-                        ) {
-                            ForEach(inferredTemplates) { candidate in
-                                inferredTemplatePill(candidate)
+                    if inferredTemplates.count > 1 {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("ai.inferTemplate.fromHelp".localized)
+                                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                            LazyVGrid(
+                                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                                spacing: 5
+                            ) {
+                                ForEach(inferredTemplates) { candidate in
+                                    inferredTemplatePill(candidate)
+                                }
                             }
                         }
+                        .padding(.leading, 118)
                     }
-                    .padding(.leading, 118)
                 }
 
                 // 2x2 Quick-Fill Preset Chips Grid
@@ -901,7 +932,7 @@ public struct AIAssistantPluginSettingsView: View {
             }
 
             // Status Pill Footer
-            let resolvedPath = AIAssistantService.shared.resolveCLIPath(for: state.selectedCLI, customPath: state.customCLIPath)
+            let resolvedPath = resolvedCLIPath
             let isFound = resolvedPath != nil
             HStack(spacing: 6) {
                 Image(systemName: isFound ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")

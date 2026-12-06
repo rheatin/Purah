@@ -51,15 +51,16 @@ public struct AIAssistantAvailability: Sendable, Equatable {
 
         case .localCLI:
             let cli = AICLIExecutable.resolved(fromStored: storage.string(forKey: "selectedCLI"))
+            let harness = CLIHarnessStore.harness(for: cli, in: storage)
             let path = AIAssistantService.shared.resolveCLIPath(
                 for: cli,
-                customPath: storage.string(forKey: "customCLIPath")
+                customPath: harness.path
             )
             guard let path else {
                 return AIAssistantAvailability(
                     provider: provider,
                     state: .unavailable,
-                    detail: cli == .custom ? storage.string(forKey: "customCLIPath") : cli.executableName
+                    detail: cli == .custom ? harness.path : cli.executableName
                 )
             }
             return AIAssistantAvailability(

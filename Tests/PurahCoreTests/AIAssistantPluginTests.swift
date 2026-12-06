@@ -706,6 +706,143 @@ struct AIAssistantPluginTests {
         #expect(args3 == ["Direct prompt"])
     }
 
+    @Test("A CLI harness belongs to the pill it was entered under")
+    func testCLIHarnessIsPerPill() {
+        let suiteName = TestDefaults.uniqueName("test_cli_harness_per_pill")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storage = ScopedPluginStorage(pluginId: "ai_per_pill", defaults: defaults)
+        let state = AIAssistantPluginState(storage: storage)
+
+        state.selectedCLI = .custom
+        state.customCLIPath = "/tmp/purah-custom-agent"
+        state.setCustomCLIArguments("--print {prompt}", inferred: false)
+
+        // Switching to a built-in must show that CLI's own defaults, not the
+        // harness typed for Custom.
+        state.selectedCLI = .claude
+        #expect(state.customCLIPath.isEmpty)
+        #expect(state.customCLIArguments.isEmpty)
+
+        let claudeArgs = AIAssistantService.resolveCLIArguments(
+            executable: state.selectedCLI,
+            cliPath: "/usr/local/bin/claude",
+            customCLIArguments: state.customCLIArguments,
+            promptText: "hello"
+        )
+        #expect(claudeArgs.contains("--output-format"))
+        #expect(!claudeArgs.contains("--print"))
+
+        state.selectedCLI = .codex
+        #expect(state.customCLIPath.isEmpty)
+        #expect(state.customCLIArguments.isEmpty)
+
+        // The Custom row survives the round trip.
+        state.selectedCLI = .custom
+        #expect(state.customCLIPath == "/tmp/purah-custom-agent")
+        #expect(state.customCLIArguments == "--print {prompt}")
+
+        let reopened = AIAssistantPluginState(storage: storage)
+        reopened.selectedCLI = .custom
+        #expect(reopened.customCLIPath == "/tmp/purah-custom-agent")
+        #expect(reopened.customCLIArguments == "--print {prompt}")
+    }
+
+    @Test("A legacy pair filed under the selected pill moves back to Custom")
+    func testMisplacedHarnessIsMovedBackToCustom() {
+        let suiteName = TestDefaults.uniqueName("test_cli_harness_misplaced")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storage = ScopedPluginStorage(pluginId: "ai_misplaced", defaults: defaults)
+
+        storage.set(AICLIExecutable.custom.rawValue, forKey: "selectedCLI")
+        storage.set("/Users/char/.local/bin/agy", forKey: "customCLIPath")
+        storage.set("--print {prompt}", forKey: "customCLIArguments")
+        storage.set("inferred", forKey: "customCLIArgumentsSource")
+        // What the first per-pill build wrote: the legacy pair under Pi.
+        storage.setCodable(
+            [
+                AICLIExecutable.pi.rawValue: CLIHarnessSettings(
+                    path: "/Users/char/.local/bin/agy",
+                    arguments: "--print {prompt}",
+                    argumentsAreInferred: true
+                )
+            ],
+            forKey: CLIHarnessStore.storageKey
+        )
+
+        let state = AIAssistantPluginState(storage: storage)
+
+        #expect(state.customCLIPath == "/Users/char/.local/bin/agy")
+        #expect(state.customCLIArguments == "--print {prompt}")
+
+        state.selectedCLI = .pi
+        #expect(state.customCLIPath.isEmpty)
+        #expect(state.customCLIArguments.isEmpty)
+    }
+
+    @Test("Settings snapshots read the selected CLI's own harness")
+    func testSettingsSnapshotUsesSelectedCLIHarness() {
+        let suiteName = TestDefaults.uniqueName("test_snapshot_per_pill")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storage = ScopedPluginStorage(pluginId: "ai_snapshot_per_pill", defaults: defaults)
+
+        storage.set(AIProviderKind.localCLI.rawValue, forKey: "selectedProvider")
+        storage.set(AICLIExecutable.codex.rawValue, forKey: "selectedCLI")
+        storage.setCodable(
+            [
+                AICLIExecutable.custom.rawValue: CLIHarnessSettings(
+                    path: "/tmp/agy",
+                    arguments: "--print {prompt}"
+                ),
+                AICLIExecutable.codex.rawValue: CLIHarnessSettings(
+                    path: "/opt/homebrew/bin/codex",
+                    arguments: "exec --json {prompt}"
+                )
+            ],
+            forKey: CLIHarnessStore.storageKey
+        )
+
+        let snapshot = AISettingsSnapshot.load(
+            storage: storage,
+            secretStore: InMemorySecretStore()
+        )
+        #expect(snapshot.cli == .codex)
+        #expect(snapshot.customCLIPath == "/opt/homebrew/bin/codex")
+        #expect(snapshot.customCLIArguments == "exec --json {prompt}")
+    }
+
+    @Test("Pre-migration legacy custom path does not leak onto a built-in CLI snapshot")
+    func testPreMigrationLegacyCustomPathDoesNotLeakOntoBuiltInSnapshot() {
+        let suiteName = TestDefaults.uniqueName("test_snapshot_legacy_isolation")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storage = ScopedPluginStorage(pluginId: "ai_snapshot_legacy", defaults: defaults)
+
+        storage.set(AIProviderKind.localCLI.rawValue, forKey: "selectedProvider")
+        storage.set(AICLIExecutable.pi.rawValue, forKey: "selectedCLI")
+        storage.set("/Users/char/.local/bin/agy", forKey: "customCLIPath")
+        storage.set("--print {prompt}", forKey: "customCLIArguments")
+
+        let piSnapshot = AISettingsSnapshot.load(
+            storage: storage,
+            secretStore: InMemorySecretStore()
+        )
+        #expect(piSnapshot.cli == .pi)
+        #expect(piSnapshot.customCLIPath == "")
+        #expect(piSnapshot.customCLIArguments == "")
+
+        storage.set(AICLIExecutable.custom.rawValue, forKey: "selectedCLI")
+        let customSnapshot = AISettingsSnapshot.load(
+            storage: storage,
+            secretStore: InMemorySecretStore()
+        )
+        #expect(customSnapshot.cli == .custom)
+        #expect(customSnapshot.customCLIPath == "/Users/char/.local/bin/agy")
+        #expect(customSnapshot.customCLIArguments == "--print {prompt}")
+    }
+
     @Test("Session retention pruning and star protection immunity")
     func testSessionRetentionAndPruning() {
         let isolated = TestDefaults.make("test_ai_retention")

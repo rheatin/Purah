@@ -98,12 +98,14 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         let provider = AIProviderKind(rawValue: storage.string(forKey: "selectedProvider") ?? "")
             ?? .appleIntelligence
         let cli = AICLIExecutable.resolved(fromStored: storage.string(forKey: "selectedCLI"))
+        let harness = CLIHarnessStore.harness(for: cli, in: storage)
 
         return resolve(
             provider: provider,
             cli: cli,
-            customCLIPath: storage.string(forKey: "customCLIPath"),
-            customCLIArguments: storage.string(forKey: "customCLIArguments"),
+            customCLIPath: harness.path,
+            customCLIArguments: harness.arguments,
+            customCLIArgumentsAreInferred: harness.argumentsAreInferred,
             openAIAPIKey: secretStore.secret(forKey: "ai.openAIAPIKey"),
             anthropicAPIKey: secretStore.secret(forKey: "ai.anthropicAPIKey"),
             openAIBaseURL: storage.string(forKey: "openAIBaseURL"),
