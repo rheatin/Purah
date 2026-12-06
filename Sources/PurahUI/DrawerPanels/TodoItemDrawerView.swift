@@ -283,7 +283,7 @@ public struct TodoItemDrawerView: View {
         entries.append(.separator("todo-configure-group"))
         entries.append(.item(PurahDropdownItem(
             id: "todo-configure",
-            title: "Configure Reminders...",
+            title: String(format: "contextMenu.configure".localized, "Todos"),
             systemImage: "gearshape",
             showsCheckmark: false,
             action: { store.openPluginSettings(id: "todo") }

@@ -883,6 +883,30 @@ public struct AIAssistantPluginSettingsView: View {
                         .disabled(isInferringTemplates)
                         .help("help.inferTemplate".localized)
                         .accessibilityLabel("ai.inferTemplate".localized)
+                    } else if state.hasCustomCLIHarnessOverride {
+                        Button {
+                            state.resetCurrentCLIHarness()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 9))
+                                Text("ai.settings.resetHarness".localized)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(tokens.hudPrimaryInk.opacity(0.06))
+                            .cornerRadius(6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
+                            )
+                        }
+                        .buttonStyle(.tactile)
+                        .help("help.resetCLIHarness".localized)
+                        .accessibilityLabel("ai.settings.resetHarness".localized)
                     }
                 }
 

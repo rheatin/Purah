@@ -149,6 +149,16 @@ public final class AIAssistantPluginState: Sendable {
         }
     }
 
+    public var hasCustomCLIHarnessOverride: Bool {
+        !harness(for: selectedCLI).isEmpty
+    }
+
+    public func resetCurrentCLIHarness() {
+        updateHarness(for: selectedCLI) {
+            $0 = .empty
+        }
+    }
+
     private func harness(for cli: AICLIExecutable) -> CLIHarnessSettings {
         cliHarnesses[cli.rawValue] ?? .empty
     }

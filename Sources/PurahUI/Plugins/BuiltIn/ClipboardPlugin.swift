@@ -1145,7 +1145,7 @@ public struct ClipboardFullDrawerView: View {
         var entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "clipboard-favorite",
-                title: item.isFavorite ? "Unstar Item" : "Star Item",
+                title: (item.isFavorite ? "contextMenu.clipboard.unstarItem" : "contextMenu.clipboard.starItem").localized,
                 showsCheckmark: false,
                 action: {
                     state.toggleFavorite(id: item.id)
@@ -1155,7 +1155,7 @@ public struct ClipboardFullDrawerView: View {
             .separator("clipboard-copy-group"),
             .item(PurahDropdownItem(
                 id: "clipboard-copy",
-                title: "Copy to Clipboard",
+                title: "contextMenu.clipboard.copyToClipboard".localized,
                 showsCheckmark: false,
                 action: {
                     state.copyItem(item)
@@ -1167,7 +1167,7 @@ public struct ClipboardFullDrawerView: View {
         if case .text(let text) = item.type {
             entries.append(.item(PurahDropdownItem(
                 id: "clipboard-save-note",
-                title: "Save to Quick Notes",
+                title: "contextMenu.clipboard.saveToQuickNotes".localized,
                 showsCheckmark: false,
                 action: {
                     guard let notes = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
@@ -1182,7 +1182,7 @@ public struct ClipboardFullDrawerView: View {
         if let snippet = item.swiftUIColorSnippet {
             entries.append(.item(PurahDropdownItem(
                 id: "clipboard-copy-swift",
-                title: "Copy as SwiftUI Code (\(snippet))",
+                title: String(format: "contextMenu.clipboard.copySwiftUICode".localized, snippet),
                 showsCheckmark: false,
                 action: {
                     NSPasteboard.general.clearContents()
@@ -1195,7 +1195,7 @@ public struct ClipboardFullDrawerView: View {
         entries.append(.separator("clipboard-delete-group"))
         entries.append(.item(PurahDropdownItem(
             id: "clipboard-delete",
-            title: "Delete",
+            title: "contextMenu.clipboard.delete".localized,
             systemImage: "trash",
             isDestructive: true,
             showsCheckmark: false,

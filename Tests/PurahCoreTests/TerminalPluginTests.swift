@@ -332,7 +332,8 @@ struct TerminalPluginTests {
             if case .item(let item) = entry { return item }
             return nil
         }
-        #expect(items.map(\.title) == ["Copy", "Paste", "Select All", "Clear Buffer"])
+        #expect(items.map(\.id) == ["terminal-copy", "terminal-paste", "terminal-select-all", "terminal-clear"])
+        #expect(items.allSatisfy { !$0.title.isEmpty })
         #expect(items.first(where: { $0.id == "terminal-copy" })?.isDisabled == true)
 
         // Simulate ⌘A (Select All)

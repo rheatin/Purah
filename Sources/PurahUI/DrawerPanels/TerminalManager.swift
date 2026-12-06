@@ -228,7 +228,7 @@ open class PurahTerminalView: LocalProcessTerminalView {
         return [
             .item(PurahDropdownItem(
                 id: "terminal-copy",
-                title: "Copy",
+                title: "contextMenu.terminal.copy".localized,
                 systemImage: "doc.on.doc",
                 isDisabled: !hasSelection,
                 showsCheckmark: false,
@@ -236,7 +236,7 @@ open class PurahTerminalView: LocalProcessTerminalView {
             )),
             .item(PurahDropdownItem(
                 id: "terminal-paste",
-                title: "Paste",
+                title: "contextMenu.terminal.paste".localized,
                 systemImage: "doc.on.clipboard",
                 showsCheckmark: false,
                 action: { [weak self] in self?.pasteAction() }
@@ -244,14 +244,14 @@ open class PurahTerminalView: LocalProcessTerminalView {
             .separator("terminal-edit-sep"),
             .item(PurahDropdownItem(
                 id: "terminal-select-all",
-                title: "Select All",
+                title: "contextMenu.terminal.selectAll".localized,
                 systemImage: "selection.pin.in.out",
                 showsCheckmark: false,
                 action: { [weak self] in self?.selectAllAction() }
             )),
             .item(PurahDropdownItem(
                 id: "terminal-clear",
-                title: "Clear Buffer",
+                title: "contextMenu.terminal.clearBuffer".localized,
                 systemImage: "trash",
                 showsCheckmark: false,
                 action: { [weak self] in self?.clearBufferAction() }

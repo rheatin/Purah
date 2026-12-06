@@ -406,7 +406,7 @@ public struct SteppedRailContainerView: View {
                 pluginActions: plugin.contextMenuActions(subItemId: subItem.id, context: subCtx),
                 displayName: plugin.manifest.displayName,
                 isPinned: isPinned,
-                pinTitle: "Pin Item",
+                pinTarget: .item,
                 onConfigure: { store.openPluginSettings(id: pod.id) },
                 onTogglePin: {
                     withAnimation(PurahMotionPolicy.pin) {
@@ -800,7 +800,7 @@ public struct SteppedRailContainerView: View {
                 pluginActions: plugin.contextMenuActions(subItemId: subItem.id, context: subCtx),
                 displayName: plugin.manifest.displayName,
                 isPinned: isPinned,
-                pinTitle: "Pin Item",
+                pinTarget: .item,
                 onConfigure: { store.openPluginSettings(id: pod.id) },
                 onTogglePin: {
                     withAnimation(PurahMotionPolicy.pin) {

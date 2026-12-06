@@ -929,7 +929,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
             [
                 .item(PurahDropdownItem(
                     id: "calendar-configure",
-                    title: "Configure Calendar...",
+                    title: String(format: "contextMenu.configure".localized, "Calendar"),
                     systemImage: "gearshape",
                     showsCheckmark: false,
                     action: { store.openPluginSettings(id: "calendar") }
@@ -937,7 +937,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
                 .separator("calendar-open-group"),
                 .item(PurahDropdownItem(
                     id: "calendar-open",
-                    title: "Open in Apple Calendar",
+                    title: "contextMenu.calendar.openInAppleCalendar".localized,
                     systemImage: "calendar",
                     showsCheckmark: false,
                     action: { openInSystemCalendar() }

@@ -41,12 +41,28 @@ public extension View {
 /// Every card used to spell out plugin actions, Configure, Pin and Unmount by
 /// hand. Two of those spellings drifted, which is how a menu ended up with two
 /// pin rows. The list is built here once.
+@MainActor
 public enum PurahContextMenuBuilder {
+    public enum PinTarget {
+        case drawer
+        case item
+
+        @MainActor
+        fileprivate func title(isPinned: Bool) -> String {
+            switch (self, isPinned) {
+            case (.drawer, false): return "contextMenu.pinDrawer".localized
+            case (.drawer, true): return "contextMenu.unpinDrawer".localized
+            case (.item, false): return "contextMenu.pinItem".localized
+            case (.item, true): return "contextMenu.unpinItem".localized
+            }
+        }
+    }
+
     public static func hostEntries(
         pluginActions: [PurahMenuAction],
         displayName: String,
         isPinned: Bool,
-        pinTitle: String,
+        pinTarget: PinTarget,
         onConfigure: @escaping () -> Void,
         onTogglePin: @escaping () -> Void,
         onUnmount: (() -> Void)? = nil
@@ -68,14 +84,14 @@ public enum PurahContextMenuBuilder {
         }
         entries.append(.item(PurahDropdownItem(
             id: "host-configure",
-            title: String(format: "Configure %@...", displayName),
+            title: String(format: "contextMenu.configure".localized, displayName),
             systemImage: "gearshape",
             showsCheckmark: false,
             action: onConfigure
         )))
         entries.append(.item(PurahDropdownItem(
             id: "host-pin",
-            title: isPinned ? unpinnedTitle(from: pinTitle) : pinTitle,
+            title: pinTarget.title(isPinned: isPinned),
             systemImage: isPinned ? "pin.slash" : "pin",
             showsCheckmark: false,
             action: onTogglePin
@@ -84,7 +100,7 @@ public enum PurahContextMenuBuilder {
             entries.append(.separator("host-unmount"))
             entries.append(.item(PurahDropdownItem(
                 id: "host-unmount-action",
-                title: "Unmount from Rail",
+                title: "contextMenu.unmountFromRail".localized,
                 systemImage: "xmark.circle",
                 isDestructive: true,
                 showsCheckmark: false,
@@ -92,15 +108,6 @@ public enum PurahContextMenuBuilder {
             )))
         }
         return entries
-    }
-
-    /// "Pin Drawer" and "Pin Item" share one flip rule instead of each site
-    /// carrying its own pair of literals.
-    private static func unpinnedTitle(from pinTitle: String) -> String {
-        if pinTitle.hasPrefix("Pin ") {
-            return "Un" + pinTitle.prefix(1).lowercased() + pinTitle.dropFirst()
-        }
-        return pinTitle
     }
 }
 
