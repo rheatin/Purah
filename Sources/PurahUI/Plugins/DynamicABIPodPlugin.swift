@@ -1376,6 +1376,11 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     // MARK: - Cross-Pod Handoff
 
     public var handoffTargets: [PurahHandoffTarget] {
+        // Prefer the load-time snapshot so SwiftUI body passes (`supportedDropTypes`,
+        // right-click menus) stay O(1) without calling across the C-ABI boundary per frame.
+        if let declaredHandoffTargets {
+            return declaredHandoffTargets
+        }
         if let handoffTargetsFn {
             let payload = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
             if let json = payload.withJSONCString({ cStr -> String? in
@@ -1387,7 +1392,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
                 return decoded
             }
         }
-        return declaredHandoffTargets ?? manifest.handoffTargets ?? []
+        return manifest.handoffTargets ?? []
     }
 
     public func receiveHandoff(

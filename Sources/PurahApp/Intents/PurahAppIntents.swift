@@ -9,13 +9,17 @@ import PurahCore
 /// override `commandHandler` to assert intent execution without launching AppKit.
 @MainActor
 public enum PurahAppIntentsDispatcher {
+    #if DEBUG
     public static var commandHandler: ((PurahURLCommand) -> Bool)?
+    #endif
 
     @discardableResult
     public static func dispatch(_ command: PurahURLCommand) -> Bool {
+        #if DEBUG
         if let commandHandler {
             return commandHandler(command)
         }
+        #endif
         guard let appDelegate = AppDelegate.active else {
             return false
         }

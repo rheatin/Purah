@@ -223,9 +223,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            guard let command = PurahURLCommand.parse(url) else {
+            guard let parsed = PurahURLCommand.parse(url) else {
                 DiagnosticLogger.shared.info("URLScheme", "Ignored unrecognized URL: \(url.scheme ?? "nil")://\(url.host ?? "")")
                 continue
+            }
+            // External purah:// links can be triggered by any webpage or process;
+            // never auto-spend AI tokens without explicit in-app confirmation.
+            let command: PurahURLCommand
+            if case .askAI(let prompt, _) = parsed {
+                command = .askAI(prompt: prompt, autoSend: false)
+            } else {
+                command = parsed
             }
             handleURLCommand(command)
         }
@@ -249,17 +257,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             showPreferences(initialTab: resolvedTab, initialPluginId: pluginId)
 
         case .createNote(let title, let content, let tag):
+            guard store.pods.contains(where: { $0.id == "notes" && $0.isEnabled }) else { return }
             if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
                 _ = notesPlugin.state.createNote(title: title, tag: tag, content: content)
             }
-            if store.pods.contains(where: { $0.id == "notes" && $0.isEnabled }) {
-                store.activateDrawer(podId: "notes")
-            }
+            store.activateDrawer(podId: "notes")
 
         case .askAI(let prompt, let autoSend):
-            if store.pods.contains(where: { $0.id == "ai" && $0.isEnabled }) {
-                store.activateDrawer(podId: "ai")
-            }
+            guard store.pods.contains(where: { $0.id == "ai" && $0.isEnabled }) else { return }
+            store.activateDrawer(podId: "ai")
             if let aiPlugin = PluginRegistry.shared.plugin(for: "ai") as? AIAssistantPlugin {
                 if autoSend {
                     aiPlugin.state.sendPrompt(prompt)

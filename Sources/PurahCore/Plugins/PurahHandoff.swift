@@ -59,6 +59,12 @@ public struct PurahHandoffPayload: Codable, Equatable, Sendable {
     public static let maximumTextBytes = 256 * 1024
     public static let maximumFilePaths = 64
     public static let maximumMetadataEntries = 16
+    public static let maximumMetadataBytes = 16 * 1024
+
+    /// Single canonical set of image file extensions shared across handoff, shelf, and drop routing.
+    public static let imageFileExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg"
+    ]
 
     public let kind: PurahHandoffKind
     public let text: String?
@@ -192,8 +198,10 @@ public struct PurahHandoffPayload: Codable, Equatable, Sendable {
         if let title, title.utf8.count > 4096 {
             return nil
         }
-        if let metadata, metadata.count > Self.maximumMetadataEntries {
-            return nil
+        if let metadata {
+            guard metadata.count <= Self.maximumMetadataEntries else { return nil }
+            let metadataBytes = metadata.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }
+            guard metadataBytes <= Self.maximumMetadataBytes else { return nil }
         }
 
         let normalizedFiles: [String]?

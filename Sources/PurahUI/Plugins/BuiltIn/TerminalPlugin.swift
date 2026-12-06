@@ -112,35 +112,44 @@ public struct TerminalPlugin: PurahPodPlugin {
         ]
     }
 
+    /// Formats a handoff payload for safe terminal insertion.
+    ///
+    /// Interior CR/LF characters are collapsed to single spaces so multiline text
+    /// pasted from another pod can never auto-execute earlier lines as shell commands.
+    public static func formattedHandoffCommand(for payload: PurahHandoffPayload) -> String? {
+        switch payload.kind {
+        case .file:
+            guard let paths = payload.filePaths, !paths.isEmpty else { return nil }
+            if paths.count == 1 {
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: paths[0], isDirectory: &isDir), isDir.boolValue {
+                    return "cd \(TerminalManager.shellEscapedPath(paths[0]))\n"
+                }
+                return TerminalManager.shellEscapedPath(paths[0]) + " "
+            }
+            return paths.map { TerminalManager.shellEscapedPath($0) }.joined(separator: " ") + " "
+        case .text, .url:
+            guard let text = payload.displayText else { return nil }
+            let flattened = text
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return flattened.isEmpty ? nil : flattened
+        case .image, .color:
+            return nil
+        }
+    }
+
     public func receiveHandoff(
         _ payload: PurahHandoffPayload,
         targetId: String,
         context: PurahPluginContext
     ) -> Bool {
-        guard targetId == "send" else { return false }
-        let formatted: String
-        switch payload.kind {
-        case .file:
-            guard let paths = payload.filePaths, !paths.isEmpty else { return false }
-            if paths.count == 1 {
-                var isDir: ObjCBool = false
-                if FileManager.default.fileExists(atPath: paths[0], isDirectory: &isDir), isDir.boolValue {
-                    formatted = "cd \(TerminalManager.shellEscapedPath(paths[0]))\n"
-                } else {
-                    formatted = TerminalManager.shellEscapedPath(paths[0]) + " "
-                }
-            } else {
-                formatted = paths.map { TerminalManager.shellEscapedPath($0) }.joined(separator: " ") + " "
-            }
-        case .text, .url:
-            guard let text = payload.displayText else { return false }
-            // Never append a trailing newline for arbitrary text so commands require explicit user confirmation.
-            formatted = text.replacingOccurrences(of: "\r\n", with: "\n")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
-        case .image, .color:
+        guard targetId == "send",
+              let formatted = Self.formattedHandoffCommand(for: payload) else {
             return false
         }
-        guard !formatted.isEmpty else { return false }
         TerminalManager.shared.terminalView?.send(txt: formatted)
         return true
     }

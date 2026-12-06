@@ -1,6 +1,8 @@
 // Tests/PurahCoreTests/PurahHandoffTests.swift
 import Foundation
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import Testing
 @testable import PurahCore
 @testable import PurahUI
@@ -84,6 +86,119 @@ struct PurahHandoffTests {
         // Invalid URL without scheme rejected
         #expect(PurahHandoffPayload.url("not a url").validated() == nil)
         #expect(PurahHandoffPayload.url("https://example.com/docs").validated()?.url == "https://example.com/docs")
+
+        // Oversized metadata (> 16 KiB) rejected
+        let hugeMetadata = ["blob": String(repeating: "x", count: PurahHandoffPayload.maximumMetadataBytes + 1)]
+        #expect(PurahHandoffPayload.text("ok", metadata: hugeMetadata).validated() == nil)
+    }
+
+    @Test("Terminal handoff flattens interior newlines to prevent auto-executing multiline commands")
+    func testTerminalHandoffFlattensInteriorNewlines() {
+        let multiline = PurahHandoffPayload.text("echo safe\nrm -rf ~\r\nwhoami")
+        let formatted = TerminalPlugin.formattedHandoffCommand(for: multiline)
+        #expect(formatted == "echo safe rm -rf ~ whoami")
+        #expect(formatted?.contains("\n") == false)
+        #expect(formatted?.contains("\r") == false)
+    }
+
+    @Test("Onboarding rig preset notifies onPodEnabledChanged for disabled and enabled pods")
+    func testOnboardingPresetNotifiesPodEnableChanges() {
+        let store = makeIsolatedStore()
+        var changes: [String: Bool] = [:]
+        store.onPodEnabledChanged = { id, enabled in
+            changes[id] = enabled
+        }
+
+        store.applyOnboardingRigPreset(.starter)
+
+        // Pods disabled by Starter must emit false so PluginRegistry unmounts them.
+        #expect(changes["vitals"] == false)
+        #expect(changes["terminal"] == false)
+        #expect(changes["calendar"] == false)
+        #expect(changes["shelf"] == false)
+        #expect(changes["scripts"] == false)
+    }
+
+    @Test("Rail drop routes file URLs, in-memory image data, and plain text via handleRailDrop")
+    func testHandleRailDropCoversFilesImagesAndText() async throws {
+        let store = makeIsolatedStore()
+        let receiver = MockHandoffPlugin(
+            id: "test.handoff.drop.receiver",
+            displayName: "Drop Receiver",
+            targets: [
+                PurahHandoffTarget(
+                    id: "any",
+                    title: "Accept Any",
+                    acceptedKinds: [.file, .image, .text],
+                    autoExpandDrawer: false
+                )
+            ]
+        )
+
+        let registry = PluginRegistry.shared
+        registry.register(receiver, store: store)
+        defer {
+            registry.unregister(id: receiver.manifest.id, store: store)
+            registry.unregisterCatalog(id: receiver.manifest.id)
+        }
+        let pod = receiver.manifest.makeDefaultSlotPod(isEnabled: true)
+        store.pods = [pod]
+
+        let ctx = PurahPluginContext(
+            pod: pod,
+            edge: .right,
+            railWidth: 8,
+            slotHeight: 200,
+            drawerWidth: 300,
+            isExpanded: false,
+            isPinned: false,
+            accentColor: .blue,
+            palette: ThemeManager.shared.palette,
+            store: store,
+            requestExpand: {},
+            requestDismiss: {},
+            togglePin: {}
+        )
+
+        // 1. Plain text provider
+        let textProvider = NSItemProvider(object: "Hello rail drop" as NSString)
+        #expect(PurahHandoffRouter.handleRailDrop(providers: [textProvider], into: receiver, context: ctx, registry: registry))
+
+        // 2. Raw in-memory PNG image provider (no file URL)
+        let img = NSImage(size: NSSize(width: 8, height: 8))
+        img.lockFocus()
+        NSColor.systemBlue.drawSwatch(in: NSRect(x: 0, y: 0, width: 8, height: 8))
+        img.unlockFocus()
+        let pngData = try #require(
+            img.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+        )
+        let imageProvider = NSItemProvider()
+        imageProvider.registerDataRepresentation(forTypeIdentifier: UTType.image.identifier, visibility: .all) { completion in
+            completion(pngData, nil)
+            return nil
+        }
+        #expect(PurahHandoffRouter.handleRailDrop(providers: [imageProvider], into: receiver, context: ctx, registry: registry))
+
+        // 3. File URL provider
+        let tmpFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-rail-drop-\(UUID().uuidString).txt")
+        try "sample".write(to: tmpFile, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+        let fileProvider = NSItemProvider(contentsOf: tmpFile)
+        #expect(fileProvider != nil)
+        if let fileProvider {
+            #expect(PurahHandoffRouter.handleRailDrop(providers: [fileProvider], into: receiver, context: ctx, registry: registry))
+        }
+
+        // Wait briefly for async NSItemProvider callbacks to land on MainActor
+        for _ in 0..<40 where receiver.received.count < 3 {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        let kinds = Set(receiver.received.map(\.payload.kind))
+        #expect(kinds.contains(.text))
+        #expect(kinds.contains(.image))
+        #expect(kinds.contains(.file))
     }
 
     // MARK: - Destination Filtering & Delivery
@@ -482,9 +597,18 @@ struct PurahHandoffTests {
         #expect(notesState.documents.count == notesBefore + 1)
         #expect(notesState.currentDocument?.content.contains("Remember to test rail drop") == true)
 
-        // 3. File -> Shelf stashes file
+        // 3. File -> Shelf stashes file (and AI file handoff does not persist allowPath)
         let sampleFile = tempRoot.appendingPathComponent("spec.txt")
         try "hello".write(to: sampleFile, atomically: true, encoding: .utf8)
+        let aiFileSent = PurahHandoffRouter.deliver(
+            .files([sampleFile.path], kind: .file, sourcePluginId: "shelf"),
+            toPluginId: "ai",
+            store: store,
+            registry: registry
+        )
+        #expect(aiFileSent)
+        #expect(!aiState.allowedFilePaths.contains(sampleFile.standardizedFileURL.path))
+
         let shelfSent = PurahHandoffRouter.deliver(
             .files([sampleFile.path], kind: .file, sourcePluginId: "clipboard"),
             toPluginId: "shelf",

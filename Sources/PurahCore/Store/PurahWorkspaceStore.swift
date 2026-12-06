@@ -4506,6 +4506,7 @@ public final class PurahWorkspaceStore {
     }
 
     public func applyOnboardingRigPreset(_ mode: OnboardingRigPreset) {
+        let previousEnabled = Dictionary(uniqueKeysWithValues: pods.map { ($0.id, $0.isEnabled) })
         switch mode {
         case .starter:
             let leftIds = ["notes", "clipboard"]
@@ -4584,6 +4585,9 @@ public final class PurahWorkspaceStore {
             autoLayoutAll()
         case .custom:
             break
+        }
+        for pod in pods where previousEnabled[pod.id] != pod.isEnabled {
+            onPodEnabledChanged?(pod.id, pod.isEnabled)
         }
         invalidateLayoutCache()
         savePersistentState()

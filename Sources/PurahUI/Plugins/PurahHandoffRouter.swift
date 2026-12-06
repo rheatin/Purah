@@ -35,6 +35,8 @@ public struct PurahResolvedHandoffDestination: Identifiable, Equatable, Sendable
 /// - Every payload passes through `PurahHandoffPayload.validated()` before delivery.
 @MainActor
 public enum PurahHandoffRouter {
+    private static var lastHapticAt: Date = .distantPast
+    private static let minimumHapticInterval: TimeInterval = 0.25
 
     /// Returns every enabled pod target that accepts `kind`, preserving rail pod order.
     public static func availableDestinations(
@@ -67,12 +69,15 @@ public enum PurahHandoffRouter {
     @discardableResult
     public static func deliver(
         _ rawPayload: PurahHandoffPayload,
+        from stampedSourcePluginId: String? = nil,
         toPluginId targetPluginId: String,
         targetId: String? = nil,
+        isUserInitiated: Bool = true,
         store: PurahWorkspaceStore,
         registry: PluginRegistry = .shared
     ) -> Bool {
-        guard let payload = rawPayload.validated() else {
+        let candidate = stampedSourcePluginId.map { rawPayload.withSourcePluginId($0) } ?? rawPayload
+        guard let payload = candidate.validated() else {
             DiagnosticLogger.shared.warn("Handoff", "Rejected invalid handoff payload of kind '\(rawPayload.kind.rawValue)'.")
             return false
         }
@@ -94,14 +99,25 @@ public enum PurahHandoffRouter {
             return false
         }
 
-        let context = makeContext(for: pod, plugin: plugin, store: store)
+        let context = makeContext(
+            for: pod,
+            plugin: plugin,
+            store: store,
+            willExpand: target.autoExpandDrawer
+        )
         let accepted = plugin.receiveHandoff(payload, targetId: target.id, context: context)
         if accepted {
             if target.autoExpandDrawer {
                 store.activateDrawer(podId: targetPluginId, itemId: nil)
             }
-            store.triggerControlHaptic(.alignment)
-            store.invalidateLayoutCache()
+            if isUserInitiated {
+                let now = Date()
+                if now.timeIntervalSince(lastHapticAt) >= minimumHapticInterval {
+                    lastHapticAt = now
+                    store.triggerControlHaptic(.alignment)
+                }
+                store.invalidateLayoutCache()
+            }
         }
         return accepted
     }
@@ -177,10 +193,6 @@ public enum PurahHandoffRouter {
         return types
     }
 
-    private static let imageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg"
-    ]
-
     /// Ingests an edge rail-bar drag-and-drop operation and delivers the resolved
     /// `PurahHandoffPayload` to `plugin` through `deliver(...)`.
     public static func handleRailDrop(
@@ -221,23 +233,33 @@ public enum PurahHandoffRouter {
                 let paths = collector.snapshot()
                 guard !paths.isEmpty else { return }
                 let allImages = paths.allSatisfy { path in
-                    imageExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+                    PurahHandoffPayload.imageFileExtensions.contains(
+                        URL(fileURLWithPath: path).pathExtension.lowercased()
+                    )
                 }
-                let kind: PurahHandoffKind
-                if allImages && acceptedKinds.contains(.image) && !acceptedKinds.contains(.file) {
-                    kind = .image
-                } else if allImages && acceptedKinds.contains(.image) {
-                    kind = .image
-                } else {
-                    kind = .file
-                }
+                let kind: PurahHandoffKind = (allImages && acceptedKinds.contains(.image)) ? .image : .file
                 let payload = PurahHandoffPayload.files(paths, kind: kind)
                 _ = deliver(payload, toPluginId: targetPluginId, store: store, registry: registry)
             }
             return true
         }
 
-        // 2. Non-file URLs
+        // 2. In-memory image bitmap data (browser images, screenshots without a disk file URL)
+        if acceptedKinds.contains(.image) || acceptedKinds.contains(.file),
+           let imageProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) {
+            imageProvider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                guard let data, !data.isEmpty,
+                      let tempURL = Self.persistTransientDroppedImage(data) else { return }
+                let kind: PurahHandoffKind = acceptedKinds.contains(.image) ? .image : .file
+                Task { @MainActor in
+                    let payload = PurahHandoffPayload.files([tempURL.path], kind: kind)
+                    _ = deliver(payload, toPluginId: targetPluginId, store: store, registry: registry)
+                }
+            }
+            return true
+        }
+
+        // 3. Non-file URLs
         if acceptedKinds.contains(.url),
            let urlProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) }) {
             urlProvider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
@@ -302,12 +324,35 @@ public enum PurahHandoffRouter {
         return false
     }
 
+    // MARK: - Helpers
+
+    nonisolated private static func persistTransientDroppedImage(_ data: Data) -> URL? {
+        let pngData: Data
+        if let rep = NSBitmapImageRep(data: data),
+           let converted = rep.representation(using: .png, properties: [:]) {
+            pngData = converted
+        } else {
+            pngData = data
+        }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-handoff-drops", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("drop-\(UUID().uuidString).png")
+        do {
+            try pngData.write(to: dest, options: .atomic)
+            return dest
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - Context Factory
 
     private static func makeContext(
         for pod: SlotPod,
         plugin: any PurahPodPlugin,
-        store: PurahWorkspaceStore
+        store: PurahWorkspaceStore,
+        willExpand: Bool
     ) -> PurahPluginContext {
         let podId = pod.id
         let palette = ThemeManager.shared.palette
@@ -323,10 +368,10 @@ public enum PurahHandoffRouter {
         return PurahPluginContext(
             pod: pod,
             edge: pod.edge,
-            railWidth: 8.0,
-            slotHeight: max(plugin.preferredDrawerHeight(store: store), 200.0),
+            railWidth: CGFloat(store.railBarWidth),
+            slotHeight: max(plugin.preferredDrawerHeight(store: store), plugin.minimumDrawerHeight(store: store)),
             drawerWidth: drawerWidth,
-            isExpanded: store.activeDrawerPodId == podId || store.isItemPinned(id: podId),
+            isExpanded: willExpand || store.activeDrawerPodId == podId || store.isItemPinned(id: podId),
             isPinned: store.isItemPinned(id: podId),
             accentColor: accent,
             palette: palette,

@@ -268,7 +268,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                 id: "ask",
                 title: "handoff.target.ask_ai".localized,
                 systemImage: "sparkles",
-                acceptedKinds: [.text, .url, .file, .image],
+                acceptedKinds: [.text, .url, .file, .image, .color],
                 autoExpandDrawer: true
             )
         ]
@@ -281,13 +281,11 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     ) -> Bool {
         guard targetId == "ask" else { return false }
         switch payload.kind {
-        case .text, .url:
+        case .text, .url, .color:
             return state.stageHandoff(text: payload.displayText)
         case .file, .image:
             guard let paths = payload.filePaths, !paths.isEmpty else { return false }
             return state.stageHandoff(text: payload.text, filePaths: paths)
-        case .color:
-            return false
         }
     }
 

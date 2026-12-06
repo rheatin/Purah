@@ -373,11 +373,12 @@ public final class PluginDynamicLoader {
                   let envelope = try? JSONDecoder().decode(PurahHandoffSendEnvelope.self, from: data) else {
                 return
             }
-            let stamped = envelope.payload.withSourcePluginId(pluginId)
             _ = PurahHandoffRouter.deliver(
-                stamped,
+                envelope.payload,
+                from: pluginId,
                 toPluginId: envelope.targetPluginId,
                 targetId: envelope.targetId,
+                isUserInitiated: false,
                 store: store
             )
         default:

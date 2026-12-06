@@ -2195,7 +2195,9 @@ public final class AIAssistantPluginState: Sendable {
         var pathTokens: [String] = []
         for path in filePaths {
             let url = URL(fileURLWithPath: path).standardizedFileURL
-            self.allowPath(url.path)
+            // Never persist `allowPath` from a handoff: third-party plugins must not
+            // silently expand permanent AI file access. Existing `sendPrompt` permission
+            // checks still prompt the user before reading unapproved files.
             if let attachment = AIAssistantService.shared.makeAttachment(from: url) {
                 attachments.append(attachment)
             }

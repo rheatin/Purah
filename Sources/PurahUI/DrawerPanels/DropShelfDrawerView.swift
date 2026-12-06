@@ -2000,7 +2000,7 @@ public struct ShelfFileRowView: View {
         ]
         if let path = file.filePath, !path.isEmpty {
             let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
-            let isImageFile = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg"].contains(ext)
+            let isImageFile = PurahHandoffPayload.imageFileExtensions.contains(ext)
             let payload = PurahHandoffPayload.files(
                 [path],
                 kind: isImageFile ? .image : .file,

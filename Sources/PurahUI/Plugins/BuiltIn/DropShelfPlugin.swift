@@ -164,11 +164,8 @@ public struct DropShelfPlugin: PurahPodPlugin {
         switch payload.kind {
         case .file, .image:
             guard let paths = payload.filePaths, !paths.isEmpty else { return false }
-            for path in paths {
-                state.addFile(url: URL(fileURLWithPath: path))
-            }
-            context.store._shelfFiles = state.files
-            return true
+            let outcome = state.ingest(urls: paths.map { URL(fileURLWithPath: $0) }, mode: .link)
+            return !outcome.itemIDs.isEmpty
         case .url:
             guard let rawURL = payload.url, let url = URL(string: rawURL) else { return false }
             guard state.addDroppedWebLink(url) != nil else { return false }

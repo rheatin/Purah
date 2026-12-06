@@ -47,6 +47,7 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     @ObservationIgnored private var headerAccessoryCache: (key: QueryCacheKey, value: PurahHeaderAccessoryDescriptor?)?
     @ObservationIgnored private var headerTrailingCache: (key: QueryCacheKey, value: [PurahHeaderTrailingItem])?
     @ObservationIgnored private var steppedItemsCache: (key: QueryCacheKey, value: [PurahPluginSubItem])?
+    @ObservationIgnored private var handoffTargetsCache: (revision: UInt64, value: [PurahHandoffTarget])?
 
     private func makeQueryCacheKey(context: PurahPluginContext) -> QueryCacheKey {
         let theme = ThemeManager.shared
@@ -87,6 +88,7 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         headerAccessoryCache = nil
         headerTrailingCache = nil
         steppedItemsCache = nil
+        handoffTargetsCache = nil
     }
 
     /// Observable revision bumped whenever JS state may have mutated.
@@ -155,11 +157,12 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                   let envelope = try? JSONDecoder().decode(PurahHandoffSendEnvelope.self, from: data) else {
                 return false
             }
-            let stamped = envelope.payload.withSourcePluginId(pluginId)
             return PurahHandoffRouter.deliver(
-                stamped,
+                envelope.payload,
+                from: pluginId,
                 toPluginId: envelope.targetPluginId,
                 targetId: envelope.targetId,
+                isUserInitiated: false,
                 store: store
             )
         }
@@ -517,15 +520,24 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     // MARK: - Cross-Pod Handoff
 
     public var handoffTargets: [PurahHandoffTarget] {
+        if let cached = handoffTargetsCache, cached.revision == renderRevision {
+            return cached.value
+        }
+        let resolved: [PurahHandoffTarget]
         if sandbox.hasExport("handoffTargets") {
             let ctx = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
             if let json = sandbox.callJSON("handoffTargets", contextPayload: ctx),
                let data = json.data(using: .utf8),
                let decoded = try? JSONDecoder().decode([PurahHandoffTarget].self, from: data) {
-                return decoded
+                resolved = decoded
+            } else {
+                resolved = manifest.handoffTargets ?? []
             }
+        } else {
+            resolved = manifest.handoffTargets ?? []
         }
-        return manifest.handoffTargets ?? []
+        handoffTargetsCache = (renderRevision, resolved)
+        return resolved
     }
 
     public func receiveHandoff(

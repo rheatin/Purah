@@ -67,7 +67,7 @@ public struct QuickNotesPlugin: PurahPodPlugin {
                 id: "new_note",
                 title: "handoff.target.new_note".localized,
                 systemImage: "note.text",
-                acceptedKinds: [.text, .url],
+                acceptedKinds: [.text, .url, .color],
                 autoExpandDrawer: true
             )
         ]
