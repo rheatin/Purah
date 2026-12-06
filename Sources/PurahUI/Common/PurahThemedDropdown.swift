@@ -142,6 +142,59 @@ enum PurahDropdownCoordinator {
     static let didOpenNotification = Notification.Name("PurahDropdown.didOpen")
 }
 
+/// Pure keyboard reducer shared by `PurahDropdown` and `PurahContextMenu`.
+enum PurahMenuKeyAction: Equatable {
+    case highlight(String)
+    case activate(String)
+    case openSubmenu(String)
+    case closeSubmenu
+    case dismiss
+    case ignore
+}
+
+enum PurahMenuKeyboardNavigator {
+    static func selectableItems(in entries: [PurahDropdownEntry]) -> [PurahDropdownItem] {
+        entries.compactMap { entry in
+            guard case .item(let item) = entry, !item.isDisabled else { return nil }
+            return item
+        }
+    }
+
+    static func handle(
+        keyCode: UInt16,
+        entries: [PurahDropdownEntry],
+        highlightedID: String?,
+        hasParentSubmenu: Bool
+    ) -> PurahMenuKeyAction {
+        let items = selectableItems(in: entries)
+        let currentIndex = highlightedID.flatMap { id in items.firstIndex { $0.id == id } }
+
+        switch keyCode {
+        case 53: // Escape
+            return .dismiss
+        case 125: // Down arrow
+            guard !items.isEmpty else { return .ignore }
+            let nextIndex = currentIndex.map { ($0 + 1) % items.count } ?? 0
+            return .highlight(items[nextIndex].id)
+        case 126: // Up arrow
+            guard !items.isEmpty else { return .ignore }
+            let prevIndex = currentIndex.map { ($0 - 1 + items.count) % items.count } ?? (items.count - 1)
+            return .highlight(items[prevIndex].id)
+        case 124: // Right arrow
+            guard let index = currentIndex, !items[index].children.isEmpty else { return .ignore }
+            return .openSubmenu(items[index].id)
+        case 123, 51: // Left arrow or Delete/Backspace
+            return hasParentSubmenu ? .closeSubmenu : .ignore
+        case 36, 76, 49: // Return, Keypad Enter, Space
+            guard let index = currentIndex else { return .ignore }
+            let item = items[index]
+            return item.children.isEmpty ? .activate(item.id) : .openSubmenu(item.id)
+        default:
+            return .ignore
+        }
+    }
+}
+
 /// The one dropdown surface in the app.
 ///
 /// System `Menu` draws its popup with AppKit, so a theme can style the trigger
@@ -512,6 +565,7 @@ public struct PurahDropdown<Trigger: View>: View {
         .buttonStyle(.plain)
         .disabled(item.isDisabled)
         .opacity(item.isDisabled ? 0.45 : 1)
+        .accessibilityAddTraits(item.isSelected ? [.isButton, .isSelected] : .isButton)
         .onHover { hovering in
             hoveringOptionID = hovering ? item.id : nil
         }
@@ -564,9 +618,48 @@ public struct PurahDropdown<Trigger: View>: View {
             return event
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard isExpanded, event.keyCode == 53 else { return event }
-            close()
-            return nil
+            guard isExpanded else { return event }
+            switch PurahMenuKeyboardNavigator.handle(
+                keyCode: event.keyCode,
+                entries: currentEntries,
+                highlightedID: hoveringOptionID,
+                hasParentSubmenu: !submenuPath.isEmpty
+            ) {
+            case .highlight(let id):
+                hoveringOptionID = id
+                return nil
+            case .activate(let id):
+                if let item = PurahMenuKeyboardNavigator.selectableItems(in: currentEntries).first(where: { $0.id == id }) {
+                    item.action()
+                    close()
+                }
+                return nil
+            case .openSubmenu(let id):
+                if let item = PurahMenuKeyboardNavigator.selectableItems(in: currentEntries).first(where: { $0.id == id }),
+                   !item.children.isEmpty {
+                    hoverExitTask?.cancel()
+                    hoverExitTask = nil
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        submenuPath.append(item)
+                        hoveringOptionID = PurahMenuKeyboardNavigator.selectableItems(in: item.children).first?.id
+                    }
+                }
+                return nil
+            case .closeSubmenu:
+                hoverExitTask?.cancel()
+                hoverExitTask = nil
+                let parentID = submenuPath.last?.id
+                withAnimation(PurahMotionPolicy.microLight) {
+                    _ = submenuPath.popLast()
+                    hoveringOptionID = parentID
+                }
+                return nil
+            case .dismiss:
+                close()
+                return nil
+            case .ignore:
+                return event
+            }
         }
     }
 

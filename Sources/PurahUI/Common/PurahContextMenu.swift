@@ -173,12 +173,40 @@ final class PurahContextMenuCatcherView: NSView {
 }
 
 @MainActor
+@Observable
+internal final class PurahContextMenuSession {
+    let rootEntries: [PurahDropdownEntry]
+    var submenuPath: [PurahDropdownItem] = []
+    var highlightedID: String? = nil
+
+    init(entries: [PurahDropdownEntry]) {
+        self.rootEntries = entries
+    }
+
+    var currentEntries: [PurahDropdownEntry] {
+        submenuPath.last?.children ?? rootEntries
+    }
+
+    func pushSubmenu(_ item: PurahDropdownItem) {
+        guard !item.children.isEmpty else { return }
+        submenuPath.append(item)
+        highlightedID = PurahMenuKeyboardNavigator.selectableItems(in: item.children).first?.id
+    }
+
+    func popSubmenu() {
+        let parentID = submenuPath.popLast()?.id
+        highlightedID = parentID
+    }
+}
+
+@MainActor
 public final class PurahContextMenuController {
     public static let shared = PurahContextMenuController()
 
     private var panel: NSPanel?
     private weak var boundStore: PurahWorkspaceStore?
     private weak var ownerView: NSView?
+    internal var activeSession: PurahContextMenuSession?
     private var showGeneration: UInt64 = 0
     private var clickMonitor: Any?
     private var globalMonitor: Any?
@@ -216,8 +244,10 @@ public final class PurahContextMenuController {
         let initialItemId = store?.activeDrawerItemId
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let cornerRadius = CGFloat(tokens.geometry.cardRadius)
+        let session = PurahContextMenuSession(entries: entries)
+        activeSession = session
         let root = PurahContextMenuPanelView(
-            entries: entries,
+            session: session,
             tokens: tokens,
             onSelect: { [weak self] item in
                 self?.dismiss()
@@ -281,6 +311,7 @@ public final class PurahContextMenuController {
         boundStore?.activeContextMenuScreenFrame = nil
         boundStore = nil
         ownerView = nil
+        activeSession = nil
         panel?.orderOut(nil)
     }
 
@@ -367,16 +398,57 @@ public final class PurahContextMenuController {
             return event
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panel?.isVisible == true, event.keyCode == 53 else {
+            guard let self, self.panel?.isVisible == true else {
                 return event
             }
-            self.dismiss()
-            return nil
+            return self.handleKeyCode(event.keyCode) ? nil : event
         }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] _ in
             Task { @MainActor in self?.dismiss() }
+        }
+    }
+
+    /// Handles a keyboard event while the context menu panel is visible.
+    /// Returns `true` when the key was consumed by menu navigation.
+    @discardableResult
+    internal func handleKeyCode(_ keyCode: UInt16) -> Bool {
+        guard isVisible, let session = activeSession else { return false }
+        let entries = session.currentEntries
+        switch PurahMenuKeyboardNavigator.handle(
+            keyCode: keyCode,
+            entries: entries,
+            highlightedID: session.highlightedID,
+            hasParentSubmenu: !session.submenuPath.isEmpty
+        ) {
+        case .highlight(let id):
+            session.highlightedID = id
+            return true
+        case .activate(let id):
+            if let item = PurahMenuKeyboardNavigator.selectableItems(in: entries).first(where: { $0.id == id }) {
+                dismiss()
+                item.action()
+            }
+            return true
+        case .openSubmenu(let id):
+            if let item = PurahMenuKeyboardNavigator.selectableItems(in: entries).first(where: { $0.id == id }),
+               !item.children.isEmpty {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    session.pushSubmenu(item)
+                }
+            }
+            return true
+        case .closeSubmenu:
+            withAnimation(PurahMotionPolicy.microLight) {
+                session.popSubmenu()
+            }
+            return true
+        case .dismiss:
+            dismiss()
+            return true
+        case .ignore:
+            return false
         }
     }
 
@@ -413,12 +485,36 @@ public final class PurahContextMenuController {
 }
 
 internal struct PurahContextMenuPanelView: View {
-    let entries: [PurahDropdownEntry]
+    let session: PurahContextMenuSession
     let tokens: PurahSurfaceTokens
     let onSelect: (PurahDropdownItem) -> Void
     var onHeightChange: ((CGFloat) -> Void)? = nil
 
-    @State private var submenuPath: [PurahDropdownItem] = []
+    init(
+        session: PurahContextMenuSession,
+        tokens: PurahSurfaceTokens,
+        onSelect: @escaping (PurahDropdownItem) -> Void,
+        onHeightChange: ((CGFloat) -> Void)? = nil
+    ) {
+        self.session = session
+        self.tokens = tokens
+        self.onSelect = onSelect
+        self.onHeightChange = onHeightChange
+    }
+
+    init(
+        entries: [PurahDropdownEntry],
+        tokens: PurahSurfaceTokens,
+        onSelect: @escaping (PurahDropdownItem) -> Void,
+        onHeightChange: ((CGFloat) -> Void)? = nil
+    ) {
+        self.init(
+            session: PurahContextMenuSession(entries: entries),
+            tokens: tokens,
+            onSelect: onSelect,
+            onHeightChange: onHeightChange
+        )
+    }
 
     private let width: CGFloat = 208
     private let rowHeight: CGFloat = 24
@@ -426,11 +522,11 @@ internal struct PurahContextMenuPanelView: View {
     private let maxHeight: CGFloat = 340
 
     private var currentEntries: [PurahDropdownEntry] {
-        submenuPath.last?.children ?? entries
+        session.currentEntries
     }
 
     private var contentHeight: CGFloat {
-        let backRowHeight: CGFloat = submenuPath.isEmpty ? 0 : rowHeight
+        let backRowHeight: CGFloat = session.submenuPath.isEmpty ? 0 : rowHeight
         let rows = currentEntries.reduce(CGFloat(0)) { partial, entry in
             switch entry {
             case .item: return partial + rowHeight
@@ -454,7 +550,7 @@ internal struct PurahContextMenuPanelView: View {
             style: .continuous
         )
         VStack(spacing: 0) {
-            if let parent = submenuPath.last {
+            if let parent = session.submenuPath.last {
                 submenuBackRow(title: parent.title)
             }
             ScrollView(.vertical) {
@@ -491,7 +587,7 @@ internal struct PurahContextMenuPanelView: View {
     private func submenuBackRow(title: String) -> some View {
         Button {
             withAnimation(PurahMotionPolicy.microLight) {
-                _ = submenuPath.popLast()
+                session.popSubmenu()
             }
         } label: {
             HStack(spacing: 6) {
@@ -516,12 +612,23 @@ internal struct PurahContextMenuPanelView: View {
     }
 
     private func row(_ item: PurahDropdownItem) -> some View {
-        PurahContextMenuRow(item: item, tokens: tokens) {
+        PurahContextMenuRow(
+            item: item,
+            tokens: tokens,
+            isHighlighted: session.highlightedID == item.id,
+            onHoverChange: { hovering in
+                if hovering {
+                    session.highlightedID = item.id
+                } else if session.highlightedID == item.id {
+                    session.highlightedID = nil
+                }
+            }
+        ) {
             if item.children.isEmpty {
                 onSelect(item)
             } else {
                 withAnimation(PurahMotionPolicy.microLight) {
-                    submenuPath.append(item)
+                    session.pushSubmenu(item)
                 }
             }
         }
@@ -531,9 +638,9 @@ internal struct PurahContextMenuPanelView: View {
 private struct PurahContextMenuRow: View {
     let item: PurahDropdownItem
     let tokens: PurahSurfaceTokens
+    let isHighlighted: Bool
+    let onHoverChange: (Bool) -> Void
     let action: () -> Void
-
-    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
@@ -573,7 +680,7 @@ private struct PurahContextMenuRow: View {
             .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .fill(isHovered ? tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.10 : 0.07) : Color.clear)
+                    .fill(isHighlighted ? tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.10 : 0.07) : Color.clear)
                     .padding(.horizontal, 3)
             )
             .contentShape(Rectangle())
@@ -581,6 +688,7 @@ private struct PurahContextMenuRow: View {
         .buttonStyle(.plain)
         .disabled(item.isDisabled)
         .opacity(item.isDisabled ? 0.45 : 1)
-        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(item.isSelected ? [.isButton, .isSelected] : .isButton)
+        .onHover(perform: onHoverChange)
     }
 }

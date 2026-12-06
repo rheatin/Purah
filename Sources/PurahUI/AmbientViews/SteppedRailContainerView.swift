@@ -112,7 +112,9 @@ public struct SteppedRailContainerView: View {
                                 // A slot is a button.
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(Text(subItem.title))
-                                .accessibilityAddTraits(.isButton)
+                                .accessibilityValue(isActive ? "Expanded" : "Collapsed")
+                                .accessibilityHint("Open \(subItem.title)")
+                                .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
                                 .accessibilityAction { activate() }
                         }
                         .frame(maxWidth: .infinity, minHeight: slotH, maxHeight: slotH, alignment: edge == .right ? .topTrailing : .topLeading)
