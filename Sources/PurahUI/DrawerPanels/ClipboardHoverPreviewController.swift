@@ -661,6 +661,12 @@ public final class ClipboardHoverPreviewController {
         presentApertureView(view, edge: edge, drawerWidth: drawerWidth, isInteractive: isPinned)
     }
 
+    private var shouldSkipWindowFadeAnimation: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            || CGDisplayIsActive(CGMainDisplayID()) == 0
+    }
+
     private func presentApertureView(_ view: ClipboardHoverApertureView, edge: MountEdge, drawerWidth: CGFloat, isInteractive: Bool = false) {
         presentationGeneration &+= 1
         let targetPanel = getOrCreatePanel()
@@ -711,10 +717,12 @@ public final class ClipboardHoverPreviewController {
         }
         targetPanel.orderFrontRegardless()
 
-        if isInteractive {
+        if isInteractive || shouldSkipWindowFadeAnimation {
             // A pinned preview is a direct response to a click. Fading it in
             // makes the panel briefly untouchable and lets a busy main thread
             // leave it at alpha 0; show it at full opacity immediately.
+            // Also skip implicit window alpha animation under Reduce Motion or
+            // when the display is asleep/inactive so CVDisplayLink never stalls it.
             targetPanel.alphaValue = 1.0
         } else {
             NSAnimationContext.runAnimationGroup({ context in
@@ -769,9 +777,10 @@ public final class ClipboardHoverPreviewController {
         activeItemId = nil
         guard let panel = panel else { return }
 
-        // If immediate or already effectively invisible (alpha == 0), tear down
+        // If immediate, already effectively invisible (alpha == 0), or fade
+        // animations are disabled (Reduce Motion / asleep display), tear down
         // synchronously so an alpha=0 window never lingers ordered-in on screen.
-        if immediate || !panel.isVisible || panel.alphaValue <= 0.01 {
+        if immediate || !panel.isVisible || panel.alphaValue <= 0.01 || shouldSkipWindowFadeAnimation {
             panel.alphaValue = 0.0
             panel.orderOut(nil)
             panel.contentView = nil
