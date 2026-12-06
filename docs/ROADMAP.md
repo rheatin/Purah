@@ -12,10 +12,10 @@ Last reviewed: 2026-12-06 (v0.10.0)
 
 | Area | State |
 |---|---|
-| Features | 10 built-in plugins (`Vitals`, `Notes`, `Music`, `Shelf`, `Scripts`, `Calendar`, `Todos`, `Terminal`, `Clipboard`, `AI`), 4 built-in themes (`Liquid Native`, `Sheikah Slate`, `Daylight Paper`, `Tactile Studio`), themed context menus with submenus and keyboard navigation, per-CLI AI harness settings, and `purah://` URL scheme automation |
-| Quality | 1,550+ tests across 170 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, inward drawer dropdowns, and motion tokens, 2x Retina theme visual acceptance tests, and an isolated CI `phys_footprint` memory budget gate |
+| Features | 10 built-in plugins (`Vitals`, `Notes`, `Music`, `Shelf`, `Scripts`, `Calendar`, `Todos`, `Terminal`, `Clipboard`, `AI`), 4 built-in themes (`Liquid Native`, `Sheikah Slate`, `Daylight Paper`, `Tactile Studio`), Cross-Pod Handoff ("Send to…" right-click submenus + edge rail-bar drops across built-in and external plugins), themed context menus with submenus and keyboard navigation, mouse-first Profile & Theme quick-switchers, per-CLI AI harness settings, `purah://` URL scheme, and native macOS `AppIntents` |
+| Quality | 1,560+ tests across 171 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, inward drawer dropdowns, and motion tokens, 2x Retina theme visual acceptance tests, and an isolated CI `phys_footprint` + idle CPU budget gate |
 | Distribution | Pinned self-signed certificate (`SigningIdentity.lock`), on a self-hosted Homebrew tap (`rheatin/tap/purah`). Grants survive updates and `brew` installs cleanly; **a DMG download from the website still hits Gatekeeper** |
-| Ecosystem | Complete zero-dependency C-ABI Swift & JS plugin SDKs (`Examples/PurahExamplePlugin`, `Examples/PurahExampleJSPlugin`, `PurahExternalThemeSDK.swift`) plus bilingual developer guides. `PluginCatalogService.catalogURL` is live at [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`, with `ReleaseMirror` failover and `SHA-256` verification), hosting **Obsidian Mono** as the official example theme. Third-party plugins install from local Swift packages, prebuilt `.dylib`s, Git URLs, or one-click scaffold templates |
+| Ecosystem | Clean ABI `1` (`1...1`) zero-dependency C-ABI Swift & JS plugin SDKs (`Examples/PurahExamplePlugin`, `Examples/PurahExampleJSPlugin`, `PurahExternalThemeSDK.swift`) with additive `handoff.receive` / `handoff.send` support plus bilingual developer guides. `PluginCatalogService.catalogURL` is live at [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`, with `ReleaseMirror` failover and `SHA-256` verification), hosting **Obsidian Mono** as the official example theme. Third-party plugins install from local Swift packages, prebuilt `.dylib`s, Git URLs, or one-click scaffold templates |
 | Trust | Permission matrix, risk classification, checksums, SHA-256 dylib staging before `dlopen`, AI workspace traversal & backup secret redaction, and per-permission install-time review (`SecurityConfirmationSheet`) for all sideloaded packages, `.dylib`s, and Git installs |
 | Localization | `en`, `zh-Hans`, and `zh-Hant` are 100% complete (including context menus and onboarding presets) and locked in sync by `LocalizationTests`; incomplete partial locales have been removed |
 | Resources | ~33–46 MB physical footprint idle (`phys_footprint`), ~1.1–1.2% idle CPU. Phase 1 & Phase 2 runtime optimizations eliminated `TimelineView` from the Music visualizer (now pure Core Animation + ProMotion `CADisplayLink` with power-gated audio tap), added O(1) revision-keyed `PurahSurfaceTokens` caching, isolated 1Hz Vitals/Music observation from rail/window shells, added revision-keyed layout caching, and gated CI on `MemoryFootprintTests` + `PerformanceBudgetTests` |
@@ -105,16 +105,26 @@ Last reviewed: 2026-12-06 (v0.10.0)
 
 ## Phase 3 — Growth
 
-- [x] **3.1 URL scheme automation** — completed: `purah://` URL scheme
-      (`PurahURLCommand`) supports `open/<pod>`, `close`, `toggle-freeze`,
-      `settings/<tab>`, `note/new`, and `ai/ask` (safe composer prefill by
-      default, opt-in `send=true`), so Raycast, Shortcuts, and scripts can drive
-      Purah directly. Native Apple AppIntents remains optional future work.
+- [x] **3.1 URL scheme & native AppIntents automation** — completed: `purah://`
+      URL scheme (`PurahURLCommand`) supports `open/<pod>`, `close`,
+      `toggle-freeze`, `settings/<tab>`, `note/new`, `ai/ask` (safe composer
+      prefill by default, opt-in `send=true`), `profile/<name>`, and
+      `theme/<id>`. Native macOS 14+ `AppIntents` (`PurahAppIntents.swift` +
+      `PurahAppShortcutsProvider`) expose Shortcuts & Spotlight actions sharing
+      the same typed router, alongside 2-click mouse-first Profile & Theme
+      quick-switchers in the status bar menu.
 - [x] **3.2 Rail & menu accessibility pass** — completed: composite and stepped
       rail bars expose VoiceOver labels, expanded/collapsed state, hints, and
       activation actions; themed dropdowns and context menus share full
       arrow-key, Enter/Space, submenu, and Escape keyboard navigation.
-- [ ] **3.3 Community plugin directory** — expand `Purah-Market` beyond the
+- [x] **3.3 Cross-Pod Handoff & clean ABI v1** — completed: external plugin ABI
+      purified to a single clean generation `1` (`1...1`, legacy duplicate
+      symbols removed) with additive `handoff.receive` / `handoff.send` support
+      for built-in Swift, C-ABI `.dylib`, and JS plugins. Clipboard, Drop Shelf,
+      Quick Notes, Terminal, Todos, AI, and any Market plugin declaring
+      `handoffTargets` participate in right-click "Send to…" submenus (zero
+      extra resting buttons) and edge rail-bar drag-and-drop.
+- [ ] **3.4 Community plugin directory** — expand `Purah-Market` beyond the
       official example theme (`obsidian-mono`) with curated community plugins
       and themes.
 
@@ -125,6 +135,7 @@ Last reviewed: 2026-12-06 (v0.10.0)
 Named here so they stop resurfacing:
 
 - iOS, iPadOS or Windows companions
+- Global keyboard command palette — Purah is intentionally mouse-first and zero-keyboard; cross-pod handoff, rail drops, and status menu quick-switchers keep every action pointer-driven
 - Cloud sync — the JSON export/import in Configuration Backup covers it
 - A plugin sandbox: the cost outweighs the benefit. Permission declaration plus
   install-time consent is the trade this product can afford.
