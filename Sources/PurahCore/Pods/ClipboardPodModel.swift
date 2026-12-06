@@ -1,5 +1,38 @@
 // Sources/PurahCore/Pods/ClipboardPodModel.swift
+import CryptoKit
 import Foundation
+
+public extension String {
+    /// Returns a UTF-8 prefix of at most `maxBytes` bytes in O(1) time without splitting
+    /// a multi-byte UTF-8 scalar or scanning the full string.
+    func purahSafeUTF8Prefix(maxBytes: Int) -> Substring {
+        guard maxBytes > 0 else { return self[startIndex..<startIndex] }
+        let utf8View = self.utf8
+        guard utf8View.count > maxBytes else { return self[startIndex..<endIndex] }
+        var cut = utf8View.index(utf8View.startIndex, offsetBy: maxBytes)
+        // Walk back at most 3 UTF-8 continuation bytes (10xxxxxx) to land on a scalar start boundary.
+        while cut > utf8View.startIndex && (utf8View[cut] & 0b1100_0000) == 0b1000_0000 {
+            cut = utf8View.index(before: cut)
+        }
+        let scalarIdx = cut.samePosition(in: self.unicodeScalars) ?? self.unicodeScalars.startIndex
+        return self[startIndex..<scalarIdx]
+    }
+
+    /// Returns a UTF-8 suffix of at most `maxBytes` bytes in O(1) time without splitting
+    /// a multi-byte UTF-8 scalar or scanning the full string.
+    func purahSafeUTF8Suffix(maxBytes: Int) -> Substring {
+        guard maxBytes > 0 else { return self[endIndex..<endIndex] }
+        let utf8View = self.utf8
+        guard utf8View.count > maxBytes else { return self[startIndex..<endIndex] }
+        var cut = utf8View.index(utf8View.endIndex, offsetBy: -maxBytes)
+        // Walk forward past at most 3 UTF-8 continuation bytes (10xxxxxx) to land on a scalar start boundary.
+        while cut < utf8View.endIndex && (utf8View[cut] & 0b1100_0000) == 0b1000_0000 {
+            cut = utf8View.index(after: cut)
+        }
+        let scalarIdx = cut.samePosition(in: self.unicodeScalars) ?? self.unicodeScalars.endIndex
+        return self[scalarIdx..<endIndex]
+    }
+}
 
 public enum ClipboardContentType: Codable, Sendable, Equatable {
     case text(String)
@@ -9,7 +42,8 @@ public enum ClipboardContentType: Codable, Sendable, Equatable {
     public var summary: String {
         switch self {
         case .text(let str):
-            let trimmed = str.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            let bounded = str.purahSafeUTF8Prefix(maxBytes: 512)
+            let trimmed = bounded.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? "Empty Text" : String(trimmed.prefix(32))
         case .color(let hex, _, _, _, _):
             return hex.uppercased()
@@ -42,6 +76,16 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable, PurahSt
     public let type: ClipboardContentType
     public let timestamp: Date
     public var isFavorite: Bool
+    /// When a large text clip (> 32 KB UTF-8) is spilled to `Clipboard/assets/`,
+    /// holds the relative asset filename (e.g. `"text_<uuid>.txt"`) while `type`
+    /// keeps only a bounded 8 KB inline preview.
+    public var textAssetFileName: String?
+    /// Full UTF-8 byte count of the original text when spilled to disk.
+    public var fullTextByteCount: Int?
+    /// Full-content SHA-256 hex digest captured from the complete text prior to spilling
+    /// to disk so identical re-copies deduplicate in O(1) while interior edits past 8 KB
+    /// remain mathematically distinct.
+    public var fullTextSHA256: String?
 
     public var isPinned: Bool {
         get { isFavorite }
@@ -52,21 +96,38 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable, PurahSt
         id: String = UUID().uuidString,
         type: ClipboardContentType,
         timestamp: Date = Date(),
-        isFavorite: Bool = false
+        isFavorite: Bool = false,
+        textAssetFileName: String? = nil,
+        fullTextByteCount: Int? = nil,
+        fullTextSHA256: String? = nil
     ) {
         self.id = id
         self.type = type
         self.timestamp = timestamp
         self.isFavorite = isFavorite
+        self.textAssetFileName = textAssetFileName
+        self.fullTextByteCount = fullTextByteCount
+        self.fullTextSHA256 = fullTextSHA256
     }
 
     public init(
         id: String = UUID().uuidString,
         type: ClipboardContentType,
         timestamp: Date = Date(),
-        isPinned: Bool
+        isPinned: Bool,
+        textAssetFileName: String? = nil,
+        fullTextByteCount: Int? = nil,
+        fullTextSHA256: String? = nil
     ) {
-        self.init(id: id, type: type, timestamp: timestamp, isFavorite: isPinned)
+        self.init(
+            id: id,
+            type: type,
+            timestamp: timestamp,
+            isFavorite: isPinned,
+            textAssetFileName: textAssetFileName,
+            fullTextByteCount: fullTextByteCount,
+            fullTextSHA256: fullTextSHA256
+        )
     }
 
     /// Generates idiomatic SwiftUI Color source code for developers
@@ -106,6 +167,16 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable, PurahSt
     var deduplicationKey: String {
         switch type {
         case .text(let value):
+            if let sha256 = fullTextSHA256, !sha256.isEmpty {
+                if sha256.hasPrefix("text-sha256:") {
+                    return sha256
+                }
+                let byteCount = fullTextByteCount ?? value.utf8.count
+                return "text-sha256:\(byteCount):\(sha256)"
+            }
+            if value.utf8.count > 4_096 {
+                return Self.largeTextDeduplicationKey(for: value)
+            }
             return "text:\(value)"
         case .color(let hex, let red, let green, let blue, let alpha):
             return "color:\(hex.uppercased()):\(red):\(green):\(blue):\(alpha)"
@@ -114,11 +185,33 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable, PurahSt
         }
     }
 
+    static func largeTextSHA256Hex(for value: String) -> (byteCount: Int, hex: String) {
+        var copy = value
+        let (byteCount, digest): (Int, SHA256.Digest) = copy.withUTF8 { buf in
+            var hasher = SHA256()
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(buf))
+            return (buf.count, hasher.finalize())
+        }
+        let hexChars: [UInt8] = Array("0123456789abcdef".utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(64)
+        for byte in digest {
+            out.append(hexChars[Int(byte >> 4)])
+            out.append(hexChars[Int(byte & 0x0F)])
+        }
+        return (byteCount, String(decoding: out, as: UTF8.self))
+    }
+
+    static func largeTextDeduplicationKey(for value: String) -> String {
+        let (byteCount, digestHex) = largeTextSHA256Hex(for: value)
+        return "text-sha256:\(byteCount):\(digestHex)"
+    }
+
     /// Full searchable text representation for fuzzy query indexing
     public var searchableContent: String {
         switch type {
         case .text(let str):
-            return str
+            return String(str.purahSafeUTF8Prefix(maxBytes: 16_384))
         case .color(let hex, let r, let g, let b, _):
             let rInt = Int(r * 255)
             let gInt = Int(g * 255)

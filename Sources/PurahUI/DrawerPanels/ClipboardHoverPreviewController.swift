@@ -65,13 +65,90 @@ public struct ClipboardHoverApertureView: View {
         .fixedSize(horizontal: true, vertical: true)
     }
 
-    private static func estimatedTextPreviewHeight(for text: String) -> CGFloat {
-        let sample = text.count > 4000 ? String(text.prefix(4000)) : text
+    private static let maxHoverPreviewBytes = 12_000
+    private static let maxHoverPreviewChars = 4_000
+    private static let maxHoverPreviewLines = 100
+
+    private struct BoundedPreviewText {
+        let displayText: String
+        let isTruncated: Bool
+        let displayedLineCount: Int
+        let badgeLabel: String
+        let lineCountLabel: String
+    }
+
+    private static func makeBoundedPreview(for text: String, fullTextByteCount: Int?) -> BoundedPreviewText {
+        let inlineByteCount = text.utf8.count
+        let totalByteCount = max(fullTextByteCount ?? inlineByteCount, inlineByteCount)
+        let exceedsByteCap = inlineByteCount > maxHoverPreviewBytes || (fullTextByteCount ?? 0) > inlineByteCount
+
+        // 1. O(1) UTF-8 byte slice before any character or newline iteration
+        let byteBounded = text.purahSafeUTF8Prefix(maxBytes: maxHoverPreviewBytes)
+
+        // 2. Enforce both maxHoverPreviewChars (4,000) and maxHoverPreviewLines (100) in a single
+        //    UTF-8 byte pass (avoiding slow per-character grapheme breaking).
+        let utf8 = byteBounded.utf8
+        var scalarCount = 0
+        var lineCount = 1
+        var cutIdx = utf8.startIndex
+        var hitCap = exceedsByteCap
+
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex {
+            let byte = utf8[idx]
+            let isScalarStart = (byte & 0b1100_0000) != 0b1000_0000
+            if isScalarStart {
+                if byte == 0x0A { // '\n'
+                    if lineCount >= maxHoverPreviewLines {
+                        hitCap = true
+                        break
+                    }
+                    lineCount += 1
+                }
+                if scalarCount >= maxHoverPreviewChars {
+                    hitCap = true
+                    break
+                }
+                scalarCount += 1
+            }
+            idx = utf8.index(after: idx)
+            cutIdx = idx
+        }
+
+        let displayText = String(byteBounded[byteBounded.startIndex..<cutIdx])
+        let isLarge = totalByteCount > maxHoverPreviewBytes || fullTextByteCount != nil
+
+        let badgeLabel: String
+        if isLarge {
+            badgeLabel = ByteCountFormatter.string(fromByteCount: Int64(totalByteCount), countStyle: .file)
+        } else {
+            badgeLabel = String(format: "clipboard.preview.charCount".localized, text.count)
+        }
+
+        let lineCountLabel: String
+        if hitCap {
+            lineCountLabel = String(format: "clipboard.preview.lineCountPlus".localized, lineCount)
+        } else {
+            lineCountLabel = String(format: "clipboard.preview.lineCount".localized, lineCount)
+        }
+
+        return BoundedPreviewText(
+            displayText: displayText,
+            isTruncated: hitCap,
+            displayedLineCount: lineCount,
+            badgeLabel: badgeLabel,
+            lineCountLabel: lineCountLabel
+        )
+    }
+
+    private static func estimatedTextPreviewHeight(for boundedDisplayText: String) -> CGFloat {
+        // Height is clamped at 220pt (~14 lines); measuring beyond 1,200 bytes only burns CoreText time.
+        let sample = String(boundedDisplayText.purahSafeUTF8Prefix(maxBytes: 1_200))
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         let rect = (sample as NSString).boundingRect(
-            with: NSSize(width: 316, height: 10_000),
+            with: NSSize(width: 316, height: 400),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font, .paragraphStyle: paragraph]
         )
@@ -234,6 +311,8 @@ public struct ClipboardHoverApertureView: View {
 
     @ViewBuilder
     private func textPreview(text: String) -> some View {
+        let preview = Self.makeBoundedPreview(for: text, fullTextByteCount: item?.fullTextByteCount)
+
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "doc.text.fill")
@@ -244,7 +323,7 @@ public struct ClipboardHoverApertureView: View {
                     .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                 Spacer()
-                Text(String(format: "clipboard.preview.charCount".localized, text.count))
+                Text(preview.badgeLabel)
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
@@ -257,16 +336,25 @@ public struct ClipboardHoverApertureView: View {
 
             // A pinned full-text preview is long-form: keep the indicators so a
             // clipped snippet never looks like a complete one.
-            let bodyHeight = Self.estimatedTextPreviewHeight(for: text)
+            let bodyHeight = Self.estimatedTextPreviewHeight(for: preview.displayText)
             PurahScrollableBody(indicators: .automatic) {
-                Text(text)
-                    .font(.system(size: 11, design: .monospaced))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundColor(tokens.hudPrimaryInk)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(preview.displayText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundColor(tokens.hudPrimaryInk)
+
+                    if preview.isTruncated {
+                        Text("clipboard.preview.truncated".localized)
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .padding(.top, 2)
+                    }
+                }
+                .padding(8)
             }
             .frame(minWidth: 260, idealWidth: 336, maxWidth: 360)
             .frame(minHeight: bodyHeight, idealHeight: bodyHeight, maxHeight: 220)
@@ -278,8 +366,7 @@ public struct ClipboardHoverApertureView: View {
             )
 
             HStack {
-                let lines = text.split(separator: "\n").count
-                Text(String(format: "clipboard.preview.lineCount".localized, lines))
+                Text(preview.lineCountLabel)
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundColor(tokens.hudSecondaryInk)
                 Spacer()
@@ -616,6 +703,7 @@ public final class ClipboardHoverPreviewController {
         let y = min(max(rawY, visibleRect.minY + 10.0), visibleRect.maxY - height - 10.0)
 
         let wasVisible = targetPanel.isVisible
+        let gen = presentationGeneration
         targetPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
         targetPanel.invalidateShadow()
         if !wasVisible {
@@ -629,11 +717,22 @@ public final class ClipboardHoverPreviewController {
             // leave it at alpha 0; show it at full opacity immediately.
             targetPanel.alphaValue = 1.0
         } else {
-            NSAnimationContext.runAnimationGroup { context in
+            NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.16
                 context.allowsImplicitAnimation = true
                 targetPanel.animator().alphaValue = 1.0
-            }
+            }, completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    // If this non-pinned preview was hidden or superseded while fading in,
+                    // guarantee it never lingers ordered-in at alpha == 0.
+                    if self.presentationGeneration != gen && self.activeItemId == nil && self.pinnedItemId == nil {
+                        self.panel?.alphaValue = 0.0
+                        self.panel?.orderOut(nil)
+                        self.panel?.contentView = nil
+                    }
+                }
+            })
         }
     }
 
@@ -667,13 +766,12 @@ public final class ClipboardHoverPreviewController {
     }
 
     private func performHide(immediate: Bool = false) {
-        guard let panel = panel, panel.isVisible else {
-            activeItemId = nil
-            return
-        }
         activeItemId = nil
+        guard let panel = panel else { return }
 
-        if immediate {
+        // If immediate or already effectively invisible (alpha == 0), tear down
+        // synchronously so an alpha=0 window never lingers ordered-in on screen.
+        if immediate || !panel.isVisible || panel.alphaValue <= 0.01 {
             panel.alphaValue = 0.0
             panel.orderOut(nil)
             panel.contentView = nil
@@ -688,6 +786,7 @@ public final class ClipboardHoverPreviewController {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self = self, self.presentationGeneration == gen, self.activeItemId == nil else { return }
+                self.panel?.alphaValue = 0.0
                 self.panel?.orderOut(nil)
                 // Immediately drop strong reference to hostingView and image bitmaps to release 100% memory!
                 self.panel?.contentView = nil

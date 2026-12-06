@@ -391,17 +391,23 @@ public struct ClipboardItemDrawerView: View {
 
                 case .text(let text):
                     let textLineLimit = max(2, Int((cardH - 18.0) / 13.0))
+                    let cardPreview = String(text.purahSafeUTF8Prefix(maxBytes: 600))
+                    let largeBytes: Int? = item.fullTextByteCount ?? (text.utf8.count > 8_192 ? text.utf8.count : nil)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(String(text.prefix(400)))
+                        Text(cardPreview)
                             .font(.system(size: 11, design: .monospaced))
                             .lineLimit(textLineLimit)
                             .foregroundColor(tokens.hudPrimaryInk)
-                        if isHovered, !ClipboardTextFormatter.availableActions(for: text).isEmpty {
+                        if largeBytes == nil, isHovered, !ClipboardTextFormatter.availableActions(for: text).isEmpty {
                             ClipboardFormatPills(
                                 text: text,
                                 tint: itemColor,
                                 onToast: { message, icon in store.onToast?(message, icon) }
                             )
+                        } else if let totalBytes = largeBytes {
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundColor(tokens.hudSecondaryInk)
                         } else {
                             Text(String(format: "clipboard.hint.text".localized, text.count))
                                 .font(.system(size: 9))
@@ -496,8 +502,9 @@ public struct ClipboardItemDrawerView: View {
 
     private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {
         switch item.type {
-        case .text(let text):
-            return NSItemProvider(object: text as NSString)
+        case .text(let fallbackText):
+            let full = pluginState.fullText(for: item) ?? fallbackText
+            return NSItemProvider(object: full as NSString)
         case .color(let hex, _, _, _, _):
             return NSItemProvider(object: hex as NSString)
         case .image(let path, _, _, _, _):
@@ -588,13 +595,18 @@ private struct ClipboardOverviewRow: View {
                 }
 
             case .text(let text):
+                let rowPreview = String(text.purahSafeUTF8Prefix(maxBytes: 600))
+                let largeBytes: Int? = item.fullTextByteCount ?? (text.utf8.count > 8_192 ? text.utf8.count : nil)
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text(text)
+                    Text(rowPreview)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(2)
                         .truncationMode(.tail)
-                    Text(String(format: "clipboard.preview.charCount".localized, text.count))
+                    Text(
+                        largeBytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+                            ?? String(format: "clipboard.preview.charCount".localized, text.count)
+                    )
                         .font(.system(size: 8.5, design: .monospaced))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
@@ -728,7 +740,11 @@ private extension ClipboardItem {
         let pasteboard = NSPasteboard(name: .drag)
         switch type {
         case .text(let text):
-            return pasteboard.string(forType: .string) == text
+            guard let dragged = pasteboard.string(forType: .string) else { return false }
+            if let expectedBytes = fullTextByteCount {
+                return dragged.utf8.count == expectedBytes && dragged.hasPrefix(text)
+            }
+            return dragged == text
         case .color(let hex, _, _, _, _):
             return pasteboard.string(forType: .string) == hex
         case .image(let path, _, _, _, _):
@@ -983,8 +999,10 @@ public struct ClipboardFullDrawerView: View {
                 }
 
             case .text(let text):
+                let cardPreview = String(text.purahSafeUTF8Prefix(maxBytes: 600))
+                let largeBytes: Int? = item.fullTextByteCount ?? (text.utf8.count > 8_192 ? text.utf8.count : nil)
                 VStack(alignment: .leading, spacing: isCompact ? 3 : 5) {
-                    Text(text)
+                    Text(cardPreview)
                         .font(.system(size: isCompact ? 10.5 : 11, design: .monospaced))
                         .lineLimit(isCompact ? 2 : 3)
                         .lineSpacing(isCompact ? 1 : 2)
@@ -992,15 +1010,21 @@ public struct ClipboardFullDrawerView: View {
                         .padding(.trailing, 38)
 
                     HStack {
-                        Text(String(format: "clipboard.preview.charCount".localized, text.count))
-                            .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
-                            .foregroundColor(tokens.hudSecondaryInk)
-
-                        let lines = text.split(separator: "\n").count
-                        if lines > 1 {
-                            Text(String(format: "clipboard.linesPrefixed".localized, lines))
+                        if let totalBytes = largeBytes {
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))
                                 .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
                                 .foregroundColor(tokens.hudSecondaryInk)
+                        } else {
+                            Text(String(format: "clipboard.preview.charCount".localized, text.count))
+                                .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
+                                .foregroundColor(tokens.hudSecondaryInk)
+
+                            let lines = text.split(separator: "\n").count
+                            if lines > 1 {
+                                Text(String(format: "clipboard.linesPrefixed".localized, lines))
+                                    .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                            }
                         }
 
                         Spacer()
@@ -1009,7 +1033,7 @@ public struct ClipboardFullDrawerView: View {
                         // supports. At rest the card stays as it was: an icon
                         // in the corner crowded three controls over the first
                         // line, and a glyph alone never said what it did.
-                        if isHovered, !ClipboardTextFormatter.availableActions(for: text).isEmpty {
+                        if largeBytes == nil, isHovered, !ClipboardTextFormatter.availableActions(for: text).isEmpty {
                             ClipboardFormatPills(
                                 text: text,
                                 tint: palette.primaryAccent,
@@ -1199,14 +1223,22 @@ public struct ClipboardFullDrawerView: View {
 
     private func handoffPayload(for item: ClipboardItem) -> PurahHandoffPayload? {
         switch item.type {
-        case .text(let text):
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-            if !trimmed.contains(where: \.isNewline),
-               let parsed = URL(string: trimmed),
-               let scheme = parsed.scheme?.lowercased(),
-               (scheme == "http" || scheme == "https") {
-                return .url(trimmed, sourcePluginId: "clipboard")
+        case .text(let inlineText):
+            let estimatedBytes = item.fullTextByteCount ?? inlineText.utf8.count
+            guard estimatedBytes > 0, estimatedBytes <= PurahHandoffPayload.maximumTextBytes else {
+                return nil
+            }
+            let text = state.fullText(for: item) ?? inlineText
+            guard text.utf8.count <= PurahHandoffPayload.maximumTextBytes else { return nil }
+            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
+            if text.utf8.count <= 8_192 {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.contains(where: \.isNewline),
+                   let parsed = URL(string: trimmed),
+                   let scheme = parsed.scheme?.lowercased(),
+                   (scheme == "http" || scheme == "https") {
+                    return .url(trimmed, sourcePluginId: "clipboard")
+                }
             }
             return .text(text, sourcePluginId: "clipboard")
         case .image(let path, _, _, _, _):
@@ -1220,8 +1252,9 @@ public struct ClipboardFullDrawerView: View {
 
     private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {
         switch item.type {
-        case .text(let text):
-            return NSItemProvider(object: text as NSString)
+        case .text(let fallbackText):
+            let full = state.fullText(for: item) ?? fallbackText
+            return NSItemProvider(object: full as NSString)
         case .color(let hex, _, _, _, _):
             return NSItemProvider(object: hex as NSString)
         case .image(let path, _, _, _, _):

@@ -83,8 +83,20 @@ public struct AIContextSnapshot: Sendable, Equatable {
 /// nothing it could answer with. Content is capped and whitespace-collapsed so
 /// a pasted document cannot break the block or eat the whole budget.
 public enum AIContextFormatter {
+    private static func formatPromptTimestamp(_ date: Date) -> String {
+        var rawTime = time_t(date.timeIntervalSince1970)
+        var localTime = tm()
+        localtime_r(&rawTime, &localTime)
+        let year = Int(localTime.tm_year) + 1900
+        let month = Int(localTime.tm_mon) + 1
+        let day = Int(localTime.tm_mday)
+        let hour = Int(localTime.tm_hour)
+        let minute = Int(localTime.tm_min)
+        return String(format: "%04d-%02d-%02d %02d:%02d", year, month, day, hour, minute)
+    }
+
     public static func clipboardLine(_ item: ClipboardItem) -> String {
-        let stamp = item.timestamp.formatted(date: .abbreviated, time: .shortened)
+        let stamp = formatPromptTimestamp(item.timestamp)
         switch item.type {
         case .text(let text):
             let body = collapsed(text, limit: 100)
@@ -106,12 +118,17 @@ public enum AIContextFormatter {
     }
 
     static func collapsed(_ text: String, limit: Int) -> String {
-        let joined = text
+        let maxSampleBytes = max(limit * 8, 1_024)
+        let wasTruncated = text.utf8.count > maxSampleBytes
+        let sample = wasTruncated ? String(text.purahSafeUTF8Prefix(maxBytes: maxSampleBytes)) : text
+        let joined = sample
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        guard joined.count > limit else { return joined }
-        return String(joined.prefix(limit)) + "…"
+        if joined.count > limit {
+            return String(joined.prefix(limit)) + "…"
+        }
+        return wasTruncated ? (joined + "…") : joined
     }
 }
 
@@ -217,12 +234,17 @@ public enum AIContextBuilder {
     }
 
     static func sanitizeLine(_ line: String) -> String {
-        let collapsed = line
+        let maxSampleBytes = max(maxLineLength * 8, 1_024)
+        let wasTruncated = line.utf8.count > maxSampleBytes
+        let sample = wasTruncated ? String(line.purahSafeUTF8Prefix(maxBytes: maxSampleBytes)) : line
+        let collapsed = sample
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        guard collapsed.count > maxLineLength else { return collapsed }
-        return String(collapsed.prefix(maxLineLength)) + "…"
+        if collapsed.count > maxLineLength {
+            return String(collapsed.prefix(maxLineLength)) + "…"
+        }
+        return wasTruncated ? (collapsed + "…") : collapsed
     }
 
     /// Drops lines from the end of each section until the whole block fits.

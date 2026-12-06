@@ -5,9 +5,101 @@ import Observation
 import ImageIO
 import CryptoKit
 
+private final class ClipboardPersistenceState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latestGeneration: UInt64 = 0
+    private var assetWriteGeneration: UInt64 = 0
+    private var latestAssetWriteGeneration: [String: UInt64] = [:]
+    private var retiredTextAssets: Set<String> = []
+    private var unflushedAssetBytes: [String: Int] = [:]
+
+    func nextGeneration() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        latestGeneration &+= 1
+        return latestGeneration
+    }
+
+    func isCurrentGeneration(_ generation: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestGeneration == generation
+    }
+
+    /// Un-retires `assetName`, assigns a monotonic generation tag, and atomically records
+    /// its unflushed byte count before queuing the background write.
+    func beginAssetWrite(assetName: String, byteCount: Int) -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        retiredTextAssets.remove(assetName)
+        assetWriteGeneration &+= 1
+        latestAssetWriteGeneration[assetName] = assetWriteGeneration
+        unflushedAssetBytes[assetName] = byteCount
+        return assetWriteGeneration
+    }
+
+    func markRetired(_ assetName: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        retiredTextAssets.insert(assetName)
+        unflushedAssetBytes.removeValue(forKey: assetName)
+    }
+
+    func isAssetWriteActive(assetName: String, generation: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !retiredTextAssets.contains(assetName) && latestAssetWriteGeneration[assetName] == generation
+    }
+
+    func clearUnflushedAssetBytesIfGeneration(assetName: String, generation: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        if latestAssetWriteGeneration[assetName] == generation {
+            unflushedAssetBytes.removeValue(forKey: assetName)
+        }
+    }
+
+    /// Atomically commits a staged asset move into `assets/` and removes `unflushedAssetBytes[assetName]`
+    /// under the same lock used by `measureStorageBytes`, preventing any 0x or 2x TOCTOU window.
+    func commitStagedAssetIfActive(
+        assetName: String,
+        generation: UInt64,
+        commit: () throws -> Void
+    ) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !retiredTextAssets.contains(assetName),
+              latestAssetWriteGeneration[assetName] == generation else {
+            return false
+        }
+        try commit()
+        unflushedAssetBytes.removeValue(forKey: assetName)
+        return true
+    }
+
+    func measureStorageBytes(directoryMeasure: () -> Int64) -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        let onDisk = directoryMeasure()
+        let unflushed = unflushedAssetBytes.values.reduce(Int64(0)) { $0 + Int64($1) }
+        return onDisk + unflushed
+    }
+
+    func totalUnflushedAssetBytes() -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return unflushedAssetBytes.values.reduce(Int64(0)) { $0 + Int64($1) }
+    }
+}
+
 @Observable
 @MainActor
 public final class SystemClipboardSyncService {
+    /// Text clips larger than 32 KB UTF-8 are spilled out of `metadata/index.json`
+    /// into `Clipboard/assets/text_<id>.txt` while keeping an 8 KB inline preview.
+    public nonisolated static let largeTextInlineByteLimit = 32_768
+    public nonisolated static let inlinePreviewByteLimit = 8_192
+
     public static let shared: SystemClipboardSyncService = {
         // This singleton owns the person's real index. A test that mounts the
         // clipboard plugin (or calls `clearAll`) would otherwise delete their
@@ -58,6 +150,12 @@ public final class SystemClipboardSyncService {
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var lastChangeCount: Int = -1
+    @ObservationIgnored private let saveQueue = DispatchQueue(label: "com.purah.clipboard.persistence", qos: .utility)
+    @ObservationIgnored private let persistenceState = ClipboardPersistenceState()
+    /// Holds full text for large items whose `assets/text_<id>.txt` spill write is still in flight
+    /// on `saveQueue` (or failed to persist), tagged with its write generation so stale completions
+    /// never evict a newer write and `fullText(for:)` returns 100% of the payload with zero data loss.
+    @ObservationIgnored private var pendingTextAssets: [String: (generation: UInt64, text: String)] = [:]
 
     // Dedicated Permanent Storage: ~/Library/Application Support/Purah/Clipboard/
     @ObservationIgnored public static let defaultStorageDirectory: URL = {
@@ -80,6 +178,10 @@ public final class SystemClipboardSyncService {
         storageDirectory.appendingPathComponent("thumbnails", isDirectory: true)
     }
 
+    @ObservationIgnored private var assetsDirectory: URL {
+        storageDirectory.appendingPathComponent("assets", isDirectory: true)
+    }
+
     @ObservationIgnored private var metadataURL: URL {
         storageDirectory.appendingPathComponent("metadata/index.json")
     }
@@ -87,13 +189,7 @@ public final class SystemClipboardSyncService {
     public init(storageDirectory: URL? = nil) {
         let baseDir = storageDirectory ?? Self.defaultStorageDirectory
         self.storageDirectory = baseDir
-        let imagesDir = baseDir.appendingPathComponent("images", isDirectory: true)
-        let thumbsDir = baseDir.appendingPathComponent("thumbnails", isDirectory: true)
-        let metaDir = baseDir.appendingPathComponent("metadata", isDirectory: true)
-
-        try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: thumbsDir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: metaDir, withIntermediateDirectories: true)
+        Self.ensureDirectories(at: baseDir)
 
         self.lastChangeCount = NSPasteboard.general.changeCount
         // Lazy loading: disk history is loaded on-demand when history is accessed
@@ -119,16 +215,16 @@ public final class SystemClipboardSyncService {
         _loadStarted = true
         // First access happens while the drawer is drawing its first frame;
         // decoding the whole history there was a visible hitch. Read and decode
-        // off-main, then publish.
+        // strictly read-only off-main, then publish and migrate on @MainActor.
         let url = metadataURL
         Task.detached(priority: .userInitiated) { [weak self] in
             let outcome = Self.readHistory(at: url)
-            await self?.apply(outcome)
+            await self?.applyLoadedHistory(outcome)
         }
     }
 
     public func loadFromDisk() {
-        apply(Self.readHistory(at: metadataURL))
+        applyLoadedHistory(Self.readHistory(at: metadataURL))
     }
 
     /// Mutators run on a list that may still be on its way in from disk. Acting
@@ -139,7 +235,28 @@ public final class SystemClipboardSyncService {
         if !_historyLoaded { loadFromDisk() }
     }
 
-    nonisolated private static func readHistory(at url: URL) -> (items: [ClipboardItem]?, isUnreadable: Bool) {
+    nonisolated private static func sanitizedTextAssetFileName(for itemId: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let cleaned = String(itemId.unicodeScalars.filter { allowed.contains($0) })
+        let base = cleaned.isEmpty ? UUID().uuidString : String(cleaned.prefix(64))
+        return "text_\(base).txt"
+    }
+
+    nonisolated private static func ensureDirectories(at baseDir: URL) {
+        let dirs = [
+            baseDir.appendingPathComponent("images", isDirectory: true),
+            baseDir.appendingPathComponent("thumbnails", isDirectory: true),
+            baseDir.appendingPathComponent("assets", isDirectory: true),
+            baseDir.appendingPathComponent("metadata", isDirectory: true)
+        ]
+        for directory in dirs {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+    }
+
+    nonisolated private static func readHistory(
+        at url: URL
+    ) -> (items: [ClipboardItem]?, isUnreadable: Bool) {
         guard FileManager.default.fileExists(atPath: url.path) else { return (nil, false) }
         guard let data = try? Data(contentsOf: url) else {
             // Present but unreadable is not "empty": treating it as empty let
@@ -152,7 +269,7 @@ public final class SystemClipboardSyncService {
         return (items, false)
     }
 
-    private func apply(_ outcome: (items: [ClipboardItem]?, isUnreadable: Bool)) {
+    private func applyLoadedHistory(_ outcome: (items: [ClipboardItem]?, isUnreadable: Bool)) {
         // The launch read runs off-main, and a synchronous read (a copy arriving
         // before it lands) or a mutation can finish first. The first answer
         // wins: a later snapshot is at best the same file, and at worst an
@@ -173,34 +290,89 @@ public final class SystemClipboardSyncService {
             )
             return
         }
-        guard let items = outcome.items else { return }
-        self._history = items.filter(\.isFavorite) + items.filter { !$0.isFavorite }
+        guard let rawItems = outcome.items else { return }
+
+        // Self-healing startup migration on @MainActor (guarded by `_historyLoaded`):
+        // spill any legacy inline mega-text items (> 32 KB) out of metadata/index.json
+        // into assets/text_<id>.txt with an 8 KB inline preview and full-content SHA-256.
+        var didMigrate = false
+        var migratedItems = rawItems
+        for idx in migratedItems.indices {
+            let item = migratedItems[idx]
+            if item.textAssetFileName == nil,
+               case .text(let fullText) = item.type,
+               fullText.utf8.count > Self.largeTextInlineByteLimit {
+                migratedItems[idx] = spillLargeTextIfNeeded(item)
+                didMigrate = true
+            }
+        }
+
+        self._history = migratedItems.filter(\.isFavorite) + migratedItems.filter { !$0.isFavorite }
+        if didMigrate {
+            saveToDisk()
+        }
         onHistoryLoaded?()
     }
 
-    /// The Storage Inspector can empty `images/`, `thumbnails/` and
+    /// The Storage Inspector can empty `images/`, `thumbnails/`, `assets/` and
     /// `metadata/` while the app is running. Creating them only in `init` left
     /// every later write failing silently: the clip looked saved in memory and
     /// was gone at quit. Called at each write; `createDirectory` is idempotent.
     private func ensureStorageDirectories() {
-        for directory in [imagesDirectory, thumbnailsDirectory, metadataURL.deletingLastPathComponent()] {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
+        Self.ensureDirectories(at: storageDirectory)
     }
 
     private func saveToDisk() {
         // Writing before the base is loaded would persist a partial list.
         guard _historyLoaded else { return }
-        ensureStorageDirectories()
-        // No `.prettyPrinted`: this is machine state, and indentation roughly
-        // doubles every write and every later parse.
-        if let data = try? JSONEncoder().encode(_history) {
-            try? data.write(to: metadataURL, options: .atomic)
+        let snapshot = _history
+        let baseDir = storageDirectory
+        let metaURL = metadataURL
+        let state = persistenceState
+        let generation = state.nextGeneration()
+        saveQueue.async {
+            guard state.isCurrentGeneration(generation) else { return }
+            Self.ensureDirectories(at: baseDir)
+            // No `.prettyPrinted`: this is machine state, and indentation roughly
+            // doubles every write and every later parse.
+            if let data = try? JSONEncoder().encode(snapshot) {
+                guard state.isCurrentGeneration(generation) else { return }
+                try? data.write(to: metaURL, options: .atomic)
+            }
         }
     }
 
+    /// Synchronously drains all queued background text-asset writes and `metadata/index.json` saves.
+    /// Used by tests and app termination for deterministic persistence.
+    public func flushPendingSave() {
+        saveQueue.sync {}
+    }
+
+    /// Resolves the full text of a clipboard item, transparently loading spilled payloads
+    /// from `Clipboard/assets/<textAssetFileName>` (or an in-flight spill buffer) with zero data loss.
+    public func fullText(for item: ClipboardItem) -> String? {
+        if let assetName = item.textAssetFileName,
+           !assetName.isEmpty,
+           !assetName.contains("/"),
+           !assetName.contains("..") {
+            if let pending = pendingTextAssets[assetName] {
+                return pending.text
+            }
+            let url = assetsDirectory.appendingPathComponent(assetName)
+            if let full = try? String(contentsOf: url, encoding: .utf8) {
+                return full
+            }
+        }
+        if case .text(let inlineText) = item.type {
+            return inlineText
+        }
+        return nil
+    }
+
     public var diskUsageFormatted: String {
-        let size = computeDirectorySize(url: storageDirectory)
+        let size = persistenceState.measureStorageBytes {
+            computeDirectorySize(url: storageDirectory, excludingPrefix: ".staging_")
+        }
         let mb = Double(size) / (1024.0 * 1024.0)
         if mb >= 1.0 {
             return String(format: "%.1f MB (%d items)", mb, history.count)
@@ -210,10 +382,13 @@ public final class SystemClipboardSyncService {
         }
     }
 
-    private func computeDirectorySize(url: URL) -> Int64 {
+    private func computeDirectorySize(url: URL, excludingPrefix: String? = nil) -> Int64 {
         guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
         var total: Int64 = 0
         for case let fileURL as URL in enumerator {
+            if let excludingPrefix, fileURL.lastPathComponent.hasPrefix(excludingPrefix) {
+                continue
+            }
             if let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
                let size = attrs[.size] as? Int64 {
                 total += size
@@ -262,12 +437,18 @@ public final class SystemClipboardSyncService {
         }
 
         // 3. Try Text & Color detection
-        if let string = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !string.isEmpty {
-            if let colorItem = processColor(string: string) {
-                addItem(colorItem)
+        if let rawString = pb.string(forType: .string), !rawString.isEmpty {
+            if rawString.utf8.count <= Self.largeTextInlineByteLimit {
+                let string = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !string.isEmpty else { return }
+                if let colorItem = processColor(string: string) {
+                    addItem(colorItem)
+                } else {
+                    addItem(ClipboardItem(type: .text(string)))
+                }
             } else {
-                let textItem = ClipboardItem(type: .text(string))
-                addItem(textItem)
+                // Oversized text payload: skip full-string trimming copy and color regex
+                addItem(ClipboardItem(type: .text(rawString)))
             }
         }
     }
@@ -276,7 +457,8 @@ public final class SystemClipboardSyncService {
         let pb = NSPasteboard.general
 
         switch item.type {
-        case .text(let text):
+        case .text:
+            guard let text = fullText(for: item) else { return }
             pb.clearContents()
             pb.setString(text, forType: .string)
         case .color(let hex, _, _, _, _):
@@ -294,11 +476,8 @@ public final class SystemClipboardSyncService {
         ensureLoaded()
         if let idx = history.firstIndex(where: { $0.id == id }) {
             let removed = history.remove(at: idx)
+            _ = removeAssets(of: removed)
             saveToDisk()
-            if case .image(let path, let thumbPath, _, _, _) = removed.type {
-                removeManagedAssetIfSafe(path)
-                removeManagedAssetIfSafe(thumbPath)
-            }
         }
     }
 
@@ -306,10 +485,7 @@ public final class SystemClipboardSyncService {
         ensureLoaded()
         let itemsToDelete = keepFavorites ? history.filter { !$0.isFavorite } : history
         for item in itemsToDelete {
-            if case .image(let path, let thumbPath, _, _, _) = item.type {
-                removeManagedAssetIfSafe(path)
-                removeManagedAssetIfSafe(thumbPath)
-            }
+            _ = removeAssets(of: item)
         }
         history = keepFavorites ? history.filter(\.isFavorite) : []
         saveToDisk()
@@ -366,10 +542,7 @@ public final class SystemClipboardSyncService {
                 kept.append(item)
             } else if period.isExpired(timestamp: item.timestamp, now: now) {
                 removedCount += 1
-                if case .image(let path, let thumbPath, _, _, _) = item.type {
-                    removeManagedAssetIfSafe(path)
-                    removeManagedAssetIfSafe(thumbPath)
-                }
+                _ = removeAssets(of: item)
             } else {
                 kept.append(item)
             }
@@ -392,7 +565,9 @@ public final class SystemClipboardSyncService {
         let shouldPrune = autoPrune ?? self.autoPruneOnQuota
         guard let maxBytes = activeQuota.maxBytes else { return 0 }
 
-        var currentSize = computeDirectorySize(url: storageDirectory)
+        var currentSize = persistenceState.measureStorageBytes {
+            computeDirectorySize(url: storageDirectory, excludingPrefix: ".staging_")
+        }
         guard currentSize > maxBytes else { return 0 }
 
         let warn: (Int64, Int64) -> Void = onWarning ?? { [weak self] current, max in
@@ -449,26 +624,168 @@ public final class SystemClipboardSyncService {
         return prunedCount
     }
 
-    /// Bytes the clip's own files occupy (an image and its thumbnail); zero
-    /// for text and colours, which live only in the index.
+    /// Bytes the clip's own files occupy (an image and its thumbnail, or a spilled
+    /// large-text asset); zero for inline text and colours, which live only in the index.
     private func assetBytes(of item: ClipboardItem) -> Int64 {
-        guard case .image(let path, let thumbPath, _, _, let byteSize) = item.type else { return 0 }
-        var total: Int64 = 0
-        for filePath in [path, thumbPath] {
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: filePath),
-               let size = attrs[.size] as? Int64 {
-                total += size
+        if case .image(let path, let thumbPath, _, _, let byteSize) = item.type {
+            var total: Int64 = 0
+            for filePath in [path, thumbPath] {
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: filePath),
+                   let size = attrs[.size] as? Int64 {
+                    total += size
+                }
             }
+            return total > 0 ? total : Int64(byteSize)
         }
-        return total > 0 ? total : Int64(byteSize)
+        if let assetName = item.textAssetFileName,
+           !assetName.isEmpty,
+           !assetName.contains("/"),
+           !assetName.contains("..") {
+            let assetPath = assetsDirectory.appendingPathComponent(assetName).path
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: assetPath),
+               let size = attrs[.size] as? Int64,
+               size > 0 {
+                return size
+            }
+            if let pending = pendingTextAssets[assetName] {
+                return Int64(pending.text.utf8.count)
+            }
+            return Int64(item.fullTextByteCount ?? 0)
+        }
+        return 0
+    }
+
+    private func retireAndRemoveTextAsset(_ assetName: String) {
+        guard !assetName.isEmpty,
+              !assetName.contains("/"),
+              !assetName.contains("..") else { return }
+        persistenceState.markRetired(assetName)
+        pendingTextAssets.removeValue(forKey: assetName)
+        removeManagedAssetIfSafe(assetsDirectory.appendingPathComponent(assetName).path)
     }
 
     private func removeAssets(of item: ClipboardItem) -> Int64 {
-        guard case .image(let path, let thumbPath, _, _, _) = item.type else { return 0 }
         let freed = assetBytes(of: item)
-        removeManagedAssetIfSafe(path)
-        removeManagedAssetIfSafe(thumbPath)
-        return freed
+        if case .image(let path, let thumbPath, _, _, _) = item.type {
+            removeManagedAssetIfSafe(path)
+            removeManagedAssetIfSafe(thumbPath)
+            return freed
+        }
+        if let assetName = item.textAssetFileName,
+           !assetName.isEmpty,
+           !assetName.contains("/"),
+           !assetName.contains("..") {
+            retireAndRemoveTextAsset(assetName)
+            return freed
+        }
+        return 0
+    }
+
+    /// Removes unreferenced files inside `images/`, `thumbnails/`, and `assets/` that are no longer
+    /// referenced by any item in history (preserving all starred and live items).
+    @discardableResult
+    public func cleanOrphanAssets() -> Int {
+        ensureLoaded()
+        var retainedPaths: Set<String> = []
+        for item in _history {
+            if case .image(let path, let thumbPath, _, _, _) = item.type {
+                retainedPaths.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path)
+                retainedPaths.insert(URL(fileURLWithPath: thumbPath).resolvingSymlinksInPath().standardizedFileURL.path)
+            }
+            if let assetName = item.textAssetFileName,
+               !assetName.isEmpty,
+               !assetName.contains("/"),
+               !assetName.contains("..") {
+                let url = assetsDirectory.appendingPathComponent(assetName)
+                retainedPaths.insert(url.resolvingSymlinksInPath().standardizedFileURL.path)
+            }
+        }
+        for assetName in pendingTextAssets.keys {
+            let url = assetsDirectory.appendingPathComponent(assetName)
+            retainedPaths.insert(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
+
+        var removed = 0
+        for dir in [imagesDirectory, thumbnailsDirectory, assetsDirectory] {
+            guard let contents = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for fileURL in contents {
+                let canonical = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
+                if !retainedPaths.contains(canonical) {
+                    removeManagedAssetIfSafe(canonical)
+                    removed += 1
+                }
+            }
+        }
+        return removed
+    }
+
+    private func spillLargeTextIfNeeded(
+        _ item: ClipboardItem,
+        precomputedHash: (byteCount: Int, hex: String)? = nil
+    ) -> ClipboardItem {
+        guard item.textAssetFileName == nil,
+              case .text(let fullString) = item.type,
+              fullString.utf8.count > Self.largeTextInlineByteLimit else {
+            return item
+        }
+
+        let (totalBytes, sha256Hex) = precomputedHash ?? ClipboardItem.largeTextSHA256Hex(for: fullString)
+        let previewString = String(fullString.purahSafeUTF8Prefix(maxBytes: Self.inlinePreviewByteLimit))
+        let assetName = Self.sanitizedTextAssetFileName(for: item.id)
+        let baseDir = storageDirectory
+        let metadataDir = baseDir.appendingPathComponent("metadata", isDirectory: true)
+        let assetURL = assetsDirectory.appendingPathComponent(assetName)
+        let state = persistenceState
+
+        let gen = state.beginAssetWrite(assetName: assetName, byteCount: totalBytes)
+        pendingTextAssets[assetName] = (generation: gen, text: fullString)
+
+        saveQueue.async { [weak self] in
+            guard state.isAssetWriteActive(assetName: assetName, generation: gen) else {
+                state.clearUnflushedAssetBytesIfGeneration(assetName: assetName, generation: gen)
+                return
+            }
+            Self.ensureDirectories(at: baseDir)
+            let stagingURL = metadataDir.appendingPathComponent(".staging_\(gen)_\(UUID().uuidString).tmp")
+            do {
+                try Data(fullString.utf8).write(to: stagingURL)
+                let committed = try state.commitStagedAssetIfActive(assetName: assetName, generation: gen) {
+                    if FileManager.default.fileExists(atPath: assetURL.path) {
+                        try FileManager.default.removeItem(at: assetURL)
+                    }
+                    try FileManager.default.moveItem(at: stagingURL, to: assetURL)
+                }
+                if committed {
+                    Task { @MainActor [weak self] in
+                        if self?.pendingTextAssets[assetName]?.generation == gen {
+                            self?.pendingTextAssets.removeValue(forKey: assetName)
+                        }
+                    }
+                } else {
+                    try? FileManager.default.removeItem(at: stagingURL)
+                    state.clearUnflushedAssetBytesIfGeneration(assetName: assetName, generation: gen)
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: stagingURL)
+                state.clearUnflushedAssetBytesIfGeneration(assetName: assetName, generation: gen)
+                // Intentionally keep `pendingTextAssets[assetName]` in RAM so `fullText(for:)`
+                // never loses user data if disk writes fail.
+            }
+        }
+
+        return ClipboardItem(
+            id: item.id,
+            type: .text(previewString),
+            timestamp: item.timestamp,
+            isFavorite: item.isFavorite,
+            textAssetFileName: assetName,
+            fullTextByteCount: totalBytes,
+            fullTextSHA256: sha256Hex
+        )
     }
 
     private func removeManagedAssetIfSafe(_ path: String) {
@@ -493,21 +810,55 @@ public final class SystemClipboardSyncService {
         // settle that base synchronously so this item is inserted into the real
         // history rather than into `[]`.
         if !_historyLoaded { loadFromDisk() }
-        if let latest = history.first, latest.deduplicationKey == item.deduplicationKey {
+
+        let precomputedLargeTextHash: (byteCount: Int, hex: String)?
+        let incomingKey: String
+        if item.textAssetFileName == nil,
+           item.fullTextSHA256 == nil,
+           case .text(let fullString) = item.type,
+           fullString.utf8.count > Self.largeTextInlineByteLimit {
+            let computed = ClipboardItem.largeTextSHA256Hex(for: fullString)
+            precomputedLargeTextHash = computed
+            incomingKey = "text-sha256:\(computed.byteCount):\(computed.hex)"
+        } else {
+            precomputedLargeTextHash = nil
+            incomingKey = item.deduplicationKey
+        }
+
+        if let latest = history.first, latest.deduplicationKey == incomingKey {
             return
         }
         if !item.isFavorite,
            let latestUnstarred = history.first(where: { !$0.isFavorite }),
-           latestUnstarred.deduplicationKey == item.deduplicationKey {
+           latestUnstarred.deduplicationKey == incomingKey {
             return
         }
 
         let insertedItem: ClipboardItem
-        if let existingIdx = history.firstIndex(where: { $0.deduplicationKey == item.deduplicationKey }) {
-            let wasFavorite = history[existingIdx].isFavorite
-            history.remove(at: existingIdx)
-            var updated = item
-            updated.isFavorite = wasFavorite || item.isFavorite
+        if let existingIdx = history.firstIndex(where: { $0.deduplicationKey == incomingKey }) {
+            let existing = history.remove(at: existingIdx)
+            let wasFavorite = existing.isFavorite
+            var updated: ClipboardItem
+            if existing.textAssetFileName != nil && item.textAssetFileName == nil {
+                // Reuse the existing spilled text asset on disk instead of rewriting megabytes
+                updated = ClipboardItem(
+                    id: existing.id,
+                    type: existing.type,
+                    timestamp: item.timestamp,
+                    isFavorite: wasFavorite || item.isFavorite,
+                    textAssetFileName: existing.textAssetFileName,
+                    fullTextByteCount: existing.fullTextByteCount,
+                    fullTextSHA256: existing.fullTextSHA256
+                )
+            } else {
+                updated = spillLargeTextIfNeeded(item, precomputedHash: precomputedLargeTextHash)
+                updated.isFavorite = wasFavorite || item.isFavorite
+            }
+            if let oldAsset = existing.textAssetFileName,
+               !oldAsset.isEmpty,
+               oldAsset != updated.textAssetFileName {
+                retireAndRemoveTextAsset(oldAsset)
+            }
             insertedItem = updated
             if updated.isFavorite {
                 history.insert(updated, at: 0)
@@ -516,12 +867,13 @@ public final class SystemClipboardSyncService {
                 history.insert(updated, at: firstUnstarredIdx)
             }
         } else {
-            insertedItem = item
-            if item.isFavorite {
-                history.insert(item, at: 0)
+            let prepared = spillLargeTextIfNeeded(item, precomputedHash: precomputedLargeTextHash)
+            insertedItem = prepared
+            if prepared.isFavorite {
+                history.insert(prepared, at: 0)
             } else {
                 let firstUnstarredIdx = history.firstIndex(where: { !$0.isFavorite }) ?? history.endIndex
-                history.insert(item, at: firstUnstarredIdx)
+                history.insert(prepared, at: firstUnstarredIdx)
             }
         }
 
@@ -717,6 +1069,7 @@ public final class SystemClipboardSyncService {
     }
 
     public func processColor(string: String) -> ClipboardItem? {
+        guard string.utf8.count <= 64 else { return nil }
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         let range = NSRange(location: 0, length: trimmed.utf16.count)
 

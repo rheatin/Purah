@@ -19,6 +19,7 @@ struct ClipboardHistoryLoadTests {
 
         let writer = SystemClipboardSyncService(storageDirectory: directory)
         writer.addItem(ClipboardItem(type: .text("copied before this launch")))
+        writer.flushPendingSave()
 
         let reader = SystemClipboardSyncService(storageDirectory: directory)
         var notified = false

@@ -218,6 +218,10 @@ public final class ClipboardPluginState: Sendable {
         service.copyToPasteboard(item)
     }
 
+    public func fullText(for item: ClipboardItem) -> String? {
+        service.fullText(for: item)
+    }
+
     public func deleteItem(id: String) {
         service.deleteItem(id: id)
         self.items = service.history

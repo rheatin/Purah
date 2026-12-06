@@ -55,6 +55,7 @@ public enum ClipboardTextFormatter {
     /// offers "Decode Base64" for a paragraph. Same rule the colour card
     /// already follows: "Copy as SwiftUI Code" appears only for hex values.
     public static func availableActions(for text: String) -> [Action] {
+        guard text.utf8.count <= maximumLength * 4 else { return [] }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, text.count <= maximumLength else { return [] }
 
@@ -89,6 +90,7 @@ public enum ClipboardTextFormatter {
     }
 
     public static func output(of action: Action, for text: String) -> String? {
+        guard text.utf8.count <= maximumLength * 4 else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, text.count <= maximumLength else { return nil }
 

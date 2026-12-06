@@ -300,20 +300,29 @@ public enum PurahHandoffRouter {
                 } else {
                     resolvedText = nil
                 }
-                guard let resolvedText else { return }
-                let trimmed = resolvedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
+                guard let resolvedText,
+                      resolvedText.utf8.count <= PurahHandoffPayload.maximumTextBytes,
+                      resolvedText.contains(where: { !$0.isWhitespace }) else { return }
+                let trimmed = resolvedText.utf8.count <= 8_192
+                    ? resolvedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    : ""
                 Task { @MainActor in
                     let payload: PurahHandoffPayload
                     if !acceptedKinds.contains(.text),
                        acceptedKinds.contains(.url),
+                       !trimmed.isEmpty,
                        let parsed = URL(string: trimmed),
                        parsed.scheme != nil {
                         payload = PurahHandoffPayload.url(trimmed)
-                    } else if !acceptedKinds.contains(.text), acceptedKinds.contains(.color) {
+                    } else if !acceptedKinds.contains(.text),
+                              acceptedKinds.contains(.color),
+                              !trimmed.isEmpty,
+                              trimmed.utf8.count <= 64 {
                         payload = PurahHandoffPayload.color(trimmed)
-                    } else {
+                    } else if acceptedKinds.contains(.text) {
                         payload = PurahHandoffPayload.text(resolvedText)
+                    } else {
+                        return
                     }
                     _ = deliver(payload, toPluginId: targetPluginId, store: store, registry: registry)
                 }
