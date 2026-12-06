@@ -4,7 +4,7 @@ The order below is not "what would be fun to build". It is the order in which
 things stop a stranger from using Purah, then stop them from trusting it, then
 stop them from keeping it.
 
-Last reviewed: 2026-12-03 (post-v0.8.4)
+Last reviewed: 2026-12-06 (v0.10.0)
 
 ---
 
@@ -12,13 +12,13 @@ Last reviewed: 2026-12-03 (post-v0.8.4)
 
 | Area | State |
 |---|---|
-| Features | 10 built-in plugins (`Vitals`, `Notes`, `Music`, `Shelf`, `Scripts`, `Calendar`, `Todos`, `Terminal`, `Clipboard`, `AI`) and 4 built-in themes (`Liquid Native`, `Sheikah Slate`, `Daylight Paper`, `Tactile Studio`) |
-| Quality | 1,428 tests in 156 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, and motion tokens, and 2x Retina theme visual acceptance tests |
-| Distribution | Self-signed, on a self-hosted Homebrew tap. Grants survive updates and `brew` installs cleanly; **a DMG download from the website still hits Gatekeeper** |
-| Ecosystem | Complete zero-dependency C-ABI plugin & theme SDKs (`Examples/PurahExamplePlugin`, `PurahExternalThemeSDK.swift`) plus bilingual developer guides. `PluginCatalogService.catalogURL` is live at [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`, with `ReleaseMirror` failover and `SHA-256` verification), hosting **Obsidian Mono** as the official example theme. Third-party plugins install from local Swift packages, prebuilt `.dylib`s, Git URLs, or one-click scaffold templates |
+| Features | 10 built-in plugins (`Vitals`, `Notes`, `Music`, `Shelf`, `Scripts`, `Calendar`, `Todos`, `Terminal`, `Clipboard`, `AI`), 4 built-in themes (`Liquid Native`, `Sheikah Slate`, `Daylight Paper`, `Tactile Studio`), themed context menus with submenus and keyboard navigation, per-CLI AI harness settings, and `purah://` URL scheme automation |
+| Quality | 1,550+ tests across 170 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, inward drawer dropdowns, and motion tokens, 2x Retina theme visual acceptance tests, and an isolated CI `phys_footprint` memory budget gate |
+| Distribution | Pinned self-signed certificate (`SigningIdentity.lock`), on a self-hosted Homebrew tap (`rheatin/tap/purah`). Grants survive updates and `brew` installs cleanly; **a DMG download from the website still hits Gatekeeper** |
+| Ecosystem | Complete zero-dependency C-ABI Swift & JS plugin SDKs (`Examples/PurahExamplePlugin`, `Examples/PurahExampleJSPlugin`, `PurahExternalThemeSDK.swift`) plus bilingual developer guides. `PluginCatalogService.catalogURL` is live at [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`, with `ReleaseMirror` failover and `SHA-256` verification), hosting **Obsidian Mono** as the official example theme. Third-party plugins install from local Swift packages, prebuilt `.dylib`s, Git URLs, or one-click scaffold templates |
 | Trust | Permission matrix, risk classification, checksums, SHA-256 dylib staging before `dlopen`, AI workspace traversal & backup secret redaction, and per-permission install-time review (`SecurityConfirmationSheet`) for all sideloaded packages, `.dylib`s, and Git installs |
-| Localization | `en`, `zh-Hans`, and `zh-Hant` are 100% complete and locked in sync by `LocalizationTests`; incomplete partial locales have been removed |
-| Resources | ~33–46 MB physical footprint idle (`phys_footprint`), ~1.1–1.2% idle CPU. Phase 1 & Phase 2 runtime optimizations eliminated `TimelineView` from the Music visualizer (now pure Core Animation + ProMotion `CADisplayLink` with power-gated audio tap), added O(1) revision-keyed `PurahSurfaceTokens` caching, isolated 1Hz Vitals/Music observation from rail/window shells, and added revision-keyed layout caching |
+| Localization | `en`, `zh-Hans`, and `zh-Hant` are 100% complete (including context menus and onboarding presets) and locked in sync by `LocalizationTests`; incomplete partial locales have been removed |
+| Resources | ~33–46 MB physical footprint idle (`phys_footprint`), ~1.1–1.2% idle CPU. Phase 1 & Phase 2 runtime optimizations eliminated `TimelineView` from the Music visualizer (now pure Core Animation + ProMotion `CADisplayLink` with power-gated audio tap), added O(1) revision-keyed `PurahSurfaceTokens` caching, isolated 1Hz Vitals/Music observation from rail/window shells, added revision-keyed layout caching, and gated CI on `MemoryFootprintTests` + `PerformanceBudgetTests` |
 | Diagnostics | An async-signal-safe local crash reporter (`crash-log.txt`, never uploaded), launch-health and update-install markers, and an exportable diagnostic log. No telemetry and no remote reporting |
 
 ---
@@ -86,26 +86,37 @@ Last reviewed: 2026-12-03 (post-v0.8.4)
 
 ## Phase 2 — Making it worth keeping
 
-- [ ] **2.1 Energy and memory budget (CI regression gate)** — Phase 1 & Phase 2
-      hardening removed `TimelineView` from the Music visualizer, added O(1)
-      surface-token and layout-revision caching, isolated 1Hz Vitals/Music
-      observation from rail/window shells, and power-gated the CoreAudio live
-      tap. Remaining work: measure an automated idle `phys_footprint` & CPU
-      baseline and fail CI when it regresses. **Measure `phys_footprint`, never
-      `ps` RSS** — RSS counts shared framework pages and made the old figure
-      3× too high (156 MB vs 46 MB for the same process).
+- [x] **2.1 Energy and memory budget (CI regression gate)** — completed: Phase 1
+      & Phase 2 hardening removed `TimelineView` from the Music visualizer,
+      added O(1) surface-token and layout-revision caching, isolated 1Hz
+      Vitals/Music observation from rail/window shells, and power-gated the
+      CoreAudio live tap. CI (`.github/workflows/ci.yml`) now runs a dedicated
+      isolated `MemoryFootprintTests` + `PerformanceBudgetTests` gate measuring
+      `phys_footprint` (never `ps` RSS) on every PR and push to `main`.
 - [x] **2.2 Localization** — completed: incomplete partial locales (`es`, `ja`,
       `ko`, `fr`, `de`) were dropped so Purah ships only 100% complete
-      languages (`en`, `zh-Hans`, `zh-Hant`), enforced in CI by
-      `LocalizationTests`.
-- [ ] **2.3 Defaults for strangers** — the shipped default layout is the
-      author's taste. A first run should be legible before it is personal.
+      languages (`en`, `zh-Hans`, `zh-Hant`), including themed context menus and
+      onboarding presets, enforced in CI by `LocalizationTests`.
+- [x] **2.3 Defaults for strangers** — completed: onboarding now leads with a
+      localized 5-pod **Starter** preset (`Notes`, `Clipboard`, `Todos`,
+      `Music`, `AI` on page 0) so first-run rails are legible before personal,
+      while keeping **Full Workspace** (all 10 pods) and **Custom** one click
+      away.
 
 ## Phase 3 — Growth
 
-- [ ] Shortcuts / URL scheme / scripting API, so other tools can drive Purah
-- [ ] Accessibility pass (VoiceOver never covered the rails)
-- [ ] Community plugin directory
+- [x] **3.1 URL scheme automation** — completed: `purah://` URL scheme
+      (`PurahURLCommand`) supports `open/<pod>`, `close`, `toggle-freeze`,
+      `settings/<tab>`, `note/new`, and `ai/ask` (safe composer prefill by
+      default, opt-in `send=true`), so Raycast, Shortcuts, and scripts can drive
+      Purah directly. Native Apple AppIntents remains optional future work.
+- [x] **3.2 Rail & menu accessibility pass** — completed: composite and stepped
+      rail bars expose VoiceOver labels, expanded/collapsed state, hints, and
+      activation actions; themed dropdowns and context menus share full
+      arrow-key, Enter/Space, submenu, and Escape keyboard navigation.
+- [ ] **3.3 Community plugin directory** — expand `Purah-Market` beyond the
+      official example theme (`obsidian-mono`) with curated community plugins
+      and themes.
 
 ---
 

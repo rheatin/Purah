@@ -4,7 +4,7 @@
 shipping it: things only you can do, decisions that are waiting on you, and
 known gaps. Product-level gaps live in [`ROADMAP.md`](ROADMAP.md).
 
-Last reviewed: 2026-12-03 (post-v0.8.4)
+Last reviewed: 2026-12-06 (v0.10.0)
 
 ---
 
