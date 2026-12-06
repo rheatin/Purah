@@ -2185,6 +2185,35 @@ public final class AIAssistantPluginState: Sendable {
         }
     }
 
+    /// Stages a cross-pod handoff payload into a new session without auto-sending.
+    ///
+    /// Prefilling instead of auto-sending keeps token spend strictly under user control
+    /// and lets the user adjust the prompt or pick a role before submitting.
+    @discardableResult
+    public func stageHandoff(text: String?, filePaths: [String] = []) -> Bool {
+        var attachments: [AIAttachmentItem] = []
+        var pathTokens: [String] = []
+        for path in filePaths {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            self.allowPath(url.path)
+            if let attachment = AIAssistantService.shared.makeAttachment(from: url) {
+                attachments.append(attachment)
+            }
+            pathTokens.append(url.path)
+        }
+        let trimmedText = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedText: String
+        if !trimmedText.isEmpty {
+            resolvedText = trimmedText
+        } else if !pathTokens.isEmpty {
+            resolvedText = pathTokens.map { "\($0) " }.joined()
+        } else {
+            return false
+        }
+        stageDrop(text: resolvedText, attachments: attachments, target: .newSession)
+        return true
+    }
+
     /// Routes staged drop content to the New Session or Follow-up slot.
     ///
     /// Attachments are re-applied after `createNewSession()` because starting a session resets

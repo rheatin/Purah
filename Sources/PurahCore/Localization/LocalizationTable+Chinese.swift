@@ -1219,5 +1219,11 @@ extension LocalizationTables {
         "onboarding.preset.minimal.subtitle": "暂存架 · AI、便签（3 个模块）",
         "onboarding.preset.custom.title": "自由定制",
         "onboarding.preset.custom.subtitle": "自由调整上下顺序、高矮与左右归属",
+        "handoff.send_to": "发送到…",
+        "handoff.target.ask_ai": "发送到 AI",
+        "handoff.target.new_note": "新建便签",
+        "handoff.target.add_to_shelf": "放入暂存架",
+        "handoff.target.send_to_terminal": "发送到终端",
+        "handoff.target.new_todo": "新建待办",
     ]
 }

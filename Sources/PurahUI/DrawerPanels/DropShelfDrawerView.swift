@@ -1960,23 +1960,7 @@ public struct ShelfFileRowView: View {
         // leaves keyboard and VoiceOver users no way to reach them. A context
         // menu adds that path without changing the resting row.
         .purahContextMenu(
-            [
-                .item(PurahDropdownItem(
-                    id: "shelf-reveal",
-                    title: "dropshelf.reveal".localized,
-                    systemImage: "folder",
-                    showsCheckmark: false,
-                    action: onReveal
-                )),
-                .item(PurahDropdownItem(
-                    id: "shelf-remove",
-                    title: "dropshelf.remove".localized,
-                    systemImage: "trash",
-                    isDestructive: true,
-                    showsCheckmark: false,
-                    action: onRemove
-                ))
-            ],
+            shelfContextEntries,
             store: store
         )
         .onChange(of: isRowHovered) { _, hovered in
@@ -2002,5 +1986,40 @@ public struct ShelfFileRowView: View {
         .onChange(of: file.filePath) { _, _ in
             refreshThumbnail()
         }
+    }
+
+    private var shelfContextEntries: [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "shelf-reveal",
+                title: "dropshelf.reveal".localized,
+                systemImage: "folder",
+                showsCheckmark: false,
+                action: onReveal
+            ))
+        ]
+        if let path = file.filePath, !path.isEmpty {
+            let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+            let isImageFile = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg"].contains(ext)
+            let payload = PurahHandoffPayload.files(
+                [path],
+                kind: isImageFile ? .image : .file,
+                title: file.name,
+                sourcePluginId: "shelf"
+            )
+            if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(sendTo)
+            }
+        }
+        entries.append(.separator("shelf-remove-group"))
+        entries.append(.item(PurahDropdownItem(
+            id: "shelf-remove",
+            title: "dropshelf.remove".localized,
+            systemImage: "trash",
+            isDestructive: true,
+            showsCheckmark: false,
+            action: onRemove
+        )))
+        return entries
     }
 }

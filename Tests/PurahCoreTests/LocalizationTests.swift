@@ -183,7 +183,7 @@ struct LocalizationTests {
             // +2: the updater dialog's Close and Update & Restart buttons.
             // +19: context menu trilingual strings and AI CLI harness reset control.
             // +10: localized onboarding rig presets including Starter Essentials.
-            .traditionalChinese: 1167
+            .traditionalChinese: 1173
         ]
 
         for (language, expected) in pinnedCoverage {

@@ -142,6 +142,47 @@ public struct DropShelfPlugin: PurahPodPlugin {
         }
         return true
     }
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        [
+            PurahHandoffTarget(
+                id: "add_files",
+                title: "handoff.target.add_to_shelf".localized,
+                systemImage: "tray.and.arrow.down",
+                acceptedKinds: [.file, .image, .url, .text],
+                autoExpandDrawer: true
+            )
+        ]
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard targetId == "add_files" else { return false }
+        switch payload.kind {
+        case .file, .image:
+            guard let paths = payload.filePaths, !paths.isEmpty else { return false }
+            for path in paths {
+                state.addFile(url: URL(fileURLWithPath: path))
+            }
+            context.store._shelfFiles = state.files
+            return true
+        case .url:
+            guard let rawURL = payload.url, let url = URL(string: rawURL) else { return false }
+            guard state.addDroppedWebLink(url) != nil else { return false }
+            context.store._shelfFiles = state.files
+            return true
+        case .text:
+            guard let text = payload.displayText else { return false }
+            guard state.addDroppedTextSnippet(text) != nil else { return false }
+            context.store._shelfFiles = state.files
+            return true
+        case .color:
+            return false
+        }
+    }
 }
 
 // MARK: - Header tools

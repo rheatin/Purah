@@ -1177,5 +1177,11 @@ extension LocalizationTables {
         "onboarding.preset.minimal.subtitle": "暫存架 · AI、便籤（3 個模組）",
         "onboarding.preset.custom.title": "自由自訂",
         "onboarding.preset.custom.subtitle": "自由調整上下順序、高矮與左右歸屬",
+        "handoff.send_to": "傳送到…",
+        "handoff.target.ask_ai": "傳送到 AI",
+        "handoff.target.new_note": "新增便籤",
+        "handoff.target.add_to_shelf": "放入暫存架",
+        "handoff.target.send_to_terminal": "傳送到終端機",
+        "handoff.target.new_todo": "新增待辦",
     ]
 }

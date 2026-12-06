@@ -1219,5 +1219,11 @@ extension LocalizationTables {
         "onboarding.preset.minimal.subtitle": "Shelf · AI, Notes (3 pods)",
         "onboarding.preset.custom.title": "Custom",
         "onboarding.preset.custom.subtitle": "Arrange order, height, and rail side freely",
+        "handoff.send_to": "Send to…",
+        "handoff.target.ask_ai": "Ask AI",
+        "handoff.target.new_note": "New Note",
+        "handoff.target.add_to_shelf": "Add to Shelf",
+        "handoff.target.send_to_terminal": "Send to Terminal",
+        "handoff.target.new_todo": "New Todo",
     ]
 }

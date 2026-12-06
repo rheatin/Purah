@@ -60,6 +60,28 @@ public struct QuickNotesPlugin: PurahPodPlugin {
     public func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 130.0 }
     public func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 400.0 }
     public func preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 280.0 }
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        [
+            PurahHandoffTarget(
+                id: "new_note",
+                title: "handoff.target.new_note".localized,
+                systemImage: "note.text",
+                acceptedKinds: [.text, .url],
+                autoExpandDrawer: true
+            )
+        ]
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard targetId == "new_note", let content = payload.displayText else { return false }
+        _ = state.createNote(title: payload.title, content: content)
+        return true
+    }
 }
 
 // MARK: - Header: which note is open

@@ -312,8 +312,13 @@ public extension PurahPodPlugin {
         context.requestExpand()
     }
 
-    var supportedDropTypes: [UTType] { [] }
-    func onDrop(providers: [NSItemProvider], context: PurahPluginContext) -> Bool { false }
+    var supportedDropTypes: [UTType] {
+        PurahHandoffRouter.supportedDropTypes(for: handoffTargets)
+    }
+
+    func onDrop(providers: [NSItemProvider], context: PurahPluginContext) -> Bool {
+        PurahHandoffRouter.handleRailDrop(providers: providers, into: self, context: context)
+    }
 
     var preferredPollingInterval: TimeInterval? { nil }
     func onPollingTick(store: PurahWorkspaceStore) async {}

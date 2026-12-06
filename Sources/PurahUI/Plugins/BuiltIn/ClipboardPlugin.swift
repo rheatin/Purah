@@ -1164,19 +1164,9 @@ public struct ClipboardFullDrawerView: View {
             ))
         ]
 
-        if case .text(let text) = item.type {
-            entries.append(.item(PurahDropdownItem(
-                id: "clipboard-save-note",
-                title: "contextMenu.clipboard.saveToQuickNotes".localized,
-                showsCheckmark: false,
-                action: {
-                    guard let notes = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
-                        return
-                    }
-                    _ = notes.state.createNote(content: text)
-                    context.showToast("Saved to Quick Notes", nil)
-                }
-            )))
+        if let handoffPayload = handoffPayload(for: item),
+           let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: context.store) {
+            entries.append(sendToEntry)
         }
 
         if let snippet = item.swiftUIColorSnippet {
@@ -1205,6 +1195,27 @@ public struct ClipboardFullDrawerView: View {
             }
         )))
         return entries
+    }
+
+    private func handoffPayload(for item: ClipboardItem) -> PurahHandoffPayload? {
+        switch item.type {
+        case .text(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            if !trimmed.contains(where: \.isNewline),
+               let parsed = URL(string: trimmed),
+               let scheme = parsed.scheme?.lowercased(),
+               (scheme == "http" || scheme == "https") {
+                return .url(trimmed, sourcePluginId: "clipboard")
+            }
+            return .text(text, sourcePluginId: "clipboard")
+        case .image(let path, _, _, _, _):
+            guard !path.isEmpty else { return nil }
+            return .files([path], kind: .image, sourcePluginId: "clipboard")
+        case .color(let hex, _, _, _, _):
+            guard !hex.isEmpty else { return nil }
+            return .color(hex, sourcePluginId: "clipboard")
+        }
     }
 
     private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {

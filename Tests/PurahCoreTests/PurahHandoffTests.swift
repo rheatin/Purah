@@ -319,4 +319,164 @@ struct PurahHandoffTests {
         )
         #expect(ok)
     }
+
+    // MARK: - Built-In Pod Handoff Routing
+
+    @Test("Built-in pods receive handoffs without touching user stores and AI stages without auto-sending")
+    func testBuiltInPodHandoffReceivers() throws {
+        let suite = "com.purah.tests.handoff.builtin.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-handoff-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+
+        let aiStorage = ScopedPluginStorage(pluginId: "ai", defaults: defaults)
+        let aiFileStorage = PurahPluginFileStorage(pluginId: "ai", customBaseDirectory: tempRoot)
+        let aiRepo = PurahDiskRepository<AIChatSession>(pluginId: "ai", customStorage: aiFileStorage)
+        let aiState = AIAssistantPluginState(
+            storage: aiStorage,
+            repository: aiRepo,
+            secretStore: InMemorySecretStore()
+        )
+        let aiPlugin = AIAssistantPlugin(state: aiState)
+
+        let notesStorage = ScopedPluginStorage(pluginId: "notes", defaults: defaults)
+        let notesFileStorage = PurahPluginFileStorage(pluginId: "notes", customBaseDirectory: tempRoot)
+        let notesState = NotesPluginState(storage: notesStorage, fileStorage: notesFileStorage)
+        let notesPlugin = QuickNotesPlugin(state: notesState)
+
+        let shelfStorage = ScopedPluginStorage(pluginId: "shelf", defaults: defaults)
+        let shelfFileStorage = PurahPluginFileStorage(pluginId: "shelf", customBaseDirectory: tempRoot)
+        let shelfState = ShelfPluginState(storage: shelfStorage, fileStorage: shelfFileStorage)
+        let shelfPlugin = DropShelfPlugin(state: shelfState)
+
+        let todoStorage = ScopedPluginStorage(pluginId: "todo", defaults: defaults)
+        let todoState = TodoPluginState(storage: todoStorage)
+        let todoPlugin = TodoPlugin(state: todoState)
+
+        let terminalStorage = ScopedPluginStorage(pluginId: "terminal", defaults: defaults)
+        let terminalState = TerminalPluginState(storage: terminalStorage)
+        let terminalPlugin = TerminalPlugin(state: terminalState)
+
+        let registry = PluginRegistry.shared
+        let previousAI = registry.plugin(for: "ai")
+        let previousNotes = registry.plugin(for: "notes")
+        let previousShelf = registry.plugin(for: "shelf")
+        let previousTodo = registry.plugin(for: "todo")
+        let previousTerminal = registry.plugin(for: "terminal")
+
+        for plugin in [aiPlugin as any PurahPodPlugin, notesPlugin, shelfPlugin, todoPlugin, terminalPlugin] {
+            registry.register(plugin, store: store)
+        }
+        defer {
+            for (id, prev) in [("ai", previousAI), ("notes", previousNotes), ("shelf", previousShelf), ("todo", previousTodo), ("terminal", previousTerminal)] {
+                if let prev {
+                    registry.register(prev, store: store)
+                } else {
+                    registry.unregister(id: id, store: store)
+                    registry.unregisterCatalog(id: id)
+                }
+            }
+        }
+
+        store.pods = [
+            aiPlugin.manifest.makeDefaultSlotPod(isEnabled: true),
+            notesPlugin.manifest.makeDefaultSlotPod(isEnabled: true),
+            shelfPlugin.manifest.makeDefaultSlotPod(isEnabled: true),
+            todoPlugin.manifest.makeDefaultSlotPod(isEnabled: true),
+            terminalPlugin.manifest.makeDefaultSlotPod(isEnabled: true)
+        ]
+
+        // 1. Text -> AI prefills composer & opens drawer without starting a stream
+        let aiSent = PurahHandoffRouter.deliver(
+            .text("Summarize release notes", sourcePluginId: "clipboard"),
+            toPluginId: "ai",
+            store: store,
+            registry: registry
+        )
+        #expect(aiSent)
+        #expect(aiState.currentInputText == "Summarize release notes")
+        #expect(!aiState.isStreaming)
+        #expect(store.activeDrawerPodId == "ai")
+
+        // 2. Text -> Notes creates a new note
+        let notesBefore = notesState.documents.count
+        let noteSent = PurahHandoffRouter.deliver(
+            .text("Remember to test rail drop", title: "Release Checklist", sourcePluginId: "clipboard"),
+            toPluginId: "notes",
+            store: store,
+            registry: registry
+        )
+        #expect(noteSent)
+        #expect(notesState.documents.count == notesBefore + 1)
+        #expect(notesState.currentDocument?.content.contains("Remember to test rail drop") == true)
+
+        // 3. File -> Shelf stashes file
+        let sampleFile = tempRoot.appendingPathComponent("spec.txt")
+        try "hello".write(to: sampleFile, atomically: true, encoding: .utf8)
+        let shelfSent = PurahHandoffRouter.deliver(
+            .files([sampleFile.path], kind: .file, sourcePluginId: "clipboard"),
+            toPluginId: "shelf",
+            store: store,
+            registry: registry
+        )
+        #expect(shelfSent)
+        #expect(shelfState.files.contains(where: { $0.name == "spec.txt" }))
+
+        // 4. Text -> Todo adds first non-empty line
+        let todosBefore = todoState.todos.count
+        let todoSent = PurahHandoffRouter.deliver(
+            .text("Ship Purah v0.10.0\nSecond line details", sourcePluginId: "notes"),
+            toPluginId: "todo",
+            store: store,
+            registry: registry
+        )
+        #expect(todoSent)
+        #expect(todoState.todos.count == todosBefore + 1)
+        #expect(todoState.todos.contains(where: { $0.title == "Ship Purah v0.10.0" }))
+
+        // 5. Default PurahPodPlugin supportedDropTypes derives from handoffTargets
+        #expect(!notesPlugin.supportedDropTypes.isEmpty)
+        #expect(!terminalPlugin.supportedDropTypes.isEmpty)
+        #expect(!todoPlugin.supportedDropTypes.isEmpty)
+
+        // 6. Send-to submenu builds one compact entry containing only other enabled targets
+        let submenu = PurahHandoffRouter.sendToSubmenuEntry(
+            for: .text("Share me", sourcePluginId: "notes"),
+            store: store,
+            registry: registry
+        )
+        if case .item(let root)? = submenu {
+            let childTitles = root.children.compactMap { entry -> String? in
+                if case .item(let item) = entry { return item.title }
+                return nil
+            }
+            #expect(childTitles.contains("handoff.target.ask_ai".localized))
+            #expect(childTitles.contains("handoff.target.new_todo".localized))
+            #expect(!childTitles.contains("handoff.target.new_note".localized)) // self excluded
+        } else {
+            Issue.record("Expected Send to… submenu entry")
+        }
+    }
+}
+
+private final class InMemorySecretStore: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+
+    func secret(forKey key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[key]
+    }
+
+    func setSecret(_ value: String?, forKey key: String) {
+        lock.lock()
+        values[key] = value
+        lock.unlock()
+    }
 }

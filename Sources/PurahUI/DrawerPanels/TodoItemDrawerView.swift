@@ -280,6 +280,14 @@ public struct TodoItemDrawerView: View {
             children: recurrenceEntries
         )))
 
+        if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(
+            for: .text(todo.title, sourcePluginId: "todo"),
+            store: store
+        ) {
+            entries.append(.separator("todo-handoff-group"))
+            entries.append(sendTo)
+        }
+
         entries.append(.separator("todo-configure-group"))
         entries.append(.item(PurahDropdownItem(
             id: "todo-configure",

@@ -224,8 +224,9 @@ open class PurahTerminalView: LocalProcessTerminalView {
     }
 
     public func contextMenuEntries() -> [PurahDropdownEntry] {
-        let hasSelection = selectionActive || (getSelection()?.isEmpty == false)
-        return [
+        let selected = getSelection()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSelection = selectionActive || (selected?.isEmpty == false)
+        var entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "terminal-copy",
                 title: "contextMenu.terminal.copy".localized,
@@ -240,23 +241,32 @@ open class PurahTerminalView: LocalProcessTerminalView {
                 systemImage: "doc.on.clipboard",
                 showsCheckmark: false,
                 action: { [weak self] in self?.pasteAction() }
-            )),
-            .separator("terminal-edit-sep"),
-            .item(PurahDropdownItem(
-                id: "terminal-select-all",
-                title: "contextMenu.terminal.selectAll".localized,
-                systemImage: "selection.pin.in.out",
-                showsCheckmark: false,
-                action: { [weak self] in self?.selectAllAction() }
-            )),
-            .item(PurahDropdownItem(
-                id: "terminal-clear",
-                title: "contextMenu.terminal.clearBuffer".localized,
-                systemImage: "trash",
-                showsCheckmark: false,
-                action: { [weak self] in self?.clearBufferAction() }
             ))
         ]
+        if let selected, !selected.isEmpty,
+           let store = TerminalManager.shared.workspaceStore,
+           let sendTo = PurahHandoffRouter.sendToSubmenuEntry(
+               for: .text(selected, sourcePluginId: "terminal"),
+               store: store
+           ) {
+            entries.append(sendTo)
+        }
+        entries.append(.separator("terminal-edit-sep"))
+        entries.append(.item(PurahDropdownItem(
+            id: "terminal-select-all",
+            title: "contextMenu.terminal.selectAll".localized,
+            systemImage: "selection.pin.in.out",
+            showsCheckmark: false,
+            action: { [weak self] in self?.selectAllAction() }
+        )))
+        entries.append(.item(PurahDropdownItem(
+            id: "terminal-clear",
+            title: "contextMenu.terminal.clearBuffer".localized,
+            systemImage: "trash",
+            showsCheckmark: false,
+            action: { [weak self] in self?.clearBufferAction() }
+        )))
+        return entries
     }
 
     open override func rightMouseDown(with event: NSEvent) {
