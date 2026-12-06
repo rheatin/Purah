@@ -40,7 +40,7 @@ public struct OnboardingWorkbenchView: View {
     @State private var showBothParameterMeters: Bool = false
 
     // Act 2 Preset Selection State
-    @State private var selectedRigMode: OnboardingRigPreset = .developer
+    @State private var selectedRigMode: OnboardingRigPreset = .starter
     @State private var isCustomWorkbenchExpanded: Bool = false
     @State private var positionActionFeedback: String? = nil
 
@@ -1002,7 +1002,8 @@ public struct OnboardingWorkbenchView: View {
         let isSel = (selectedRigMode == preset)
         let accentColor: Color = {
             switch preset {
-            case .developer: return palette.primaryAccent
+            case .starter: return palette.primaryAccent
+            case .developer: return Color(red: 0.32, green: 0.62, blue: 0.98)
             case .creator: return Color(red: 0.98, green: 0.52, blue: 0.24)
             case .minimal: return Color(red: 0.35, green: 0.88, blue: 0.62)
             case .custom: return Color(red: 0.85, green: 0.45, blue: 0.98)

@@ -1209,5 +1209,15 @@ extension LocalizationTables {
         "contextMenu.calendar.openInAppleCalendar": "Open in Apple Calendar",
         "ai.settings.resetHarness": "Reset Default",
         "help.resetCLIHarness": "Reset this CLI's path and arguments override to defaults",
+        "onboarding.preset.starter.title": "Starter",
+        "onboarding.preset.starter.subtitle": "Notes, Clipboard · Todos, Music, AI (5 pods)",
+        "onboarding.preset.developer.title": "Full Workspace",
+        "onboarding.preset.developer.subtitle": "All 10 built-in pods on left and right rails",
+        "onboarding.preset.creator.title": "Focus & Create",
+        "onboarding.preset.creator.subtitle": "Music, Shelf, Notes · Calendar, Todos, AI",
+        "onboarding.preset.minimal.title": "Minimal",
+        "onboarding.preset.minimal.subtitle": "Shelf · AI, Notes (3 pods)",
+        "onboarding.preset.custom.title": "Custom",
+        "onboarding.preset.custom.subtitle": "Arrange order, height, and rail side freely",
     ]
 }

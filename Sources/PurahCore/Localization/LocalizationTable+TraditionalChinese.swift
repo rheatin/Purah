@@ -1167,5 +1167,15 @@ extension LocalizationTables {
         "contextMenu.calendar.openInAppleCalendar": "在 Apple 行事曆中開啟",
         "ai.settings.resetHarness": "重設預設",
         "help.resetCLIHarness": "將此 CLI 的路徑與參數覆寫重設為預設值",
+        "onboarding.preset.starter.title": "新手精選",
+        "onboarding.preset.starter.subtitle": "便籤、剪貼簿 · 待辦、音樂、AI（5 個核心模組）",
+        "onboarding.preset.developer.title": "完整工作台",
+        "onboarding.preset.developer.subtitle": "左右雙軌掛載全部 10 個內建模組",
+        "onboarding.preset.creator.title": "專注創作",
+        "onboarding.preset.creator.subtitle": "音樂、暫存架、便籤 · 行事曆、待辦、AI",
+        "onboarding.preset.minimal.title": "極簡模式",
+        "onboarding.preset.minimal.subtitle": "暫存架 · AI、便籤（3 個模組）",
+        "onboarding.preset.custom.title": "自由自訂",
+        "onboarding.preset.custom.subtitle": "自由調整上下順序、高矮與左右歸屬",
     ]
 }

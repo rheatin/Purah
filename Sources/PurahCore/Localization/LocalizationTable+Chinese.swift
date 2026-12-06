@@ -1209,5 +1209,15 @@ extension LocalizationTables {
         "contextMenu.calendar.openInAppleCalendar": "在 Apple 日历中打开",
         "ai.settings.resetHarness": "恢复默认",
         "help.resetCLIHarness": "将此 CLI 的路径与参数覆写恢复为默认值",
+        "onboarding.preset.starter.title": "新手精选",
+        "onboarding.preset.starter.subtitle": "便签、剪贴板 · 待办、音乐、AI（5 个核心模块）",
+        "onboarding.preset.developer.title": "完整工作台",
+        "onboarding.preset.developer.subtitle": "左右双轨挂载全部 10 个内置模块",
+        "onboarding.preset.creator.title": "专注创作",
+        "onboarding.preset.creator.subtitle": "音乐、暂存架、便签 · 日历、待办、AI",
+        "onboarding.preset.minimal.title": "极简模式",
+        "onboarding.preset.minimal.subtitle": "暂存架 · AI、便签（3 个模块）",
+        "onboarding.preset.custom.title": "自由定制",
+        "onboarding.preset.custom.subtitle": "自由调整上下顺序、高矮与左右归属",
     ]
 }
