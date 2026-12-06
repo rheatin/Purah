@@ -112,6 +112,34 @@ public struct TodoPlugin: PurahPodPlugin {
         max(minimumDrawerHeight(store: store), 250.0)
     }
 
+    public var handoffTargets: [PurahHandoffTarget] {
+        [
+            PurahHandoffTarget(
+                id: "new_todo",
+                title: "handoff.target.new_todo".localized,
+                systemImage: "checklist",
+                acceptedKinds: [.text, .url],
+                autoExpandDrawer: true
+            )
+        ]
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard targetId == "new_todo", let raw = payload.displayText else { return false }
+        let firstLine = raw
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !firstLine.isEmpty else { return false }
+        let clipped = String(firstLine.prefix(240))
+        state.addTodo(title: clipped, store: context.store)
+        return true
+    }
+
     private func effectiveTodos(store: PurahWorkspaceStore) -> [TodoItem] {
         var combined = state.todos
         for t in store._todos {

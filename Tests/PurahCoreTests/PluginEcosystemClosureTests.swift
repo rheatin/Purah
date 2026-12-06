@@ -59,7 +59,7 @@ struct PluginEcosystemClosureTests {
         #expect(sourceContent.contains("@_cdecl(\"purahHeaderAccessoryJSON\")"))
         #expect(sourceContent.contains("@_cdecl(\"purahSettingsSchemaJSON\")"))
         #expect(sourceContent.contains("@_cdecl(\"purahOnSettingChanged\")"))
-        #expect(sourceContent.contains("@_cdecl(\"purahCreateDrawerView\")"))
+        #expect(!sourceContent.contains("@_cdecl(\"purahCreateDrawerView\")"))
         #expect(sourceContent.contains("@_cdecl(\"purahCreateDrawerViewWithContext\")"))
         #expect(sourceContent.contains("@_cdecl(\"purahUpdateContext\")"))
         #expect(sourceContent.contains("PurahExternalPluginABI.abiVersion()"))

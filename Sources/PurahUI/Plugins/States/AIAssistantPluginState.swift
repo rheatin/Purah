@@ -149,6 +149,16 @@ public final class AIAssistantPluginState: Sendable {
         }
     }
 
+    public var hasCustomCLIHarnessOverride: Bool {
+        !harness(for: selectedCLI).isEmpty
+    }
+
+    public func resetCurrentCLIHarness() {
+        updateHarness(for: selectedCLI) {
+            $0 = .empty
+        }
+    }
+
     private func harness(for cli: AICLIExecutable) -> CLIHarnessSettings {
         cliHarnesses[cli.rawValue] ?? .empty
     }
@@ -2173,6 +2183,37 @@ public final class AIAssistantPluginState: Sendable {
                   attachment.kind == .image else { continue }
             stagedAttachments.append(attachment)
         }
+    }
+
+    /// Stages a cross-pod handoff payload into a new session without auto-sending.
+    ///
+    /// Prefilling instead of auto-sending keeps token spend strictly under user control
+    /// and lets the user adjust the prompt or pick a role before submitting.
+    @discardableResult
+    public func stageHandoff(text: String?, filePaths: [String] = []) -> Bool {
+        var attachments: [AIAttachmentItem] = []
+        var pathTokens: [String] = []
+        for path in filePaths {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            // Never persist `allowPath` from a handoff: third-party plugins must not
+            // silently expand permanent AI file access. Existing `sendPrompt` permission
+            // checks still prompt the user before reading unapproved files.
+            if let attachment = AIAssistantService.shared.makeAttachment(from: url) {
+                attachments.append(attachment)
+            }
+            pathTokens.append(url.path)
+        }
+        let trimmedText = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedText: String
+        if !trimmedText.isEmpty {
+            resolvedText = trimmedText
+        } else if !pathTokens.isEmpty {
+            resolvedText = pathTokens.map { "\($0) " }.joined()
+        } else {
+            return false
+        }
+        stageDrop(text: resolvedText, attachments: attachments, target: .newSession)
+        return true
     }
 
     /// Routes staged drop content to the New Session or Follow-up slot.

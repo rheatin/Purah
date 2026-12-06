@@ -519,7 +519,7 @@ That is a boundary, not an oversight:
 
 ---
 
-## 4. Track 2: ABI v3 Tactile Surfaces & Automatic Multi-Theme Adaptation (Essential)
+## 4. Track 2: ABI v1 Tactile Surfaces & Automatic Multi-Theme Adaptation (Essential)
 
 Purah ships **4 built-in theme packs** (with **Obsidian Mono** hosted on [`Purah-Market`](https://github.com/rheatin/Purah-Market) as the official example theme) and supports user-imported **`.purahtheme` / `.purahtheme/`** custom packs:
 
@@ -544,7 +544,7 @@ Purah ships **4 built-in theme packs** (with **Obsidian Mono** hosted on [`Purah
        // Card content (automatically receives 10pt padding)
    }
    ```
-   - Driven purely by ABI v3 parametric `theme?.resolvedSurfaceSpec`: automatically renders top light sheen (`topLightSheenStrength` / `sheenSpecularCrispness`), multi-layer outer shadows (`PurahExternalSeatedShadowStackBackground`), inner shadows (`PurahExternalInnerShadowStackOverlay`), and multi-pass strokes (`PurahExternalStrokeStackOverlay`) with zero per-theme branching. Pass `cornerRadius: nil` to follow `theme?.cardRadius` automatically.
+   - Driven purely by parametric `theme?.resolvedSurfaceSpec`: automatically renders top light sheen (`topLightSheenStrength` / `sheenSpecularCrispness`), multi-layer outer shadows (`PurahExternalSeatedShadowStackBackground`), inner shadows (`PurahExternalInnerShadowStackOverlay`), and multi-pass strokes (`PurahExternalStrokeStackOverlay`) with zero per-theme branching. Pass `cornerRadius: nil` to follow `theme?.cardRadius` automatically.
 
 2. **Sunken Input / Search Well (`-Z`) — `PurahExternalRecessedField`**
    ```swift
@@ -577,7 +577,7 @@ Purah ships **4 built-in theme packs** (with **Obsidian Mono** hosted on [`Purah
 
 ### 4.2 Exact `PurahExternalThemeTokens` & `PurahExternalContext` Signatures
 
-These definitions match `PurahExternalPluginSDK.swift` verbatim (ABI v3, backward-compatible with v1/v2 hosts):
+These definitions match `PurahExternalPluginSDK.swift` verbatim (ABI v1):
 
 ```swift
 public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
@@ -611,7 +611,7 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     public let titleTracking: Double
     public let labelTracking: Double
     public let uppercaseSectionLabels: Bool
-    // Additive ABI v2 surface physics & tactile tokens
+    // Surface physics & tactile tokens
     public let backdropMode: String?                  // "hudGlass" | "frostedMaterial" | "opaqueMatte"
     public let grainKind: String?                     // "none" | "anodizedMetal" | "cottonPaper" | "etchedSlate" | "ceramicMatte"
     public let grainIntensity: Double?
@@ -624,7 +624,7 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     public let specularBorderOpacity: Double?
     public let controlElevatedFillHex: String?
     public let controlElevatedFillOpacity: Double?
-    // Additive ABI v3 orthogonal parametric surface spec
+    // Orthogonal parametric surface spec
     public let surfaceSpec: PurahExternalSurfaceSpec?
 
     // Built-in convenience accessors in PurahExternalPluginSDK.swift:
@@ -741,24 +741,19 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 ### 5.0 ABI Generations & Capability Negotiation
 
 The ABI number is a **major generation**, not the app version. It only moves
-when a change would break a plugin built against an older host.
+when a change would break existing plugins. Purah ships a single clean **ABI v1**
+(`PurahPluginABI.current = "1"`, `supportedMajorVersions = 1...1`).
 
-| Generation | Adds | Still accepted |
-| :--- | :--- | :--- |
-| **v1** | Composite drawer, rail bar state, host action bridge | Yes |
-| **v2** | Header accessory/trailing, declarative settings, stepped chips, overview | Yes |
-| **v3** | Live `context.theme` tokens, `context.capabilities`, `grantedPermissions`, AI return leg | Yes |
+Every native plugin **must** export `purahPluginABIVersion` returning `"1"` (for
+example via `PurahExternalPluginABI.abiVersion()`). A missing symbol, empty
+string, or major version outside `1...1` (such as `"0"`, `"2"`, or non-numeric
+strings) is rejected at `dlopen` rather than called through an incompatible
+function table.
 
-`PurahPluginABI.supportedMajorVersions` is `1...3`. A missing
-`purahPluginABIVersion` is treated as v1. A declared major outside that range
-is rejected at `dlopen` with `incompatibleABI` rather than called through a
-function table it was not built for. `"2.0.1"` is compatible; `"4"`, `"0"`, and
-non-numeric strings are not.
-
-**Branch on capabilities, not on the number.** Every context payload now
-carries `hostABIVersion` and `capabilities`. A future host may add a capability
-without moving the generation, so `hostABIVersion >= 3` is a weaker test than
-asking whether the capability is present:
+**Branch on capabilities, not on the number.** Every context payload carries
+`hostABIVersion` and `capabilities`. A future host may add additive
+capabilities without moving the major generation, so always branch on capability
+presence:
 
 ```swift
 guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else {
@@ -766,11 +761,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-The 14 advertised capability names are `context.live`,
+The 16 advertised capability names are `context.live`,
 `context.themeTokens`, `context.grantedPermissions`, `drawer.composite`,
 `drawer.stepped`, `drawer.overview`, `header.accessory`, `header.trailing`,
 `settings.schema`, `rail.state`, `rail.dynamicColor`, `polling.hostTimer`,
-`ai.ask`, and `alerts.edge`. They are the single list in
+`ai.ask`, `alerts.edge`, `handoff.receive`, and `handoff.send`. They are the single list in
 `PurahPluginABI.capabilities`; the SDK's `PurahExternalPluginABI.capabilities`
 is only the compile-time vocabulary.
 
@@ -779,10 +774,9 @@ is only the compile-time vocabulary.
 | C-ABI Symbol | Signature | Required / Optional | Purpose |
 | :--- | :--- | :--- | :--- |
 | `purahPluginManifestJSON` | `() -> UnsafePointer<CChar>` | **Required** | Static JSON manifest string |
-| `purahPluginABIVersion` | `() -> UnsafePointer<CChar>` | **Recommended** | Returns `"3"`; missing means v1 |
+| `purahPluginABIVersion` | `() -> UnsafePointer<CChar>` | **Required** | Returns `"1"` (missing or mismatched version is rejected at load time) |
 | `purahSetHostActionBridge` | `(PurahABIHostActionCallback) -> Void` | **Recommended** | Host action callback bridge (already implemented inside `PurahExternalPluginSDK.swift`) |
 | `purahCreateDrawerViewWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer` | **Required** | Returns retained `NSHostingView` pointer for the **composite drawer body content** |
-| `purahCreateDrawerView` | `() -> UnsafeMutableRawPointer` | Optional | Context-free fallback factory |
 | `purahUpdateContext` | `(UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void` | **Strongly Recommended** | Pushes updated `PurahExternalContext` into an existing view (`takeUnretainedValue()`) |
 | `purahRailBarStateJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Recommended | Returns `PurahExternalRailBarState` JSON (`"solid"`, `"gauge"`, or `"segmented"`) for the composite 8pt edge rail bar |
 | `purahHeaderAccessoryJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `PurahExternalHeaderAccessory` JSON (badge or dropdown menu next to title) |
@@ -791,30 +785,20 @@ is only the compile-time vocabulary.
 | `purahSettingsSchemaJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | **Recommended** | Returns `[PurahExternalSettingSection]` JSON for native host-rendered Layer 2 settings |
 | `purahOnSettingChanged` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void` | **Recommended** | `(contextJSON, key, value)` — declarative setting mutation callback |
 | `purahCreateSettingsViewWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer` | Optional | Custom Layer 3 settings `NSView` factory (compose with `PurahExternalSettingsCard`) |
-| `purahCreateSettingsView` | `() -> UnsafeMutableRawPointer` | Optional | Context-free fallback settings view factory |
 | `purahSteppedItemsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalSubItem]` JSON to enable Stepped Chips mode |
 | `purahDecomposedPolicyJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `PurahExternalDecomposedPolicy` JSON (read once at load) |
 | `purahCreateSteppedRowAccessoryWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | Optional | `(contextJSON, subItemId)` → compact inline row action placed to the left of `⚙️ 📌`; return `nil` for unknown id |
 | `purahCreateSteppedDrawerContentWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | Optional | `(contextJSON, subItemId)` → progressive-disclosure body rendered below the host row when stretched tall (`>= 48pt`); return `nil` for unknown id |
-| `purahCreateSteppedDrawerViewWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | Optional, legacy | Pre-v2 name. Accepted as an alias of the content factory; new plugins must export `purahCreateSteppedDrawerContentWithContext` |
 | `purahCreateOverviewDrawerContentWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | Optional | Content-only view for the `+N more` merged overview drawer (exclude `context.visibleSubItemIds`; never draw a second header) |
 | `purahOnRailBarTapWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | Optional | `(contextJSON, subItemId)` tap handler; return `1` if handled, `0` for default host expand + haptic |
-| `purahOnRailBarTap` | `() -> Void` | Optional | Context-free rail tap handler |
 | `purahOnMount` / `purahOnUnmount` | `() -> Void` | Optional | Lifecycle hooks when mounted or unmounted from a rail |
 | `purahDynamicBarColorHex` / `purahDynamicAccentColorHex` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Live `"#RRGGBB"` color override for rail bar or drawer accent |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | Optional | Host-managed timer tick (requires `pollingInterval` in manifest; never spawn private `Timer`s) |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | Optional | `(requestId, answer, error)` return leg for `PurahHostBridge.shared.askAI` |
+| `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalHandoffTarget]` JSON declaring cross-pod handoff targets (automatically exposed in "Send to…" submenus and rail drops) |
+| `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | Optional | `(contextJSON, targetId, payloadJSON)` receives a validated cross-pod handoff payload; return `1` if handled |
 
-> **Deprecated view factories.** The rail bar, header accessory, and header
-> trailing tools are drawn by the host; a plugin only returns their JSON
-> descriptors (`purahRailBarStateJSON`, `purahHeaderAccessoryJSON`,
-> `purahHeaderTrailingItemsJSON`). The host no longer looks up or calls
-> `purahCreateRailView`, `purahCreateRailViewWithContext`,
-> `purahCreateHeaderAccessoryView`,
-> `purahCreateHeaderAccessoryViewWithContext`,
-> `purahCreateHeaderTrailingView`, or
-> `purahCreateHeaderTrailingViewWithContext`. A plugin that still exports them
-> keeps loading; the symbols are ignored.
+> **Host-owned chrome rule.** The rail bar, header accessory, and header trailing tools are drawn exclusively by the host; plugins return JSON descriptors (`purahRailBarStateJSON`, `purahHeaderAccessoryJSON`, `purahHeaderTrailingItemsJSON`) instead of custom chrome views.
 
 > **Loading and trust boundaries.** Plugins are opened with `RTLD_LOCAL`, so
 > they cannot publish symbols into the host's global namespace or interpose
@@ -888,6 +872,7 @@ PurahExternalDecomposedPolicy(
 - `performHaptic(pluginId:type:)` (`"alignment"` or `"levelChange"`)
 - `setDecomposed(pluginId:_:)` (toggles and persists composite vs stepped mode)
 - `askAI(pluginId:requestId:prompt:system:privacy:)` (`privacy`: `"remote"` or `"localOnly"`)
+- `sendHandoff(pluginId:payload:targetPluginId:targetId:)` (sends a validated handoff payload to another enabled pod; JS plugins use `purah.sendHandoff(payload, targetPluginId, targetId)` and export `handoffTargets(ctx)` / `onReceiveHandoff(targetId, payload, ctx)`)
 
 **Calling AI Rules**:
 1. Declare `"usesAI": true` in `purahPluginManifestJSON` (otherwise the host replies with an error and never hits the provider).
@@ -1276,7 +1261,7 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 1. **[ ] Verbatim SDK Copy**: `PurahExternalPluginSDK.swift` was copied unchanged from `Purah.app` or the official repo into `Sources/<Target>/PurahExternalPluginSDK.swift`.
 2. **[ ] Valid Dynamic `Package.swift`**: Declares `.library(name: "<Target>", type: .dynamic, targets: ["<Target>"])`, `platforms: [.macOS(.v14)]`, and `dependencies: []`.
 3. **[ ] Clean Release Build**: `swift build -c release` completes with exit code `0`, zero errors, and zero Swift 6 concurrency/deprecation warnings.
-4. **[ ] Required C-ABI Exports Present**: `nm -gU` confirms `_purahPluginManifestJSON`, `_purahPluginABIVersion` (`"3"`), `_purahCreateDrawerViewWithContext`, `_purahUpdateContext`, and `_purahSetHostActionBridge` are exported (`T`).
+4. **[ ] Required C-ABI Exports Present**: `nm -gU` confirms `_purahPluginManifestJSON`, `_purahPluginABIVersion` (`"1"`), `_purahCreateDrawerViewWithContext`, `_purahUpdateContext`, and `_purahSetHostActionBridge` are exported (`T`).
 5. **[ ] Valid Manifest & Unique ID**: `id` matches `^[A-Za-z0-9._-]{1,64}$` (no leading `.`, no `..`/`/`, no collision with built-in IDs); `defaultEdge`, `preferredZone`, `category`, `permissions`, and `alertStyle` match the exact schema strings in Section 2.
 6. **[ ] Valid Composite Height Bounds**: `minimumDrawerHeight >= 120.0` AND `preferredDrawerHeight >= minimumDrawerHeight + 24.0` (never set equal!).
 7. **[ ] Non-Clipping & Scrollable in All Modes**: Primary controls fit at `minimumDrawerHeight`, and overflowing content scrolls smoothly in composite, stepped body, and `+N more` overview modes without nested `ScrollView` deadlocks or truncated drawer titles.

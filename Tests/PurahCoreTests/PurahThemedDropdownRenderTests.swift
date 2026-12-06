@@ -148,6 +148,80 @@ struct PurahThemedDropdownRenderTests {
         #expect(hosting.fittingSize.height == 63)
     }
 
+    @Test("Menu keyboard navigator skips disabled rows, wraps, and enters/exits submenus")
+    func menuKeyboardNavigatorTransitions() {
+        let subChildren: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "sub-1", title: "Daily", action: {})),
+            .item(PurahDropdownItem(id: "sub-2", title: "Weekly", action: {}))
+        ]
+        let entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "copy", title: "Copy", isDisabled: true, action: {})),
+            .item(PurahDropdownItem(id: "paste", title: "Paste", action: {})),
+            .separator("sep"),
+            .item(PurahDropdownItem(id: "repeat", title: "Repeat", children: subChildren))
+        ]
+
+        // Down skips disabled "copy" and lands on "paste", then "repeat", then wraps.
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 125, entries: entries, highlightedID: nil, hasParentSubmenu: false) == .highlight("paste"))
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 125, entries: entries, highlightedID: "paste", hasParentSubmenu: false) == .highlight("repeat"))
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 125, entries: entries, highlightedID: "repeat", hasParentSubmenu: false) == .highlight("paste"))
+
+        // Up from nil starts at last enabled item ("repeat").
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 126, entries: entries, highlightedID: nil, hasParentSubmenu: false) == .highlight("repeat"))
+
+        // Enter / Right arrow on submenu item opens submenu; Enter on leaf activates it.
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 36, entries: entries, highlightedID: "repeat", hasParentSubmenu: false) == .openSubmenu("repeat"))
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 124, entries: entries, highlightedID: "repeat", hasParentSubmenu: false) == .openSubmenu("repeat"))
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 36, entries: entries, highlightedID: "paste", hasParentSubmenu: false) == .activate("paste"))
+
+        // Left arrow / Backspace closes submenu only when inside one.
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 123, entries: entries, highlightedID: "paste", hasParentSubmenu: false) == .ignore)
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 123, entries: subChildren, highlightedID: "sub-1", hasParentSubmenu: true) == .closeSubmenu)
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 51, entries: subChildren, highlightedID: "sub-1", hasParentSubmenu: true) == .closeSubmenu)
+
+        // Escape dismisses.
+        #expect(PurahMenuKeyboardNavigator.handle(keyCode: 53, entries: entries, highlightedID: "paste", hasParentSubmenu: false) == .dismiss)
+    }
+
+    @Test("Context menu controller navigates submenu and activates leaf item via keyboard")
+    func contextMenuKeyboardNavigationEndToEnd() {
+        defer { PurahContextMenuController.shared.dismiss() }
+        var selectedDaily = false
+        let entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "repeat",
+                title: "Repeat",
+                children: [
+                    .item(PurahDropdownItem(id: "daily", title: "Daily", action: { selectedDaily = true })),
+                    .item(PurahDropdownItem(id: "weekly", title: "Weekly", action: {}))
+                ]
+            ))
+        ]
+        PurahContextMenuController.shared.show(
+            entries: entries,
+            at: NSPoint(x: 200, y: 200),
+            store: nil,
+            colorScheme: .dark
+        )
+        #expect(PurahContextMenuController.shared.isVisible)
+
+        // Down highlights "repeat"; Return enters submenu and pre-highlights "daily".
+        #expect(PurahContextMenuController.shared.handleKeyCode(125))
+        #expect(PurahContextMenuController.shared.activeSession?.highlightedID == "repeat")
+        #expect(PurahContextMenuController.shared.handleKeyCode(36))
+        #expect(PurahContextMenuController.shared.activeSession?.submenuPath.map(\.id) == ["repeat"])
+        #expect(PurahContextMenuController.shared.activeSession?.highlightedID == "daily")
+
+        // Left exits back to root with "repeat" highlighted, Right re-enters, Return activates "daily" and closes.
+        #expect(PurahContextMenuController.shared.handleKeyCode(123))
+        #expect(PurahContextMenuController.shared.activeSession?.submenuPath.isEmpty == true)
+        #expect(PurahContextMenuController.shared.activeSession?.highlightedID == "repeat")
+        #expect(PurahContextMenuController.shared.handleKeyCode(124))
+        #expect(PurahContextMenuController.shared.handleKeyCode(36))
+        #expect(selectedDaily)
+        #expect(!PurahContextMenuController.shared.isVisible)
+    }
+
     @Test("Expanded panel renders rows over an opaque themed surface")
     func expandedPanelRendersRows() throws {
         guard Self.shouldCapture else { return }

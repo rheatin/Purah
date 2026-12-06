@@ -181,7 +181,9 @@ struct LocalizationTests {
             // +10: AI workspace context card, its scope note, source names,
             // and the empty-note draft label.
             // +2: the updater dialog's Close and Update & Restart buttons.
-            .traditionalChinese: 1138
+            // +19: context menu trilingual strings and AI CLI harness reset control.
+            // +10: localized onboarding rig presets including Starter Essentials.
+            .traditionalChinese: 1175
         ]
 
         for (language, expected) in pinnedCoverage {

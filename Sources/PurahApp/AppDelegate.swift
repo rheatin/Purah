@@ -6,6 +6,8 @@ import PurahUI
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    public weak static var active: AppDelegate?
+
     public let store = PurahWorkspaceStore()
     var coordinator: ScreenEdgeCoordinator?
     var mouseMonitor: EdgeMouseMonitor?
@@ -27,6 +29,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.active = self
         NSApp.setActivationPolicy(.accessory) // Persistent menu bar accessory app without dock icon
         ThemeManager.shared.applySystemAppearance()
         setupMainMenu()
@@ -218,6 +221,79 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let parsed = PurahURLCommand.parse(url) else {
+                DiagnosticLogger.shared.info("URLScheme", "Ignored unrecognized URL: \(url.scheme ?? "nil")://\(url.host ?? "")")
+                continue
+            }
+            // External purah:// links can be triggered by any webpage or process;
+            // never auto-spend AI tokens without explicit in-app confirmation.
+            let command: PurahURLCommand
+            if case .askAI(let prompt, _) = parsed {
+                command = .askAI(prompt: prompt, autoSend: false)
+            } else {
+                command = parsed
+            }
+            handleURLCommand(command)
+        }
+    }
+
+    public func handleURLCommand(_ command: PurahURLCommand) {
+        DiagnosticLogger.shared.info("URLScheme", "Executing URL command: \(command)")
+        switch command {
+        case .openDrawer(let podId):
+            guard store.pods.contains(where: { $0.id == podId && $0.isEnabled }) else { return }
+            store.activateDrawer(podId: podId)
+
+        case .closeDrawer:
+            store.dismissActiveDrawer()
+
+        case .toggleFreeze:
+            toggleFreezeMode()
+
+        case .openSettings(let tab, let pluginId):
+            let resolvedTab = tab.flatMap { PreferencesTab(rawValue: $0.lowercased()) } ?? .general
+            showPreferences(initialTab: resolvedTab, initialPluginId: pluginId)
+
+        case .createNote(let title, let content, let tag):
+            guard store.pods.contains(where: { $0.id == "notes" && $0.isEnabled }) else { return }
+            if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+                _ = notesPlugin.state.createNote(title: title, tag: tag, content: content)
+            }
+            store.activateDrawer(podId: "notes")
+
+        case .askAI(let prompt, let autoSend):
+            guard store.pods.contains(where: { $0.id == "ai" && $0.isEnabled }) else { return }
+            store.activateDrawer(podId: "ai")
+            if let aiPlugin = PluginRegistry.shared.plugin(for: "ai") as? AIAssistantPlugin {
+                if autoSend {
+                    aiPlugin.state.sendPrompt(prompt)
+                } else {
+                    aiPlugin.state.currentInputText = prompt
+                }
+            }
+
+        case .switchProfile(let nameOrId):
+            let trimmed = nameOrId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let profiles = store.contextProfiles.profiles
+            let match = profiles.first(where: { $0.id.uuidString.caseInsensitiveCompare(trimmed) == .orderedSame })
+                ?? profiles.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame })
+            guard let match else { return }
+            store.applyProfile(id: match.id)
+            rebuildMenu()
+
+        case .switchTheme(let themeId):
+            let packs = ThemeManager.shared.packStore.allPacks
+            let match = packs.first(where: { $0.id.caseInsensitiveCompare(themeId) == .orderedSame })
+                ?? packs.first(where: { $0.name.caseInsensitiveCompare(themeId) == .orderedSame })
+            guard let match else { return }
+            ThemeManager.shared.selectThemePack(id: match.id)
+            rebuildMenu()
+        }
+    }
+
     @objc public func toggleFreezeMode() {
         store.toggleFreezeRails()
         let frozen = store.isRailsFrozen
@@ -313,6 +389,47 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         freezeItem.target = self
         menu.addItem(freezeItem)
 
+        // Mouse-first quick-switchers (Context Profiles & Themes — 2 clicks, zero keyboard)
+        let savedProfiles = store.contextProfiles.profiles
+        if !savedProfiles.isEmpty {
+            let profileParent = NSMenuItem(title: "menu.switchProfile".localized, action: nil, keyEquivalent: "")
+            let profileSubmenu = NSMenu(title: "menu.switchProfile".localized)
+            let activeProfileId = store.contextProfiles.activeProfileId
+            for profile in savedProfiles {
+                let item = NSMenuItem(
+                    title: profile.name,
+                    action: #selector(selectProfileFromMenu(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = profile.id.uuidString
+                item.state = (profile.id == activeProfileId) ? .on : .off
+                profileSubmenu.addItem(item)
+            }
+            profileParent.submenu = profileSubmenu
+            menu.addItem(profileParent)
+        }
+
+        let themePacks = ThemeManager.shared.packStore.allPacks
+        if !themePacks.isEmpty {
+            let themeParent = NSMenuItem(title: "menu.switchTheme".localized, action: nil, keyEquivalent: "")
+            let themeSubmenu = NSMenu(title: "menu.switchTheme".localized)
+            let activeThemeId = ThemeManager.shared.activeThemePackId
+            for pack in themePacks {
+                let item = NSMenuItem(
+                    title: pack.name,
+                    action: #selector(selectThemeFromMenu(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = pack.id
+                item.state = (pack.id == activeThemeId) ? .on : .off
+                themeSubmenu.addItem(item)
+            }
+            themeParent.submenu = themeSubmenu
+            menu.addItem(themeParent)
+        }
+
         // Check for updates
         let updateItem = NSMenuItem(title: "menu.checkUpdates".localized, action: #selector(openUpdater), keyEquivalent: "u")
         updateItem.target = self
@@ -346,6 +463,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func toggleLiveRailSculptor() {
         store.toggleLiveRailEditingMode()
         DiagnosticLogger.shared.info("Lifecycle", "Live rail sculptor toggled: \(store.isLiveRailEditingMode ? "active" : "inactive")")
+    }
+
+    @objc private func selectProfileFromMenu(_ sender: NSMenuItem) {
+        guard let idString = sender.representedObject as? String,
+              let uuid = UUID(uuidString: idString) else { return }
+        store.applyProfile(id: uuid)
+        rebuildMenu()
+    }
+
+    @objc private func selectThemeFromMenu(_ sender: NSMenuItem) {
+        guard let themeId = sender.representedObject as? String else { return }
+        ThemeManager.shared.selectThemePack(id: themeId)
+        rebuildMenu()
     }
 
     private func showPreferences(initialTab: PreferencesTab, initialPluginId: String? = nil) {

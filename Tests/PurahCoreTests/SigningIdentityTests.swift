@@ -117,7 +117,7 @@ struct SigningIdentityTests {
     }
 
     @Test("The installer verifies certificate continuity before swapping bundles")
-    func testInstallerChecksCertificateContinuity() {
+    func testInstallerChecksCertificateContinuity() throws {
         let script = UpdateInstallScript.source(markerPath: "/tmp/purah-test-marker")
         #expect(script.contains("EXPECTED_CERT_FINGERPRINT=\"$5\""))
         #expect(script.contains("SCRIPT_SELF=\"$0\""), "the script path is $0, not a sixth argument")
@@ -125,12 +125,8 @@ struct SigningIdentityTests {
         #expect(script.contains("different certificate"))
         // The continuity check must run before the swap, or it would reject an
         // update after it had already replaced the app.
-        let continuity = try? #require(script.range(of: "EXPECTED_CERT_FINGERPRINT\" ]]; then"))
-        let swap = script.range(of: "# 7. Swap.")
-        if let continuity, let swap {
-            #expect(continuity.lowerBound < swap.lowerBound)
-        } else {
-            Issue.record("could not locate the continuity check and the swap step in the installer")
-        }
+        let continuity = try #require(script.range(of: "EXPECTED_CERT_FINGERPRINT\" ]]; then"))
+        let swap = try #require(script.range(of: "# 7. Swap."))
+        #expect(continuity.lowerBound < swap.lowerBound)
     }
 }

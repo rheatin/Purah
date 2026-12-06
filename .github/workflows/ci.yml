@@ -67,6 +67,11 @@ jobs:
       - name: Test
         run: swift test --disable-sandbox --no-parallel
 
+      # Dedicated energy/memory budget gate measuring `phys_footprint`,
+      # docked idle CPU, and hot-path caches in a clean isolated process.
+      - name: Memory and performance budget gate
+        run: PURAH_IDLE_CPU_GATE=1 swift test --disable-sandbox --no-parallel --filter "MemoryFootprintTests|PerformanceBudgetTests"
+
       - name: Release build
         run: swift build -c release --disable-sandbox
 

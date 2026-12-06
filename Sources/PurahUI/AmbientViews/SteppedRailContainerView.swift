@@ -112,7 +112,9 @@ public struct SteppedRailContainerView: View {
                                 // A slot is a button.
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(Text(subItem.title))
-                                .accessibilityAddTraits(.isButton)
+                                .accessibilityValue(isActive ? "Expanded" : "Collapsed")
+                                .accessibilityHint("Open \(subItem.title)")
+                                .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
                                 .accessibilityAction { activate() }
                         }
                         .frame(maxWidth: .infinity, minHeight: slotH, maxHeight: slotH, alignment: edge == .right ? .topTrailing : .topLeading)
@@ -406,7 +408,7 @@ public struct SteppedRailContainerView: View {
                 pluginActions: plugin.contextMenuActions(subItemId: subItem.id, context: subCtx),
                 displayName: plugin.manifest.displayName,
                 isPinned: isPinned,
-                pinTitle: "Pin Item",
+                pinTarget: .item,
                 onConfigure: { store.openPluginSettings(id: pod.id) },
                 onTogglePin: {
                     withAnimation(PurahMotionPolicy.pin) {
@@ -800,7 +802,7 @@ public struct SteppedRailContainerView: View {
                 pluginActions: plugin.contextMenuActions(subItemId: subItem.id, context: subCtx),
                 displayName: plugin.manifest.displayName,
                 isPinned: isPinned,
-                pinTitle: "Pin Item",
+                pinTarget: .item,
                 onConfigure: { store.openPluginSettings(id: pod.id) },
                 onTogglePin: {
                     withAnimation(PurahMotionPolicy.pin) {

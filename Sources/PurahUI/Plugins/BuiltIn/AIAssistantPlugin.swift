@@ -262,6 +262,33 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         }
     }
 
+    public var handoffTargets: [PurahHandoffTarget] {
+        [
+            PurahHandoffTarget(
+                id: "ask",
+                title: "handoff.target.ask_ai".localized,
+                systemImage: "sparkles",
+                acceptedKinds: [.text, .url, .file, .image, .color],
+                autoExpandDrawer: true
+            )
+        ]
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard targetId == "ask" else { return false }
+        switch payload.kind {
+        case .text, .url, .color:
+            return state.stageHandoff(text: payload.displayText)
+        case .file, .image:
+            guard let paths = payload.filePaths, !paths.isEmpty else { return false }
+            return state.stageHandoff(text: payload.text, filePaths: paths)
+        }
+    }
+
     public var decomposedPolicy: PurahDecomposedPolicy {
         return PurahDecomposedPolicy(
             maxRailItems: max(state.maxRailRoles, 1),
@@ -883,6 +910,30 @@ public struct AIAssistantPluginSettingsView: View {
                         .disabled(isInferringTemplates)
                         .help("help.inferTemplate".localized)
                         .accessibilityLabel("ai.inferTemplate".localized)
+                    } else if state.hasCustomCLIHarnessOverride {
+                        Button {
+                            state.resetCurrentCLIHarness()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 9))
+                                Text("ai.settings.resetHarness".localized)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(tokens.hudPrimaryInk.opacity(0.06))
+                            .cornerRadius(6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
+                            )
+                        }
+                        .buttonStyle(.tactile)
+                        .help("help.resetCLIHarness".localized)
+                        .accessibilityLabel("ai.settings.resetHarness".localized)
                     }
                 }
 

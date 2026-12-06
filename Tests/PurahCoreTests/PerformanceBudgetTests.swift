@@ -1,7 +1,11 @@
 // Tests/PurahCoreTests/PerformanceBudgetTests.swift
 import Testing
 import Foundation
+import AppKit
+import Darwin
 @testable import PurahCore
+@testable import PurahUI
+@testable import PurahApp
 
 /// Latency and allocation budgets for the paths that run while the cursor is
 /// moving.
@@ -86,5 +90,106 @@ struct PerformanceBudgetTests {
         }
         #expect(ms < 50.0, "Report generation took \(ms)ms, budget is 50ms")
         print("Diagnostics report: \(ms)ms")
+    }
+
+    /// Process CPU time (user + system, in seconds) via `getrusage(RUSAGE_SELF)`.
+    private static func currentProcessCPUSeconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        let user = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1_000_000.0
+        let sys = Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1_000_000.0
+        return user + sys
+    }
+
+    /// Samples process CPU % over `duration` using `getrusage(RUSAGE_SELF)`.
+    private static func sampleProcessCPUPercent(over duration: Duration) async throws -> Double {
+        let cpuBefore = currentProcessCPUSeconds()
+        let wallBefore = DispatchTime.now().uptimeNanoseconds
+        try await Task.sleep(for: duration)
+        let cpuDelta = max(currentProcessCPUSeconds() - cpuBefore, 0.0)
+        let wallDelta = max(Double(DispatchTime.now().uptimeNanoseconds - wallBefore) / 1_000_000_000.0, 0.001)
+        return (cpuDelta / wallDelta) * 100.0
+    }
+
+    @Test("Docked rail windows stay low idle CPU in an isolated process")
+    @MainActor
+    func testDockedIdleCPUBudget() async throws {
+        // `getrusage(RUSAGE_SELF)` aggregates every thread in the xctest
+        // process. Inside a 170-suite shared test run, earlier suites leave
+        // 6-20% background CPU noise that swamps a single-digit idle budget.
+        // The dedicated CI step runs this suite in a clean process with
+        // `PURAH_IDLE_CPU_GATE=1`.
+        guard ProcessInfo.processInfo.environment["PURAH_IDLE_CPU_GATE"] == "1" else { return }
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let suiteName = TestDefaults.uniqueName("test_idle_cpu_budget")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let baselineCPUPercent = try await Self.sampleProcessCPUPercent(over: .milliseconds(500))
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        // Match `testAmbientRailWindowCompactMemory`: measure the quiet docked
+        // rail without an active alert animation.
+        store.isAlertMasterEnabled = false
+        let leftWindow = AmbientRailWindow(edge: .left, screen: screen, store: store)
+        let rightWindow = AmbientRailWindow(edge: .right, screen: screen, store: store)
+        defer {
+            leftWindow.close()
+            rightWindow.close()
+        }
+
+        // Flush initial SwiftUI hosting layout and allow virtualized CI
+        // software compositing to finish its cold first-frame work.
+        leftWindow.contentView?.layoutSubtreeIfNeeded()
+        rightWindow.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .seconds(1))
+
+        let sample1 = try await Self.sampleProcessCPUPercent(over: .milliseconds(600))
+        let sample2 = try await Self.sampleProcessCPUPercent(over: .milliseconds(600))
+        let dockedCPUPercent = min(sample1, sample2)
+        let addedCPUPercent = max(dockedCPUPercent - baselineCPUPercent, 0.0)
+
+        // Generous ceiling for virtualized CI runners while catching runaway
+        // timers or accidental TimelineView loops.
+        #expect(
+            addedCPUPercent < 12.0,
+            "Docked rail windows added \(String(format: "%.2f", addedCPUPercent))% steady-state CPU (baseline \(String(format: "%.2f", baselineCPUPercent))%, windows \(String(format: "%.2f", sample1))% / \(String(format: "%.2f", sample2))%), budget is 12%"
+        )
+        print("Docked idle CPU delta: +\(String(format: "%.2f", addedCPUPercent))% (baseline \(String(format: "%.2f", baselineCPUPercent))%, windows \(String(format: "%.2f", sample1))% / \(String(format: "%.2f", sample2))%)")
+    }
+
+    @Test("Revision-keyed PurahSurfaceTokens cache stays O(1) across 1,000 hot-path lookups")
+    @MainActor
+    func testSurfaceTokenCacheHotPathBudget() {
+        // Warm cache once.
+        _ = ThemeManager.shared.surfaceTokens(for: .dark)
+
+        let ms = Self.measure {
+            for _ in 0..<1000 {
+                _ = ThemeManager.shared.surfaceTokens(for: .dark)
+            }
+        }
+        #expect(ms < 10.0, "1,000 cached surface token lookups took \(ms)ms, budget is 10ms")
+        print("1,000 cached PurahSurfaceTokens lookups: \(String(format: "%.3f", ms))ms")
+    }
+
+    @Test("Revision-keyed rail layout cache stays O(1) across 1,000 hot-path queries")
+    @MainActor
+    func testLayoutCacheHotPathBudget() {
+        let suiteName = TestDefaults.uniqueName("test_layout_cache_budget")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        // Warm cache once.
+        _ = store.resolvedPhysicalLayout(for: .right, totalHeight: 923.0)
+
+        let ms = Self.measure {
+            for _ in 0..<1000 {
+                _ = store.resolvedPhysicalLayout(for: .right, totalHeight: 923.0)
+            }
+        }
+        #expect(ms < 10.0, "1,000 cached rail layout lookups took \(ms)ms, budget is 10ms")
+        print("1,000 cached rail layout lookups: \(String(format: "%.3f", ms))ms")
     }
 }

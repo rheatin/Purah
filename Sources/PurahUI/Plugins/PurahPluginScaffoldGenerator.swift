@@ -291,12 +291,6 @@ public enum PurahPluginScaffoldGenerator {
         }
 
         @MainActor
-        @_cdecl("purahCreateDrawerView")
-        public func purahCreateDrawerView() -> UnsafeMutableRawPointer? {
-            return PurahViewHost.retain(\(moduleName)DrawerView())
-        }
-
-        @MainActor
         @_cdecl("purahCreateDrawerViewWithContext")
         public func purahCreateDrawerViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
             if let ctx = PurahExternalContext.decode(from: contextJSON) {

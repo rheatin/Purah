@@ -158,23 +158,34 @@ struct TodoOverviewRow: View {
         // VoiceOver users with no way to delete. A context menu adds that path
         // without adding a pixel to the resting row.
         .purahContextMenu(
-            [
-                .item(PurahDropdownItem(
-                    id: "todo-delete",
-                    title: "todo.delete".localized,
-                    systemImage: "trash",
-                    isDestructive: true,
-                    showsCheckmark: false,
-                    action: {
-                        withAnimation(PurahMotionPolicy.microLight) {
-                            state.remove(id: todo.id)
-                            store._todos.removeAll { $0.id == todo.id }
-                        }
-                    }
-                ))
-            ],
+            todoRowContextEntries,
             store: store
         )
+    }
+
+    private var todoRowContextEntries: [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = []
+        if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(
+            for: .text(todo.title, sourcePluginId: "todo"),
+            store: store
+        ) {
+            entries.append(sendTo)
+            entries.append(.separator("todo-delete-group"))
+        }
+        entries.append(.item(PurahDropdownItem(
+            id: "todo-delete",
+            title: "todo.delete".localized,
+            systemImage: "trash",
+            isDestructive: true,
+            showsCheckmark: false,
+            action: {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.remove(id: todo.id)
+                    store._todos.removeAll { $0.id == todo.id }
+                }
+            }
+        )))
+        return entries
     }
 
     private func dueDateEntries(for todoId: String) -> [PurahDropdownEntry] {

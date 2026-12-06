@@ -520,7 +520,7 @@ Track 1 是一套**稳定的语义化子集**，不是完整 UI 框架。当前 
 
 ---
 
-## 4. Track 2：外部插件 ABI v3 触觉表面与多主题自动适配指南（核心必读）
+## 4. Track 2：外部插件 ABI v1 触觉表面与多主题自动适配指南（核心必读）
 
 Purah 默认内置 **4 套官方主题**（另有官方示例主题 `obsidian-mono` 托管于 [`Purah-Market`](https://github.com/rheatin/Purah-Market)），同时支持用户导入自定义 **`.purahtheme` / `.purahtheme/`** 主题包：
 
@@ -545,7 +545,7 @@ Purah 默认内置 **4 套官方主题**（另有官方示例主题 `obsidian-mo
        // 卡片内部内容（自动带 10pt 内边距）
    }
    ```
-   - 完全由 ABI v3 参数化 `theme?.resolvedSurfaceSpec` 驱动：自动渲染顶光高光坡度 (`topLightSheenStrength` / `sheenSpecularCrispness`)、多层外阴影栈 (`PurahExternalSeatedShadowStackBackground`)、多层内阴影栈 (`PurahExternalInnerShadowStackOverlay`) 与多通道描边栈 (`PurahExternalStrokeStackOverlay`)，无需任何针对具体主题 ID 的硬编码分支。
+   - 完全由参数化 `theme?.resolvedSurfaceSpec` 驱动：自动渲染顶光高光坡度 (`topLightSheenStrength` / `sheenSpecularCrispness`)、多层外阴影栈 (`PurahExternalSeatedShadowStackBackground`)、多层内阴影栈 (`PurahExternalInnerShadowStackOverlay`) 与多通道描边栈 (`PurahExternalStrokeStackOverlay`)，无需任何针对具体主题 ID 的硬编码分支。
    - `cornerRadius` 传 `nil` 时自动跟随 `theme?.cardRadius`（默认 `10`）。
 
 2. **下沉输入/搜索井 (`-Z`) — `PurahExternalRecessedField`**
@@ -579,7 +579,7 @@ Purah 默认内置 **4 套官方主题**（另有官方示例主题 `obsidian-mo
 
 ### 4.2 `PurahExternalThemeTokens` 与 `PurahExternalContext` 精确签名
 
-以下定义**逐字对应** `PurahExternalPluginSDK.swift`（ABI v3 向下兼容 v1/v2）：
+以下定义**逐字对应** `PurahExternalPluginSDK.swift`（ABI v1）：
 
 ```swift
 public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
@@ -613,7 +613,7 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     public let titleTracking: Double
     public let labelTracking: Double
     public let uppercaseSectionLabels: Bool
-    // Additive ABI v2 surface physics & tactile tokens
+    // 表面物理与触觉令牌
     /// `"hudGlass" | "frostedMaterial" | "opaqueMatte"`
     public let backdropMode: String?
     /// `"none" | "anodizedMetal" | "cottonPaper" | "etchedSlate" | "ceramicMatte"`
@@ -629,7 +629,7 @@ public struct PurahExternalThemeTokens: Codable, Equatable, Sendable {
     public let specularBorderOpacity: Double?
     public let controlElevatedFillHex: String?
     public let controlElevatedFillOpacity: Double?
-    // Additive ABI v3 orthogonal parametric surface spec
+    // 正交参数化表面规范
     public let surfaceSpec: PurahExternalSurfaceSpec?
 
     // SDK 开箱提供的语义便捷属性：
@@ -676,7 +676,7 @@ public struct PurahExternalContext: Codable, Sendable {
     public let borderColorHex: String
     /// 清单声明且用户已授予的权限列表
     public let grantedPermissions: [String]
-    /// ABI v3 完整主题、物理材质与正交表面规范令牌
+    /// 完整主题、物理材质与正交表面规范令牌
     public let theme: PurahExternalThemeTokens?
 
     public static func decode(from cString: UnsafePointer<CChar>) -> PurahExternalContext?
@@ -755,22 +755,11 @@ public func purahUpdateContext(viewPtr: UnsafeMutableRawPointer, contextJSON: Un
 
 ### 5.0 ABI 代际与能力协商
 
-ABI 版本号是**主代际**，不是 App 版本。只有当改动会破坏旧插件时才会进位。
+ABI 版本号是**主代际**，不是 App 版本。只有当改动会破坏既有插件时才会进位。当前 Purah 仅维护纯净的 **ABI v1**（`PurahPluginABI.current = "1"`，`supportedMajorVersions = 1...1`）。
 
-| 代际 | 新增能力 | 仍可加载 |
-| :--- | :--- | :--- |
-| **v1** | 复合抽屉、轨条状态、宿主动作桥 | 是 |
-| **v2** | 顶栏配件/工具、声明式设置、分档芯片、总览 | 是 |
-| **v3** | 实时 `context.theme`、`context.capabilities`、`grantedPermissions`、AI 回复链路 | 是 |
+插件**必须**导出 `purahPluginABIVersion` 并返回 `"1"`（例如直接调用 `PurahExternalPluginABI.abiVersion()`）。缺失该符号、返回空串、或声明的主版本超出 `1...1`（例如 `"0"`、`"2"` 或非数字字符串）都会在 `dlopen` 阶段被直接拒绝，不会按不兼容的函数表调用。
 
-`PurahPluginABI.supportedMajorVersions` 为 `1...3`。未导出
-`purahPluginABIVersion` 视为 v1；声明的主版本超出范围会在 `dlopen`
-阶段以 `incompatibleABI` 拒绝，而不是按不兼容的函数表调用。`"2.0.1"` 兼容，
-`"4"`、`"0"` 与非数字字符串不兼容。
-
-**按能力分支，不要按版本号分支。** 上下文新增 `hostABIVersion` 与
-`capabilities`。未来宿主可能新增能力而不进位，所以
-`hostABIVersion >= 3` 是比“能力是否存在”更弱的判断：
+**按能力分支，不要按版本号分支。** 上下文携带 `hostABIVersion` 与 `capabilities`。未来宿主新增能力时无需进位 ABI 主版本，因此请始终通过能力名判断是否支持：
 
 ```swift
 guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else {
@@ -778,11 +767,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-宿主公布 14 项能力名：`context.live`、`context.themeTokens`、
+宿主公布 16 项能力名：`context.live`、`context.themeTokens`、
 `context.grantedPermissions`、`drawer.composite`、`drawer.stepped`、
 `drawer.overview`、`header.accessory`、`header.trailing`、
 `settings.schema`、`rail.state`、`rail.dynamicColor`、`polling.hostTimer`、
-`ai.ask`、`alerts.edge`。唯一权威列表在 `PurahPluginABI.capabilities`；
+`ai.ask`、`alerts.edge`、`handoff.receive`、`handoff.send`。唯一权威列表在 `PurahPluginABI.capabilities`；
 SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 
 ### 5.1 C-ABI 导出符号全表（`PluginDynamicLoader` 通过 `dlsym` 发现）
@@ -790,10 +779,9 @@ SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 | C-ABI 导出符号名 | 函数签名 | 必须 / 可选 | 作用与调度时机 |
 | :--- | :--- | :--- | :--- |
 | `purahPluginManifestJSON` | `() -> UnsafePointer<CChar>` | **必须** | 导出插件静态 JSON 清单元数据 |
-| `purahPluginABIVersion` | `() -> UnsafePointer<CChar>` | **推荐** | 返回当前 C-ABI 主版本号 `"3"`；缺省视为 v1 |
+| `purahPluginABIVersion` | `() -> UnsafePointer<CChar>` | **必须** | 返回当前 C-ABI 主版本号 `"1"`（缺失或不匹配将拒绝加载） |
 | `purahSetHostActionBridge` | `(PurahABIHostActionCallback) -> Void` | **推荐** | 宿主注入动作回调派发器（已内置于 `PurahExternalPluginSDK.swift`，无需重复定义） |
 | `purahCreateDrawerViewWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer` | **必须** | 接收上下文 JSON，返回复合抽屉纯主体视图的 retained `NSHostingView` 指针 |
-| `purahCreateDrawerView` | `() -> UnsafeMutableRawPointer` | 可选 | 无上下文回退工厂 |
 | `purahUpdateContext` | `(UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void` | **强烈推荐** | 向已创建的视图推送最新 `PurahExternalContext`（实现主题、钉住、尺寸实时响应） |
 | `purahRailBarStateJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 推荐 | 返回 `PurahExternalRailBarState` JSON（复合模式 8pt 边缘轨条状态：`"solid"` / `"gauge"` / `"segmented"`） |
 | `purahHeaderAccessoryJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `PurahExternalHeaderAccessory` JSON（位于顶栏标题旁的徽标或下拉菜单） |
@@ -802,27 +790,20 @@ SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 | `purahSettingsSchemaJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | **推荐** | 返回 `[PurahExternalSettingSection]` JSON，宿主原生合成 Layer 2 设置卡片 |
 | `purahOnSettingChanged` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void` | **推荐** | `(contextJSON, key, value)` — 声明式设置项变更回调 |
 | `purahCreateSettingsViewWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer` | 可选 | 自定义 Layer 3 设置视图工厂（使用 `PurahExternalSettingsCard` 等 SDK 组件） |
-| `purahCreateSettingsView` | `() -> UnsafeMutableRawPointer` | 可选 | 无上下文版自定义设置视图工厂 |
 | `purahSteppedItemsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalSubItem]` JSON；导出即启用分档 (Stepped Chips) 模式 |
 | `purahDecomposedPolicyJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `PurahExternalDecomposedPolicy` JSON（加载时读取一次） |
 | `purahCreateSteppedRowAccessoryWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选 | `(contextJSON, subItemId)` → 分档单行卡片右侧内联操作视图（齿轮/图钉左侧）；未知 id 返回 `nil` |
 | `purahCreateSteppedDrawerContentWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选 | `(contextJSON, subItemId)` → 仅在芯片拉高（`bodyHeight >= 48pt`）时渲染于单行下方的渐进主体；未知 id 返回 `nil` |
-| `purahCreateSteppedDrawerViewWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选（遗留） | v2 之前的旧名，作为内容工厂别名接受；新插件应导出 `purahCreateSteppedDrawerContentWithContext` |
 | `purahCreateOverviewDrawerContentWithContext` | `(UnsafePointer<CChar>) -> UnsafeMutableRawPointer?` | 可选 | `+N more` 合并总览抽屉的纯列表内容（严禁自绘第二个顶栏，必须过滤 `context.visibleSubItemIds`） |
 | `purahOnRailBarTapWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | 可选 | `(contextJSON, subItemId)` 点击回调；返回非零 (`1`) 抑制宿主默认展开与震动，返回 `0` 走默认逻辑 |
-| `purahOnRailBarTap` | `() -> Void` | 可选 | 无上下文版轨条点击回调 |
 | `purahOnMount` / `purahOnUnmount` | `() -> Void` | 可选 | Pod 挂载/卸载生命周期回调 |
 | `purahDynamicBarColorHex` / `purahDynamicAccentColorHex` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `"#RRGGBB"` 覆盖动态轨条色或强调色（空串或 `nil` 回退清单颜色） |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | 可选 | 宿主代管定时回调（配合清单 `pollingInterval` 使用；禁止插件私自创建 `Timer`） |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | 可选 | `(requestId, answer, error)` — 接收 `PurahHostBridge.shared.askAI` 的异步回复 |
+| `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalHandoffTarget]` JSON，声明本插件可接收的跨模块联动目标（自动接入右键「发送到…」与边缘轨条拖放） |
+| `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | 可选 | `(contextJSON, targetId, payloadJSON)` — 接收跨模块联动载荷；返回非零 (`1`) 表示已处理 |
 
-> **已废弃的视图工厂**：轨条、顶栏配件与顶栏工具由宿主统一绘制，插件只返回
-> JSON 描述（`purahRailBarStateJSON`、`purahHeaderAccessoryJSON`、
-> `purahHeaderTrailingItemsJSON`）。`purahCreateRailView`、
-> `purahCreateRailViewWithContext`、`purahCreateHeaderAccessoryView`、
-> `purahCreateHeaderAccessoryViewWithContext`、`purahCreateHeaderTrailingView`、
-> `purahCreateHeaderTrailingViewWithContext` 不再被查找或调用。仍导出它们的
-> 旧插件可以继续加载，这些符号会被忽略。
+> **宿主独占外壳规则**：轨条、顶栏配件与顶栏工具均由宿主统一绘制，插件只返回 JSON 描述（`purahRailBarStateJSON`、`purahHeaderAccessoryJSON`、`purahHeaderTrailingItemsJSON`），不要尝试导出自定义轨条或顶栏视图工厂。
 
 > **加载与信任边界**：插件以 `RTLD_LOCAL` 打开，不能把符号发布到宿主的全局
 > 命名空间，也不能插桩另一个插件。宿主动作桥会拒绝本进程未加载的
@@ -895,6 +876,7 @@ PurahExternalDecomposedPolicy(
 - `performHaptic(pluginId:type:)`（`"alignment"` 或 `"levelChange"`）
 - `setDecomposed(pluginId:_:)`（切换并持久化复合/分档模式）
 - `askAI(pluginId:requestId:prompt:system:privacy:)`（`privacy`: `"remote"` 或 `"localOnly"`）
+- `sendHandoff(pluginId:payload:targetPluginId:targetId:)`（向另一已启用 Pod 发送跨模块联动载荷；JS 插件对应 `purah.sendHandoff(payload, targetPluginId, targetId)` 以及导出 `handoffTargets(ctx)` 与 `onReceiveHandoff(targetId, payload, ctx)`）
 
 **借用宿主 AI 助理规则**：
 1. 清单必须声明 `"usesAI": true`（否则宿主直接返回错误回复，不消费 API 额度）。
@@ -944,7 +926,7 @@ PurahExternalDecomposedPolicy(
 
 ## 6. Track 2：完整可编译外部插件实战范例 (`Examples/PurahExamplePlugin`)
 
-以下代码与仓库内置 `Examples/PurahExamplePlugin/Sources/PurahExamplePlugin/PurahExamplePlugin.swift` 保持同步，完整展示了 **ABI v3 参数化触觉原语 (`PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`) + `purahUpdateContext` 实时主题响应 + `PurahCStringPool` 线程安全导出 + 声明式轨条/顶栏 + 分档芯片与渐进披露主体 + 总览去重**：
+以下代码与仓库内置 `Examples/PurahExamplePlugin/Sources/PurahExamplePlugin/PurahExamplePlugin.swift` 保持同步，完整展示了 **ABI v1 参数化触觉原语 (`PurahExternalElevatedCard`、`PurahExternalRecessedField`、`PurahExternalTactileButton`) + `purahUpdateContext` 实时主题响应 + `PurahCStringPool` 线程安全导出 + 声明式轨条/顶栏 + 分档芯片与渐进披露主体 + 总览去重**：
 
 ```swift
 // Sources/<YourPluginTarget>/PurahExamplePlugin.swift
@@ -1304,7 +1286,7 @@ codesign -dv --verbose=2 .build/release/lib*.dylib
 1. **[ ] SDK 原样拷贝**：`PurahExternalPluginSDK.swift` 从 `Purah.app` 或官方仓库**逐字原样拷贝**至 `Sources/<Target>/PurahExternalPluginSDK.swift`，未删改任何类型与符号。
 2. **[ ] Package 类型正确**：`Package.swift` 声明 `.library(name: "<Target>", type: .dynamic, targets: ["<Target>"])`、`platforms: [.macOS(.v14)]` 且 `dependencies: []`（零外部包依赖）。
 3. **[ ] 零编译错误与零警告**：`swift build -c release` 退出码为 `0` 且无任何 Swift 6 并发或弃用警告。
-4. **[ ] 必需 C-ABI 符号全部导出**：`nm -gU` 确认至少包含 `_purahPluginManifestJSON`、`_purahPluginABIVersion`（返回 `"3"`）、`_purahCreateDrawerViewWithContext`、`_purahUpdateContext`、`_purahSetHostActionBridge`。
+4. **[ ] 必需 C-ABI 符号全部导出**：`nm -gU` 确认至少包含 `_purahPluginManifestJSON`、`_purahPluginABIVersion`（返回 `"1"`）、`_purahCreateDrawerViewWithContext`、`_purahUpdateContext`、`_purahSetHostActionBridge`。
 5. **[ ] 清单字段合法且无碰撞**：`id` 满足 `1~64` 字符 `[A-Za-z0-9._-]` 且不与内置 ID 冲突；`defaultEdge`、`preferredZone`、`category`、`permissions`、`alertStyle` 拼写与大小写完全符合第 2 节规范表。
 6. **[ ] 高度区间合法 (`minimumDrawerHeight >= 120` & `preferred > minimum`)**：复合抽屉明确满足 `minimumDrawerHeight >= 120.0` 且 `preferredDrawerHeight >= minimumDrawerHeight + 24.0`，绝不设成相等。
 7. **[ ] 最小高度零裁剪与双态可滚动**：在 `minimumDrawerHeight` 下核心控件不被裁切；复合抽屉、`+N more` 总览与分档主体在内容超出当前 `slotHeight` 时必须可顺滑纵向滚动（无双层嵌套 `ScrollView` 死锁），且顶栏标题不因过长徽标或过多按钮被截断。

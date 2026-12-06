@@ -11,9 +11,9 @@ import Foundation
 /// in `PurahPluginABI.supportedMajorVersions`, so an old plugin keeps loading
 /// while a new one can rely on `context.capabilities` instead of guessing.
 public enum PurahExternalPluginABI {
-    public static let current = "3"
+    public static let current = "1"
 
-    /// Capability names the v3 SDK knows about. The authoritative list is the
+    /// Capability names the v1 SDK knows about. The authoritative list is the
     /// host's `context.capabilities`; this is only the compile-time vocabulary.
     public static let capabilities: [String] = [
         "context.live",
@@ -29,7 +29,9 @@ public enum PurahExternalPluginABI {
         "rail.dynamicColor",
         "polling.hostTimer",
         "ai.ask",
-        "alerts.edge"
+        "alerts.edge",
+        "handoff.receive",
+        "handoff.send"
     ]
 
     public static func abiVersion() -> UnsafePointer<CChar> {
@@ -517,7 +519,7 @@ public struct PurahExternalContext: Codable, Sendable {
 
     public init(
         pluginId: String,
-        hostABIVersion: String = "3",
+        hostABIVersion: String = "1",
         capabilities: [String] = PurahExternalPluginABI.capabilities,
         edge: String,
         railWidth: Double,
@@ -688,6 +690,27 @@ public final class PurahHostBridge {
         invoke(pluginId: pluginId, action: "askAI", payload: json)
     }
 
+    /// Send a validated cross-pod handoff payload to another enabled Purah pod.
+    ///
+    /// The host stamps `sourcePluginId = pluginId`, validates size and path
+    /// constraints, and routes the payload to `targetPluginId` if mounted.
+    public func sendHandoff(
+        pluginId: String,
+        payload: PurahExternalHandoffPayload,
+        targetPluginId: String,
+        targetId: String? = nil
+    ) {
+        struct Envelope: Encodable {
+            let payload: PurahExternalHandoffPayload
+            let targetPluginId: String
+            let targetId: String?
+        }
+        let envelope = Envelope(payload: payload, targetPluginId: targetPluginId, targetId: targetId)
+        guard let data = try? JSONEncoder().encode(envelope),
+              let json = String(data: data, encoding: .utf8) else { return }
+        invoke(pluginId: pluginId, action: "handoff_send", payload: json)
+    }
+
     private func invoke(pluginId: String, action: String, payload: String?) {
         guard let callback else { return }
         pluginId.withCString { pId in
@@ -701,6 +724,75 @@ public final class PurahHostBridge {
                 }
             }
         }
+    }
+}
+
+// MARK: - Cross-Pod Handoff Wire Models
+
+/// Handoff target descriptor exported via `purahHandoffTargetsJSON`.
+public struct PurahExternalHandoffTarget: Codable, Sendable, Equatable {
+    public var id: String
+    public var title: String
+    public var systemImage: String
+    public var acceptedKinds: [String]
+    public var autoExpandDrawer: Bool
+
+    public init(
+        id: String,
+        title: String,
+        systemImage: String = "arrow.turn.up.right",
+        acceptedKinds: [String],
+        autoExpandDrawer: Bool = true
+    ) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.acceptedKinds = acceptedKinds
+        self.autoExpandDrawer = autoExpandDrawer
+    }
+
+    public static func encodeListToCString(_ targets: [PurahExternalHandoffTarget]) -> UnsafePointer<CChar>? {
+        guard let data = try? JSONEncoder().encode(targets),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return PurahCStringPool.publishTransient(json)
+    }
+}
+
+/// Cross-pod handoff payload decoded in `purahReceiveHandoff` or sent via `PurahHostBridge.shared.sendHandoff`.
+public struct PurahExternalHandoffPayload: Codable, Sendable, Equatable {
+    public var kind: String
+    public var text: String?
+    public var url: String?
+    public var filePaths: [String]?
+    public var colorHex: String?
+    public var title: String?
+    public var sourcePluginId: String?
+    public var metadata: [String: String]?
+
+    public init(
+        kind: String,
+        text: String? = nil,
+        url: String? = nil,
+        filePaths: [String]? = nil,
+        colorHex: String? = nil,
+        title: String? = nil,
+        sourcePluginId: String? = nil,
+        metadata: [String: String]? = nil
+    ) {
+        self.kind = kind
+        self.text = text
+        self.url = url
+        self.filePaths = filePaths
+        self.colorHex = colorHex
+        self.title = title
+        self.sourcePluginId = sourcePluginId
+        self.metadata = metadata
+    }
+
+    public static func decode(from cString: UnsafePointer<CChar>) -> PurahExternalHandoffPayload? {
+        let raw = String(cString: cString)
+        guard let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(PurahExternalHandoffPayload.self, from: data)
     }
 }
 

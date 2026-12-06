@@ -229,7 +229,7 @@ public struct ScriptItemDrawerView: View {
             [
                 .item(PurahDropdownItem(
                     id: "scripts-configure",
-                    title: "Configure Scripts Runway...",
+                    title: String(format: "contextMenu.configure".localized, "Scripts"),
                     systemImage: "gearshape",
                     showsCheckmark: false,
                     action: { store.openPluginSettings(id: "scripts") }

@@ -843,6 +843,36 @@ struct AIAssistantPluginTests {
         #expect(customSnapshot.customCLIArguments == "--print {prompt}")
     }
 
+    @Test("Resetting a built-in CLI harness clears only that pill's override")
+    func testResetBuiltInCLIHarnessClearsOnlySelectedPill() {
+        let suiteName = TestDefaults.uniqueName("test_cli_harness_reset")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storage = ScopedPluginStorage(pluginId: "ai_reset", defaults: defaults)
+        let state = AIAssistantPluginState(storage: storage)
+
+        state.selectedCLI = .custom
+        state.customCLIPath = "/tmp/my-custom-cli"
+        state.setCustomCLIArguments("--run {prompt}", inferred: false)
+
+        state.selectedCLI = .codex
+        #expect(!state.hasCustomCLIHarnessOverride)
+        state.customCLIPath = "/tmp/custom-codex"
+        state.setCustomCLIArguments("exec --profile dev {prompt}", inferred: false)
+        #expect(state.hasCustomCLIHarnessOverride)
+
+        state.resetCurrentCLIHarness()
+        #expect(!state.hasCustomCLIHarnessOverride)
+        #expect(state.customCLIPath.isEmpty)
+        #expect(state.customCLIArguments.isEmpty)
+
+        // Custom row remains intact.
+        state.selectedCLI = .custom
+        #expect(state.hasCustomCLIHarnessOverride)
+        #expect(state.customCLIPath == "/tmp/my-custom-cli")
+        #expect(state.customCLIArguments == "--run {prompt}")
+    }
+
     @Test("Session retention pruning and star protection immunity")
     func testSessionRetentionAndPruning() {
         let isolated = TestDefaults.make("test_ai_retention")

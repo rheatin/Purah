@@ -310,6 +310,24 @@ struct OnboardingAndLaunchAtLoginTests {
         #expect(store.pods.contains(where: { $0.id == "vitals" && $0.isEnabled }))
     }
 
+    @Test("Starter onboarding preset mounts 5 legible core pods on page 0")
+    func testStarterOnboardingPresetIsLegible() {
+        let suite = TestDefaults.uniqueName("test_onboarding_starter_preset")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+
+        store.applyOnboardingRigPreset(.starter)
+
+        let enabled = store.pods.filter(\.isEnabled)
+        #expect(enabled.count == 5)
+        let leftIds = Set(enabled.filter { $0.edge == .left }.map(\.id))
+        let rightIds = Set(enabled.filter { $0.edge == .right }.map(\.id))
+        #expect(leftIds == ["notes", "clipboard"])
+        #expect(rightIds == ["todo", "music", "ai"])
+        #expect(enabled.allSatisfy { $0.pageIndex == 0 && $0.majorGroupId == nil })
+    }
+
     @Test("Reset to factory defaults with triggerOnboarding enters onboarding")
     func testResetToFactoryDefaultsWithOnboarding() {
         let suite = TestDefaults.uniqueName("test_reset_onboarding")

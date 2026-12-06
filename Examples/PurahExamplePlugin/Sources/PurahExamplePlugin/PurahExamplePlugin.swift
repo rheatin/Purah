@@ -325,27 +325,11 @@ public func purahRailBarStateJSON(contextJSON: UnsafePointer<CChar>) -> UnsafePo
 }
 
 @MainActor
-@_cdecl("purahCreateDrawerView")
-public func purahCreateDrawerView() -> UnsafeMutableRawPointer {
-    ZenViewSession.retain { session in
-        ZenDrawerView(session: session)
-    }
-}
-
-@MainActor
 @_cdecl("purahCreateDrawerViewWithContext")
 public func purahCreateDrawerViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer {
     let context = PurahExternalContext.decode(from: contextJSON)
     return ZenViewSession.retain(context: context) { session in
         ZenDrawerView(session: session)
-    }
-}
-
-@MainActor
-@_cdecl("purahCreateSettingsView")
-public func purahCreateSettingsView() -> UnsafeMutableRawPointer {
-    ZenViewSession.retain { session in
-        ZenSettingsView(session: session)
     }
 }
 
@@ -396,12 +380,6 @@ public func purahOnHeaderAction(
 }
 
 @MainActor
-@_cdecl("purahOnRailBarTap")
-public func purahOnRailBarTap() {
-    ZenCounterState.shared.increment()
-}
-
-@MainActor
 @_cdecl("purahOnMount")
 public func purahOnMount() {
     // Optional mount lifecycle hook
@@ -411,6 +389,43 @@ public func purahOnMount() {
 @_cdecl("purahOnUnmount")
 public func purahOnUnmount() {
     // Optional unmount lifecycle hook
+}
+
+// MARK: - Cross-Pod Handoff (Receive text as current focus intention)
+
+@MainActor
+@_cdecl("purahHandoffTargetsJSON")
+public func purahHandoffTargetsJSON(contextJSON: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
+    _ = PurahExternalContext.decode(from: contextJSON)
+    let targets = [
+        PurahExternalHandoffTarget(
+            id: "set_intention",
+            title: "Set Focus Intention",
+            systemImage: "scope",
+            acceptedKinds: ["text", "url"],
+            autoExpandDrawer: true
+        )
+    ]
+    return PurahExternalHandoffTarget.encodeListToCString(targets)
+}
+
+@MainActor
+@_cdecl("purahReceiveHandoff")
+public func purahReceiveHandoff(
+    contextJSON: UnsafePointer<CChar>,
+    targetIdPtr: UnsafePointer<CChar>,
+    payloadJSON: UnsafePointer<CChar>
+) -> Int32 {
+    _ = PurahExternalContext.decode(from: contextJSON)
+    let targetId = String(cString: targetIdPtr)
+    guard targetId == "set_intention",
+          let payload = PurahExternalHandoffPayload.decode(from: payloadJSON) else {
+        return 0
+    }
+    let incoming = (payload.text ?? payload.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !incoming.isEmpty else { return 0 }
+    ZenCounterState.shared.focusIntention = incoming
+    return 1
 }
 
 // MARK: - Host-driven polling & context updates

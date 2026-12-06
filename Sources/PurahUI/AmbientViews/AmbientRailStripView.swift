@@ -411,7 +411,7 @@ public struct AmbientRailStripView: View {
                 pluginActions: plugin.contextMenuActions(subItemId: nil, context: context),
                 displayName: plugin.manifest.displayName,
                 isPinned: isPinned,
-                pinTitle: "Pin Drawer",
+                pinTarget: .drawer,
                 onConfigure: { store.openPluginSettings(id: pod.id) },
                 onTogglePin: { store.togglePinItem(id: pod.id) },
                 onUnmount: { store.togglePodEnabled(id: pod.id) }
@@ -846,7 +846,7 @@ private struct PluginRailPodSlotView: View {
                 pluginActions: plugin.contextMenuActions(subItemId: nil, context: context),
                 displayName: plugin.manifest.displayName,
                 isPinned: isPinned,
-                pinTitle: "Pin Drawer",
+                pinTarget: .drawer,
                 onConfigure: { store.openPluginSettings(id: pod.id) },
                 onTogglePin: { store.togglePinItem(id: pod.id) },
                 onUnmount: { store.togglePodEnabled(id: pod.id) }

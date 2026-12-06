@@ -1145,7 +1145,7 @@ public struct ClipboardFullDrawerView: View {
         var entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "clipboard-favorite",
-                title: item.isFavorite ? "Unstar Item" : "Star Item",
+                title: (item.isFavorite ? "contextMenu.clipboard.unstarItem" : "contextMenu.clipboard.starItem").localized,
                 showsCheckmark: false,
                 action: {
                     state.toggleFavorite(id: item.id)
@@ -1155,7 +1155,7 @@ public struct ClipboardFullDrawerView: View {
             .separator("clipboard-copy-group"),
             .item(PurahDropdownItem(
                 id: "clipboard-copy",
-                title: "Copy to Clipboard",
+                title: "contextMenu.clipboard.copyToClipboard".localized,
                 showsCheckmark: false,
                 action: {
                     state.copyItem(item)
@@ -1164,25 +1164,15 @@ public struct ClipboardFullDrawerView: View {
             ))
         ]
 
-        if case .text(let text) = item.type {
-            entries.append(.item(PurahDropdownItem(
-                id: "clipboard-save-note",
-                title: "Save to Quick Notes",
-                showsCheckmark: false,
-                action: {
-                    guard let notes = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
-                        return
-                    }
-                    _ = notes.state.createNote(content: text)
-                    context.showToast("Saved to Quick Notes", nil)
-                }
-            )))
+        if let handoffPayload = handoffPayload(for: item),
+           let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: context.store) {
+            entries.append(sendToEntry)
         }
 
         if let snippet = item.swiftUIColorSnippet {
             entries.append(.item(PurahDropdownItem(
                 id: "clipboard-copy-swift",
-                title: "Copy as SwiftUI Code (\(snippet))",
+                title: String(format: "contextMenu.clipboard.copySwiftUICode".localized, snippet),
                 showsCheckmark: false,
                 action: {
                     NSPasteboard.general.clearContents()
@@ -1195,7 +1185,7 @@ public struct ClipboardFullDrawerView: View {
         entries.append(.separator("clipboard-delete-group"))
         entries.append(.item(PurahDropdownItem(
             id: "clipboard-delete",
-            title: "Delete",
+            title: "contextMenu.clipboard.delete".localized,
             systemImage: "trash",
             isDestructive: true,
             showsCheckmark: false,
@@ -1205,6 +1195,27 @@ public struct ClipboardFullDrawerView: View {
             }
         )))
         return entries
+    }
+
+    private func handoffPayload(for item: ClipboardItem) -> PurahHandoffPayload? {
+        switch item.type {
+        case .text(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            if !trimmed.contains(where: \.isNewline),
+               let parsed = URL(string: trimmed),
+               let scheme = parsed.scheme?.lowercased(),
+               (scheme == "http" || scheme == "https") {
+                return .url(trimmed, sourcePluginId: "clipboard")
+            }
+            return .text(text, sourcePluginId: "clipboard")
+        case .image(let path, _, _, _, _):
+            guard !path.isEmpty else { return nil }
+            return .files([path], kind: .image, sourcePluginId: "clipboard")
+        case .color(let hex, _, _, _, _):
+            guard !hex.isEmpty else { return nil }
+            return .color(hex, sourcePluginId: "clipboard")
+        }
     }
 
     private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {

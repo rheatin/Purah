@@ -47,6 +47,7 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     @ObservationIgnored private var headerAccessoryCache: (key: QueryCacheKey, value: PurahHeaderAccessoryDescriptor?)?
     @ObservationIgnored private var headerTrailingCache: (key: QueryCacheKey, value: [PurahHeaderTrailingItem])?
     @ObservationIgnored private var steppedItemsCache: (key: QueryCacheKey, value: [PurahPluginSubItem])?
+    @ObservationIgnored private var handoffTargetsCache: (revision: UInt64, value: [PurahHandoffTarget])?
 
     private func makeQueryCacheKey(context: PurahPluginContext) -> QueryCacheKey {
         let theme = ThemeManager.shared
@@ -87,6 +88,7 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         headerAccessoryCache = nil
         headerTrailingCache = nil
         steppedItemsCache = nil
+        handoffTargetsCache = nil
     }
 
     /// Observable revision bumped whenever JS state may have mutated.
@@ -147,6 +149,22 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                 if store.hoveredPodId == pluginId { store.hoveredPodId = nil }
                 store.invalidateLayoutCache()
             }
+        }
+        sandbox.onHandoffSend = { [weak self] envelopeJSON in
+            guard let self,
+                  let store = self.boundStore,
+                  let data = envelopeJSON.data(using: .utf8),
+                  let envelope = try? JSONDecoder().decode(PurahHandoffSendEnvelope.self, from: data) else {
+                return false
+            }
+            return PurahHandoffRouter.deliver(
+                envelope.payload,
+                from: pluginId,
+                toPluginId: envelope.targetPluginId,
+                targetId: envelope.targetId,
+                isUserInitiated: false,
+                store: store
+            )
         }
     }
 
@@ -497,6 +515,53 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         guard sandbox.hasExport("dynamicAccentColorHex"), let store else { return nil }
         let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
         return sandbox.callString("dynamicAccentColorHex", contextPayload: payload).map { Color(hex: $0) }
+    }
+
+    // MARK: - Cross-Pod Handoff
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        if let cached = handoffTargetsCache, cached.revision == renderRevision {
+            return cached.value
+        }
+        let resolved: [PurahHandoffTarget]
+        if sandbox.hasExport("handoffTargets") {
+            let ctx = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+            if let json = sandbox.callJSON("handoffTargets", contextPayload: ctx),
+               let data = json.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode([PurahHandoffTarget].self, from: data) {
+                resolved = decoded
+            } else {
+                resolved = manifest.handoffTargets ?? []
+            }
+        } else {
+            resolved = manifest.handoffTargets ?? []
+        }
+        handoffTargetsCache = (renderRevision, resolved)
+        return resolved
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        boundStore = context.store
+        guard sandbox.hasExport("onReceiveHandoff") else { return false }
+        guard let payloadData = try? JSONEncoder().encode(payload),
+              let payloadObject = try? JSONSerialization.jsonObject(with: payloadData) else {
+            return false
+        }
+        let ctxPayload = PurahABIContextPayload.from(context: context)
+        let accepted = sandbox.callBool(
+            "onReceiveHandoff",
+            extraArgs: [targetId, payloadObject],
+            contextPayload: ctxPayload
+        )
+        if accepted {
+            bumpRenderRevision()
+            context.store.invalidateLayoutCache()
+        }
+        return accepted
     }
 }
 

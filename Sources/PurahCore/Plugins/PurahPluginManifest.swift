@@ -189,6 +189,10 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     /// Optional relative entry script path for JavaScript plugins (e.g. `"main.js"`).
     public var entry: String?
 
+    /// Optional cross-pod handoff targets statically declared by this plugin.
+    /// Built-in and native C-ABI / JS plugins may also supply targets dynamically.
+    public var handoffTargets: [PurahHandoffTarget]?
+
     public init(
         id: String,
         displayName: String,
@@ -216,7 +220,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         usesAI: Bool = false,
         supportsAlerts: Bool = false,
         alertStyle: PluginAlertStyle? = nil,
-        entry: String? = nil
+        entry: String? = nil,
+        handoffTargets: [PurahHandoffTarget]? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -245,6 +250,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         self.supportsAlerts = supportsAlerts
         self.alertStyle = alertStyle
         self.entry = entry
+        self.handoffTargets = handoffTargets
     }
 
     enum CodingKeys: String, CodingKey {
@@ -253,7 +259,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         case defaultDrawerWidth
         case category, permissions, website, tags, isCommunity, downloadUrl
         case minimumDrawerHeight, preferredDrawerHeight, defaultDecomposed, pollingInterval
-        case usesAI, supportsAlerts, alertStyle, entry
+        case usesAI, supportsAlerts, alertStyle, entry, handoffTargets
     }
 
     public init(from decoder: Decoder) throws {
@@ -303,6 +309,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
             alertStyle = nil
         }
         entry = try container.decodeIfPresent(String.self, forKey: .entry)
+        handoffTargets = try container.decodeIfPresent([PurahHandoffTarget].self, forKey: .handoffTargets)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -335,6 +342,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
             try container.encode(alertStyle, forKey: .alertStyle)
         }
         try container.encodeIfPresent(entry, forKey: .entry)
+        try container.encodeIfPresent(handoffTargets, forKey: .handoffTargets)
     }
 
     public func makeDefaultSlotPod(range: NormalizedRange? = nil, isEnabled: Bool = true) -> SlotPod {

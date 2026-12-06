@@ -94,6 +94,7 @@ public enum OnboardingGuideStep: Int, CaseIterable, Codable, Sendable, Identifia
 }
 
 public enum OnboardingRigPreset: String, CaseIterable, Identifiable, Sendable {
+    case starter = "starter"
     case developer = "developer"
     case creator = "creator"
     case minimal = "minimal"
@@ -101,26 +102,31 @@ public enum OnboardingRigPreset: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    @MainActor
     public var title: String {
         switch self {
-        case .developer: return "推荐默认"
-        case .creator: return "专注创作"
-        case .minimal: return "极简主义"
-        case .custom: return "自由自定义"
+        case .starter: return "onboarding.preset.starter.title".localized
+        case .developer: return "onboarding.preset.developer.title".localized
+        case .creator: return "onboarding.preset.creator.title".localized
+        case .minimal: return "onboarding.preset.minimal.title".localized
+        case .custom: return "onboarding.preset.custom.title".localized
         }
     }
 
+    @MainActor
     public var subtitle: String {
         switch self {
-        case .developer: return "左4 (遥测/暂存/剪贴/便签) · 右6 (日历/待办/AI/终端/音乐/脚本)"
-        case .creator: return "音乐 · 暂存架 · 日历 · 便签"
-        case .minimal: return "仅保留 AI · 便签 · 暂存架"
-        case .custom: return "自由调整上下顺序 · 左右归属 · 高矮"
+        case .starter: return "onboarding.preset.starter.subtitle".localized
+        case .developer: return "onboarding.preset.developer.subtitle".localized
+        case .creator: return "onboarding.preset.creator.subtitle".localized
+        case .minimal: return "onboarding.preset.minimal.subtitle".localized
+        case .custom: return "onboarding.preset.custom.subtitle".localized
         }
     }
 
     public var icon: String {
         switch self {
+        case .starter: return "sparkles"
         case .developer: return "star.circle.fill"
         case .creator: return "paintbrush.pointed.fill"
         case .minimal: return "leaf.fill"
@@ -4500,7 +4506,32 @@ public final class PurahWorkspaceStore {
     }
 
     public func applyOnboardingRigPreset(_ mode: OnboardingRigPreset) {
+        let previousEnabled = Dictionary(uniqueKeysWithValues: pods.map { ($0.id, $0.isEnabled) })
         switch mode {
+        case .starter:
+            let leftIds = ["notes", "clipboard"]
+            let rightIds = ["todo", "music", "ai"]
+            for idx in pods.indices {
+                let id = pods[idx].id
+                if let lPos = leftIds.firstIndex(of: id) {
+                    pods[idx].isEnabled = true
+                    pods[idx].edge = .left
+                    pods[idx].majorGroupId = nil
+                    pods[idx].pageIndex = 0
+                    pods[idx].range.start = Double(lPos) * 0.34 + 0.14
+                    pods[idx].range.length = 0.28
+                } else if let rPos = rightIds.firstIndex(of: id) {
+                    pods[idx].isEnabled = true
+                    pods[idx].edge = .right
+                    pods[idx].majorGroupId = nil
+                    pods[idx].pageIndex = 0
+                    pods[idx].range.start = Double(rPos) * 0.30 + 0.05
+                    pods[idx].range.length = 0.26
+                } else {
+                    pods[idx].isEnabled = false
+                }
+            }
+            autoLayoutAll()
         case .developer:
             pods = Self.defaultPods()
             autoLayoutAll()
@@ -4554,6 +4585,9 @@ public final class PurahWorkspaceStore {
             autoLayoutAll()
         case .custom:
             break
+        }
+        for pod in pods where previousEnabled[pod.id] != pod.isEnabled {
+            onPodEnabledChanged?(pod.id, pod.isEnabled)
         }
         invalidateLayoutCache()
         savePersistentState()

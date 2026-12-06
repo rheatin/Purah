@@ -38,10 +38,17 @@ struct MemoryFootprintTests {
         #expect(footprint < 500.0, "Test process physical footprint should be reasonable")
     }
 
+    private func makeIsolatedMemoryStore() -> PurahWorkspaceStore {
+        let suite = "com.purah.tests.memory.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return PurahWorkspaceStore(userDefaults: defaults)
+    }
+
     @Test("WorkspaceStore and PluginRegistry idle initialization memory footprint stays strictly bounded")
     func testWorkspaceStoreAndPluginRegistryMemoryBudget() {
         let initialMB = currentFootprintMB()
-        let store = PurahWorkspaceStore()
+        let store = makeIsolatedMemoryStore()
         PluginRegistry.shared.bindStore(store)
         let afterMB = currentFootprintMB()
         let deltaMB = afterMB - initialMB
@@ -95,7 +102,7 @@ struct MemoryFootprintTests {
 
     @Test("AmbientRailWindow initializes in compact 28pt state with bounded memory footprint")
     func testAmbientRailWindowCompactMemory() {
-        let store = PurahWorkspaceStore()
+        let store = makeIsolatedMemoryStore()
         // Keep this measurement on the quiet docked canvas; an active alert
         // deliberately raises it to the 48pt halo budget.
         store.isAlertMasterEnabled = false
@@ -114,7 +121,7 @@ struct MemoryFootprintTests {
 
     @Test("Sustained runtime memory footprint stays strictly stable without creeping over time")
     func testSustainedRuntimeMemoryStability() async {
-        let store = PurahWorkspaceStore()
+        let store = makeIsolatedMemoryStore()
         PluginRegistry.shared.bindStore(store)
         let monitor = EdgeMouseMonitor(store: store)
         let visibleRect = NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -169,7 +176,7 @@ struct MemoryFootprintTests {
     @Test("Verifies physical memory drops upon plugin unmounting and single-rail sleep")
     func testPluginUnmountMemoryDrop() async {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let store = PurahWorkspaceStore()
+        let store = makeIsolatedMemoryStore()
 
         // 1. Stage 1: Full Load (Both left and right rail windows active + in-memory payload)
         var leftWin: AmbientRailWindow? = AmbientRailWindow(edge: .left, screen: screen, store: store)

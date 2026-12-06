@@ -805,11 +805,8 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public nonisolated let manifest: PurahPluginManifest
 
     private let railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let makeDrawerViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
-    private let onRailTapFn: (@convention(c) () -> Void)?
 
     private let makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
-    private let makeSettingsViewFn: (@convention(c) () -> UnsafeMutableRawPointer)?
     private let makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
     private let onMountFn: (@convention(c) () -> Void)?
     private let onUnmountFn: (@convention(c) () -> Void)?
@@ -845,6 +842,12 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     /// and the bridge itself is fire-and-forget, so this is the return leg.
     private let aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
 
+    /// `purahHandoffTargetsJSON(contextJSON) -> JSON` — optional dynamic handoff targets.
+    private let handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    /// `purahReceiveHandoff(contextJSON, targetId, payloadJSON) -> Int32` — non-zero means handled.
+    private let receiveHandoffFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)?
+    private let declaredHandoffTargets: [PurahHandoffTarget]?
+
     /// Fallback when the plugin declares no stepped policy. Matches the host's
     /// standard composite policy so an ABI plugin without one behaves exactly
     /// like a plugin that never opted into stepped mode.
@@ -854,10 +857,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public init(
         manifest: PurahPluginManifest,
         railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
-        makeDrawerViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
-        onRailTapFn: (@convention(c) () -> Void)? = nil,
         makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
-        makeSettingsViewFn: (@convention(c) () -> UnsafeMutableRawPointer)? = nil,
         makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)? = nil,
         onMountFn: (@convention(c) () -> Void)? = nil,
         onUnmountFn: (@convention(c) () -> Void)? = nil,
@@ -877,15 +877,15 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         onRailTapWithContextFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)? = nil,
         onPollingTickFn: (@convention(c) (UnsafePointer<CChar>) -> Void)? = nil,
         aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)? = nil,
+        handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
+        receiveHandoffFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)? = nil,
+        declaredHandoffTargets: [PurahHandoffTarget]? = nil,
         declaredDecomposedPolicy: PurahDecomposedPolicy? = nil,
         hostBridge: DynamicABIHostBridge = .live()
     ) {
         self.manifest = manifest
         self.railBarStateFn = railBarStateFn
-        self.makeDrawerViewFn = makeDrawerViewFn
-        self.onRailTapFn = onRailTapFn
         self.makeDrawerViewWithContextFn = makeDrawerViewWithContextFn
-        self.makeSettingsViewFn = makeSettingsViewFn
         self.makeSettingsViewWithContextFn = makeSettingsViewWithContextFn
         self.onMountFn = onMountFn
         self.onUnmountFn = onUnmountFn
@@ -905,6 +905,9 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         self.onRailTapWithContextFn = onRailTapWithContextFn
         self.onPollingTickFn = onPollingTickFn
         self.aiResponseFn = aiResponseFn
+        self.handoffTargetsFn = handoffTargetsFn
+        self.receiveHandoffFn = receiveHandoffFn
+        self.declaredHandoffTargets = declaredHandoffTargets
         self.declaredDecomposedPolicy = declaredDecomposedPolicy
         self.hostBridge = hostBridge
     }
@@ -964,18 +967,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
                 }
             )
         }
-        if let fn = makeDrawerViewFn {
-            return hosted(
-                payload: payload,
-                makeView: {
-                    let pointer = fn()
-                    return (
-                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
-                        pointer
-                    )
-                }
-            )
-        }
         return AnyView(EmptyView())
     }
 
@@ -990,18 +981,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
                 isSettingsView: true,
                 makeView: {
                     guard let pointer = payload.withJSONCString({ fnWithContext($0) }) else { return nil }
-                    return (
-                        Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
-                        pointer
-                    )
-                }
-            )
-        } else if let fn = makeSettingsViewFn {
-            customSettingsView = hosted(
-                payload: payload,
-                isSettingsView: true,
-                makeView: {
-                    let pointer = fn()
                     return (
                         Unmanaged<NSView>.fromOpaque(pointer).takeRetainedValue(),
                         pointer
@@ -1151,9 +1130,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return
         }
 
-        if let fn = onRailTapFn {
-            fn()
-        }
         context.performHaptic(.levelChange)
         context.requestExpand()
     }
@@ -1395,6 +1371,49 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return value.isEmpty ? nil : value
         } ?? nil
         return hex.flatMap { Color(hex: $0) }
+    }
+
+    // MARK: - Cross-Pod Handoff
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        // Prefer the load-time snapshot so SwiftUI body passes (`supportedDropTypes`,
+        // right-click menus) stay O(1) without calling across the C-ABI boundary per frame.
+        if let declaredHandoffTargets {
+            return declaredHandoffTargets
+        }
+        if let handoffTargetsFn {
+            let payload = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+            if let json = payload.withJSONCString({ cStr -> String? in
+                guard let out = handoffTargetsFn(cStr) else { return nil }
+                return autoreleasepool { String(cString: out) }
+            }) ?? nil,
+               let data = json.data(using: .utf8),
+               let decoded = try? PurahABIJSON.decoder.decode([PurahHandoffTarget].self, from: data) {
+                return decoded
+            }
+        }
+        return manifest.handoffTargets ?? []
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard let receiveHandoffFn else { return false }
+        hostBridge.registerStore(context.store, for: manifest.id)
+        let ctxPayload = PurahABIContextPayload.from(context: context)
+        guard let payloadData = try? PurahABIJSON.encoder.encode(payload),
+              let payloadJSON = String(data: payloadData, encoding: .utf8) else {
+            return false
+        }
+        return ctxPayload.withJSONCString { ctxPtr -> Bool in
+            targetId.withCString { targetPtr in
+                payloadJSON.withCString { bodyPtr in
+                    receiveHandoffFn(ctxPtr, targetPtr, bodyPtr) != 0
+                }
+            }
+        } ?? false
     }
 }
 

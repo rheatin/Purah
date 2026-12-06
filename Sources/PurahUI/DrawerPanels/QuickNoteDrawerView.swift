@@ -1780,6 +1780,36 @@ public struct QuickNoteDrawerView: View {
                 .fill(palette.borderColor.opacity(0.16))
                 .frame(height: 0.5)
         }
+        .purahContextMenu(noteContextEntries, store: store)
+    }
+
+    private var noteContextEntries: [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "note-copy",
+                title: "notes.copy".localized,
+                systemImage: "doc.on.doc",
+                isDisabled: currentText.isEmpty,
+                showsCheckmark: false,
+                action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(currentText, forType: .string)
+                    store.triggerControlHaptic(.alignment)
+                }
+            ))
+        ]
+        let trimmed = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let payload = PurahHandoffPayload.text(
+                currentText,
+                title: state.currentDocument?.title,
+                sourcePluginId: "notes"
+            )
+            if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(sendTo)
+            }
+        }
+        return entries
     }
 
     private var copyNoteButton: some View {
