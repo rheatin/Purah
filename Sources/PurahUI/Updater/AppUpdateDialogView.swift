@@ -130,7 +130,11 @@ public struct AppUpdateDialogView: View {
                         }
 
                         InteractiveMarkdownPreviewView(
-                            markdown: release.releaseNotes,
+                            // Resolved (not `currentLanguage`) so `.system` shows
+                            // the OS language, and reading the observable
+                            // language here is what re-renders the notes when
+                            // the person switches language with the dialog open.
+                            markdown: release.releaseNotes(for: LocalizationManager.shared.resolvedLanguage),
                             fontSize: 11,
                             accentColor: tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme),
                             showsScrollToBottomButton: false,

@@ -623,6 +623,146 @@ struct AppUpdaterTests {
             .plain(".")
         ])
     }
+
+    // MARK: - Localized Release Notes
+
+    /// A manifest written before `localizedReleaseNotes` existed. Decoding it
+    /// must not throw and must not invent notes.
+    @Test("A release-info.json without localizedReleaseNotes still decodes")
+    func testReleaseInfoDecodesWithoutLocalizedNotes() throws {
+        let json = """
+        {"version":"1.2.0","releaseNotes":"Legacy note","downloadURL":"https://example.com/Purah.zip"}
+        """
+        let release = try JSONDecoder().decode(AppReleaseInfo.self, from: Data(json.utf8))
+
+        #expect(release.version == "1.2.0")
+        #expect(release.releaseNotes == "Legacy note")
+        #expect(release.localizedReleaseNotes == nil)
+        for language in AppLanguage.allCases {
+            #expect(release.releaseNotes(for: language) == "Legacy note")
+        }
+    }
+
+    @Test("localizedReleaseNotes decodes and answers in the app's language")
+    func testLocalizedReleaseNotesMatchLanguage() throws {
+        let json = """
+        {"version":"1.3.0","releaseNotes":"Base note","downloadURL":"https://example.com/Purah.zip",
+         "localizedReleaseNotes":{"en":"English note","zh-Hans":"简体说明","zh-Hant":"繁體說明"}}
+        """
+        let release = try JSONDecoder().decode(AppReleaseInfo.self, from: Data(json.utf8))
+
+        #expect(release.localizedReleaseNotes?.count == 3)
+        #expect(release.releaseNotes(for: .english) == "English note")
+        #expect(release.releaseNotes(for: .chinese) == "简体说明")
+        #expect(release.releaseNotes(for: .traditionalChinese) == "繁體說明")
+        // `.system` is resolved by the caller; asked directly it stays neutral.
+        #expect(release.releaseNotes(for: .system) == "Base note")
+    }
+
+    @Test("A missing language walks the fallback chain instead of showing nothing")
+    func testLocalizedReleaseNotesFallbackChain() {
+        let url = URL(string: "https://example.com/Purah.zip")!
+
+        // Only a bare "zh": Simplified and Traditional both land on it.
+        let chineseOnly = AppReleaseInfo(
+            version: "2.0.0",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["zh": "中文"]
+        )
+        #expect(chineseOnly.releaseNotes(for: .chinese) == "中文")
+        #expect(chineseOnly.releaseNotes(for: .traditionalChinese) == "中文")
+        #expect(chineseOnly.releaseNotes(for: .english) == "Base")
+
+        // Traditional missing: falls to Simplified, not to English.
+        let simplifiedAndEnglish = AppReleaseInfo(
+            version: "2.0.1",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["en": "English", "zh-Hans": "简体"]
+        )
+        #expect(simplifiedAndEnglish.releaseNotes(for: .traditionalChinese) == "简体")
+
+        // Only English: every language reads it rather than the base field.
+        let englishOnly = AppReleaseInfo(
+            version: "2.0.2",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["en": "English"]
+        )
+        #expect(englishOnly.releaseNotes(for: .traditionalChinese) == "English")
+        #expect(englishOnly.releaseNotes(for: .chinese) == "English")
+
+        // Nothing usable: the original field is the last resort.
+        let emptyTable = AppReleaseInfo(
+            version: "2.0.3",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: [:]
+        )
+        #expect(emptyTable.releaseNotes(for: .traditionalChinese) == "Base")
+    }
+
+    @Test("A whitespace-only translation counts as missing")
+    func testLocalizedReleaseNotesIgnoreBlankEntries() {
+        let url = URL(string: "https://example.com/Purah.zip")!
+        let release = AppReleaseInfo(
+            version: "2.1.0",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: [
+                "en": "English",
+                "zh-Hans": "  \n\t ",
+                "zh-Hant": ""
+            ]
+        )
+
+        // Both Chinese variants are blank, so they read English rather than
+        // rendering an empty notes panel.
+        #expect(release.releaseNotes(for: .chinese) == "English")
+        #expect(release.releaseNotes(for: .traditionalChinese) == "English")
+        #expect(release.releaseNotes(for: .english) == "English")
+
+        let allBlank = AppReleaseInfo(
+            version: "2.1.1",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["en": "   ", "zh-Hans": "\n"]
+        )
+        #expect(allBlank.releaseNotes(for: .english) == "Base")
+        #expect(allBlank.releaseNotes(for: .chinese) == "Base")
+    }
+
+    @Test("Language keys are matched case-insensitively")
+    func testLocalizedReleaseNotesKeyCasing() {
+        let url = URL(string: "https://example.com/Purah.zip")!
+        let release = AppReleaseInfo(
+            version: "2.2.0",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["EN": "English", "zh-hans": "简体"]
+        )
+
+        #expect(release.releaseNotes(for: .english) == "English")
+        #expect(release.releaseNotes(for: .chinese) == "简体")
+    }
+
+    @Test("Localized notes survive a Codable round trip")
+    func testLocalizedReleaseNotesRoundTrip() throws {
+        let original = AppReleaseInfo(
+            version: "2.3.0",
+            releaseNotes: "Base",
+            downloadURL: URL(string: "https://example.com/Purah.zip")!,
+            localizedReleaseNotes: ["en": "English", "zh-Hant": "繁體"]
+        )
+        let decoded = try JSONDecoder().decode(
+            AppReleaseInfo.self,
+            from: JSONEncoder().encode(original)
+        )
+
+        #expect(decoded.localizedReleaseNotes == original.localizedReleaseNotes)
+        #expect(decoded.releaseNotes(for: .traditionalChinese) == "繁體")
+    }
 }
 
 private final class CountingManifestProvider: UpdateManifestProviding, @unchecked Sendable {
