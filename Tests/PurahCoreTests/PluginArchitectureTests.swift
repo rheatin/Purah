@@ -598,21 +598,22 @@ struct PluginArchitectureTests {
 
     @Test("ScopedPluginStorage isolates keys per plugin ID")
     func testScopedPluginStorage() {
-        let storage1 = ScopedPluginStorage(pluginId: "pluginA")
-        let storage2 = ScopedPluginStorage(pluginId: "pluginB")
+        let suite = TestDefaults.uniqueName("scoped_plugin_storage")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        defer {
-            storage1.removeObject(forKey: "greeting")
-            storage2.removeObject(forKey: "greeting")
-        }
+        // A scratch suite, not the person's real plugin storage: the two
+        // prefixes this asserts are the reason storage is namespaced at all.
+        let storage1 = ScopedPluginStorage(pluginId: "pluginA", defaults: defaults)
+        let storage2 = ScopedPluginStorage(pluginId: "pluginB", defaults: defaults)
 
         storage1.set("hello", forKey: "greeting")
         storage2.set("world", forKey: "greeting")
 
         #expect(storage1.string(forKey: "greeting") == "hello")
         #expect(storage2.string(forKey: "greeting") == "world")
-        #expect(UserDefaults.standard.string(forKey: "purah.plugin.pluginA.greeting") == "hello")
-        #expect(UserDefaults.standard.string(forKey: "purah.plugin.pluginB.greeting") == "world")
+        #expect(defaults.string(forKey: "purah.plugin.pluginA.greeting") == "hello")
+        #expect(defaults.string(forKey: "purah.plugin.pluginB.greeting") == "world")
 
         storage1.removeObject(forKey: "greeting")
         #expect(storage1.string(forKey: "greeting") == nil)
@@ -894,17 +895,14 @@ struct PluginArchitectureTests {
     @Test("PluginMarketManager installs and completely uninstalls plugin, freeing resources")
     @MainActor
     func testPluginMarketManagerLifecycle() {
-        UserDefaults.standard.removeObject(forKey: "purah.pods")
-        UserDefaults.standard.removeObject(forKey: "purah.installedPluginIds")
-        UserDefaults.standard.removeObject(forKey: "purah.market.enabledPluginIds")
-        defer {
-            UserDefaults.standard.removeObject(forKey: "purah.pods")
-            UserDefaults.standard.removeObject(forKey: "purah.installedPluginIds")
-            UserDefaults.standard.removeObject(forKey: "purah.market.enabledPluginIds")
-        }
+        // Own suite: this test used to clear the person's real installed-plugin
+        // list and enabled set, then delete them again on the way out.
+        let suite = TestDefaults.uniqueName("plugin_market_lifecycle")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        let store = PurahWorkspaceStore()
-        let market = PluginMarketManager(store: store)
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let market = PluginMarketManager(store: store, userDefaults: defaults)
         PluginRegistry.shared.bindStore(store, marketManager: market)
 
         if let idx = store.pods.firstIndex(where: { $0.id == "notes" }), !store.pods[idx].isEnabled {
@@ -918,8 +916,8 @@ struct PluginArchitectureTests {
         market.toggleEnabled(id: "notes")
         #expect(!market.isEnabled(id: "notes"))
 
-        let restartedStore = PurahWorkspaceStore()
-        let restartedMarket = PluginMarketManager(store: restartedStore)
+        let restartedStore = PurahWorkspaceStore(userDefaults: defaults)
+        let restartedMarket = PluginMarketManager(store: restartedStore, userDefaults: defaults)
         #expect(!restartedMarket.isEnabled(id: "notes"))
 
         market.toggleEnabled(id: "notes")
@@ -1023,14 +1021,11 @@ struct PluginArchitectureTests {
     @Test("Marketplace install only accepts plugins with a real implementation")
     @MainActor
     func testMarketplaceRefusesManifestOnlyInstall() {
-        UserDefaults.standard.removeObject(forKey: "purah.installedPluginIds")
-        UserDefaults.standard.removeObject(forKey: "purah.market.enabledPluginIds")
-        defer {
-            UserDefaults.standard.removeObject(forKey: "purah.installedPluginIds")
-            UserDefaults.standard.removeObject(forKey: "purah.market.enabledPluginIds")
-        }
+        let suite = TestDefaults.uniqueName("marketplace_manifest_only")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        let store = PurahWorkspaceStore()
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         let market = store.marketManager
         let registry = PluginRegistry.shared
 
@@ -1182,14 +1177,16 @@ struct PluginArchitectureTests {
             }
         }
 
-        let store = PurahWorkspaceStore()
-        let sensorPlugin = MockSensorPlugin()
-
+        let suite = TestDefaults.uniqueName("mock_sensor_install")
+        let defaults = TestDefaults.make(suite)
         defer {
-            PluginRegistry.shared.unregister(id: "mock-sensor", store: store)
+            PluginRegistry.shared.unregister(id: "mock-sensor", store: nil)
             PluginRegistry.shared.unregisterCatalog(id: "mock-sensor")
-            UserDefaults.standard.removeObject(forKey: "purah.installedPluginIds")
+            defaults.removePersistentDomain(forName: suite)
         }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let sensorPlugin = MockSensorPlugin()
 
         // Register into PluginRegistry.shared and install via marketManager
         PluginRegistry.shared.register(sensorPlugin, store: store)

@@ -18,7 +18,11 @@ struct EdgeTriggerIntentTests {
         #expect(balanced.pushForceThreshold == 380.0)
         #expect(cautious.pushForceThreshold == 520.0)
 
-        let store = PurahWorkspaceStore()
+        let suite = TestDefaults.uniqueName("edge_trigger_presets")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         store.applySensitivityPreset(.agile)
         #expect(store.activePushForceThreshold == 260.0)
 
@@ -33,13 +37,9 @@ struct EdgeTriggerIntentTests {
         #expect(store.activePushForceThreshold == 440.0)
         store.savePersistentState()
 
-        let reloaded = PurahWorkspaceStore()
+        let reloaded = PurahWorkspaceStore(userDefaults: defaults)
         #expect(reloaded.edgeTriggerSensitivity == .custom)
         #expect(reloaded.customPushForceThreshold == 440.0)
-
-        // Cleanup
-        UserDefaults.standard.removeObject(forKey: "purah.edgeTriggerSensitivity")
-        UserDefaults.standard.removeObject(forKey: "purah.customPushForceThreshold")
     }
 
     @Test("Edge push force breakthrough triggers drawer immediately without dwell delay")

@@ -333,13 +333,9 @@ struct ArchitectureGuardrailTests {
 
     @Test("No new test suites mutate UserDefaults.standard directly (use isolated TestDefaults)")
     func testNoNewTestsMutateStandardUserDefaults() throws {
+        // Only this file, which must contain the pattern to describe it.
         let allowedLegacyFiles: Set<String> = [
-            "ArchitectureGuardrailTests.swift",
-            "EdgeTriggerIntentTests.swift",
-            "FlingIntentDetectorTests.swift",
-            "LocalizationTests.swift",
-            "PluginArchitectureTests.swift",
-            "PurahConfigBackupTests.swift"
+            "ArchitectureGuardrailTests.swift"
         ]
         let regex = try NSRegularExpression(pattern: #"UserDefaults\.standard\.(set|removeObject)\("#)
         var offenders: [String] = []
