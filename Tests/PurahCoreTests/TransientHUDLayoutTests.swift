@@ -24,6 +24,41 @@ struct TransientHUDLayoutTests {
         #expect(size.height <= 220, "A toast must stay inside the panel's height cap")
     }
 
+    @Test("Hovering a toast pauses auto-dismiss while keeping the panel click-through")
+    func hoverPausesToastDismissalAndPreservesClickThrough() async throws {
+        @MainActor
+        final class HoverState {
+            var isHovering = true
+        }
+
+        let controller = TransientHUDController()
+        controller.hoverPollIntervalSeconds = 0.02
+        controller.hoverExitGraceSeconds = 0.06
+        let state = HoverState()
+        controller.hoverProbe = { _ in state.isHovering }
+
+        controller.showWarning(
+            message: "The last update could not be installed: certificate mismatch.",
+            icon: "exclamationmark.triangle.fill",
+            playsSound: false,
+            durationSeconds: 0.08
+        )
+
+        let panel = try #require(controller.panel)
+        #expect(panel.ignoresMouseEvents == true, "Hover-pause must not break click-through")
+
+        // Stay hovered past the normal duration; the toast must remain visible.
+        try await Task.sleep(nanoseconds: 220_000_000)
+        #expect(panel.alphaValue == 1.0, "Toast must not fade out while hovered")
+
+        // Leaving hover resumes dismissal after the short grace window + fade.
+        state.isHovering = false
+        try await Task.sleep(nanoseconds: 550_000_000)
+        #expect(panel.alphaValue == 0.0, "Toast must dismiss once the cursor leaves")
+
+        controller.dismissImmediate()
+    }
+
     @Test("Capture the wrapped toast for visual review")
     func captureWrappedToast() throws {
         guard ProcessInfo.processInfo.environment["PURAH_CAPTURE_TOAST"] == "1" else { return }
