@@ -220,6 +220,7 @@ public struct ScriptsPluginSettingsView: View {
     @State private var newSystemIcon: String = "bolt.fill"
     @State private var newDescription: String = ""
     @State private var newShowNotification: Bool = true
+    @State private var newTimeoutSeconds: Int = ScriptActionItem.defaultTimeoutSeconds
     @State private var isAddingAction: Bool = false
 
     // One-sentence drafting, in the form the draft lands in.
@@ -236,6 +237,11 @@ public struct ScriptsPluginSettingsView: View {
     @State private var editSystemIcon: String = "bolt.fill"
     @State private var editDescription: String = ""
     @State private var editShowNotification: Bool = true
+    @State private var editTimeoutSeconds: Int = ScriptActionItem.defaultTimeoutSeconds
+
+    /// Presets cover the two ends of the range the form is for: a quick
+    /// housekeeping command, a build, and a long backup. `0` is unlimited.
+    private static let timeoutPresets: [Int] = [15, 60, 300, 0]
 
     public init(state: ScriptsPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
@@ -265,6 +271,61 @@ public struct ScriptsPluginSettingsView: View {
                 RoundedRectangle(cornerRadius: 6)
                     .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
             )
+    }
+
+    /// One sentence for a timeout value: `%d seconds` or "No limit".
+    private func timeoutLabel(for seconds: Int) -> String {
+        seconds > 0
+            ? String(format: "runway.timeout.seconds".localized, seconds)
+            : "runway.timeout.unlimited".localized
+    }
+
+    /// How long the action may run, picked from presets inside the drawer.
+    ///
+    /// An in-drawer dropdown rather than a system `Picker`: a popover inside a
+    /// bezel card cannot be positioned without detaching from the drawer.
+    private func timeoutField(selection: Binding<Int>) -> some View {
+        HStack(spacing: 6) {
+            InDrawerDropdown(
+                expandsUpward: true,
+                triggerHeight: 20,
+                panelWidth: 132,
+                options: Self.timeoutPresets.map { seconds in
+                    InDrawerDropdownOption(
+                        id: "timeout-\(seconds)",
+                        title: timeoutLabel(for: seconds),
+                        systemIcon: seconds > 0 ? "timer" : "infinity",
+                        isSelected: selection.wrappedValue == seconds,
+                        action: { selection.wrappedValue = seconds }
+                    )
+                }
+            ) {
+                HStack(spacing: 4) {
+                    Image(systemName: selection.wrappedValue > 0 ? "timer" : "infinity")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(timeoutLabel(for: selection.wrappedValue))
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .foregroundColor(palette.primaryAccent)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(tokens.hudPrimaryInk.opacity(0.05))
+                .cornerRadius(6)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
+                )
+            }
+            .help("runway.timeout.help".localized)
+            .accessibilityLabel("runway.timeout.title".localized)
+            .accessibilityValue(timeoutLabel(for: selection.wrappedValue))
+
+            Text("runway.timeout.title".localized)
+                .font(.system(size: 10))
+                .foregroundColor(tokens.hudSecondaryInk)
+        }
     }
 
     @ViewBuilder
@@ -676,7 +737,8 @@ public struct ScriptsPluginSettingsView: View {
                                         commandType: newCommandType,
                                         scriptContent: newScriptContent.trimmingCharacters(in: .whitespaces),
                                         description: newDescription.trimmingCharacters(in: .whitespaces),
-                                        showNotification: newShowNotification
+                                        showNotification: newShowNotification,
+                                        timeoutSeconds: newTimeoutSeconds
                                     )
                                     withAnimation {
                                         state.addAction(item)
@@ -686,6 +748,7 @@ public struct ScriptsPluginSettingsView: View {
                                         newScriptContent = ""
                                         newDescription = ""
                                         newShowNotification = true
+                                        newTimeoutSeconds = ScriptActionItem.defaultTimeoutSeconds
                                         isAddingAction = false
                                     }
                                 } label: {
@@ -699,6 +762,13 @@ public struct ScriptsPluginSettingsView: View {
                                 }
                                 .buttonStyle(.tactile)
                                 .disabled(newActionName.trimmingCharacters(in: .whitespaces).isEmpty || newScriptContent.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+
+                            // Its own row: the row above already carries the icon,
+                            // description, toast switch and Save button.
+                            HStack {
+                                timeoutField(selection: $newTimeoutSeconds)
+                                Spacer()
                             }
                         }
                         .padding(10)
@@ -744,6 +814,22 @@ public struct ScriptsPluginSettingsView: View {
                                         .help(action.showNotification ? "scripts.notifyOn".localized : "scripts.notifyOff".localized)
                                         .accessibilityLabel(action.showNotification ? "scripts.notifyOn".localized : "scripts.notifyOff".localized)
 
+                                    // Only a non-default timeout is worth a badge; a row
+                                    // of "15s" on every action would be noise.
+                                    if let seconds = action.timeoutSeconds,
+                                       seconds != ScriptActionItem.defaultTimeoutSeconds {
+                                        Text(timeoutLabel(for: seconds))
+                                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(tokens.hudPrimaryInk.opacity(0.08))
+                                            .cornerRadius(4)
+                                            .help("runway.timeout.help".localized)
+                                            .accessibilityLabel(
+                                                Text("\("runway.timeout.title".localized): \(timeoutLabel(for: seconds))")
+                                            )
+                                    }
+
                                     Button {
                                         withAnimation(PurahMotionPolicy.microLight) {
                                             if editingActionId == action.id {
@@ -756,6 +842,7 @@ public struct ScriptsPluginSettingsView: View {
                                                 editSystemIcon = action.systemIcon
                                                 editDescription = action.description
                                                 editShowNotification = action.showNotification
+                                                editTimeoutSeconds = action.timeoutSeconds ?? ScriptActionItem.defaultTimeoutSeconds
                                                 isAddingAction = false
                                             }
                                         }
@@ -827,6 +914,11 @@ public struct ScriptsPluginSettingsView: View {
                                         }
 
                                         HStack {
+                                            timeoutField(selection: $editTimeoutSeconds)
+                                            Spacer()
+                                        }
+
+                                        HStack {
                                             Spacer()
 
                                             Button {
@@ -857,7 +949,8 @@ public struct ScriptsPluginSettingsView: View {
                                                     commandType: editCommandType,
                                                     scriptContent: trimmedContent,
                                                     description: editDescription.trimmingCharacters(in: .whitespaces),
-                                                    showNotification: editShowNotification
+                                                    showNotification: editShowNotification,
+                                                    timeoutSeconds: editTimeoutSeconds
                                                 )
                                                 withAnimation(PurahMotionPolicy.confirm) {
                                                     state.updateAction(updated)

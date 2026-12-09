@@ -17,6 +17,27 @@ public struct ScriptActionItem: Identifiable, Codable, Sendable {
     public var description: String
     public var showNotification: Bool
 
+    /// How long this action may run before it is terminated.
+    ///
+    /// `nil` keeps the historical 15-second default, so every action saved
+    /// before this field existed behaves exactly as it did. `0` means no
+    /// timeout — the Stop button still terminates the whole process tree —
+    /// and a positive value is that many seconds. A real developer script
+    /// (`swift test`, `brew upgrade`, a backup) needs far more than 15.
+    public var timeoutSeconds: Int?
+
+    /// The default every action without an explicit choice uses.
+    public static let defaultTimeoutSeconds = 15
+
+    /// The timeout to apply, in seconds. `nil` means "run until it finishes".
+    public var effectiveTimeoutSeconds: TimeInterval? {
+        guard let timeoutSeconds else { return TimeInterval(Self.defaultTimeoutSeconds) }
+        if timeoutSeconds > 0 { return TimeInterval(timeoutSeconds) }
+        // A negative value is not a duration; the default is safer than either
+        // running forever or terminating instantly.
+        return timeoutSeconds == 0 ? nil : TimeInterval(Self.defaultTimeoutSeconds)
+    }
+
     public var command: String { scriptContent }
 
     public init(
@@ -26,7 +47,8 @@ public struct ScriptActionItem: Identifiable, Codable, Sendable {
         commandType: ScriptCommandType,
         scriptContent: String,
         description: String,
-        showNotification: Bool = true
+        showNotification: Bool = true,
+        timeoutSeconds: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -35,10 +57,11 @@ public struct ScriptActionItem: Identifiable, Codable, Sendable {
         self.scriptContent = scriptContent
         self.description = description
         self.showNotification = showNotification
+        self.timeoutSeconds = timeoutSeconds
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, systemIcon, commandType, scriptContent, description, showNotification
+        case id, name, systemIcon, commandType, scriptContent, description, showNotification, timeoutSeconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,6 +73,7 @@ public struct ScriptActionItem: Identifiable, Codable, Sendable {
         scriptContent = try container.decode(String.self, forKey: .scriptContent)
         description = try container.decode(String.self, forKey: .description)
         showNotification = try container.decodeIfPresent(Bool.self, forKey: .showNotification) ?? true
+        timeoutSeconds = try container.decodeIfPresent(Int.self, forKey: .timeoutSeconds)
     }
 }
 
@@ -75,11 +99,12 @@ public final class ScriptRunwayService {
     /// exits — land in the second one's panel.
     @ObservationIgnored private var currentRunID: Int = 0
 
-    /// How long a script may run before it is terminated.
-    ///
-    /// shortcut: 15s for every action, long scripts need a per-action field
-    nonisolated static let executionTimeout: TimeInterval = 15
-    public init() {
+    /// Where the action list lives. Injected so a test can own a scratch suite
+    /// instead of reading (and rewriting) the person's saved scripts.
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.actions = Self.defaultActions()
         loadActions()
     }
@@ -111,7 +136,7 @@ public final class ScriptRunwayService {
     }
 
     public func loadActions() {
-        guard let data = UserDefaults.standard.data(forKey: "purah.runway.actions"),
+        guard let data = defaults.data(forKey: Self.actionsDefaultsKey),
               let saved = try? JSONDecoder().decode([ScriptActionItem].self, from: data),
               !saved.isEmpty else {
             return
@@ -121,9 +146,11 @@ public final class ScriptRunwayService {
 
     public func saveActions() {
         if let data = try? JSONEncoder().encode(actions) {
-            UserDefaults.standard.set(data, forKey: "purah.runway.actions")
+            defaults.set(data, forKey: Self.actionsDefaultsKey)
         }
     }
+
+    static let actionsDefaultsKey = "purah.runway.actions"
 
     public nonisolated static func tailNonEmptyLines(from text: String, maxLines: Int = 4) -> String {
         let lines = text.components(separatedBy: .newlines)
@@ -214,17 +241,38 @@ public final class ScriptRunwayService {
         }
 
         let result: (success: Bool, message: String)
+        let timeout = action.effectiveTimeoutSeconds
+        // Composed here, on the main actor: the command itself runs off-actor,
+        // where the localization tables may not be read.
+        let notices = Self.runNotices(for: action)
         switch action.commandType {
         case .shell:
-            result = await runShell(command: action.scriptContent, runID: runID, onStreamUpdate: onStreamUpdate)
+            result = await runShell(
+                command: action.scriptContent,
+                timeout: timeout,
+                timeoutNotice: notices.timeout,
+                truncationNotice: notices.truncation,
+                runID: runID,
+                onStreamUpdate: onStreamUpdate
+            )
         case .appleScript:
             result = await runAppleScript(
                 script: action.scriptContent,
+                timeout: timeout,
+                timeoutNotice: notices.timeout,
+                truncationNotice: notices.truncation,
                 runID: runID,
                 onStreamUpdate: onStreamUpdate
             )
         case .shortcut:
-            result = await runShortcut(name: action.scriptContent, runID: runID, onStreamUpdate: onStreamUpdate)
+            result = await runShortcut(
+                name: action.scriptContent,
+                timeout: timeout,
+                timeoutNotice: notices.timeout,
+                truncationNotice: notices.truncation,
+                runID: runID,
+                onStreamUpdate: onStreamUpdate
+            )
         }
 
         let stopMessage = "Stopped by user"
@@ -247,10 +295,23 @@ public final class ScriptRunwayService {
         return result
     }
 
+    /// The two sentences a run may end with, resolved while on the main actor.
+    @MainActor
+    private static func runNotices(for action: ScriptActionItem) -> (timeout: String, truncation: String) {
+        let seconds = Int(action.effectiveTimeoutSeconds ?? 0)
+        return (
+            String(format: "runway.timeoutNotice".localized, seconds),
+            "runway.outputTruncated".localized
+        )
+    }
+
     private func runShell(
         command: String,
         executable: String = "/bin/zsh",
         argv: [String]? = nil,
+        timeout: TimeInterval?,
+        timeoutNotice: String,
+        truncationNotice: String,
         runID: Int,
         onStreamUpdate: (@MainActor @Sendable (String) -> Void)? = nil
     ) async -> (success: Bool, message: String) {
@@ -281,11 +342,20 @@ public final class ScriptRunwayService {
             private let lock = NSLock()
             private var buffer = Data()
             private var lastEmit = Date.distantPast
+            private var droppedEarlierOutput = false
 
             /// Only the tail is ever shown or returned, so an old script that
             /// prints megabytes must not keep all of them in memory.
             private static let window = 64 * 1024
             private static let emitInterval: TimeInterval = 0.1
+
+            /// Whether the buffer dropped older bytes. The final message says
+            /// so instead of presenting a partial log as the whole run.
+            var wasTruncated: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return droppedEarlierOutput
+            }
 
             func append(_ data: Data) -> String {
                 lock.lock()
@@ -293,6 +363,7 @@ public final class ScriptRunwayService {
                 buffer.append(data)
                 if buffer.count > Self.window {
                     buffer.removeFirst(buffer.count - Self.window)
+                    droppedEarlierOutput = true
                 }
                 // Lossy on purpose: one invalid byte (a script that cats a
                 // binary) made the strict decoder return "" forever after.
@@ -344,33 +415,36 @@ public final class ScriptRunwayService {
             do {
                 try task.run()
 
-                let didTimeout = await withTaskGroup(of: Bool.self) { group in
-                    group.addTask {
-                        await withCheckedContinuation { continuation in
-                            final class ResumeState: @unchecked Sendable {
-                                var hasResumed = false
-                                let lock = NSLock()
-                            }
-                            let state = ResumeState()
-                            let resumeOnce: @Sendable () -> Void = {
-                                state.lock.lock()
-                                defer { state.lock.unlock() }
-                                if !state.hasResumed {
-                                    state.hasResumed = true
-                                    continuation.resume()
-                                }
-                            }
-                            task.terminationHandler = { _ in
-                                resumeOnce()
-                            }
-                            if !task.isRunning {
-                                resumeOnce()
+            let didTimeout = await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    await withCheckedContinuation { continuation in
+                        final class ResumeState: @unchecked Sendable {
+                            var hasResumed = false
+                            let lock = NSLock()
+                        }
+                        let state = ResumeState()
+                        let resumeOnce: @Sendable () -> Void = {
+                            state.lock.lock()
+                            defer { state.lock.unlock() }
+                            if !state.hasResumed {
+                                state.hasResumed = true
+                                continuation.resume()
                             }
                         }
-                        return false
+                        task.terminationHandler = { _ in
+                            resumeOnce()
+                        }
+                        if !task.isRunning {
+                            resumeOnce()
+                        }
                     }
+                    return false
+                }
+                // No limit: the process's own termination is the only thing
+                // that can end the wait, which is what "No limit" promises.
+                if let timeout {
                     group.addTask {
-                        try? await Task.sleep(for: .seconds(ScriptRunwayService.executionTimeout))
+                        try? await Task.sleep(for: .seconds(timeout))
                         if task.isRunning {
                             // Same reason as Stop: the shell is not the command.
                             ScriptRunwayService.terminateTree(task)
@@ -378,10 +452,11 @@ public final class ScriptRunwayService {
                         }
                         return false
                     }
-                    let first = await group.next() ?? false
-                    group.cancelAll()
-                    return first
                 }
+                let first = await group.next() ?? false
+                group.cancelAll()
+                return first
+            }
 
                 pipe.fileHandleForReading.readabilityHandler = nil
                 // `readDataToEndOfFile` waits for every writer to close. A
@@ -405,14 +480,20 @@ public final class ScriptRunwayService {
                 }
 
                 if didTimeout {
-                    DiagnosticLogger.shared.error("ScriptRunway", "Shell command timed out after \(Int(ScriptRunwayService.executionTimeout))s (\(command.count) chars, head: \(head))")
-                    return (false, "Execution timed out after \(Int(ScriptRunwayService.executionTimeout))s")
+                    let seconds = Int(timeout ?? 0)
+                    DiagnosticLogger.shared.error("ScriptRunway", "Shell command timed out after \(seconds)s (\(command.count) chars, head: \(head))")
+                    return (false, timeoutNotice)
                 }
 
                 let rawOutput = accumulator.fullText()
                 let tailOutput = ScriptRunwayService.tailNonEmptyLines(from: rawOutput, maxLines: 4)
                 let success = (task.terminationStatus == 0)
-                let msg = success ? (tailOutput.isEmpty ? "Success" : tailOutput) : (tailOutput.isEmpty ? "Failed (exit code \(task.terminationStatus))" : tailOutput)
+                let body = success
+                    ? (tailOutput.isEmpty ? "Success" : tailOutput)
+                    : (tailOutput.isEmpty ? "Failed (exit code \(task.terminationStatus))" : tailOutput)
+                // A flooded log is a tail, not the whole run. Say so, or the
+                // last four lines read as the complete output.
+                let msg = accumulator.wasTruncated ? truncationNotice + "\n" + body : body
                 DiagnosticLogger.shared.info("ScriptRunway", "Shell command result: \(success ? "Success" : "Failed")")
                 return (success, msg)
             } catch {
@@ -425,6 +506,9 @@ public final class ScriptRunwayService {
 
     private func runAppleScript(
         script: String,
+        timeout: TimeInterval?,
+        timeoutNotice: String,
+        truncationNotice: String,
         runID: Int,
         onStreamUpdate: (@MainActor @Sendable (String) -> Void)? = nil
     ) async -> (success: Bool, message: String) {
@@ -433,6 +517,9 @@ public final class ScriptRunwayService {
             command: script,
             executable: "/usr/bin/osascript",
             argv: ["-e", script],
+            timeout: timeout,
+            timeoutNotice: timeoutNotice,
+            truncationNotice: truncationNotice,
             runID: runID,
             onStreamUpdate: onStreamUpdate
         )
@@ -440,6 +527,9 @@ public final class ScriptRunwayService {
 
     private func runShortcut(
         name: String,
+        timeout: TimeInterval?,
+        timeoutNotice: String,
+        truncationNotice: String,
         runID: Int,
         onStreamUpdate: (@MainActor @Sendable (String) -> Void)? = nil
     ) async -> (success: Bool, message: String) {
@@ -449,6 +539,9 @@ public final class ScriptRunwayService {
             command: "/usr/bin/shortcuts run \(name)",
             executable: "/usr/bin/shortcuts",
             argv: ["run", name],
+            timeout: timeout,
+            timeoutNotice: timeoutNotice,
+            truncationNotice: truncationNotice,
             runID: runID,
             onStreamUpdate: onStreamUpdate
         )

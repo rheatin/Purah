@@ -187,7 +187,9 @@ struct LocalizationTests {
             // +4: Vitals process list pause/resume tooltips, paused summary, and paused badge.
             // +1: the updater explains a signing-certificate migration before
             // it downloads anything.
-            .traditionalChinese: 1182
+            // +6: Script Runway's per-action timeout selector and the bounded
+            // output notice.
+            .traditionalChinese: 1188
         ]
 
         for (language, expected) in pinnedCoverage {

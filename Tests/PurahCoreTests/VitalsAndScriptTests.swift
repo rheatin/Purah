@@ -451,7 +451,10 @@ struct VitalsAndScriptTests {
 
     @Test("Script Runway manages custom actions and shortcuts")
     func testScriptRunwayCustomActionManagement() {
-        let service = ScriptRunwayService()
+        let suite = TestDefaults.uniqueName("runway_custom_actions")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = ScriptRunwayService(defaults: defaults)
         let customAction = ScriptActionItem(
             id: "test-shortcut",
             name: "Test Shortcut",
@@ -499,9 +502,165 @@ struct VitalsAndScriptTests {
         #expect(legacyDecoded.showNotification == true)
     }
 
+    // MARK: - Per-Action Timeout
+
+    @Test("A legacy action without timeoutSeconds keeps the 15-second default")
+    func testLegacyActionTimeoutDefaults() throws {
+        let legacyJSON = """
+        {
+            "id": "legacy-timeout",
+            "name": "Legacy",
+            "systemIcon": "terminal",
+            "commandType": "shell",
+            "scriptContent": "pwd",
+            "description": "Legacy action"
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(ScriptActionItem.self, from: legacyJSON)
+
+        #expect(decoded.timeoutSeconds == nil)
+        #expect(decoded.effectiveTimeoutSeconds == TimeInterval(ScriptActionItem.defaultTimeoutSeconds))
+
+        // Re-encoding must not invent a field for an action that never set one.
+        let reencoded = try JSONEncoder().encode(decoded)
+        let object = try #require(JSONSerialization.jsonObject(with: reencoded) as? [String: Any])
+        #expect(object["timeoutSeconds"] == nil)
+    }
+
+    @Test("Timeout values map to the run limit the service applies")
+    func testTimeoutResolution() throws {
+        let custom = ScriptActionItem(
+            id: "custom", name: "Custom", systemIcon: "timer", commandType: .shell,
+            scriptContent: "true", description: "", timeoutSeconds: 300
+        )
+        #expect(custom.effectiveTimeoutSeconds == 300)
+
+        let unlimited = ScriptActionItem(
+            id: "unlimited", name: "Unlimited", systemIcon: "infinity", commandType: .shell,
+            scriptContent: "true", description: "", timeoutSeconds: 0
+        )
+        #expect(unlimited.effectiveTimeoutSeconds == nil)
+
+        // A negative value is not a duration; the default is the safe answer.
+        let negative = ScriptActionItem(
+            id: "negative", name: "Negative", systemIcon: "timer", commandType: .shell,
+            scriptContent: "true", description: "", timeoutSeconds: -5
+        )
+        #expect(negative.effectiveTimeoutSeconds == TimeInterval(ScriptActionItem.defaultTimeoutSeconds))
+    }
+
+    @Test("A custom short timeout terminates the run and names that duration")
+    func testCustomTimeoutTerminatesAndReportsIt() async throws {
+        let suite = TestDefaults.uniqueName("runway_custom_timeout")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = ScriptRunwayService(defaults: defaults)
+
+        let action = ScriptActionItem(
+            id: "slow",
+            name: "Slow",
+            systemIcon: "timer",
+            commandType: .shell,
+            scriptContent: "sleep 5",
+            description: "",
+            timeoutSeconds: 1
+        )
+
+        let started = Date()
+        let result = await service.executeAction(action)
+        let elapsed = Date().timeIntervalSince(started)
+
+        #expect(!result.success)
+        #expect(result.message == String(format: "runway.timeoutNotice".localized, 1))
+        #expect(elapsed < 4, "A 1-second limit must stop long before the 5-second command ends")
+        #expect(!service.isRunning)
+        #expect(service.lastOutput == result.message)
+    }
+
+    @Test("No limit lets a run outlive the default 15-second budget")
+    func testUnlimitedTimeoutIsNotTerminatedEarly() async throws {
+        let suite = TestDefaults.uniqueName("runway_unlimited_timeout")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = ScriptRunwayService(defaults: defaults)
+
+        // Deliberately longer than a 1-second limit: an implementation that
+        // treated `0` as "a very short timeout" would fail this.
+        let action = ScriptActionItem(
+            id: "long",
+            name: "Long",
+            systemIcon: "infinity",
+            commandType: .shell,
+            scriptContent: "sleep 1.2",
+            description: "",
+            timeoutSeconds: 0
+        )
+        let result = await service.executeAction(action)
+
+        #expect(result.success)
+        #expect(!result.message.contains("runway.timeoutNotice".localized))
+        #expect(!service.isRunning)
+    }
+
+    @Test("No limit still stops cleanly when the person presses Stop")
+    func testUnlimitedTimeoutStopsOnDemand() async throws {
+        let suite = TestDefaults.uniqueName("runway_unlimited_stop")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = ScriptRunwayService(defaults: defaults)
+
+        let action = ScriptActionItem(
+            id: "stopped",
+            name: "Stopped",
+            systemIcon: "stop.fill",
+            commandType: .shell,
+            scriptContent: "sleep 5",
+            description: "",
+            timeoutSeconds: 0
+        )
+
+        let run = Task { await service.executeAction(action) }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(service.isRunning)
+        service.stopRunningScript()
+
+        let result = await run.value
+        #expect(!result.success)
+        #expect(result.message == "Stopped by user")
+        #expect(!service.isRunning)
+    }
+
+    @Test("A flooded log is bounded and says it was truncated")
+    func testRunawayOutputStaysBounded() async throws {
+        let suite = TestDefaults.uniqueName("runway_output_cap")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = ScriptRunwayService(defaults: defaults)
+
+        // ~200 KB of output, well past the 64 KB window the service keeps.
+        let action = ScriptActionItem(
+            id: "flood",
+            name: "Flood",
+            systemIcon: "text.alignleft",
+            commandType: .shell,
+            scriptContent: "for i in {1..20000}; do echo \"line $i\"; done",
+            description: ""
+        )
+        let result = await service.executeAction(action)
+
+        #expect(result.success)
+        #expect(result.message.hasPrefix("runway.outputTruncated".localized))
+        // Four tail lines plus one notice: nothing like 200 KB survives.
+        #expect(result.message.count < 2000, "Bounded output stayed bounded, got \(result.message.count) chars")
+        #expect(result.message.contains("line 20000"))
+    }
+
     @Test("ScriptRunwayService updateAction mutates existing action in-place")
     func testUpdateAction() {
-        let service = ScriptRunwayService()
+        let suite = TestDefaults.uniqueName("runway_update_action")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = ScriptRunwayService(defaults: defaults)
         let initialAction = ScriptActionItem(
             id: "test-action-1",
             name: "Old Name",
