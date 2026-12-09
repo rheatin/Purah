@@ -52,8 +52,13 @@ struct TransientHUDLayoutTests {
         #expect(panel.alphaValue == 1.0, "Toast must not fade out while hovered")
 
         // Leaving hover resumes dismissal after the short grace window + fade.
+        // Poll until the fade finishes instead of asserting after a fixed sleep,
+        // because shared CI runners can stretch CoreAnimation / timer scheduling.
         state.isHovering = false
-        try await Task.sleep(nanoseconds: 550_000_000)
+        let deadline = Date().addingTimeInterval(2.5)
+        while panel.alphaValue > 0.0 && Date() < deadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
         #expect(panel.alphaValue == 0.0, "Toast must dismiss once the cursor leaves")
 
         controller.dismissImmediate()
