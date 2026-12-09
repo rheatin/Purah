@@ -68,7 +68,11 @@ struct FlingIntentDetectorTests {
         #expect(agile.deepEdgeDwellSeconds < balanced.deepEdgeDwellSeconds)
         #expect(balanced.deepEdgeDwellSeconds < cautious.deepEdgeDwellSeconds)
 
-        let store = PurahWorkspaceStore()
+        let suite = TestDefaults.uniqueName("fling_intent_defaults")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         store.edgeTriggerSensitivity = .cautious
         store.savePersistentState()
 
@@ -91,13 +95,7 @@ struct FlingIntentDetectorTests {
         #expect(store.activeCatchCorridor == 55.0)
         store.savePersistentState()
 
-        let reloaded = PurahWorkspaceStore()
+        let reloaded = PurahWorkspaceStore(userDefaults: defaults)
         #expect(reloaded.edgeTriggerSensitivity == .custom)
-
-        // Teardown cleanup
-        UserDefaults.standard.removeObject(forKey: "purah.edgeTriggerSensitivity")
-        UserDefaults.standard.removeObject(forKey: "purah.customInitialDwellMs")
-        UserDefaults.standard.removeObject(forKey: "purah.customExitGraceMs")
-        UserDefaults.standard.removeObject(forKey: "purah.customCatchCorridorPt")
     }
 }

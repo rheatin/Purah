@@ -220,7 +220,7 @@ struct UpdateChecksumTests {
         )
         await updater.checkForUpdates()
 
-        guard case .manualUpdateRequired(let release) = updater.state else {
+        guard case .manualUpdateRequired(let release, _) = updater.state else {
             Issue.record("expected a release, got \(updater.state)")
             return
         }
@@ -244,7 +244,7 @@ struct UpdateChecksumTests {
         )
         await updater.checkForUpdates()
 
-        guard case .manualUpdateRequired(let release) = updater.state else {
+        guard case .manualUpdateRequired(let release, _) = updater.state else {
             Issue.record("expected a release, got \(updater.state)")
             return
         }

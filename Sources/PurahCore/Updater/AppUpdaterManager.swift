@@ -9,13 +9,29 @@ public enum UpdateCheckState: Sendable, Equatable {
     case checking
     case upToDate(currentVersion: String)
     case updateAvailable(AppReleaseInfo)
-    /// A newer release exists but this build cannot replace itself — it was
-    /// ad-hoc signed, so no Team ID can vouch for the download. The dialog
-    /// offers the download instead of quitting into a failed install.
-    case manualUpdateRequired(AppReleaseInfo)
+    /// A newer release exists but this build cannot install it by itself.
+    /// `reason` is what the dialog explains, so the person learns why instead
+    /// of watching a download quit into a failed install.
+    case manualUpdateRequired(AppReleaseInfo, reason: ManualUpdateReason)
     case downloading(progress: Double)
     case installing
     case failed(error: String)
+}
+
+/// Why a release has to be installed by hand rather than in place.
+public enum ManualUpdateReason: Sendable, Equatable {
+    /// The release publishes no archive checksum, so a download cannot be
+    /// verified and the installer must not run.
+    case missingChecksum
+    /// The release is signed by a different certificate than this build.
+    ///
+    /// macOS binds every TCC grant to that certificate, so an automatic swap
+    /// would silently reset the person's Calendar and Reminders access. One
+    /// manual install re-binds them to the new certificate, and automatic
+    /// updates resume from the next release onwards.
+    case signingCertificateChanged
+    /// This build has no way to replace itself (ad-hoc and not installable).
+    case unsupportedBuild
 }
 
 /// Why the app declined to install an update in place.
@@ -435,7 +451,18 @@ public final class AppUpdaterManager {
     @ObservationIgnored
     private var teamResolution: TeamResolution = .pending
 
+    /// Test seam and diagnostic override for the certificate this build is
+    /// signed with. Production leaves it `nil` and resolves the real bundle.
+    private let explicitCertificateFingerprint: String?
+    @ObservationIgnored
+    private var certificateResolution: CertificateResolution = .pending
+
     private enum TeamResolution {
+        case pending
+        case resolved(String?)
+    }
+
+    private enum CertificateResolution {
         case pending
         case resolved(String?)
     }
@@ -451,6 +478,19 @@ public final class AppUpdaterManager {
         let resolved = CodeSigning.teamIdentifier(ofBundleAt: bundleURL)
         teamResolution = .resolved(resolved)
         return resolved
+    }
+
+    /// The certificate digest this build carries — the identity TCC grants are
+    /// bound to.
+    ///
+    /// `nil` until a check has resolved it off-main. Deliberately *not* lazy: a
+    /// view body or a state restore must never spawn `codesign`, so an unresolved
+    /// build simply skips the certificate comparison rather than paying for it
+    /// on the render path.
+    private var resolvedCertificateFingerprint: String? {
+        if let explicitCertificateFingerprint { return explicitCertificateFingerprint }
+        if case .resolved(let cached) = certificateResolution { return cached }
+        return nil
     }
 
     /// Opened instead of downloading when this build cannot self-install.
@@ -486,6 +526,7 @@ public final class AppUpdaterManager {
         manifestProvider: (any UpdateManifestProviding)? = nil,
         bundleURL: URL = Bundle.main.bundleURL,
         expectedTeamIdentifier: String? = nil,
+        expectedCertificateFingerprint: String? = nil,
         openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
         defaults: UserDefaults = .standard,
         checkDeadline: TimeInterval = 20
@@ -494,6 +535,7 @@ public final class AppUpdaterManager {
         self.manifestProvider = manifestProvider
         self.bundleURL = bundleURL
         self.explicitTeamIdentifier = expectedTeamIdentifier
+        self.explicitCertificateFingerprint = expectedCertificateFingerprint
         self.openURL = openURL
         self.defaults = defaults
         self.checkDeadline = checkDeadline
@@ -714,12 +756,12 @@ public final class AppUpdaterManager {
         }
 
         if let release = simulatedRelease {
-            let nextState = availability(of: release)
-            if case .updateAvailable = nextState {
-                await resolvePublisherVerificationIfNeeded()
-                guard generation == checkGeneration else { return }
-            }
-            state = nextState
+            // Resolve first: the certificate comparison lives in
+            // `availability(of:)`, so the answer has to be known before the
+            // state is computed, not after.
+            await resolvePublisherVerificationIfNeeded(for: release)
+            guard generation == checkGeneration else { return }
+            state = availability(of: release)
             return
         }
 
@@ -758,12 +800,16 @@ public final class AppUpdaterManager {
             }
 
             defaults.set(data, forKey: Self.lastManifestDefaultsKey)
-            let nextState = availability(of: release)
-            if case .updateAvailable = nextState {
-                await resolvePublisherVerificationIfNeeded()
+
+            // `codesign` runs off-main, once per newer release, and before the
+            // state is decided: a certificate migration has to be caught here
+            // or the person is sent through a full download that cannot install.
+            // A check that finds nothing newer skips the child process entirely.
+            if isNewer(release: release) {
+                await resolvePublisherVerificationIfNeeded(for: release)
                 guard generation == checkGeneration else { return }
             }
-            state = nextState
+            state = availability(of: release)
         } catch {
             guard generation == checkGeneration else { return }
             DiagnosticLogger.shared.warn(
@@ -780,39 +826,85 @@ public final class AppUpdaterManager {
     /// A newer release this build can safely install is offered as an install;
     /// one it cannot is offered as a manual download, not as silence.
     ///
-    /// The remaining reason an update cannot install by itself is a release
-    /// that publishes no digest. That is knowable here, from the manifest, so
-    /// it is reported before anything is downloaded rather than after the
-    /// archive has already been fetched and refused.
+    /// Two things are knowable before anything is downloaded, so both are
+    /// decided here rather than after the archive has been fetched and refused:
+    /// a release that publishes no digest, and a release signed by a different
+    /// certificate than this build. The second one matters because an automatic
+    /// swap would succeed and then silently reset every TCC grant.
     private func availability(of release: AppReleaseInfo) -> UpdateCheckState {
         guard isNewer(release: release) else {
             return .upToDate(currentVersion: currentVersion)
         }
-        let installable = canInstallInPlace && release.normalizedSHA256 != nil
-        return installable ? .updateAvailable(release) : .manualUpdateRequired(release)
+        guard canInstallInPlace else {
+            return .manualUpdateRequired(release, reason: .unsupportedBuild)
+        }
+        guard release.normalizedSHA256 != nil else {
+            return .manualUpdateRequired(release, reason: .missingChecksum)
+        }
+        if signingCertificateDiffers(for: release) {
+            return .manualUpdateRequired(release, reason: .signingCertificateChanged)
+        }
+        return .updateAvailable(release)
+    }
+
+    /// Whether this build and the release are signed by different certificates.
+    ///
+    /// Only answerable when both published a usable digest. An unresolved
+    /// local certificate (the bundle has not been inspected yet) and a manifest
+    /// from before this field existed both mean "cannot tell", and `false` is
+    /// the honest answer: the release is offered the way it always was.
+    private func signingCertificateDiffers(for release: AppReleaseInfo) -> Bool {
+        guard let local = resolvedCertificateFingerprint?.lowercased(),
+              let remote = release.normalizedSigningCertFingerprint else {
+            return false
+        }
+        return local != remote
     }
 
     /// Resolve the publisher proof away from the view's render path. Signing is
     /// a synchronous child process; doing it while SwiftUI evaluates the
     /// `.updateAvailable` branch can leave that branch uncommitted while the
     /// model already has the answer.
-    private func resolvePublisherVerificationIfNeeded() async {
-        if explicitTeamIdentifier != nil {
+    ///
+    /// Both facts come from one inspection: the certificate digest decides
+    /// whether an update may install itself, and the Team ID decides what the
+    /// dialog may claim about the publisher.
+    private func resolvePublisherVerificationIfNeeded(for release: AppReleaseInfo) async {
+        if let explicitTeamIdentifier, case .pending = teamResolution {
+            teamResolution = .resolved(explicitTeamIdentifier)
             hasVerifiedPublisher = true
-            return
+        }
+        if let explicitCertificateFingerprint, case .pending = certificateResolution {
+            certificateResolution = .resolved(explicitCertificateFingerprint)
         }
 
-        if case .resolved(let cached) = teamResolution {
-            hasVerifiedPublisher = cached != nil
-            return
-        }
+        let teamPending: Bool = {
+            if case .pending = teamResolution { return true }
+            return false
+        }()
+        // The certificate is only worth a child process when the release
+        // published one to compare against. A manifest from before this field
+        // existed must not pay for `codesign` on every check.
+        let certificatePending: Bool = release.normalizedSigningCertFingerprint != nil && {
+            if case .pending = certificateResolution { return true }
+            return false
+        }()
+        guard teamPending || certificatePending else { return }
 
         let bundleURL = self.bundleURL
-        let resolved = await Task.detached(priority: .utility) {
-            CodeSigning.teamIdentifier(ofBundleAt: bundleURL)
+        let resolved = await Task.detached(priority: .utility) { () -> (team: String?, certificate: String?) in
+            let team = teamPending ? CodeSigning.teamIdentifier(ofBundleAt: bundleURL) : nil
+            let certificate = certificatePending ? CodeSigning.certificateFingerprint(ofBundleAt: bundleURL) : nil
+            return (team, certificate)
         }.value
-        teamResolution = .resolved(resolved)
-        hasVerifiedPublisher = resolved != nil
+
+        if teamPending {
+            teamResolution = .resolved(resolved.team)
+            hasVerifiedPublisher = resolved.team != nil
+        }
+        if certificatePending {
+            certificateResolution = .resolved(resolved.certificate)
+        }
     }
 
     public func downloadAndInstall(release: AppReleaseInfo) async {
@@ -832,6 +924,15 @@ public final class AppUpdaterManager {
         // SHA-256 below before anything is handed to the installer, which is
         // the check that actually protects the user. The missing publisher
         // proof is reported by `hasVerifiedPublisher`, not used as a veto.
+
+        // Last line of defence for the quit-and-rollback loop: a `.updateAvailable`
+        // restored from the cached manifest may predate the certificate check.
+        // The resolved digest is already in memory here, so re-checking costs
+        // nothing and cannot spawn `codesign`.
+        if signingCertificateDiffers(for: release) {
+            state = .manualUpdateRequired(release, reason: .signingCertificateChanged)
+            return
+        }
 
         // A release that publishes no digest cannot be verified, and that is
         // knowable before spending a download on it. Checked here rather than

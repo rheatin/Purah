@@ -383,11 +383,11 @@ public struct TodoPluginSettingsView: View {
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 5)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                 .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.04))
                                         )
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                 .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.6)
                                         )
                                 }
@@ -432,9 +432,9 @@ public struct TodoPluginSettingsView: View {
                     }
                     .padding(9)
                     .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(7)
+                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                             .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
                     )
                     .disabled(isStacked)
@@ -454,7 +454,7 @@ public struct TodoPluginSettingsView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(tokens.hudPrimaryInk.opacity(0.04))
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                         Spacer()
 
@@ -473,9 +473,9 @@ public struct TodoPluginSettingsView: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(palette.primaryAccent.opacity(0.1))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                     .stroke(palette.primaryAccent.opacity(0.3), lineWidth: 0.8)
                             )
                         }

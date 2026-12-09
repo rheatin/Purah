@@ -185,7 +185,11 @@ struct LocalizationTests {
             // +10: localized onboarding rig presets including Starter Essentials.
             // +2: bounded clipboard hover preview truncation caption and lineCountPlus label.
             // +4: Vitals process list pause/resume tooltips, paused summary, and paused badge.
-            .traditionalChinese: 1181
+            // +1: the updater explains a signing-certificate migration before
+            // it downloads anything.
+            // +6: Script Runway's per-action timeout selector and the bounded
+            // output notice.
+            .traditionalChinese: 1188
         ]
 
         for (language, expected) in pinnedCoverage {
@@ -423,29 +427,29 @@ struct LocalizationTests {
         return args.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
-    @Test("LocalizationManager persists currentLanguage to UserDefaults")
+    @Test("LocalizationManager persists currentLanguage to its own UserDefaults")
     @MainActor
     func testLanguagePersistence() {
-        let previous = LocalizationManager.shared.currentLanguage
-        defer {
-            LocalizationManager.shared.currentLanguage = previous
-        }
+        let suite = TestDefaults.uniqueName("localization_language_persistence")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        LocalizationManager.shared.currentLanguage = .traditionalChinese
-        #expect(UserDefaults.standard.string(forKey: "purah.appLanguage") == "zh-Hant")
-
-        let freshManager = LocalizationManager()
-        #expect(freshManager.currentLanguage == .traditionalChinese)
+        // An injected suite, not the shared defaults: switching the language
+        // here must not change the app the person is actually running.
+        let manager = LocalizationManager(userDefaults: defaults)
+        manager.currentLanguage = .traditionalChinese
+        #expect(defaults.string(forKey: "purah.appLanguage") == "zh-Hant")
+        #expect(LocalizationManager(userDefaults: defaults).currentLanguage == .traditionalChinese)
 
         // A value from a removed language (or garbage) resolves to `.system`
         // and is written back, so the picker shows "System Default" rather
         // than a value the enum can no longer represent.
         for removed in ["ja", "fr", "not-a-language"] {
-            UserDefaults.standard.set(removed, forKey: "purah.appLanguage")
-            let manager = LocalizationManager()
-            #expect(manager.currentLanguage == .system)
-            #expect(UserDefaults.standard.string(forKey: "purah.appLanguage") == "system")
-            #expect(LocalizationManager().currentLanguage == .system)
+            defaults.set(removed, forKey: "purah.appLanguage")
+            let fresh = LocalizationManager(userDefaults: defaults)
+            #expect(fresh.currentLanguage == .system)
+            #expect(defaults.string(forKey: "purah.appLanguage") == "system")
+            #expect(LocalizationManager(userDefaults: defaults).currentLanguage == .system)
         }
     }
 

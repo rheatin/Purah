@@ -159,11 +159,11 @@ public struct MusicPluginSettingsView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .fill(isSelected ? tokens.primaryAccent.opacity(0.12) : tokens.controlFill.opacity(0.55))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.4 : 0.8)
             )
         }
@@ -198,9 +198,9 @@ public struct MusicPluginSettingsView: View {
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(tokens.recessedWellFill.opacity(0.55))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(tokens.cardBorder, lineWidth: 0.8)
                     )
                 }
@@ -240,11 +240,11 @@ public struct MusicPluginSettingsView: View {
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
                                             .background(
-                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                     .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
                                             )
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                     .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
                                             )
                                     }
@@ -270,9 +270,9 @@ public struct MusicPluginSettingsView: View {
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(tokens.warningAccent.opacity(0.08))
-                        .cornerRadius(7)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(tokens.warningAccent.opacity(0.24), lineWidth: 0.8)
                         )
 
@@ -313,9 +313,9 @@ public struct MusicPluginSettingsView: View {
                         }
                         .padding(9)
                         .background(tokens.recessedWellFill.opacity(0.55))
-                        .cornerRadius(7)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(tokens.cardBorder, lineWidth: 0.8)
                         )
 
@@ -344,11 +344,11 @@ public struct MusicPluginSettingsView: View {
                         }
                         .padding(9)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                 .fill(tokens.controlFill.opacity(0.55))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                 .stroke(tokens.cardBorder, lineWidth: 0.8)
                         )
                     }
@@ -387,9 +387,9 @@ public struct MusicPluginSettingsView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(isPlaying ? tokens.successAccent.opacity(0.1) : tokens.hudPrimaryInk.opacity(0.05))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(isPlaying ? tokens.successAccent.opacity(0.25) : tokens.cardBorder.opacity(0.2), lineWidth: 0.8)
                     )
                 }

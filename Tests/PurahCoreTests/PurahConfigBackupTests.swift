@@ -347,23 +347,22 @@ struct OnboardingAndLaunchAtLoginTests {
 
     @Test("LaunchAtLoginService sets and saves preference")
     func testLaunchAtLoginService() {
-        let service = LaunchAtLoginService.shared
-        let original = UserDefaults.standard.object(forKey: "purah.launchAtLogin")
-        defer {
-            if let original {
-                UserDefaults.standard.set(original, forKey: "purah.launchAtLogin")
-            } else {
-                UserDefaults.standard.removeObject(forKey: "purah.launchAtLogin")
-            }
-        }
+        let suite = TestDefaults.uniqueName("launch_at_login_preference")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // No real registration: enabling this service in a test used to
+        // register the test runner as a login item and write the person's own
+        // `purah.launchAtLogin`.
+        let service = LaunchAtLoginService(defaults: defaults, applyRegistration: { _ in })
 
         service.setEnabled(true)
         #expect(service.isEnabled == true)
-        #expect(UserDefaults.standard.bool(forKey: "purah.launchAtLogin") == true)
+        #expect(defaults.bool(forKey: "purah.launchAtLogin") == true)
 
         service.setEnabled(false)
         #expect(service.isEnabled == false)
-        #expect(UserDefaults.standard.bool(forKey: "purah.launchAtLogin") == false)
+        #expect(defaults.bool(forKey: "purah.launchAtLogin") == false)
     }
 
     @Test("Upgrading from v0.7.22 restores default stack groups if unstacked and no manual groups seeded")

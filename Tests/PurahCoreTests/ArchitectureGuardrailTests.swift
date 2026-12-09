@@ -324,22 +324,19 @@ struct ArchitectureGuardrailTests {
             let range = NSRange(item.codeOnly.startIndex..<item.codeOnly.endIndex, in: item.codeOnly)
             return total + regex.numberOfMatches(in: item.codeOnly, range: range)
         }
-        // Baseline ratchet captured during agent-text audit; lower as legacy settings rows migrate to PurahSurfaceTokens.
+        // Zero: every built-in plugin view now takes its radii from the active
+        // theme's geometry, so a new literal is a regression rather than debt.
         #expect(
-            matches <= 165,
-            "New hardcoded >=4pt corner radius literal detected in Sources/PurahUI/Plugins/BuiltIn (found \(matches), cap 165); use PurahSurfaceTokens or PurahSettingToggleRow"
+            matches == 0,
+            "Hardcoded >=4pt corner radius literal detected in Sources/PurahUI/Plugins/BuiltIn (found \(matches)); use tokens.geometry.cardRadius / controlRadius or a Capsule"
         )
     }
 
     @Test("No new test suites mutate UserDefaults.standard directly (use isolated TestDefaults)")
     func testNoNewTestsMutateStandardUserDefaults() throws {
+        // Only this file, which must contain the pattern to describe it.
         let allowedLegacyFiles: Set<String> = [
-            "ArchitectureGuardrailTests.swift",
-            "EdgeTriggerIntentTests.swift",
-            "FlingIntentDetectorTests.swift",
-            "LocalizationTests.swift",
-            "PluginArchitectureTests.swift",
-            "PurahConfigBackupTests.swift"
+            "ArchitectureGuardrailTests.swift"
         ]
         let regex = try NSRegularExpression(pattern: #"UserDefaults\.standard\.(set|removeObject)\("#)
         var offenders: [String] = []

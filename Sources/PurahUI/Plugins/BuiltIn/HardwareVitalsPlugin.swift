@@ -466,9 +466,9 @@ public struct VitalsPluginSettingsView: View {
                         }
                         .padding(9)
                         .background(tokens.hudPrimaryInk.opacity(0.025))
-                        .cornerRadius(7)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
                         )
 
@@ -528,11 +528,11 @@ public struct VitalsPluginSettingsView: View {
                                         }
                                         .padding(8)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                                 .fill(isIncluded ? palette.primaryAccent.opacity(0.12) : tokens.hudPrimaryInk.opacity(0.03))
                                         )
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                                 .stroke(isIncluded ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isIncluded ? 1.4 : 0.8)
                                         )
                                     }
@@ -571,7 +571,7 @@ public struct VitalsPluginSettingsView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                         .fill(
                                             isSelected
                                                 ? palette.primaryAccent.opacity(0.14)
@@ -579,7 +579,7 @@ public struct VitalsPluginSettingsView: View {
                                         )
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                         .stroke(
                                             isSelected
                                                 ? palette.primaryAccent
@@ -618,9 +618,9 @@ public struct VitalsPluginSettingsView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(tokens.hudPrimaryInk.opacity(0.05))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                     )
                 }
@@ -658,7 +658,7 @@ public struct VitalsPluginSettingsView: View {
                                     .fill(VitalsColorResolver.dangerRed)
                                     .frame(width: wRed)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius)))
                         }
                         .frame(height: 10)
 
@@ -687,9 +687,9 @@ public struct VitalsPluginSettingsView: View {
                     }
                     .padding(10)
                     .background(tokens.hudPrimaryInk.opacity(0.03))
-                    .cornerRadius(7)
+                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                             .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
                     )
 
@@ -759,9 +759,9 @@ public struct VitalsPluginSettingsView: View {
                         }
                         .padding(9)
                         .background(tokens.hudPrimaryInk.opacity(0.025))
-                        .cornerRadius(7)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
                         )
 
@@ -824,9 +824,9 @@ public struct VitalsPluginSettingsView: View {
                         }
                         .padding(9)
                         .background(tokens.hudPrimaryInk.opacity(0.025))
-                        .cornerRadius(7)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
                         )
                     }
@@ -853,9 +853,9 @@ public struct VitalsPluginSettingsView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(palette.primaryAccent.opacity(0.08))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                     .stroke(palette.primaryAccent.opacity(0.25), lineWidth: 0.8)
                             )
                         }

@@ -25,6 +25,11 @@ ALLOW_UNSIGNED=false
 BUMP_TYPE="patch"
 CUSTOM_NOTES=""
 CUSTOM_NOTES_FILE=""
+# Optional per-language notes. Any one of these fills `localizedReleaseNotes`
+# in release-info.json; the plain `releaseNotes` field stays as the fallback.
+CUSTOM_NOTES_EN_FILE=""
+CUSTOM_NOTES_ZH_FILE=""
+CUSTOM_NOTES_ZH_HANT_FILE=""
 
 print_usage() {
     echo -e "${BOLD}Usage:${RESET} ./release.sh [version] [options]
@@ -45,6 +50,13 @@ ${BOLD}Options:${RESET}
                                   every user's Calendar/Reminders grants.
       --notes <text>              Specify release notes string
       --notes-file <file>         Specify release notes file path
+      --notes-en-file <file>      English release notes for localizedReleaseNotes (\"en\")
+      --notes-zh-file <file>      Simplified Chinese notes for localizedReleaseNotes (\"zh-Hans\")
+      --notes-zh-hant-file <file> Traditional Chinese notes for localizedReleaseNotes (\"zh-Hant\")
+                                  Passing any --notes-*-file adds a localizedReleaseNotes object to
+                                  release-info.json; the app shows the note matching its language.
+                                  Without --notes/--notes-file, release-notes.txt is generated from
+                                  the first non-empty localized file (en, then zh-Hans, then zh-Hant).
   -h, --help                      Show this help message
 
 ${BOLD}Examples:${RESET}
@@ -89,6 +101,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --notes-file)
             CUSTOM_NOTES_FILE="$2"
+            shift 2
+            ;;
+        --notes-en-file)
+            CUSTOM_NOTES_EN_FILE="$2"
+            shift 2
+            ;;
+        --notes-zh-file)
+            CUSTOM_NOTES_ZH_FILE="$2"
+            shift 2
+            ;;
+        --notes-zh-hant-file)
+            CUSTOM_NOTES_ZH_HANT_FILE="$2"
             shift 2
             ;;
         -h|--help)
@@ -382,10 +406,30 @@ fi
 echo -e "${CYAN}📝 Step 3/5: Generating release notes...${RESET}"
 NOTES_PATH="${DIST_DIR}/release-notes.txt"
 
+# Per-language notes are optional, but a path that does not exist is a typo we
+# can catch now instead of publishing a release whose Chinese notes are silently
+# missing.
+for notes_spec in "en:${CUSTOM_NOTES_EN_FILE}" "zh-Hans:${CUSTOM_NOTES_ZH_FILE}" "zh-Hant:${CUSTOM_NOTES_ZH_HANT_FILE}"; do
+    notes_lang="${notes_spec%%:*}"
+    notes_file="${notes_spec#*:}"
+    if [ -n "$notes_file" ] && [ ! -f "$notes_file" ]; then
+        echo -e "${RED}Error: --notes-*-file for ${notes_lang} points at a missing file: ${notes_file}${RESET}" >&2
+        exit 1
+    fi
+done
+
 if [ -n "$CUSTOM_NOTES_FILE" ] && [ -f "$CUSTOM_NOTES_FILE" ]; then
     cp "$CUSTOM_NOTES_FILE" "$NOTES_PATH"
 elif [ -n "$CUSTOM_NOTES" ]; then
     echo -e "$CUSTOM_NOTES" > "$NOTES_PATH"
+elif [ -n "$CUSTOM_NOTES_EN_FILE" ] && [ -f "$CUSTOM_NOTES_EN_FILE" ]; then
+    # No single-language note was given, so the fallback note comes from the
+    # most widely readable translation rather than from the git log.
+    cp "$CUSTOM_NOTES_EN_FILE" "$NOTES_PATH"
+elif [ -n "$CUSTOM_NOTES_ZH_FILE" ] && [ -f "$CUSTOM_NOTES_ZH_FILE" ]; then
+    cp "$CUSTOM_NOTES_ZH_FILE" "$NOTES_PATH"
+elif [ -n "$CUSTOM_NOTES_ZH_HANT_FILE" ] && [ -f "$CUSTOM_NOTES_ZH_HANT_FILE" ]; then
+    cp "$CUSTOM_NOTES_ZH_HANT_FILE" "$NOTES_PATH"
 else
     PREV_TAG=$(git describe --tags --abbrev=0 --exclude="${TAG_NAME}" HEAD^ 2>/dev/null || echo "")
     if [ -n "$PREV_TAG" ]; then
@@ -410,6 +454,41 @@ ${CHANGELOG_ITEMS}
 EOF
 fi
 echo -e "${GREEN}✓ Generated ${NOTES_PATH}${RESET}\n"
+
+# Build the optional `localizedReleaseNotes` object once, so a manifest problem
+# surfaces here rather than in an app that shows an empty notes panel.
+LOCALIZED_NOTES_JSON=""
+if [ -n "$CUSTOM_NOTES_EN_FILE" ] || [ -n "$CUSTOM_NOTES_ZH_FILE" ] || [ -n "$CUSTOM_NOTES_ZH_HANT_FILE" ]; then
+    LOCALIZED_NOTES_JSON=$(python3 - "$CUSTOM_NOTES_EN_FILE" "$CUSTOM_NOTES_ZH_FILE" "$CUSTOM_NOTES_ZH_HANT_FILE" <<'PY'
+import json
+import sys
+
+# Blank entries are dropped rather than published: the app treats a
+# whitespace-only note as missing, and shipping one would only mislead whoever
+# reads the manifest by hand.
+keys = ["en", "zh-Hans", "zh-Hant"]
+notes = {}
+for key, path in zip(keys, sys.argv[1:]):
+    if not path:
+        continue
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    if text.strip():
+        notes[key] = text
+
+if not notes:
+    sys.exit("every --notes-*-file was empty")
+
+print(json.dumps(notes, ensure_ascii=False, sort_keys=True))
+PY
+) || {
+        echo -e "${RED}Error: --notes-*-file was given but produced no release notes${RESET}" >&2
+        exit 1
+    }
+    LOCALIZED_NOTES_JSON=",
+  \"localizedReleaseNotes\": ${LOCALIZED_NOTES_JSON}"
+    echo -e "${GREEN}✓ Localized release notes: ${LOCALIZED_NOTES_JSON}${RESET}"
+fi
 
 # 5. Packaging (DMG, ZIP, Checksums)
 echo -e "${CYAN}📦 Step 4/5: Packaging distribution artifacts...${RESET}"
@@ -483,6 +562,21 @@ REMOTE_REPO_URL=$(git config --get remote.origin.url | sed 's/\.git$//' | sed 's
 DOWNLOAD_URL="${REMOTE_REPO_URL}/releases/download/${TAG_NAME}/${DMG_FILENAME}"
 
 RELEASE_INFO_PATH="${DIST_DIR}/release-info.json"
+
+# The identity macOS binds every TCC grant to, read back from the bundle that
+# ships. Emitted so a client can recognise a certificate migration *before* it
+# downloads 9.6 MB and quits into an install it cannot complete. An ad-hoc
+# release omits the field, which leaves older clients on their existing path.
+APP_SIGNING_CERT_FINGERPRINT="$(purah_bundle_certificate_fingerprint "$APP_PATH")"
+SIGNING_CERT_JSON=""
+if [ -n "$APP_SIGNING_CERT_FINGERPRINT" ]; then
+    SIGNING_CERT_JSON=",
+  \"signingCertFingerprint\": \"${APP_SIGNING_CERT_FINGERPRINT}\""
+    echo -e "   └── Signing certificate: ${APP_SIGNING_CERT_FINGERPRINT}"
+else
+    echo -e "   └── ${YELLOW}No signing certificate in the bundle; clients keep the old update path.${RESET}"
+fi
+
 cat <<EOF > "$RELEASE_INFO_PATH"
 {
   "version": "${VERSION}",
@@ -490,7 +584,7 @@ cat <<EOF > "$RELEASE_INFO_PATH"
   "releaseNotes": $(python3 -c 'import json, sys; print(json.dumps(sys.stdin.read()))' < "$NOTES_PATH"),
   "downloadURL": "${DOWNLOAD_URL}",
   "isMandatory": false,
-  "sha256": "${DMG_SHA256}"
+  "sha256": "${DMG_SHA256}"${SIGNING_CERT_JSON}${LOCALIZED_NOTES_JSON}
 }
 EOF
 echo -e "${GREEN}✓ Created updater metadata: ${RELEASE_INFO_PATH}${RESET}\n"

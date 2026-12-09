@@ -165,7 +165,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             DiagnosticLogger.shared.warn("Updater", "Previous in-place update failed: \(installFailure)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 TransientHUDController.shared.showWarning(
-                    message: String(format: "updater.installFailed".localized, installFailure)
+                    message: String(format: "updater.installFailed".localized, installFailure),
+                    icon: "exclamationmark.triangle.fill",
+                    durationSeconds: 6.0
                 )
             }
         }

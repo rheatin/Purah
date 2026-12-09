@@ -623,6 +623,314 @@ struct AppUpdaterTests {
             .plain(".")
         ])
     }
+
+    // MARK: - Localized Release Notes
+
+    /// A manifest written before `localizedReleaseNotes` existed. Decoding it
+    /// must not throw and must not invent notes.
+    @Test("A release-info.json without localizedReleaseNotes still decodes")
+    func testReleaseInfoDecodesWithoutLocalizedNotes() throws {
+        let json = """
+        {"version":"1.2.0","releaseNotes":"Legacy note","downloadURL":"https://example.com/Purah.zip"}
+        """
+        let release = try JSONDecoder().decode(AppReleaseInfo.self, from: Data(json.utf8))
+
+        #expect(release.version == "1.2.0")
+        #expect(release.releaseNotes == "Legacy note")
+        #expect(release.localizedReleaseNotes == nil)
+        for language in AppLanguage.allCases {
+            #expect(release.releaseNotes(for: language) == "Legacy note")
+        }
+    }
+
+    @Test("localizedReleaseNotes decodes and answers in the app's language")
+    func testLocalizedReleaseNotesMatchLanguage() throws {
+        let json = """
+        {"version":"1.3.0","releaseNotes":"Base note","downloadURL":"https://example.com/Purah.zip",
+         "localizedReleaseNotes":{"en":"English note","zh-Hans":"简体说明","zh-Hant":"繁體說明"}}
+        """
+        let release = try JSONDecoder().decode(AppReleaseInfo.self, from: Data(json.utf8))
+
+        #expect(release.localizedReleaseNotes?.count == 3)
+        #expect(release.releaseNotes(for: .english) == "English note")
+        #expect(release.releaseNotes(for: .chinese) == "简体说明")
+        #expect(release.releaseNotes(for: .traditionalChinese) == "繁體說明")
+        // `.system` is resolved by the caller; asked directly it stays neutral.
+        #expect(release.releaseNotes(for: .system) == "Base note")
+    }
+
+    @Test("A missing language walks the fallback chain instead of showing nothing")
+    func testLocalizedReleaseNotesFallbackChain() {
+        let url = URL(string: "https://example.com/Purah.zip")!
+
+        // Only a bare "zh": Simplified and Traditional both land on it.
+        let chineseOnly = AppReleaseInfo(
+            version: "2.0.0",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["zh": "中文"]
+        )
+        #expect(chineseOnly.releaseNotes(for: .chinese) == "中文")
+        #expect(chineseOnly.releaseNotes(for: .traditionalChinese) == "中文")
+        #expect(chineseOnly.releaseNotes(for: .english) == "Base")
+
+        // Traditional missing: falls to Simplified, not to English.
+        let simplifiedAndEnglish = AppReleaseInfo(
+            version: "2.0.1",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["en": "English", "zh-Hans": "简体"]
+        )
+        #expect(simplifiedAndEnglish.releaseNotes(for: .traditionalChinese) == "简体")
+
+        // Only English: every language reads it rather than the base field.
+        let englishOnly = AppReleaseInfo(
+            version: "2.0.2",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["en": "English"]
+        )
+        #expect(englishOnly.releaseNotes(for: .traditionalChinese) == "English")
+        #expect(englishOnly.releaseNotes(for: .chinese) == "English")
+
+        // Nothing usable: the original field is the last resort.
+        let emptyTable = AppReleaseInfo(
+            version: "2.0.3",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: [:]
+        )
+        #expect(emptyTable.releaseNotes(for: .traditionalChinese) == "Base")
+    }
+
+    @Test("A whitespace-only translation counts as missing")
+    func testLocalizedReleaseNotesIgnoreBlankEntries() {
+        let url = URL(string: "https://example.com/Purah.zip")!
+        let release = AppReleaseInfo(
+            version: "2.1.0",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: [
+                "en": "English",
+                "zh-Hans": "  \n\t ",
+                "zh-Hant": ""
+            ]
+        )
+
+        // Both Chinese variants are blank, so they read English rather than
+        // rendering an empty notes panel.
+        #expect(release.releaseNotes(for: .chinese) == "English")
+        #expect(release.releaseNotes(for: .traditionalChinese) == "English")
+        #expect(release.releaseNotes(for: .english) == "English")
+
+        let allBlank = AppReleaseInfo(
+            version: "2.1.1",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["en": "   ", "zh-Hans": "\n"]
+        )
+        #expect(allBlank.releaseNotes(for: .english) == "Base")
+        #expect(allBlank.releaseNotes(for: .chinese) == "Base")
+    }
+
+    @Test("Language keys are matched case-insensitively")
+    func testLocalizedReleaseNotesKeyCasing() {
+        let url = URL(string: "https://example.com/Purah.zip")!
+        let release = AppReleaseInfo(
+            version: "2.2.0",
+            releaseNotes: "Base",
+            downloadURL: url,
+            localizedReleaseNotes: ["EN": "English", "zh-hans": "简体"]
+        )
+
+        #expect(release.releaseNotes(for: .english) == "English")
+        #expect(release.releaseNotes(for: .chinese) == "简体")
+    }
+
+    @Test("Localized notes survive a Codable round trip")
+    func testLocalizedReleaseNotesRoundTrip() throws {
+        let original = AppReleaseInfo(
+            version: "2.3.0",
+            releaseNotes: "Base",
+            downloadURL: URL(string: "https://example.com/Purah.zip")!,
+            localizedReleaseNotes: ["en": "English", "zh-Hant": "繁體"]
+        )
+        let decoded = try JSONDecoder().decode(
+            AppReleaseInfo.self,
+            from: JSONEncoder().encode(original)
+        )
+
+        #expect(decoded.localizedReleaseNotes == original.localizedReleaseNotes)
+        #expect(decoded.releaseNotes(for: .traditionalChinese) == "繁體")
+    }
+
+    // MARK: - Signing Certificate Migration
+
+    private static let localCertificate = String(repeating: "a1", count: 20)
+    private static let migratedCertificate = String(repeating: "b2", count: 20)
+
+    private static func signedManifestJSON(
+        signingCertFingerprint: String?,
+        sha256: String? = String(repeating: "ab", count: 32)
+    ) -> String {
+        let cert = signingCertFingerprint.map { ",\n          \"signingCertFingerprint\": \"\($0)\"" } ?? ""
+        let digest = sha256.map { ",\n          \"sha256\": \"\($0)\"" } ?? ""
+        return """
+        {
+          "version": "9.9.9",
+          "releaseNotes": "notes",
+          "downloadURL": "https://example.com/Purah-v9.9.9-macOS.zip"\(digest)\(cert)
+        }
+        """
+    }
+
+    @Test("A release signed by the same certificate still updates in place")
+    func testMatchingCertificateOffersInstall() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_match")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            manifestProvider: StubUpdateProvider(
+                statusCode: 200,
+                json: Self.signedManifestJSON(signingCertFingerprint: Self.localCertificate)
+            ),
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { _ in },
+            defaults: defaults
+        )
+        await updater.checkForUpdates(force: true)
+
+        guard case .updateAvailable(let release) = updater.state else {
+            Issue.record("Expected updateAvailable, got \(updater.state)")
+            return
+        }
+        #expect(release.version == "9.9.9")
+    }
+
+    @Test("A certificate migration is caught before anything is downloaded")
+    func testCertificateMigrationRequiresManualInstall() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_mismatch")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var openedURLs: [URL] = []
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            manifestProvider: StubUpdateProvider(
+                statusCode: 200,
+                json: Self.signedManifestJSON(signingCertFingerprint: Self.migratedCertificate)
+            ),
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { openedURLs.append($0) },
+            defaults: defaults
+        )
+        await updater.checkForUpdates(force: true)
+
+        guard case .manualUpdateRequired(let release, let reason) = updater.state else {
+            Issue.record("Expected manualUpdateRequired, got \(updater.state)")
+            return
+        }
+        #expect(reason == .signingCertificateChanged)
+        #expect(release.version == "9.9.9")
+        #expect(openedURLs.isEmpty, "The dialog must offer the download, not open a browser on its own")
+    }
+
+    @Test("A legacy manifest with no certificate keeps installing automatically")
+    func testMissingRemoteCertificateKeepsInstallPath() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_legacy")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            manifestProvider: StubUpdateProvider(
+                statusCode: 200,
+                json: Self.signedManifestJSON(signingCertFingerprint: nil)
+            ),
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { _ in },
+            defaults: defaults
+        )
+        await updater.checkForUpdates(force: true)
+
+        guard case .updateAvailable = updater.state else {
+            Issue.record("Expected updateAvailable for a legacy manifest, got \(updater.state)")
+            return
+        }
+    }
+
+    @Test("An install request for a migrated release re-checks instead of downloading")
+    func testInstallRequestStopsOnCertificateMigration() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_preflight")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var openedURLs: [URL] = []
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { openedURLs.append($0) },
+            defaults: defaults
+        )
+        let release = AppReleaseInfo(
+            version: "9.9.9",
+            releaseNotes: "notes",
+            downloadURL: try #require(URL(string: "https://example.com/Purah-v9.9.9-macOS.zip")),
+            sha256: String(repeating: "ab", count: 32),
+            signingCertFingerprint: Self.migratedCertificate
+        )
+
+        await updater.downloadAndInstall(release: release)
+
+        guard case .manualUpdateRequired(_, let reason) = updater.state else {
+            Issue.record("Expected manualUpdateRequired, got \(updater.state)")
+            return
+        }
+        #expect(reason == .signingCertificateChanged)
+        #expect(openedURLs.isEmpty, "A migration must not bounce the person to a browser mid-download")
+    }
+
+    @Test("signingCertFingerprint decodes only when it is a usable digest")
+    func testSigningCertificateFingerprintDecoding() throws {
+        let url = URL(string: "https://example.com/Purah.zip")!
+
+        let withoutField = try JSONDecoder().decode(AppReleaseInfo.self, from: Data("""
+        {"version":"1.0.0","releaseNotes":"n","downloadURL":"https://example.com/Purah.zip"}
+        """.utf8))
+        #expect(withoutField.signingCertFingerprint == nil)
+        #expect(withoutField.normalizedSigningCertFingerprint == nil)
+
+        let uppercase = try JSONDecoder().decode(AppReleaseInfo.self, from: Data("""
+        {"version":"1.0.0","releaseNotes":"n","downloadURL":"https://example.com/Purah.zip",
+         "signingCertFingerprint":"E015C86EEB0FA90DFEDDD963199897B155F1FFC1"}
+        """.utf8))
+        #expect(uppercase.normalizedSigningCertFingerprint == "e015c86eeb0fa90dfeddd963199897b155f1ffc1")
+
+        // A malformed digest must read as "not published", not as a mismatch
+        // that would push every client into a manual install.
+        let shortDigest = AppReleaseInfo(
+            version: "1.0.0",
+            releaseNotes: "n",
+            downloadURL: url,
+            signingCertFingerprint: "abc123"
+        )
+        #expect(shortDigest.signingCertFingerprint == "abc123")
+        #expect(shortDigest.normalizedSigningCertFingerprint == nil)
+
+        let nonHex = AppReleaseInfo(
+            version: "1.0.0",
+            releaseNotes: "n",
+            downloadURL: url,
+            signingCertFingerprint: String(repeating: "z", count: 40)
+        )
+        #expect(nonHex.normalizedSigningCertFingerprint == nil)
+    }
 }
 
 private final class CountingManifestProvider: UpdateManifestProviding, @unchecked Sendable {

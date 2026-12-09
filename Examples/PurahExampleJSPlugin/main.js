@@ -436,5 +436,36 @@ module.exports = {
 
     onAction: function(actionId, ctx) {
         handleAction(actionId);
+    },
+
+    // Cross-pod handoff: any other pod (Clipboard, Notes, Terminal, Shelf) can
+    // send this plugin a line of text, and it counts as one logged cup. The
+    // host stamps `sourcePluginId`, so this cannot claim to be someone else.
+    handoffTargets: function(ctx) {
+        return [
+            {
+                id: "log_cup",
+                title: "Log a Cup",
+                systemImage: "drop.fill",
+                acceptedKinds: ["text"],
+                autoExpandDrawer: true
+            }
+        ];
+    },
+
+    onReceiveHandoff: function(targetId, payload, ctx) {
+        if (targetId !== "log_cup" || !payload || payload.kind !== "text") {
+            return false;
+        }
+        var state = readState();
+        var cups = 1;
+        // "2 cups" is honoured; anything else counts as one.
+        var match = /^\s*(\d+)\s*cups?\b/i.exec(payload.text || "");
+        if (match) {
+            cups = clamp(parseInt(match[1], 10), 1, 16);
+        }
+        purah.storage.set("cups", state.cups + cups);
+        notifyIfEnabled(readState(), "Logged " + cups + " cup(s) from " + (payload.title || "another pod"));
+        return true;
     }
 };

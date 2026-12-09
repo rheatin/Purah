@@ -37,7 +37,7 @@ public struct TransientHUDCapsuleView: View {
                 .font(tokens.displayFont(size: 13.5, weight: .semibold))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .multilineTextAlignment(.leading)
-                .lineLimit(4)
+                .lineLimit(8)
                 // A maxWidth frame only caps the reported width; it does not
                 // constrain the text's ideal one-line proposal during
                 // `fittingSize`. Give the text a definite width so long
@@ -69,13 +69,29 @@ public final class TransientHUDController {
     public private(set) var currentText: String = ""
     private var fadeTask: Task<Void, Never>?
 
-    private init() {}
+    /// Pointer-hover probe used to keep a visible toast open while hovered.
+    /// Checking `NSEvent.mouseLocation` against `panel.frame` preserves
+    /// `panel.ignoresMouseEvents = true` (zero click-through regression and no
+    /// Accessibility permission required). Overridable in tests.
+    var hoverProbe: @MainActor (NSPanel) -> Bool = { panel in
+        NSMouseInRect(NSEvent.mouseLocation, panel.frame, false)
+    }
+
+    /// Brief grace window after the cursor leaves a hovered toast so it does
+    /// not vanish on the very frame the pointer exits.
+    var hoverExitGraceSeconds: Double = 0.8
+
+    /// Poll cadence while a toast is on screen. Stops as soon as it dismisses.
+    var hoverPollIntervalSeconds: Double = 0.08
+
+    internal init() {}
 
     public func showWarning(
         message: String,
         icon: String? = nil,
         playsSound: Bool = true,
-        durationSeconds: Double = 2.8
+        durationSeconds: Double = 2.8,
+        pausesOnHover: Bool = true
     ) {
         if playsSound {
             store?.triggerToastSound()
@@ -97,20 +113,12 @@ public final class TransientHUDController {
         panel.alphaValue = 1.0
         panel.orderFrontRegardless()
 
-        fadeTask = Task { @MainActor [weak panel] in
-            try? await Task.sleep(nanoseconds: UInt64(durationSeconds * 1_000_000_000))
-            guard !Task.isCancelled, let panel else { return }
-
-            await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.25
-                panel.animator().alphaValue = 0.0
-            }
-
-            guard !Task.isCancelled else { return }
-            if panel.alphaValue == 0.0 {
-                panel.orderOut(nil)
-            }
-        }
+        scheduleDismiss(
+            for: panel,
+            durationSeconds: durationSeconds,
+            fadeDuration: 0.25,
+            pausesOnHover: pausesOnHover
+        )
     }
 
     public func show(isFrozen: Bool) {
@@ -140,21 +148,91 @@ public final class TransientHUDController {
         panel.alphaValue = 1.0
         panel.orderFrontRegardless()
 
-        fadeTask = Task { @MainActor [weak self, weak panel] in
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            guard !Task.isCancelled, let panel else { return }
+        scheduleDismiss(
+            for: panel,
+            durationSeconds: 0.8,
+            fadeDuration: 0.20,
+            pausesOnHover: true
+        )
+    }
 
-            await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.20
-                panel.animator().alphaValue = 0.0
-            }
+    private func scheduleDismiss(
+        for panel: NSPanel,
+        durationSeconds: Double,
+        fadeDuration: Double,
+        pausesOnHover: Bool
+    ) {
+        fadeTask?.cancel()
+        // Captured, not read through `self`, so the task holds no reference to
+        // the controller: a toast hovered indefinitely must not keep it alive.
+        let probe = pausesOnHover ? hoverProbe : nil
+        let pollSeconds = max(0.01, hoverPollIntervalSeconds)
+        let exitGrace = max(0, hoverExitGraceSeconds)
 
-            guard !Task.isCancelled else { return }
-            if panel.alphaValue == 0.0 {
-                panel.orderOut(nil)
-            }
-            if self?.panel === panel {
-                // Done fading
+        fadeTask = Task { @MainActor [weak panel] in
+            guard let panel else { return }
+            var remaining = max(0, durationSeconds)
+            var wasHovered = false
+
+            while !Task.isCancelled {
+                // Run the clock down, holding it still whenever the pointer is
+                // over the toast. Polling in small steps (rather than sleeping
+                // the whole duration) is what makes hover discoverable at all.
+                while remaining > 0, !Task.isCancelled {
+                    if let probe, probe(panel) {
+                        wasHovered = true
+                        if panel.alphaValue < 1.0 {
+                            panel.alphaValue = 1.0
+                        }
+                        try? await Task.sleep(nanoseconds: UInt64(pollSeconds * 1_000_000_000))
+                        continue
+                    }
+
+                    // The cursor just left: give it a grace window, so a toast
+                    // is not dismissed in the same frame the pointer exits.
+                    if wasHovered {
+                        wasHovered = false
+                        remaining = max(remaining, exitGrace)
+                    }
+
+                    let step = probe == nil ? remaining : min(remaining, pollSeconds)
+                    try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+                    remaining -= step
+                }
+
+                guard !Task.isCancelled else { return }
+
+                if let probe, probe(panel) {
+                    wasHovered = true
+                    continue
+                }
+
+                await NSAnimationContext.runAnimationGroup { context in
+                    context.duration = fadeDuration
+                    panel.animator().alphaValue = 0.0
+                }
+
+                // A newer toast cancelled this one mid-fade and owns the panel
+                // now. Restoring alpha keeps its fade from being stolen; the
+                // newer task schedules its own dismissal.
+                guard !Task.isCancelled else {
+                    panel.alphaValue = 1.0
+                    return
+                }
+
+                // The cursor landed on the toast while it was fading out.
+                // Bring it back rather than dismissing what was being read.
+                if let probe, probe(panel) {
+                    panel.alphaValue = 1.0
+                    wasHovered = true
+                    remaining = exitGrace
+                    continue
+                }
+
+                if panel.alphaValue <= 0.01 {
+                    panel.orderOut(nil)
+                }
+                return
             }
         }
     }
