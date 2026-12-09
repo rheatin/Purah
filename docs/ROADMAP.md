@@ -4,7 +4,7 @@ The order below is not "what would be fun to build". It is the order in which
 things stop a stranger from using Purah, then stop them from trusting it, then
 stop them from keeping it.
 
-Last reviewed: 2026-12-06 (v0.10.0)
+Last reviewed: 2026-12-09 (v0.10.3)
 
 ---
 
@@ -13,8 +13,8 @@ Last reviewed: 2026-12-06 (v0.10.0)
 | Area | State |
 |---|---|
 | Features | 10 built-in plugins (`Vitals`, `Notes`, `Music`, `Shelf`, `Scripts`, `Calendar`, `Todos`, `Terminal`, `Clipboard`, `AI`), 4 built-in themes (`Liquid Native`, `Sheikah Slate`, `Daylight Paper`, `Tactile Studio`), Cross-Pod Handoff ("Send to…" right-click submenus + edge rail-bar drops across built-in and external plugins), themed context menus with submenus and keyboard navigation, mouse-first Profile & Theme quick-switchers, per-CLI AI harness settings, `purah://` URL scheme, and native macOS `AppIntents` |
-| Quality | 1,560+ tests across 171 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, inward drawer dropdowns, and motion tokens, 2x Retina theme visual acceptance tests, and an isolated CI `phys_footprint` + idle CPU budget gate |
-| Distribution | Pinned self-signed certificate (`SigningIdentity.lock`), on a self-hosted Homebrew tap (`rheatin/tap/purah`). Grants survive updates and `brew` installs cleanly; **a DMG download from the website still hits Gatekeeper** |
+| Quality | 1,560+ tests across 171 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, inward drawer dropdowns, and motion tokens, 2x Retina theme visual acceptance tests, and an isolated CI `phys_footprint` + idle CPU budget gate. The ratchets are now at zero: no built-in plugin view hardcodes a corner radius, and no test suite writes the shared `UserDefaults` |
+| Distribution | Pinned self-signed certificate (`SigningIdentity.lock`), on a self-hosted Homebrew tap (`rheatin/tap/purah`). Grants survive updates and `brew` installs cleanly; `release-info.json` now publishes `signingCertFingerprint`, so the updater catches a certificate migration before downloading instead of quitting into a failed install. **A DMG download from the website still hits Gatekeeper** |
 | Ecosystem | Clean ABI `1` (`1...1`) zero-dependency C-ABI Swift & JS plugin SDKs (`Examples/PurahExamplePlugin`, `Examples/PurahExampleJSPlugin`, `PurahExternalThemeSDK.swift`) with additive `handoff.receive` / `handoff.send` support plus bilingual developer guides. `PluginCatalogService.catalogURL` is live at [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`, with `ReleaseMirror` failover and `SHA-256` verification), hosting **Obsidian Mono** as the official example theme. Third-party plugins install from local Swift packages, prebuilt `.dylib`s, Git URLs, or one-click scaffold templates |
 | Trust | Permission matrix, risk classification, checksums, SHA-256 dylib staging before `dlopen`, AI workspace traversal & backup secret redaction, and per-permission install-time review (`SecurityConfirmationSheet`) for all sideloaded packages, `.dylib`s, and Git installs |
 | Localization | `en`, `zh-Hans`, and `zh-Hant` are 100% complete (including context menus and onboarding presets) and locked in sync by `LocalizationTests`; incomplete partial locales have been removed |
@@ -127,6 +127,18 @@ Last reviewed: 2026-12-06 (v0.10.0)
 - [ ] **3.4 Community plugin directory** — expand `Purah-Market` beyond the
       official example theme (`obsidian-mono`) with curated community plugins
       and themes.
+- [x] **3.5 Maintenance hardening (v0.10.3)** — completed: `release-info.json`
+      may carry per-language `localizedReleaseNotes` (`en`, `zh-Hans`,
+      `zh-Hant`) with a language fallback chain, and `release.sh` gained
+      `--notes-en-file` / `--notes-zh-file` / `--notes-zh-hant-file`. Script
+      Runway actions choose their own timeout (15s / 60s / 5m / no limit) and a
+      flooded command reports truncated output instead of presenting its last
+      four lines as the whole run. A toast pauses its auto-dismiss while the
+      pointer is over it, without giving up click-through. The three largest
+      files were split with no behavior change: `PurahWorkspaceStore` into
+      profile, rail-ordering and onboarding extensions,
+      `HardwareVitalsDrawerView` into tab and sheet-grammar files, and
+      `PluginMarketplaceView` into its four sheets.
 
 ---
 
