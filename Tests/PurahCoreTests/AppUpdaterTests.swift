@@ -763,6 +763,174 @@ struct AppUpdaterTests {
         #expect(decoded.localizedReleaseNotes == original.localizedReleaseNotes)
         #expect(decoded.releaseNotes(for: .traditionalChinese) == "繁體")
     }
+
+    // MARK: - Signing Certificate Migration
+
+    private static let localCertificate = String(repeating: "a1", count: 20)
+    private static let migratedCertificate = String(repeating: "b2", count: 20)
+
+    private static func signedManifestJSON(
+        signingCertFingerprint: String?,
+        sha256: String? = String(repeating: "ab", count: 32)
+    ) -> String {
+        let cert = signingCertFingerprint.map { ",\n          \"signingCertFingerprint\": \"\($0)\"" } ?? ""
+        let digest = sha256.map { ",\n          \"sha256\": \"\($0)\"" } ?? ""
+        return """
+        {
+          "version": "9.9.9",
+          "releaseNotes": "notes",
+          "downloadURL": "https://example.com/Purah-v9.9.9-macOS.zip"\(digest)\(cert)
+        }
+        """
+    }
+
+    @Test("A release signed by the same certificate still updates in place")
+    func testMatchingCertificateOffersInstall() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_match")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            manifestProvider: StubUpdateProvider(
+                statusCode: 200,
+                json: Self.signedManifestJSON(signingCertFingerprint: Self.localCertificate)
+            ),
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { _ in },
+            defaults: defaults
+        )
+        await updater.checkForUpdates(force: true)
+
+        guard case .updateAvailable(let release) = updater.state else {
+            Issue.record("Expected updateAvailable, got \(updater.state)")
+            return
+        }
+        #expect(release.version == "9.9.9")
+    }
+
+    @Test("A certificate migration is caught before anything is downloaded")
+    func testCertificateMigrationRequiresManualInstall() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_mismatch")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var openedURLs: [URL] = []
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            manifestProvider: StubUpdateProvider(
+                statusCode: 200,
+                json: Self.signedManifestJSON(signingCertFingerprint: Self.migratedCertificate)
+            ),
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { openedURLs.append($0) },
+            defaults: defaults
+        )
+        await updater.checkForUpdates(force: true)
+
+        guard case .manualUpdateRequired(let release, let reason) = updater.state else {
+            Issue.record("Expected manualUpdateRequired, got \(updater.state)")
+            return
+        }
+        #expect(reason == .signingCertificateChanged)
+        #expect(release.version == "9.9.9")
+        #expect(openedURLs.isEmpty, "The dialog must offer the download, not open a browser on its own")
+    }
+
+    @Test("A legacy manifest with no certificate keeps installing automatically")
+    func testMissingRemoteCertificateKeepsInstallPath() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_legacy")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            manifestProvider: StubUpdateProvider(
+                statusCode: 200,
+                json: Self.signedManifestJSON(signingCertFingerprint: nil)
+            ),
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { _ in },
+            defaults: defaults
+        )
+        await updater.checkForUpdates(force: true)
+
+        guard case .updateAvailable = updater.state else {
+            Issue.record("Expected updateAvailable for a legacy manifest, got \(updater.state)")
+            return
+        }
+    }
+
+    @Test("An install request for a migrated release re-checks instead of downloading")
+    func testInstallRequestStopsOnCertificateMigration() async throws {
+        let suite = TestDefaults.uniqueName("updater_cert_preflight")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var openedURLs: [URL] = []
+        let updater = AppUpdaterManager(
+            currentVersion: "1.0.0",
+            bundleURL: URL(fileURLWithPath: "/tmp/PurahTest.app"),
+            expectedTeamIdentifier: nil,
+            expectedCertificateFingerprint: Self.localCertificate,
+            openURL: { openedURLs.append($0) },
+            defaults: defaults
+        )
+        let release = AppReleaseInfo(
+            version: "9.9.9",
+            releaseNotes: "notes",
+            downloadURL: try #require(URL(string: "https://example.com/Purah-v9.9.9-macOS.zip")),
+            sha256: String(repeating: "ab", count: 32),
+            signingCertFingerprint: Self.migratedCertificate
+        )
+
+        await updater.downloadAndInstall(release: release)
+
+        guard case .manualUpdateRequired(_, let reason) = updater.state else {
+            Issue.record("Expected manualUpdateRequired, got \(updater.state)")
+            return
+        }
+        #expect(reason == .signingCertificateChanged)
+        #expect(openedURLs.isEmpty, "A migration must not bounce the person to a browser mid-download")
+    }
+
+    @Test("signingCertFingerprint decodes only when it is a usable digest")
+    func testSigningCertificateFingerprintDecoding() throws {
+        let url = URL(string: "https://example.com/Purah.zip")!
+
+        let withoutField = try JSONDecoder().decode(AppReleaseInfo.self, from: Data("""
+        {"version":"1.0.0","releaseNotes":"n","downloadURL":"https://example.com/Purah.zip"}
+        """.utf8))
+        #expect(withoutField.signingCertFingerprint == nil)
+        #expect(withoutField.normalizedSigningCertFingerprint == nil)
+
+        let uppercase = try JSONDecoder().decode(AppReleaseInfo.self, from: Data("""
+        {"version":"1.0.0","releaseNotes":"n","downloadURL":"https://example.com/Purah.zip",
+         "signingCertFingerprint":"E015C86EEB0FA90DFEDDD963199897B155F1FFC1"}
+        """.utf8))
+        #expect(uppercase.normalizedSigningCertFingerprint == "e015c86eeb0fa90dfeddd963199897b155f1ffc1")
+
+        // A malformed digest must read as "not published", not as a mismatch
+        // that would push every client into a manual install.
+        let shortDigest = AppReleaseInfo(
+            version: "1.0.0",
+            releaseNotes: "n",
+            downloadURL: url,
+            signingCertFingerprint: "abc123"
+        )
+        #expect(shortDigest.signingCertFingerprint == "abc123")
+        #expect(shortDigest.normalizedSigningCertFingerprint == nil)
+
+        let nonHex = AppReleaseInfo(
+            version: "1.0.0",
+            releaseNotes: "n",
+            downloadURL: url,
+            signingCertFingerprint: String(repeating: "z", count: 40)
+        )
+        #expect(nonHex.normalizedSigningCertFingerprint == nil)
+    }
 }
 
 private final class CountingManifestProvider: UpdateManifestProviding, @unchecked Sendable {

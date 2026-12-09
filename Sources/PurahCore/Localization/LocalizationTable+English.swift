@@ -1055,6 +1055,7 @@ extension LocalizationTables {
         "updater.installFailed": "The last update could not be installed: %@",
         "updater.manualOnly": "This release does not publish a checksum, so there is nothing to verify the download against. Install it from the release page.",
         "updater.manualOnlyUnsigned": "This build cannot install the update by itself. Download the new version from the release page.",
+        "updater.manualOnlyCertificate": "Purah's signing certificate changed, so this update has to be installed by hand once. macOS keeps your Calendar and Reminders grants afterwards, and automatic updates resume with the next release.",
         "updater.unsignedBuildNote": "Purah is distributed ad-hoc signed, so the download is verified against its published checksum rather than a developer certificate.",
         "updater.button.download": "Download Update",
         "updater.idle": "Ready to check for updates.",

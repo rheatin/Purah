@@ -185,7 +185,9 @@ struct LocalizationTests {
             // +10: localized onboarding rig presets including Starter Essentials.
             // +2: bounded clipboard hover preview truncation caption and lineCountPlus label.
             // +4: Vitals process list pause/resume tooltips, paused summary, and paused badge.
-            .traditionalChinese: 1181
+            // +1: the updater explains a signing-certificate migration before
+            // it downloads anything.
+            .traditionalChinese: 1182
         ]
 
         for (language, expected) in pinnedCoverage {

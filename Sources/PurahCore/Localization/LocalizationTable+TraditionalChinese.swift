@@ -693,6 +693,7 @@ extension LocalizationTables {
         "updater.installFailed": "上次更新未能安裝：%@",
         "updater.manualOnly": "此版本未發佈校驗和，無法驗證下載內容。請前往發佈頁面手動安裝。",
         "updater.manualOnlyUnsigned": "目前建置無法自行安裝更新。請前往發佈頁面下載新版本。",
+        "updater.manualOnlyCertificate": "Purah 的簽名憑證已更換，這次需要手動安裝一次。之後 macOS 會保留行事曆與提醒事項權限，並在下一個版本恢復自動更新。",
         "updater.unsignedBuildNote": "Purah 採用 ad-hoc 簽章分發，因此下載內容將對照發佈的校驗和進行驗證，而非開發者憑證。",
         "updater.idle": "準備就緒，可以檢查更新。",
         "updater.downloadingPercent": "正在下載… %d%%",

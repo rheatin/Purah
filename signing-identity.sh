@@ -126,3 +126,32 @@ purah_require_pinned_identity() {
         return 1
     fi
 }
+
+# SHA-1 of the leaf certificate a signed bundle actually carries.
+#
+# Read from the bundle rather than from the identity listing, because the bundle
+# is what ships: this is the digest macOS binds every TCC grant to, and the
+# value the in-app updater compares against `signingCertFingerprint` in
+# `release-info.json` before it dares to replace the app. Empty for an ad-hoc
+# bundle, which has no certificate at all.
+purah_bundle_certificate_fingerprint() {
+    local bundle="${1:-}"
+    [ -n "$bundle" ] && [ -e "$bundle" ] || return 0
+
+    # Absolute before anything changes directory: callers pass a repo-relative
+    # path, and `cd` into the scratch dir would otherwise make it unresolvable.
+    local bundle_path
+    bundle_path="$(cd "$(dirname "$bundle")" 2>/dev/null && printf '%s/%s' "$PWD" "$(basename "$bundle")")" || return 0
+    [ -e "$bundle_path" ] || return 0
+
+    local workdir fingerprint=""
+    workdir="$(mktemp -d)" || return 0
+    # codesign writes `codesign0` into the working directory, so it runs there
+    # rather than in the caller's.
+    ( cd "$workdir" && /usr/bin/codesign -d --extract-certificates "$bundle_path" >/dev/null 2>&1 ) || true
+    if [ -f "$workdir/codesign0" ]; then
+        fingerprint="$(shasum -a 1 "$workdir/codesign0" | awk '{print $1}' | tr 'A-F' 'a-f')"
+    fi
+    rm -rf "$workdir"
+    printf '%s' "$fingerprint"
+}

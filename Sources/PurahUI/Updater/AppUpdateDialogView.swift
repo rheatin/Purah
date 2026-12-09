@@ -95,7 +95,7 @@ public struct AppUpdateDialogView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
 
-                case .updateAvailable(let release), .manualUpdateRequired(let release):
+                case .updateAvailable(let release), .manualUpdateRequired(let release, _):
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("updater.newVersion".localized)
@@ -111,10 +111,8 @@ public struct AppUpdateDialogView: View {
                                 .cornerRadius(4)
                         }
 
-                        if case .manualUpdateRequired = updater.state {
-                            Text(release.normalizedSHA256 == nil
-                                 ? "updater.manualOnly".localized
-                                 : "updater.manualOnlyUnsigned".localized)
+                        if case .manualUpdateRequired(_, let reason) = updater.state {
+                            Text(Self.manualOnlyNote(for: reason))
                                 .font(tokens.bodyFont(size: 10, weight: .regular))
                                 .foregroundColor(tokens.hudSecondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -228,7 +226,7 @@ public struct AppUpdateDialogView: View {
                         }
                     }
 
-                case .manualUpdateRequired(let release):
+                case .manualUpdateRequired(let release, _):
                     primaryActionButton("updater.button.download".localized) {
                         NSWorkspace.shared.open(release.downloadURL)
                     }
@@ -293,6 +291,20 @@ public struct AppUpdateDialogView: View {
         Rectangle()
             .fill(tokens.hairlineBorder)
             .frame(height: max(0.5, CGFloat(tokens.geometry.borderWidth)))
+    }
+
+    /// Why this release has to be installed by hand. Each reason is a different
+    /// fact the person can act on, so they get different sentences rather than
+    /// one vague "cannot install" line.
+    static func manualOnlyNote(for reason: ManualUpdateReason) -> String {
+        switch reason {
+        case .missingChecksum:
+            return "updater.manualOnly".localized
+        case .signingCertificateChanged:
+            return "updater.manualOnlyCertificate".localized
+        case .unsupportedBuild:
+            return "updater.manualOnlyUnsigned".localized
+        }
     }
 
     private func primaryActionButton(_ title: String, action: @escaping () -> Void) -> some View {

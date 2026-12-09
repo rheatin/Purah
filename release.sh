@@ -562,6 +562,21 @@ REMOTE_REPO_URL=$(git config --get remote.origin.url | sed 's/\.git$//' | sed 's
 DOWNLOAD_URL="${REMOTE_REPO_URL}/releases/download/${TAG_NAME}/${DMG_FILENAME}"
 
 RELEASE_INFO_PATH="${DIST_DIR}/release-info.json"
+
+# The identity macOS binds every TCC grant to, read back from the bundle that
+# ships. Emitted so a client can recognise a certificate migration *before* it
+# downloads 9.6 MB and quits into an install it cannot complete. An ad-hoc
+# release omits the field, which leaves older clients on their existing path.
+APP_SIGNING_CERT_FINGERPRINT="$(purah_bundle_certificate_fingerprint "$APP_PATH")"
+SIGNING_CERT_JSON=""
+if [ -n "$APP_SIGNING_CERT_FINGERPRINT" ]; then
+    SIGNING_CERT_JSON=",
+  \"signingCertFingerprint\": \"${APP_SIGNING_CERT_FINGERPRINT}\""
+    echo -e "   └── Signing certificate: ${APP_SIGNING_CERT_FINGERPRINT}"
+else
+    echo -e "   └── ${YELLOW}No signing certificate in the bundle; clients keep the old update path.${RESET}"
+fi
+
 cat <<EOF > "$RELEASE_INFO_PATH"
 {
   "version": "${VERSION}",
@@ -569,7 +584,7 @@ cat <<EOF > "$RELEASE_INFO_PATH"
   "releaseNotes": $(python3 -c 'import json, sys; print(json.dumps(sys.stdin.read()))' < "$NOTES_PATH"),
   "downloadURL": "${DOWNLOAD_URL}",
   "isMandatory": false,
-  "sha256": "${DMG_SHA256}"${LOCALIZED_NOTES_JSON}
+  "sha256": "${DMG_SHA256}"${SIGNING_CERT_JSON}${LOCALIZED_NOTES_JSON}
 }
 EOF
 echo -e "${GREEN}✓ Created updater metadata: ${RELEASE_INFO_PATH}${RESET}\n"

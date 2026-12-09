@@ -1055,6 +1055,7 @@ extension LocalizationTables {
         "updater.installFailed": "上次更新未能安装：%@",
         "updater.manualOnly": "此版本未发布校验和，无法验证下载内容。请前往发布页面手动安装。",
         "updater.manualOnlyUnsigned": "当前构建无法自行安装更新。请前往发布页面下载新版本。",
+        "updater.manualOnlyCertificate": "Purah 的签名证书已更换，这次需要手动安装一次。之后 macOS 会保留日历与提醒事项权限，并在下一个版本恢复自动更新。",
         "updater.unsignedBuildNote": "Purah 采用 ad-hoc 签名分发，因此下载内容将对照发布的校验和进行验证，而非开发者证书。",
         "updater.button.download": "下载更新",
         "updater.idle": "准备就绪，可以检查更新。",

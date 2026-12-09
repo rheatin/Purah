@@ -20,6 +20,16 @@ public struct AppReleaseInfo: Codable, Sendable, Equatable {
     /// user; it just cannot be installed automatically.
     public let sha256: String?
 
+    /// The signing certificate this release was published with, as the SHA-1
+    /// of its DER leaf certificate.
+    ///
+    /// macOS binds Calendar/Reminders/Microphone grants to that certificate, so
+    /// a release signed by a *different* one cannot safely replace an installed
+    /// copy: the swap would succeed and every grant would re-prompt. The
+    /// updater compares this with its own certificate before downloading, and
+    /// older manifests that omit it keep working.
+    public let signingCertFingerprint: String?
+
     /// Per-language release notes, keyed by BCP-47-ish language tag
     /// (`"en"`, `"zh-Hans"`, `"zh-Hant"`, or a bare `"zh"`).
     ///
@@ -36,7 +46,8 @@ public struct AppReleaseInfo: Codable, Sendable, Equatable {
         downloadURL: URL,
         isMandatory: Bool = false,
         sha256: String? = nil,
-        localizedReleaseNotes: [String: String]? = nil
+        localizedReleaseNotes: [String: String]? = nil,
+        signingCertFingerprint: String? = nil
     ) {
         self.version = version
         self.releaseDate = releaseDate
@@ -45,6 +56,7 @@ public struct AppReleaseInfo: Codable, Sendable, Equatable {
         self.isMandatory = isMandatory
         self.sha256 = sha256.map { $0.lowercased() }
         self.localizedReleaseNotes = localizedReleaseNotes
+        self.signingCertFingerprint = signingCertFingerprint.map { $0.lowercased() }
     }
 
     /// A manifest missing `isMandatory` or `releaseDate` is still a release we
@@ -62,6 +74,24 @@ public struct AppReleaseInfo: Codable, Sendable, Equatable {
             [String: String].self,
             forKey: .localizedReleaseNotes
         )
+        signingCertFingerprint = try container.decodeIfPresent(
+            String.self,
+            forKey: .signingCertFingerprint
+        )?.lowercased()
+    }
+
+    /// The published certificate digest, if it is genuinely usable: 40 hex
+    /// characters, nothing else. A manifest with a truncated or non-hex value
+    /// is treated as having published none, so a malformed field cannot force
+    /// every client into a manual install.
+    public var normalizedSigningCertFingerprint: String? {
+        guard let signingCertFingerprint else { return nil }
+        let trimmed = signingCertFingerprint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.count == 40,
+              trimmed.allSatisfy({ $0.isHexDigit }) else {
+            return nil
+        }
+        return trimmed
     }
 
     /// Release notes in the language the app is showing, falling back along the
