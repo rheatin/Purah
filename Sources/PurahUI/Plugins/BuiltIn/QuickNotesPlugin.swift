@@ -464,7 +464,7 @@ public struct NotesPluginSettingsView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(tokens.hudPrimaryInk.opacity(0.06))
-                                    .cornerRadius(4)
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                                 Spacer()
 
@@ -483,11 +483,11 @@ public struct NotesPluginSettingsView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
                             .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                     .fill(tokens.hudPrimaryInk.opacity(0.025))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                     .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
                             )
                         }
@@ -505,9 +505,9 @@ public struct NotesPluginSettingsView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(tokens.hudPrimaryInk.opacity(0.05))
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                 .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                         )
 
@@ -527,7 +527,7 @@ public struct NotesPluginSettingsView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(canAddTag ? palette.primaryAccent : tokens.hudSecondaryInk.opacity(0.4))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.plain)
                         .disabled(!canAddTag)

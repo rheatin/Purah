@@ -266,9 +266,9 @@ public struct ScriptsPluginSettingsView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(tokens.hudPrimaryInk.opacity(0.05))
-            .cornerRadius(6)
+            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                     .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
             )
     }
@@ -312,9 +312,9 @@ public struct ScriptsPluginSettingsView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(tokens.hudPrimaryInk.opacity(0.05))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                         .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                 )
             }
@@ -389,7 +389,7 @@ public struct ScriptsPluginSettingsView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(canDraft ? palette.primaryAccent : tokens.hudPrimaryInk.opacity(0.1))
-                            .cornerRadius(5)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.tactile)
                     .disabled(!canDraft)
@@ -400,9 +400,9 @@ public struct ScriptsPluginSettingsView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(tokens.hudPrimaryInk.opacity(0.05))
-            .cornerRadius(6)
+            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                     .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
             )
 
@@ -545,9 +545,9 @@ public struct ScriptsPluginSettingsView: View {
                         }
                         .padding(9)
                         .background(tokens.hudPrimaryInk.opacity(0.025))
-                        .cornerRadius(7)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
                         )
 
@@ -607,16 +607,16 @@ public struct ScriptsPluginSettingsView: View {
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 2)
                                                 .background(tokens.hudPrimaryInk.opacity(0.06))
-                                                .cornerRadius(4)
+                                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 7)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                                 .fill(isIncluded ? palette.primaryAccent.opacity(0.10) : tokens.hudPrimaryInk.opacity(0.025))
                                         )
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                                 .stroke(isIncluded ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isIncluded ? 1.2 : 0.8)
                                         )
                                     }
@@ -652,9 +652,9 @@ public struct ScriptsPluginSettingsView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(tokens.hudPrimaryInk.opacity(0.04))
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                 .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.8)
                         )
                     }
@@ -678,9 +678,9 @@ public struct ScriptsPluginSettingsView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(isAddingAction ? tokens.hudPrimaryInk.opacity(0.05) : palette.primaryAccent.opacity(0.12))
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                 .stroke(isAddingAction ? palette.borderColor.opacity(0.3) : palette.primaryAccent.opacity(0.35), lineWidth: 0.8)
                         )
                     }
@@ -758,7 +758,7 @@ public struct ScriptsPluginSettingsView: View {
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(newActionName.trimmingCharacters(in: .whitespaces).isEmpty || newScriptContent.trimmingCharacters(in: .whitespaces).isEmpty ? tokens.hudPrimaryInk.opacity(0.1) : palette.primaryAccent)
-                                        .cornerRadius(6)
+                                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                                 }
                                 .buttonStyle(.tactile)
                                 .disabled(newActionName.trimmingCharacters(in: .whitespaces).isEmpty || newScriptContent.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -773,9 +773,9 @@ public struct ScriptsPluginSettingsView: View {
                         }
                         .padding(10)
                         .background(tokens.hudPrimaryInk.opacity(0.025))
-                        .cornerRadius(8)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
                         )
                     }
@@ -806,7 +806,7 @@ public struct ScriptsPluginSettingsView: View {
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 2)
                                         .background(tokens.hudPrimaryInk.opacity(0.08))
-                                        .cornerRadius(4)
+                                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                                     Image(systemName: action.showNotification ? "bell.fill" : "bell.slash")
                                         .font(.system(size: 9))
@@ -823,7 +823,7 @@ public struct ScriptsPluginSettingsView: View {
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 2)
                                             .background(tokens.hudPrimaryInk.opacity(0.08))
-                                            .cornerRadius(4)
+                                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                                             .help("runway.timeout.help".localized)
                                             .accessibilityLabel(
                                                 Text("\("runway.timeout.title".localized): \(timeoutLabel(for: seconds))")
@@ -932,7 +932,7 @@ public struct ScriptsPluginSettingsView: View {
                                                     .padding(.horizontal, 8)
                                                     .padding(.vertical, 4)
                                                     .background(tokens.hudPrimaryInk.opacity(0.04))
-                                                    .cornerRadius(6)
+                                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                                             }
                                             .buttonStyle(.tactile)
 
@@ -963,7 +963,7 @@ public struct ScriptsPluginSettingsView: View {
                                                     .padding(.horizontal, 9)
                                                     .padding(.vertical, 4)
                                                     .background(isEditSaveDisabled ? tokens.hudPrimaryInk.opacity(0.1) : palette.primaryAccent)
-                                                    .cornerRadius(6)
+                                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                                             }
                                             .buttonStyle(.tactile)
                                             .disabled(isEditSaveDisabled)
@@ -974,11 +974,11 @@ public struct ScriptsPluginSettingsView: View {
                                 }
                             }
                             .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                     .fill(tokens.hudPrimaryInk.opacity(0.025))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                     .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
                             )
                         }

@@ -526,7 +526,7 @@ public struct CalendarPluginSettingsView: View {
                 }
                 .padding(8)
                 .background(tokens.warningAccent.opacity(0.12))
-                .cornerRadius(8)
+                .cornerRadius(CGFloat(tokens.geometry.cardRadius))
             }
 
             // Card 1: Timeline Overflow & Rail Capacity
@@ -565,11 +565,11 @@ public struct CalendarPluginSettingsView: View {
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 5)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                 .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
                                         )
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                 .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
                                         )
                                 }
@@ -614,9 +614,9 @@ public struct CalendarPluginSettingsView: View {
                         }
                         .padding(9)
                         .background(tokens.recessedWellFill.opacity(0.55))
-                        .cornerRadius(7)
+                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                                 .stroke(tokens.cardBorder, lineWidth: 0.8)
                         )
                     }
@@ -664,11 +664,11 @@ public struct CalendarPluginSettingsView: View {
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 4)
                                             .background(
-                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                     .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
                                             )
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                                     .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
                                             )
                                     }

@@ -228,9 +228,9 @@ public struct TerminalPluginSettingsView: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(tokens.hudPrimaryInk.opacity(0.04))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                     .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.8)
                             )
                         }
@@ -283,7 +283,7 @@ public struct TerminalPluginSettingsView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(palette.primaryAccent.opacity(0.12))
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                         Text(state.isProcessRunning ? "Active & Running (Metal GPU)" : "Exited")
                             .font(.system(size: 10, weight: .medium, design: .rounded))
@@ -293,9 +293,9 @@ public struct TerminalPluginSettingsView: View {
                     }
                     .padding(8)
                     .background(tokens.hudPrimaryInk.opacity(0.03))
-                    .cornerRadius(7)
+                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                             .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
                     )
 
@@ -312,9 +312,9 @@ public struct TerminalPluginSettingsView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(tokens.hudPrimaryInk.opacity(0.05))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                     .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                             )
                         }

@@ -565,11 +565,11 @@ public struct AIAssistantPluginSettingsView: View {
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .fill(palette.surfaceBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                 .stroke(palette.borderColor.opacity(0.35), lineWidth: 1.0)
         )
     }
@@ -581,9 +581,9 @@ public struct AIAssistantPluginSettingsView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(tokens.hudPrimaryInk.opacity(0.05))
-            .cornerRadius(6)
+            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                     .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
             )
     }
@@ -620,11 +620,11 @@ public struct AIAssistantPluginSettingsView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                             .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                     .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                                     .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.5 : 0.8)
                             )
                         }
@@ -679,8 +679,8 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(tokens.successAccent.opacity(0.12))
-                            .cornerRadius(4)
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(tokens.successAccent.opacity(0.3), lineWidth: 0.6))
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            .overlay(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius)).stroke(tokens.successAccent.opacity(0.3), lineWidth: 0.6))
                         } else {
                             HStack(spacing: 3) {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -693,8 +693,8 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(tokens.warningAccent.opacity(0.12))
-                            .cornerRadius(4)
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(tokens.warningAccent.opacity(0.3), lineWidth: 0.6))
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            .overlay(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius)).stroke(tokens.warningAccent.opacity(0.3), lineWidth: 0.6))
                         }
                     }
                     Text("ai.settings.appleBlurb".localized)
@@ -732,8 +732,8 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.vertical, 3.5)
                             .background(tokens.warningAccent.opacity(0.15))
                             .foregroundColor(tokens.warningAccent)
-                            .cornerRadius(5)
-                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(tokens.warningAccent.opacity(0.3), lineWidth: 0.8))
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            .overlay(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius)).stroke(tokens.warningAccent.opacity(0.3), lineWidth: 0.8))
                         }
                         .buttonStyle(.plain)
                     }
@@ -741,7 +741,7 @@ public struct AIAssistantPluginSettingsView: View {
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(tokens.warningAccent.opacity(0.06))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
 
             HStack(spacing: 5) {
@@ -755,8 +755,8 @@ public struct AIAssistantPluginSettingsView: View {
         }
         .padding(10)
         .background(palette.secondaryAccent.opacity(0.08))
-        .cornerRadius(8)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.secondaryAccent.opacity(0.2), lineWidth: 0.8))
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius)).stroke(palette.secondaryAccent.opacity(0.2), lineWidth: 0.8))
     }
 
     // MARK: - Local CLI Panel
@@ -787,11 +787,11 @@ public struct AIAssistantPluginSettingsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .fill(isSelected ? palette.primaryAccent.opacity(0.15) : tokens.hudPrimaryInk.opacity(0.03))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.8)
                         )
                         .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
@@ -817,7 +817,7 @@ public struct AIAssistantPluginSettingsView: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(tokens.warningAccent.opacity(0.08))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
             HStack(spacing: 8) {
                 Text("ai.settings.executablePath".localized)
@@ -850,9 +850,9 @@ public struct AIAssistantPluginSettingsView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(tokens.hudPrimaryInk.opacity(0.06))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                     )
                 }
@@ -900,9 +900,9 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(palette.primaryAccent.opacity(0.10))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                     .stroke(palette.primaryAccent.opacity(0.45), lineWidth: 0.8)
                             )
                         }
@@ -925,9 +925,9 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(tokens.hudPrimaryInk.opacity(0.06))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                     .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                             )
                         }
@@ -1010,9 +1010,9 @@ public struct AIAssistantPluginSettingsView: View {
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background((isFound ? tokens.successAccent : tokens.warningAccent).opacity(0.10))
-            .cornerRadius(6)
+            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                     .stroke((isFound ? tokens.successAccent : tokens.warningAccent).opacity(0.25), lineWidth: 0.8)
             )
         }
@@ -1160,11 +1160,11 @@ public struct AIAssistantPluginSettingsView: View {
             .padding(.vertical, 4.5)
             .frame(maxWidth: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .fill(isSelected ? palette.primaryAccent.opacity(0.12) : tokens.hudPrimaryInk.opacity(0.035))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                     .stroke(isSelected ? palette.primaryAccent.opacity(0.6) : palette.borderColor.opacity(0.2), lineWidth: 0.8)
             )
             .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
@@ -1193,11 +1193,11 @@ public struct AIAssistantPluginSettingsView: View {
                 .padding(.vertical, 4.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .fill(isSelected ? palette.primaryAccent.opacity(0.12) : tokens.hudPrimaryInk.opacity(0.035))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                         .stroke(isSelected ? palette.primaryAccent.opacity(0.6) : palette.borderColor.opacity(0.2), lineWidth: 0.8)
                 )
                 .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
@@ -1305,9 +1305,9 @@ public struct AIAssistantPluginSettingsView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 5)
                     .background(tokens.hudPrimaryInk.opacity(0.06))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
                     )
                     .foregroundColor(tokens.hudPrimaryInk)
@@ -1335,9 +1335,9 @@ public struct AIAssistantPluginSettingsView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 5)
                     .background(palette.primaryAccent.opacity(0.12))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(palette.primaryAccent.opacity(0.3), lineWidth: 0.8)
                     )
                     .foregroundColor(palette.primaryAccent)
@@ -1421,9 +1421,9 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                     .padding(9)
                     .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(7)
+                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                             .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
                     )
                 }
@@ -1440,7 +1440,7 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.vertical, 1.5)
                             .background(palette.primaryAccent.opacity(0.14))
                             .foregroundColor(palette.primaryAccent)
-                            .cornerRadius(4)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
 
                     Spacer()
@@ -1460,9 +1460,9 @@ public struct AIAssistantPluginSettingsView: View {
                         .padding(.vertical, 4.5)
                         .background(palette.primaryAccent.opacity(0.14))
                         .foregroundColor(palette.primaryAccent)
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                 .stroke(palette.primaryAccent.opacity(0.3), lineWidth: 0.8)
                         )
                     }
@@ -1552,9 +1552,9 @@ public struct AIAssistantPluginSettingsView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(tokens.hudPrimaryInk.opacity(0.05))
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 4)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.6)
                     )
                     .foregroundColor(tokens.hudSecondaryInk)
@@ -1638,22 +1638,22 @@ public struct AIAssistantPluginSettingsView: View {
                     .frame(minHeight: 80, maxHeight: 150)
                     .padding(6)
                     .background(tokens.hudPrimaryInk.opacity(0.04))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                             .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.8)
                     )
                 }
                 .padding(8)
                 .background(tokens.hudPrimaryInk.opacity(0.025))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
         }
         .padding(8)
         .background(tokens.hudPrimaryInk.opacity(0.03))
-        .cornerRadius(7)
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
         )
     }
@@ -1692,9 +1692,9 @@ public struct AIAssistantPluginSettingsView: View {
                 .frame(minHeight: 70, maxHeight: 120)
                 .padding(6)
                 .background(tokens.hudPrimaryInk.opacity(0.04))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                         .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.8)
                 )
 
@@ -1730,9 +1730,9 @@ public struct AIAssistantPluginSettingsView: View {
         }
         .padding(10)
         .background(palette.primaryAccent.opacity(0.06))
-        .cornerRadius(8)
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(palette.primaryAccent.opacity(0.25), lineWidth: 0.8)
         )
     }
@@ -1790,7 +1790,7 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                     .padding(10)
                     .background(tokens.hudPrimaryInk.opacity(0.03))
-                    .cornerRadius(8)
+                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
                 }
 
                 Divider().opacity(0.4)
@@ -1831,7 +1831,7 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3.5)
                             .background(tokens.hudPrimaryInk.opacity(0.06))
-                            .cornerRadius(5)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.plain)
 
@@ -1850,7 +1850,7 @@ public struct AIAssistantPluginSettingsView: View {
                             .padding(.vertical, 3.5)
                             .background(palette.primaryAccent.opacity(0.18))
                             .foregroundColor(palette.primaryAccent)
-                            .cornerRadius(5)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1871,7 +1871,7 @@ public struct AIAssistantPluginSettingsView: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(tokens.hudPrimaryInk.opacity(0.025))
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     } else {
                         VStack(spacing: 6) {
                             ForEach(state.mcpServers) { server in
@@ -1932,7 +1932,7 @@ public struct AIAssistantPluginSettingsView: View {
                     .foregroundColor(tokens.dangerAccent.opacity(0.75))
                     .frame(width: 20, height: 20)
                     .background(tokens.dangerAccent.opacity(0.08))
-                    .cornerRadius(4)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
             .buttonStyle(.plain)
             .help("help.deleteMCPServer".localized)
@@ -1940,9 +1940,9 @@ public struct AIAssistantPluginSettingsView: View {
         }
         .padding(8)
         .background(tokens.hudPrimaryInk.opacity(0.035))
-        .cornerRadius(6)
+        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                 .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
         )
     }
@@ -2029,9 +2029,9 @@ public struct AIAssistantPluginSettingsView: View {
         }
         .padding(10)
         .background(palette.primaryAccent.opacity(0.06))
-        .cornerRadius(8)
+        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 .stroke(palette.primaryAccent.opacity(0.25), lineWidth: 0.8)
         )
     }
@@ -2055,7 +2055,7 @@ public struct AIAssistantPluginSettingsView: View {
                                 .padding(.vertical, 1.5)
                                 .background(palette.primaryAccent.opacity(0.14))
                                 .foregroundColor(palette.primaryAccent)
-                                .cornerRadius(4)
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                     }
 
@@ -2087,7 +2087,7 @@ public struct AIAssistantPluginSettingsView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(tokens.hudPrimaryInk.opacity(0.06))
-                        .cornerRadius(5)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
 
@@ -2104,7 +2104,7 @@ public struct AIAssistantPluginSettingsView: View {
                         .padding(.vertical, 4)
                         .background(palette.primaryAccent.opacity(0.15))
                         .foregroundColor(palette.primaryAccent)
-                        .cornerRadius(5)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
 
@@ -2124,7 +2124,7 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                     .padding(8)
                     .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
 
                 // Discovered Skills List
@@ -2140,7 +2140,7 @@ public struct AIAssistantPluginSettingsView: View {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(6)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 } else {
                     VStack(spacing: 6) {
                         ForEach(state.localSkills) { skill in
@@ -2160,7 +2160,7 @@ public struct AIAssistantPluginSettingsView: View {
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(tokens.hudPrimaryInk.opacity(0.02))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
         }
     }
@@ -2214,9 +2214,9 @@ public struct AIAssistantPluginSettingsView: View {
         }
         .padding(8)
         .background(tokens.hudPrimaryInk.opacity(0.025))
-        .cornerRadius(6)
+        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                 .stroke(tokens.hudPrimaryInk.opacity(0.06), lineWidth: 0.8)
         )
         .help(skill.directoryPath)
@@ -2275,7 +2275,7 @@ public struct AIAssistantPluginSettingsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(tokens.hudPrimaryInk.opacity(0.03))
-        .cornerRadius(5)
+        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
     }
 
     private func browseForSkillDirectory() {
@@ -2378,11 +2378,11 @@ public struct AIAssistantPluginSettingsView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 5)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                             .fill(isSelected ? palette.primaryAccent.opacity(0.15) : tokens.hudPrimaryInk.opacity(0.035))
                                     )
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                             .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.8)
                                     )
                                     .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
@@ -2405,7 +2405,7 @@ public struct AIAssistantPluginSettingsView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
                     .background(tokens.hudPrimaryInk.opacity(0.04))
-                    .cornerRadius(5)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                     Spacer()
 
@@ -2431,9 +2431,9 @@ public struct AIAssistantPluginSettingsView: View {
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(tokens.warningAccent.opacity(0.08))
-                .cornerRadius(6)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                         .stroke(tokens.warningAccent.opacity(0.25), lineWidth: 0.8)
                 )
             }

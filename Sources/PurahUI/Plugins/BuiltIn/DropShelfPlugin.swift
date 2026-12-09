@@ -322,11 +322,11 @@ public struct ShelfPluginSettingsView: View {
                     }
                     .padding(9)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                             .fill(tokens.controlFill.opacity(0.55))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                             .stroke(tokens.cardBorder, lineWidth: 0.8)
                     )
 
@@ -342,7 +342,7 @@ public struct ShelfPluginSettingsView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(tokens.controlFill.opacity(0.55))
-                        .cornerRadius(6)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
                         Spacer()
 
@@ -359,9 +359,9 @@ public struct ShelfPluginSettingsView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(tokens.warningAccent.opacity(0.1))
-                            .cornerRadius(6)
+                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
                                     .stroke(tokens.warningAccent.opacity(0.25), lineWidth: 0.8)
                             )
                         }
