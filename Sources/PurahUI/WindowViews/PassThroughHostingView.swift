@@ -3,10 +3,31 @@ import AppKit
 import SwiftUI
 import PurahCore
 
-public final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
+@MainActor
+public protocol PurahHoverPrimableView: AnyObject {
+    func primeHoverTrackingIfNeeded(at windowPoint: NSPoint?)
+    func teardownPrimedHoverTracking()
+}
+
+private final class PassThroughTrackingProxy: NSResponder {
+    var onMouseMoved: ((NSEvent) -> Void)?
+    var onMouseExited: ((NSEvent) -> Void)?
+
+    override func mouseMoved(with event: NSEvent) {
+        onMouseMoved?(event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onMouseExited?(event)
+    }
+}
+
+public final class PassThroughHostingView<Content: View>: NSHostingView<Content>, PurahHoverPrimableView {
     public let edge: MountEdge
     public let store: PurahWorkspaceStore
+    private let trackingProxy = PassThroughTrackingProxy()
     private var trackingArea: NSTrackingArea?
+    private var isHostHoverPrimed: Bool = false
 
     // High-performance geometry snapshot cache to eliminate redundant layout solvers on hitTest
     private struct GeometrySnapshotCache {
@@ -33,6 +54,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         self.store = store
         super.init(rootView: rootView)
         self.sizingOptions = []
+        configureTrackingProxy()
     }
 
     public required init(rootView: Content) {
@@ -40,10 +62,20 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         self.store = PurahWorkspaceStore()
         super.init(rootView: rootView)
         self.sizingOptions = []
+        configureTrackingProxy()
     }
 
     @MainActor public required dynamic init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func configureTrackingProxy() {
+        trackingProxy.onMouseMoved = { [weak self] event in
+            self?.handlePassThroughMouseMoved(with: event)
+        }
+        trackingProxy.onMouseExited = { [weak self] event in
+            self?.handlePassThroughMouseExited(with: event)
+        }
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -58,11 +90,112 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         let area = NSTrackingArea(
             rect: bounds,
             options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
+            owner: trackingProxy,
             userInfo: nil
         )
         addTrackingArea(area)
         self.trackingArea = area
+    }
+
+    public func primeHoverTrackingIfNeeded(at windowPoint: NSPoint? = nil) {
+        guard let win = self.window, !win.ignoresMouseEvents else { return }
+        let winPoint = windowPoint ?? win.mouseLocationOutsideOfEventStream
+        guard bounds.contains(convert(winPoint, from: nil)) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let windowNumber = win.windowNumber
+        let needsHostPrime = !isHostHoverPrimed
+
+        func walk(_ view: NSView) {
+            let trackable = view as? any PurahActiveHoverTrackable
+            let shouldPrimeView = if let trackable {
+                !trackable.isPointerInside
+            } else {
+                needsHostPrime
+            }
+            if shouldPrimeView {
+                for area in view.trackingAreas {
+                    if area.owner === trackingProxy { continue }
+                    guard area.options.contains(.activeAlways),
+                          area.options.contains(.mouseEnteredAndExited) else {
+                        continue
+                    }
+                    let effectiveRect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+                    guard !effectiveRect.isEmpty else { continue }
+                    let winRect = view.convert(effectiveRect, to: nil)
+                    guard winRect.contains(winPoint) else { continue }
+
+                    if let enterEvent = NSEvent.enterExitEvent(
+                        with: .mouseEntered,
+                        location: winPoint,
+                        modifierFlags: [],
+                        timestamp: now,
+                        windowNumber: windowNumber,
+                        context: nil,
+                        eventNumber: 0,
+                        trackingNumber: 0,
+                        userData: nil
+                    ) {
+                        (area.owner as? NSResponder)?.mouseEntered(with: enterEvent)
+                    }
+                }
+            }
+            for sub in view.subviews {
+                walk(sub)
+            }
+        }
+        walk(self)
+        isHostHoverPrimed = true
+    }
+
+    public func teardownPrimedHoverTracking() {
+        func resetTrackables(_ view: NSView) {
+            if let trackable = view as? any PurahActiveHoverTrackable, trackable.isPointerInside {
+                trackable.resetHoverState()
+            }
+            for sub in view.subviews {
+                resetTrackables(sub)
+            }
+        }
+        resetTrackables(self)
+
+        guard isHostHoverPrimed else { return }
+        isHostHoverPrimed = false
+        let win = self.window
+        let winPoint = win?.mouseLocationOutsideOfEventStream ?? NSPoint(x: -1, y: -1)
+        let now = ProcessInfo.processInfo.systemUptime
+        let windowNumber = win?.windowNumber ?? 0
+
+        for area in self.trackingAreas {
+            if area.owner === trackingProxy { continue }
+            guard area.options.contains(.activeAlways),
+                  area.options.contains(.mouseEnteredAndExited) else {
+                continue
+            }
+            if let exitEvent = NSEvent.enterExitEvent(
+                with: .mouseExited,
+                location: winPoint,
+                modifierFlags: [],
+                timestamp: now,
+                windowNumber: windowNumber,
+                context: nil,
+                eventNumber: 0,
+                trackingNumber: 0,
+                userData: nil
+            ) {
+                (area.owner as? NSResponder)?.mouseExited(with: exitEvent)
+            }
+        }
+    }
+
+    private func setPanelIgnoresMouseEvents(_ shouldIgnore: Bool, at windowPoint: NSPoint? = nil) {
+        guard let panel = self.window as? NSPanel else { return }
+        guard panel.ignoresMouseEvents != shouldIgnore else { return }
+        panel.ignoresMouseEvents = shouldIgnore
+        if shouldIgnore {
+            teardownPrimedHoverTracking()
+        } else {
+            primeHoverTrackingIfNeeded(at: windowPoint)
+        }
     }
 
     private func updateCacheIfNeeded() {
@@ -145,26 +278,20 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         if isSculptStripMode {
             let isInsideSculptStrip = RailSpatialEngine.isPointInsideSculptorStrip(winPoint, bounds: bounds, edge: edge)
             if isInsideSculptStrip {
-                if let panel = self.window as? NSPanel {
-                    panel.ignoresMouseEvents = false
-                }
+                setPanelIgnoresMouseEvents(false, at: winPoint)
                 super.scrollWheel(with: event)
-            } else if let panel = self.window as? NSPanel {
-                panel.ignoresMouseEvents = true
+            } else {
+                setPanelIgnoresMouseEvents(true)
             }
             return
         }
 
         if isPointInInteractiveDrawer(winPoint) {
-            if let panel = self.window as? NSPanel {
-                panel.ignoresMouseEvents = false
-            }
+            setPanelIgnoresMouseEvents(false, at: winPoint)
             super.scrollWheel(with: event)
         } else {
             // Cursor in transparent region outside cards: do not swallow scroll events, switch to click-through immediately
-            if let panel = self.window as? NSPanel {
-                panel.ignoresMouseEvents = true
-            }
+            setPanelIgnoresMouseEvents(true)
         }
     }
 
@@ -178,9 +305,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             super.rightMouseDown(with: event)
         } else {
             // Cursor in transparent region outside cards: do not intercept context menus, switch to click-through immediately
-            if let panel = self.window as? NSPanel {
-                panel.ignoresMouseEvents = true
-            }
+            setPanelIgnoresMouseEvents(true)
         }
     }
 
@@ -201,7 +326,17 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
     }
 
     public override func mouseMoved(with event: NSEvent) {
+        if !isHostHoverPrimed {
+            primeHoverTrackingIfNeeded(at: event.locationInWindow)
+        }
         super.mouseMoved(with: event)
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+    }
+
+    private func handlePassThroughMouseMoved(with event: NSEvent) {
         guard !store.isRailsFrozen else { return }
 
         // Forward to mouse monitor for unified hover-dwell, push-force, and exit-grace evaluation
@@ -210,8 +345,9 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         let winPoint = event.locationInWindow
         if isSculptStripMode {
             let isInsideSculptStrip = RailSpatialEngine.isPointInsideSculptorStrip(winPoint, bounds: bounds, edge: edge)
-            if let panel = self.window as? NSPanel {
-                panel.ignoresMouseEvents = !isInsideSculptStrip
+            setPanelIgnoresMouseEvents(!isInsideSculptStrip, at: winPoint)
+            if isInsideSculptStrip, !isHostHoverPrimed {
+                primeHoverTrackingIfNeeded(at: winPoint)
             }
             return
         }
@@ -222,24 +358,19 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         let isOnRail = (edge == .right) ? (winPoint.x >= bounds.maxX - barW) : (winPoint.x <= bounds.minX + barW)
         let isInsideCard = isPointInInteractiveDrawer(winPoint)
 
-        if let panel = self.window as? NSPanel {
-            if isOnRail || isInsideCard {
-                if panel.ignoresMouseEvents {
-                    panel.ignoresMouseEvents = false
-                }
-            } else {
-                // When cursor leaves cards and rails into transparent empty space:
-                // Switch window to ignoresMouseEvents = true so scroll, right-click, and taps pass 100% through to underlying apps
-                if !panel.ignoresMouseEvents {
-                    panel.ignoresMouseEvents = true
-                }
+        if isOnRail || isInsideCard {
+            setPanelIgnoresMouseEvents(false, at: winPoint)
+            if !isHostHoverPrimed {
+                primeHoverTrackingIfNeeded(at: winPoint)
             }
+        } else {
+            // When cursor leaves cards and rails into transparent empty space:
+            // Switch window to ignoresMouseEvents = true so scroll, right-click, and taps pass 100% through to underlying apps
+            setPanelIgnoresMouseEvents(true)
         }
     }
 
-    public override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-
+    private func handlePassThroughMouseExited(with event: NSEvent) {
         // A drag in flight leaves the panel; the monitor keeps the rail awake instead.
         guard !isLeftButtonHeld else { return }
 
@@ -259,10 +390,10 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             }
         }
 
-        if let panel = self.window as? NSPanel {
-            if !panel.ignoresMouseEvents {
-                panel.ignoresMouseEvents = true
-            }
+        if let panel = self.window as? NSPanel, !panel.ignoresMouseEvents {
+            setPanelIgnoresMouseEvents(true)
+        } else {
+            teardownPrimedHoverTracking()
         }
     }
 
@@ -271,9 +402,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         let bounds = self.bounds
         if isSculptStripMode {
             if RailSpatialEngine.isPointInsideSculptorStrip(point, bounds: bounds, edge: edge) {
-                if let panel = self.window as? NSPanel, panel.ignoresMouseEvents {
-                    panel.ignoresMouseEvents = false
-                }
+                setPanelIgnoresMouseEvents(false)
                 return super.hitTest(point)
             }
             return nil
