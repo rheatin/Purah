@@ -7,6 +7,33 @@ import SwiftUI
 @testable import PurahUI
 @testable import PurahApp
 
+/// Serializes cross-suite access to `ClipboardHoverPreviewController.shared` when Swift Testing
+/// runs `HoverPreviewControllerTests` concurrently with `ClipboardPluginTests`.
+@MainActor
+enum HoverPreviewControllerTestGate {
+    private static var isLocked = false
+    private static var waiters: [CheckedContinuation<Void, Never>] = []
+
+    static func withLock<T>(_ operation: @MainActor () async throws -> T) async rethrows -> T {
+        if isLocked {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        } else {
+            isLocked = true
+        }
+        defer {
+            if waiters.isEmpty {
+                isLocked = false
+            } else {
+                let next = waiters.removeFirst()
+                next.resume()
+            }
+        }
+        return try await operation()
+    }
+}
+
 @Suite("Hover Preview Controller & Aperture Sizing Tests", .serialized)
 @MainActor
 struct HoverPreviewControllerTests {
@@ -194,164 +221,168 @@ struct HoverPreviewControllerTests {
     }
 
     @Test("ClipboardHoverPreviewController togglePin places visible panel inside screen across themes and shelf files")
-    func testControllerTogglePinVisibilityAndFrame() throws {
-        let tmpDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("purah_hover_ctrl_test_\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
+    func testControllerTogglePinVisibilityAndFrame() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            let tmpDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("purah_hover_ctrl_test_\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
 
-        let (binaryShelfFile, _) = try makeTestShelfFile(
-            in: tmpDir,
-            name: "archive.bin",
-            ext: "bin",
-            content: Data([0x00, 0x01, 0x02, 0xFF, 0xFE])
-        )
+            let (binaryShelfFile, _) = try makeTestShelfFile(
+                in: tmpDir,
+                name: "archive.bin",
+                ext: "bin",
+                content: Data([0x00, 0x01, 0x02, 0xFF, 0xFE])
+            )
 
-        let defaults = TestDefaults.make(TestDefaults.uniqueName("hover_preview_ctrl"))
-        let store = PurahWorkspaceStore(userDefaults: defaults)
-        let originalThemeId = ThemeManager.shared.activeThemePackId
-        defer {
-            ClipboardHoverPreviewController.shared.forceHide()
-            ThemeManager.shared.selectThemePack(id: originalThemeId)
-        }
-
-        let item = ClipboardItem(
-            id: "ctrl-text-1",
-            type: .text("QuickLook preview content\nSecond line\nThird line")
-        )
-        let shortItem = ClipboardItem(id: "ctrl-short-1", type: .text("hi"))
-        let longSingleLineItem = ClipboardItem(
-            id: "ctrl-long-1",
-            type: .text(String(repeating: "abcdef0123456789 ", count: 40))
-        )
-        let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-
-        for (label, testItem) in [("multiLine", item), ("short", shortItem), ("longSingleLine", longSingleLineItem)] {
-            for themeId in Self.allThemeIds {
-                ThemeManager.shared.selectThemePack(id: themeId)
+            let defaults = TestDefaults.make(TestDefaults.uniqueName("hover_preview_ctrl"))
+            let store = PurahWorkspaceStore(userDefaults: defaults)
+            let originalThemeId = ThemeManager.shared.activeThemePackId
+            defer {
                 ClipboardHoverPreviewController.shared.forceHide()
-                ClipboardHoverPreviewController.shared.togglePin(
-                    item: testItem,
-                    edge: .right,
-                    palette: ThemeManager.shared.palette,
-                    drawerWidth: 360,
-                    store: store
-                )
-                RunLoop.main.run(until: Date().addingTimeInterval(0.25))
-                let insetFrame = store.activePreviewScreenFrame
-                #expect(insetFrame != nil)
-                if let insetFrame {
-                    let panelFrame = insetFrame.insetBy(dx: 28.0, dy: 20.0)
-                    #expect(panelFrame.width >= 260 && panelFrame.width <= 400,
-                            "label=\(label) theme=\(themeId) panelFrame.width=\(panelFrame.width) out of range")
-                    #expect(panelFrame.height >= 100 && panelFrame.height <= 460,
-                            "label=\(label) theme=\(themeId) panelFrame.height=\(panelFrame.height) out of range")
-                    #expect(visibleRect.contains(panelFrame),
-                            "label=\(label) theme=\(themeId) panelFrame=\(panelFrame) outside visibleRect=\(visibleRect)")
+                ThemeManager.shared.selectThemePack(id: originalThemeId)
+            }
 
-                    if let actualPanel = NSApp.windows.compactMap({ $0 as? NSPanel }).first(where: {
-                        $0.isVisible && $0.level == NSWindow.Level(NSWindow.Level.floating.rawValue + 1) && $0.frame == panelFrame
-                    }) {
-                        let cvBounds = actualPanel.contentView?.bounds ?? .zero
-                        var hasPixel = false
-                        var cornerAlpha: CGFloat = -1
-                        if let cv = actualPanel.contentView,
-                           cvBounds.width > 0, cvBounds.height > 0,
-                           let rep = cv.bitmapImageRepForCachingDisplay(in: cvBounds) {
-                            cv.cacheDisplay(in: cvBounds, to: rep)
-                            if let data = rep.bitmapData {
-                                let total = rep.bytesPerRow * rep.pixelsHigh
-                                var offset = 3
-                                while offset < total {
-                                    if data[offset] > 10 {
-                                        hasPixel = true
-                                        break
+            let item = ClipboardItem(
+                id: "ctrl-text-1",
+                type: .text("QuickLook preview content\nSecond line\nThird line")
+            )
+            let shortItem = ClipboardItem(id: "ctrl-short-1", type: .text("hi"))
+            let longSingleLineItem = ClipboardItem(
+                id: "ctrl-long-1",
+                type: .text(String(repeating: "abcdef0123456789 ", count: 40))
+            )
+            let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+            for (label, testItem) in [("multiLine", item), ("short", shortItem), ("longSingleLine", longSingleLineItem)] {
+                for themeId in Self.allThemeIds {
+                    ThemeManager.shared.selectThemePack(id: themeId)
+                    ClipboardHoverPreviewController.shared.forceHide()
+                    ClipboardHoverPreviewController.shared.togglePin(
+                        item: testItem,
+                        edge: .right,
+                        palette: ThemeManager.shared.palette,
+                        drawerWidth: 360,
+                        store: store
+                    )
+                    try await Task.sleep(for: .milliseconds(250))
+                    let insetFrame = store.activePreviewScreenFrame
+                    #expect(insetFrame != nil)
+                    if let insetFrame {
+                        let panelFrame = insetFrame.insetBy(dx: 28.0, dy: 20.0)
+                        #expect(panelFrame.width >= 260 && panelFrame.width <= 400,
+                                "label=\(label) theme=\(themeId) panelFrame.width=\(panelFrame.width) out of range")
+                        #expect(panelFrame.height >= 100 && panelFrame.height <= 460,
+                                "label=\(label) theme=\(themeId) panelFrame.height=\(panelFrame.height) out of range")
+                        #expect(visibleRect.contains(panelFrame),
+                                "label=\(label) theme=\(themeId) panelFrame=\(panelFrame) outside visibleRect=\(visibleRect)")
+
+                        if let actualPanel = NSApp.windows.compactMap({ $0 as? NSPanel }).first(where: {
+                            $0.isVisible && $0.level == NSWindow.Level(NSWindow.Level.floating.rawValue + 1) && $0.frame == panelFrame
+                        }) {
+                            let cvBounds = actualPanel.contentView?.bounds ?? .zero
+                            var hasPixel = false
+                            var cornerAlpha: CGFloat = -1
+                            if let cv = actualPanel.contentView,
+                               cvBounds.width > 0, cvBounds.height > 0,
+                               let rep = cv.bitmapImageRepForCachingDisplay(in: cvBounds) {
+                                cv.cacheDisplay(in: cvBounds, to: rep)
+                                if let data = rep.bitmapData {
+                                    let total = rep.bytesPerRow * rep.pixelsHigh
+                                    var offset = 3
+                                    while offset < total {
+                                        if data[offset] > 10 {
+                                            hasPixel = true
+                                            break
+                                        }
+                                        offset += 4
                                     }
-                                    offset += 4
                                 }
+                                cornerAlpha = rep.colorAt(x: 1, y: 1)?.alphaComponent ?? -1
                             }
-                            cornerAlpha = rep.colorAt(x: 1, y: 1)?.alphaComponent ?? -1
+                            #expect(actualPanel.hasShadow == true, "label=\(label) theme=\(themeId) must enable WindowServer shadow")
+                            #expect(actualPanel.alphaValue > 0.9, "label=\(label) theme=\(themeId) alphaValue=\(actualPanel.alphaValue)")
+                            #expect(hasPixel, "label=\(label) theme=\(themeId) actualPanel rendered zero visible pixels")
+                            #expect(cornerAlpha == 0, "label=\(label) theme=\(themeId) corner pixel (1,1) alpha=\(cornerAlpha) must be 0")
+                        } else {
+                            Issue.record("label=\(label) theme=\(themeId) could not find visible NSPanel at \(panelFrame)")
                         }
-                        #expect(actualPanel.hasShadow == true, "label=\(label) theme=\(themeId) must enable WindowServer shadow")
-                        #expect(actualPanel.alphaValue > 0.9, "label=\(label) theme=\(themeId) alphaValue=\(actualPanel.alphaValue)")
-                        #expect(hasPixel, "label=\(label) theme=\(themeId) actualPanel rendered zero visible pixels")
-                        #expect(cornerAlpha == 0, "label=\(label) theme=\(themeId) corner pixel (1,1) alpha=\(cornerAlpha) must be 0")
-                    } else {
-                        Issue.record("label=\(label) theme=\(themeId) could not find visible NSPanel at \(panelFrame)")
                     }
                 }
             }
-        }
 
-        // Also test Drop Shelf binary file pin path
-        ThemeManager.shared.selectThemePack(id: "tactile-studio")
-        ClipboardHoverPreviewController.shared.forceHide()
-        ClipboardHoverPreviewController.shared.togglePin(
-            shelfFile: binaryShelfFile,
-            edge: .left,
-            palette: ThemeManager.shared.palette,
-            drawerWidth: 360,
-            store: store
-        )
-        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
-        let shelfInsetFrame = store.activePreviewScreenFrame
-        #expect(shelfInsetFrame != nil)
-        if let shelfInsetFrame {
-            let panelFrame = shelfInsetFrame.insetBy(dx: 28.0, dy: 20.0)
-            #expect(panelFrame.width >= 260 && panelFrame.width <= 400)
-            #expect(panelFrame.height >= 100 && panelFrame.height <= 460)
-            #expect(visibleRect.contains(panelFrame))
+            // Also test Drop Shelf binary file pin path
+            ThemeManager.shared.selectThemePack(id: "tactile-studio")
+            ClipboardHoverPreviewController.shared.forceHide()
+            ClipboardHoverPreviewController.shared.togglePin(
+                shelfFile: binaryShelfFile,
+                edge: .left,
+                palette: ThemeManager.shared.palette,
+                drawerWidth: 360,
+                store: store
+            )
+            try await Task.sleep(for: .milliseconds(250))
+            let shelfInsetFrame = store.activePreviewScreenFrame
+            #expect(shelfInsetFrame != nil)
+            if let shelfInsetFrame {
+                let panelFrame = shelfInsetFrame.insetBy(dx: 28.0, dy: 20.0)
+                #expect(panelFrame.width >= 260 && panelFrame.width <= 400)
+                #expect(panelFrame.height >= 100 && panelFrame.height <= 460)
+                #expect(visibleRect.contains(panelFrame))
+            }
         }
     }
 
     @Test("ClipboardHoverPreviewController show() displays visible panel after dwell and resists stale hide completion")
     func testControllerShowAfterDwellAndRapidRetrigger() async throws {
-        let originalThemeId = ThemeManager.shared.activeThemePackId
-        defer {
+        try await HoverPreviewControllerTestGate.withLock {
+            let originalThemeId = ThemeManager.shared.activeThemePackId
+            defer {
+                ClipboardHoverPreviewController.shared.forceHide()
+                ThemeManager.shared.selectThemePack(id: originalThemeId)
+            }
+            ThemeManager.shared.selectThemePack(id: "liquid-native")
             ClipboardHoverPreviewController.shared.forceHide()
-            ThemeManager.shared.selectThemePack(id: originalThemeId)
-        }
-        ThemeManager.shared.selectThemePack(id: "liquid-native")
-        ClipboardHoverPreviewController.shared.forceHide()
 
-        let itemA = ClipboardItem(id: "hover-test-a", type: .text("Hover quicklook preview line 1\nLine 2"))
-        let itemB = ClipboardItem(id: "hover-test-b", type: .text("Second hover quicklook preview\nAnother line"))
+            let itemA = ClipboardItem(id: "hover-test-a", type: .text("Hover quicklook preview line 1\nLine 2"))
+            let itemB = ClipboardItem(id: "hover-test-b", type: .text("Second hover quicklook preview\nAnother line"))
 
-        ClipboardHoverPreviewController.shared.show(
-            item: itemA,
-            edge: .right,
-            palette: ThemeManager.shared.palette,
-            drawerWidth: 380,
-            dwell: 0.04
-        )
-        try await Task.sleep(for: .milliseconds(300))
+            ClipboardHoverPreviewController.shared.show(
+                item: itemA,
+                edge: .right,
+                palette: ThemeManager.shared.palette,
+                drawerWidth: 380,
+                dwell: 0.04
+            )
+            try await Task.sleep(for: .milliseconds(300))
 
-        // Trigger hide() and then immediately re-show itemB during the hide fade window
-        ClipboardHoverPreviewController.shared.hide()
-        try await Task.sleep(for: .milliseconds(160))
-        ClipboardHoverPreviewController.shared.show(
-            item: itemB,
-            edge: .right,
-            palette: ThemeManager.shared.palette,
-            drawerWidth: 380,
-            dwell: 0.04
-        )
-        try await Task.sleep(for: .milliseconds(350))
+            // Trigger hide() and then immediately re-show itemB during the hide fade window
+            ClipboardHoverPreviewController.shared.hide()
+            try await Task.sleep(for: .milliseconds(160))
+            ClipboardHoverPreviewController.shared.show(
+                item: itemB,
+                edge: .right,
+                palette: ThemeManager.shared.palette,
+                drawerWidth: 380,
+                dwell: 0.04
+            )
+            try await Task.sleep(for: .milliseconds(350))
 
-        let panels = NSApp.windows.compactMap { $0 as? NSPanel }.filter {
-            $0.isVisible && $0.level == NSWindow.Level(NSWindow.Level.floating.rawValue + 1)
-        }
-        #expect(!panels.isEmpty, "Expected hover preview panel to stay visible after rapid hide->show")
-        if let p = panels.first {
-            // AppKit's NSPanel defaults to hidesOnDeactivate = true, which hides
-            // non-activating panels and suppresses orderFrontRegardless() whenever
-            // NSApp resigns active (e.g., after opening and closing Preferences)
-            // while Purah runs as an LSUIElement background accessory app.
-            #expect(p.hidesOnDeactivate == false, "ClipboardHoverPreviewController panel must set hidesOnDeactivate = false")
-            #expect(p.alphaValue > 0.9, "Expected hover preview panel alphaValue > 0.9, got \(p.alphaValue)")
-            #expect(p.frame.width >= 260 && p.frame.width <= 400)
-            #expect(p.frame.height >= 100 && p.frame.height <= 460)
+            let panels = NSApp.windows.compactMap { $0 as? NSPanel }.filter {
+                $0.isVisible && $0.level == NSWindow.Level(NSWindow.Level.floating.rawValue + 1)
+            }
+            #expect(!panels.isEmpty, "Expected hover preview panel to stay visible after rapid hide->show")
+            if let p = panels.first {
+                // AppKit's NSPanel defaults to hidesOnDeactivate = true, which hides
+                // non-activating panels and suppresses orderFrontRegardless() whenever
+                // NSApp resigns active (e.g., after opening and closing Preferences)
+                // while Purah runs as an LSUIElement background accessory app.
+                #expect(p.hidesOnDeactivate == false, "ClipboardHoverPreviewController panel must set hidesOnDeactivate = false")
+                #expect(p.alphaValue > 0.9, "Expected hover preview panel alphaValue > 0.9, got \(p.alphaValue)")
+                #expect(p.frame.width >= 260 && p.frame.width <= 400)
+                #expect(p.frame.height >= 100 && p.frame.height <= 460)
+            }
         }
     }
 
@@ -636,10 +667,97 @@ struct HoverPreviewControllerTests {
         try await Task.sleep(for: .milliseconds(25))
     }
 
+    /// Simulates a live pointer transition from `fromPoint` to `toPoint` without resetting
+    /// `ClipboardHoverPreviewController` or tearing down primed tracking areas between rows.
+    /// When `enterBeforeExit` is `true`, tracking areas containing `toPoint` receive `.mouseEntered`
+    /// in the same frame immediately before tracking areas containing `fromPoint` receive `.mouseExited`
+    /// (matching AppKit/SwiftUI top-down ordering on upward cursor movement from Row N+1 to Row N).
+    private func dispatchLiveVerticalTransition(
+        from fromPoint: NSPoint,
+        to toPoint: NSPoint,
+        enterBeforeExit: Bool,
+        in panel: NSPanel,
+        rootView: NSView
+    ) async throws {
+        let now = ProcessInfo.processInfo.systemUptime
+        var toEnter: [NSTrackingArea] = []
+        var toExit: [NSTrackingArea] = []
+
+        func classify(_ view: NSView) {
+            for area in view.trackingAreas {
+                guard area.options.contains(.activeAlways),
+                      area.options.contains(.mouseEnteredAndExited) else {
+                    continue
+                }
+                let effectiveRect = area.options.contains(.inVisibleRect)
+                    ? view.bounds.intersection(view.visibleRect)
+                    : area.rect
+                guard !effectiveRect.isEmpty else { continue }
+                let winRect = view.convert(effectiveRect, to: nil)
+                let wasInside = winRect.contains(fromPoint)
+                let isInside = winRect.contains(toPoint)
+                if isInside && !wasInside {
+                    toEnter.append(area)
+                } else if wasInside && !isInside {
+                    toExit.append(area)
+                }
+            }
+            for sub in view.subviews {
+                classify(sub)
+            }
+        }
+        classify(rootView)
+
+        func send(_ type: NSEvent.EventType, to areas: [NSTrackingArea], at location: NSPoint, eventNumber: Int) {
+            for area in areas {
+                let areaPtr = Unmanaged.passUnretained(area).toOpaque()
+                guard let event = NSEvent.enterExitEvent(
+                    with: type,
+                    location: location,
+                    modifierFlags: [],
+                    timestamp: now,
+                    windowNumber: panel.windowNumber,
+                    context: nil,
+                    eventNumber: eventNumber,
+                    trackingNumber: Int(bitPattern: areaPtr),
+                    userData: nil
+                ), let ownerResponder = area.owner as? NSResponder else {
+                    continue
+                }
+                if type == .mouseEntered {
+                    ownerResponder.mouseEntered(with: event)
+                } else {
+                    ownerResponder.mouseExited(with: event)
+                }
+            }
+        }
+
+        if enterBeforeExit {
+            send(.mouseEntered, to: toEnter, at: toPoint, eventNumber: 201)
+            send(.mouseExited, to: toExit, at: toPoint, eventNumber: 202)
+        } else {
+            send(.mouseExited, to: toExit, at: toPoint, eventNumber: 201)
+            send(.mouseEntered, to: toEnter, at: toPoint, eventNumber: 202)
+        }
+
+        try await dispatchInactiveHover(
+            at: toPoint,
+            in: panel,
+            rootView: rootView,
+            sendEnter: false
+        )
+    }
+
     // MARK: - Sub-case A: Drop Shelf hover over icon/filename & row in inactive LSUIElement app
 
     @Test("Sub-case A: Drop Shelf hover over icon/filename (DraggableShelfItemNSView) & row body in inactive non-activating panel")
     func testDropShelfHoverPreviewInInactiveNonActivatingPanel() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runDropShelfHoverPreviewInInactiveNonActivatingPanel()
+        }
+    }
+
+    private func runDropShelfHoverPreviewInInactiveNonActivatingPanel() async throws {
         ClipboardHoverPreviewController.shared.forceHide()
         defer { ClipboardHoverPreviewController.shared.forceHide() }
 
@@ -753,6 +871,12 @@ struct HoverPreviewControllerTests {
 
     @Test("Sub-case B: Clipboard card hover in inactive PassThroughHostingView with outer + inner .purahContextMenu overlays")
     func testClipboardCardHoverInPassThroughHostingView() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runClipboardCardHoverInPassThroughHostingView()
+        }
+    }
+
+    private func runClipboardCardHoverInPassThroughHostingView() async throws {
         ClipboardHoverPreviewController.shared.forceHide()
         defer { ClipboardHoverPreviewController.shared.forceHide() }
 
@@ -891,6 +1015,12 @@ struct HoverPreviewControllerTests {
 
     @Test("Sub-case C: ClipboardHoverPreviewController recovers when panel isVisible == true with alpha == 0 (Clipboard & Drop Shelf)")
     func testHoverPreviewControllerAlphaZeroShortCircuitAndFadeRace() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runHoverPreviewControllerAlphaZeroShortCircuitAndFadeRace()
+        }
+    }
+
+    private func runHoverPreviewControllerAlphaZeroShortCircuitAndFadeRace() async throws {
         ClipboardHoverPreviewController.shared.forceHide()
         defer { ClipboardHoverPreviewController.shared.forceHide() }
 
@@ -968,6 +1098,537 @@ struct HoverPreviewControllerTests {
         #expect(
             panel.isVisible == true && panel.alphaValue > 0.9,
             "Drop Shelf show(shelfFile:) must recover when panel.isVisible == true but alphaValue == 0.0 (got alpha=\(panel.alphaValue))"
+        )
+    }
+
+    // MARK: - Sub-case D: Multi-Row Hover Isolation (macOS 14+ clipsToBounds == false + .inVisibleRect regression)
+
+    /// Identifies the `ClipboardItem.id` owned by each `PurahActiveHoverNSView` once and caches by
+    /// view identity so spatial hover probes can verify exact card-to-preview correspondence without
+    /// relying on accessibility tree availability in headless/inactive panels.
+    private func resolveHoverViewItemMap(
+        in scrollView: NSScrollView,
+        cache: inout [ObjectIdentifier: String]
+    ) async throws -> [String: PurahActiveHoverNSView] {
+        let hoverViews = collectSubviews(in: scrollView).compactMap { $0 as? PurahActiveHoverNSView }
+            .filter { !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 10 && $0.bounds.height > 10 }
+
+        var byItemId: [String: PurahActiveHoverNSView] = [:]
+        for hv in hoverViews {
+            let oid = ObjectIdentifier(hv)
+            if let cachedId = cache[oid] {
+                byItemId[cachedId] = hv
+                continue
+            }
+            ClipboardHoverPreviewController.shared.forceHide()
+            hv.resetHoverState()
+            hv.onHover?(true)
+            try await Task.sleep(for: .milliseconds(160))
+            if let detectedId = ClipboardHoverPreviewController.shared.activeItemId {
+                cache[oid] = detectedId
+                byItemId[detectedId] = hv
+            }
+            hv.onHover?(false)
+            ClipboardHoverPreviewController.shared.forceHide()
+        }
+        return byItemId
+    }
+
+    @Test("Sub-case D1: Multi-row ClipboardFullDrawerView inside AmbientRailStripView isolates hover unscrolled, scrolled, and clipped-out")
+    func testMultiRowClipboardHoverIsolationInAmbientRailStripView() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runMultiRowClipboardHoverIsolationInAmbientRailStripView()
+        }
+    }
+
+    private func runMultiRowClipboardHoverIsolationInAmbientRailStripView() async throws {
+        ClipboardHoverPreviewController.shared.forceHide()
+        defer { ClipboardHoverPreviewController.shared.forceHide() }
+
+        let (service, cleanupService) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanupService() }
+
+        let suiteName = TestDefaults.uniqueName("hover_multirow_clip_rail")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let items: [ClipboardItem] = (0..<14).map { idx in
+            let repeated = String(repeating: "payload-\(idx)-abcdefghij ", count: 1 + (idx % 4) * 3)
+            return ClipboardItem(
+                id: "item-\(idx)",
+                type: .text("Item \(idx) :: \(repeated)")
+            )
+        }
+        for item in items.reversed() {
+            service.addItem(item)
+        }
+
+        let storage = ScopedPluginStorage(pluginId: "clipboard-multirow-rail", defaults: defaults)
+        let clipState = ClipboardPluginState(storage: storage, service: service)
+        clipState.items = items
+
+        let originalClipboardPlugin = PluginRegistry.shared.plugin(for: "clipboard")
+        let testClipboardPlugin = ClipboardPlugin(state: clipState)
+        PluginRegistry.shared.register(testClipboardPlugin)
+        defer {
+            if let originalClipboardPlugin {
+                PluginRegistry.shared.register(originalClipboardPlugin)
+            }
+        }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        if let idx = store.pods.firstIndex(where: { $0.id == "clipboard" }) {
+            store.pods[idx].isEnabled = true
+            store.pods[idx].edge = .left
+        }
+        store.activateDrawer(podId: "clipboard", itemId: nil)
+
+        let windowWidth: CGFloat = 420
+        let windowHeight: CGFloat = 1083
+        let rootView = AmbientRailStripView(edge: .left, store: store)
+            .ignoresSafeArea()
+            .environment(\.colorScheme, .dark)
+
+        let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: windowHeight)
+        let panelFrame = NSRect(x: visibleRect.minX, y: visibleRect.minY, width: windowWidth, height: windowHeight)
+        let panel = makeInactiveNonActivatingPanel(frame: panelFrame)
+
+        let hostingView = PassThroughHostingView(rootView: rootView, edge: .left, store: store)
+        hostingView.frame = NSRect(origin: .zero, size: panelFrame.size)
+        hostingView.wantsLayer = true
+        panel.contentView = hostingView
+        panel.orderFrontRegardless()
+        defer {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+
+        hostingView.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        forceUpdateAllTrackingAreas(in: hostingView)
+        try await Task.sleep(for: .milliseconds(200))
+
+        let rootForWalk = panel.contentView?.superview ?? hostingView
+        let scrollView = try #require(
+            collectSubviews(in: hostingView).compactMap({ $0 as? NSScrollView }).first,
+            "Expected NSScrollView inside ClipboardFullDrawerView"
+        )
+
+        var itemIdCache: [ObjectIdentifier: String] = [:]
+
+        func assertExactHover(
+            for itemId: String,
+            in itemMap: [String: PurahActiveHoverNSView],
+            scrollPhase: String
+        ) async throws {
+            let clipWinRect = scrollView.contentView.convert(scrollView.contentView.bounds, to: nil)
+            let targetView = try #require(
+                itemMap[itemId],
+                "[\(scrollPhase)] Expected materialized PurahActiveHoverNSView for \(itemId) (found: \(itemMap.keys.sorted()))"
+            )
+            let rawCardWinRect = targetView.convert(targetView.bounds, to: nil)
+            let visibleTargetRect = rawCardWinRect.intersection(clipWinRect)
+            #expect(
+                !visibleTargetRect.isEmpty,
+                "[\(scrollPhase)] Expected \(itemId) to intersect ScrollView clip rect \(clipWinRect) (raw=\(rawCardWinRect))"
+            )
+            let hoverPoint = NSPoint(x: visibleTargetRect.midX, y: visibleTargetRect.midY)
+
+            ClipboardHoverPreviewController.shared.forceHide()
+            hostingView.teardownPrimedHoverTracking()
+            try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+            try await Task.sleep(for: .milliseconds(40))
+
+            hostingView.primeHoverTrackingIfNeeded(at: hoverPoint)
+            try await dispatchInactiveHover(
+                at: hoverPoint,
+                in: panel,
+                rootView: rootForWalk,
+                sendEnter: true
+            )
+            try await Task.sleep(for: .milliseconds(220))
+
+            let hoverViews = collectSubviews(in: hostingView).compactMap { $0 as? PurahActiveHoverNSView }
+            let allHoverViewsClip = hoverViews.allSatisfy(\.clipsToBounds)
+            #expect(
+                allHoverViewsClip,
+                "[\(scrollPhase)] Every PurahActiveHoverNSView must enable clipsToBounds = true"
+            )
+            let enteredViews = hoverViews.filter(\.isPointerInside)
+            #expect(
+                enteredViews.count == 1,
+                "[\(scrollPhase)] Hovering \(itemId) at \(hoverPoint) must activate strictly 1 PurahActiveHoverNSView (got \(enteredViews.count))"
+            )
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == itemId,
+                "[\(scrollPhase)] Expected activeItemId == \(itemId), got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId))"
+            )
+        }
+
+        // 1. Unscrolled (scrollY = 0): hover Item 0, Item 3, Item 4
+        let unscrolledMap = try await resolveHoverViewItemMap(in: scrollView, cache: &itemIdCache)
+        for idx in [0, 3, 4] {
+            try await assertExactHover(for: "item-\(idx)", in: unscrolledMap, scrollPhase: "unscrolled")
+        }
+
+        // 1b. Live sequential vertical transition (Item 0 -> Item 1 -> Item 0) WITHOUT forceHide()
+        // or teardownPrimedHoverTracking() between steps, including upward motion where Row 0
+        // receives mouseEntered in the same frame before Row 1 receives mouseExited.
+        do {
+            let unscrolledClipWinRect = scrollView.contentView.convert(scrollView.contentView.bounds, to: nil)
+            let item0View = try #require(unscrolledMap["item-0"], "Expected materialized PurahActiveHoverNSView for item-0")
+            let item1View = try #require(unscrolledMap["item-1"], "Expected materialized PurahActiveHoverNSView for item-1")
+            let item0Rect = item0View.convert(item0View.bounds, to: nil).intersection(unscrolledClipWinRect)
+            let item1Rect = item1View.convert(item1View.bounds, to: nil).intersection(unscrolledClipWinRect)
+            #expect(!item0Rect.isEmpty && !item1Rect.isEmpty)
+            let item0Point = NSPoint(x: item0Rect.midX, y: item0Rect.midY)
+            let item1Point = NSPoint(x: item1Rect.midX, y: item1Rect.midY)
+
+            // Seed initial hover on Item 0 cleanly once
+            ClipboardHoverPreviewController.shared.forceHide()
+            hostingView.teardownPrimedHoverTracking()
+            try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+            try await Task.sleep(for: .milliseconds(40))
+
+            hostingView.primeHoverTrackingIfNeeded(at: item0Point)
+            try await dispatchInactiveHover(at: item0Point, in: panel, rootView: rootForWalk, sendEnter: true)
+            try await Task.sleep(for: .milliseconds(250))
+
+            let enteredAt0 = collectSubviews(in: hostingView).compactMap { $0 as? PurahActiveHoverNSView }.filter(\.isPointerInside)
+            let panelAt0 = findHoverPreviewPanel()
+            #expect(enteredAt0.count == 1, "[live-transition] Initial hover on item-0 must activate strictly 1 view (got \(enteredAt0.count))")
+            #expect(ClipboardHoverPreviewController.shared.activeItemId == "item-0")
+            #expect(panelAt0?.isVisible == true && (panelAt0?.alphaValue ?? 0) > 0.9)
+
+            // Downward live move: Item 0 -> Item 1 (no forceHide / no teardown)
+            try await dispatchLiveVerticalTransition(
+                from: item0Point,
+                to: item1Point,
+                enterBeforeExit: false,
+                in: panel,
+                rootView: rootForWalk
+            )
+            try await Task.sleep(for: .milliseconds(250))
+
+            let enteredAt1 = collectSubviews(in: hostingView).compactMap { $0 as? PurahActiveHoverNSView }.filter(\.isPointerInside)
+            let panelAt1 = findHoverPreviewPanel()
+            #expect(enteredAt1.count == 1, "[live-transition] Downward item-0 -> item-1 must activate strictly 1 view (got \(enteredAt1.count))")
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == "item-1",
+                "[live-transition] Downward item-0 -> item-1 must hand off activeItemId to item-1 (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+            )
+            #expect(
+                panelAt1?.isVisible == true && (panelAt1?.alphaValue ?? 0) > 0.9,
+                "[live-transition] Downward item-0 -> item-1 must keep preview panel visible (isVisible=\(panelAt1?.isVisible ?? false), alpha=\(panelAt1?.alphaValue ?? -1))"
+            )
+
+            // Upward live move: Item 1 -> Item 0 where Row 0 enters BEFORE Row 1 exits in the same frame
+            try await dispatchLiveVerticalTransition(
+                from: item1Point,
+                to: item0Point,
+                enterBeforeExit: true,
+                in: panel,
+                rootView: rootForWalk
+            )
+            try await Task.sleep(for: .milliseconds(250))
+
+            let enteredBackAt0 = collectSubviews(in: hostingView).compactMap { $0 as? PurahActiveHoverNSView }.filter(\.isPointerInside)
+            let panelBackAt0 = findHoverPreviewPanel()
+            #expect(enteredBackAt0.count == 1, "[live-transition] Upward item-1 -> item-0 must activate strictly 1 view (got \(enteredBackAt0.count))")
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == "item-0",
+                "[live-transition] Upward item-1 -> item-0 (enter before exit) must hand off activeItemId to item-0 (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+            )
+            #expect(
+                panelBackAt0?.isVisible == true && (panelBackAt0?.alphaValue ?? 0) > 0.9,
+                "[live-transition] Upward item-1 -> item-0 (enter before exit) must keep preview panel visible (isVisible=\(panelBackAt0?.isVisible ?? false), alpha=\(panelBackAt0?.alphaValue ?? -1))"
+            )
+        }
+
+        // 2. Scrolled (scrollY = 150pt): hover Item 2, Item 5, Item 6
+        let clipView = scrollView.contentView
+        let targetScrollY: CGFloat = clipView.isFlipped
+            ? 150.0
+            : max(0, (scrollView.documentView?.bounds.height ?? 500) - clipView.bounds.height - 150.0)
+        clipView.scroll(to: NSPoint(x: 0, y: targetScrollY))
+        scrollView.reflectScrolledClipView(clipView)
+        hostingView.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        forceUpdateAllTrackingAreas(in: hostingView)
+        try await Task.sleep(for: .milliseconds(200))
+
+        let scrolledMap = try await resolveHoverViewItemMap(in: scrollView, cache: &itemIdCache)
+        for idx in [2, 5, 6] {
+            try await assertExactHover(for: "item-\(idx)", in: scrolledMap, scrollPhase: "scrolled-150pt")
+        }
+
+        // 3. Clipped-out portion below ScrollView bottom edge must NOT trigger hover
+        let clipWinRect = clipView.convert(clipView.bounds, to: nil)
+        let scrolledHoverViews = collectSubviews(in: hostingView).compactMap { $0 as? PurahActiveHoverNSView }
+        let clippedCard = try #require(
+            scrolledHoverViews.first(where: { hv in
+                let winBounds = hv.convert(hv.bounds, to: nil)
+                return winBounds.minY < clipWinRect.minY - 2.0 && winBounds.maxY > clipWinRect.minY
+            }) ?? scrolledHoverViews.first(where: { hv in
+                let winBounds = hv.convert(hv.bounds, to: nil)
+                return winBounds.minY < clipWinRect.minY - 2.0
+            }),
+            "Expected at least one card extending below ScrollView bottom edge (clipWinRect=\(clipWinRect))"
+        )
+        let clippedWinBounds = clippedCard.convert(clippedCard.bounds, to: nil)
+        let clippedOutTop = min(clippedWinBounds.maxY, clipWinRect.minY)
+        let clippedOutPoint = NSPoint(
+            x: clippedWinBounds.midX,
+            y: (clippedWinBounds.minY + clippedOutTop) / 2.0
+        )
+        #expect(clippedOutPoint.y < clipWinRect.minY, "Probe point must lie strictly below ScrollView bottom edge")
+
+        ClipboardHoverPreviewController.shared.forceHide()
+        hostingView.teardownPrimedHoverTracking()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        try await Task.sleep(for: .milliseconds(40))
+
+        hostingView.primeHoverTrackingIfNeeded(at: clippedOutPoint)
+        try await dispatchInactiveHover(
+            at: clippedOutPoint,
+            in: panel,
+            rootView: rootForWalk,
+            sendEnter: true
+        )
+        try await Task.sleep(for: .milliseconds(220))
+
+        let hoverViewsAfterClippedProbe = collectSubviews(in: hostingView).compactMap { $0 as? PurahActiveHoverNSView }
+        let enteredAfterClippedProbe = hoverViewsAfterClippedProbe.filter(\.isPointerInside)
+        #expect(
+            enteredAfterClippedProbe.isEmpty,
+            "Hovering below ScrollView bottom edge over clipped-out card region must not trigger hover (got \(enteredAfterClippedProbe.count) active)"
+        )
+        #expect(
+            ClipboardHoverPreviewController.shared.activeItemId == nil,
+            "Hovering clipped-out card region must leave activeItemId == nil (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+        )
+    }
+
+    @Test("Sub-case D2: Multi-row DropShelfDrawerView (5 distinct files) isolates hover across DraggableShelfItemNSView and row body")
+    func testMultiRowDropShelfHoverIsolation() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runMultiRowDropShelfHoverIsolation()
+        }
+    }
+
+    private func runMultiRowDropShelfHoverIsolation() async throws {
+        ClipboardHoverPreviewController.shared.forceHide()
+        defer { ClipboardHoverPreviewController.shared.forceHide() }
+
+        let suiteName = TestDefaults.uniqueName("hover_multirow_shelf")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_hover_multirow_shelf_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        var shelfFiles: [ShelfFileItem] = []
+        for idx in 0..<5 {
+            let name = "shelf_file_\(idx).txt"
+            let content = Data("Distinct shelf preview body for file #\(idx)\nLine 2".utf8)
+            let url = tmpDir.appendingPathComponent(name)
+            try content.write(to: url)
+            shelfFiles.append(
+                ShelfFileItem(
+                    id: "shelf-file-\(idx)",
+                    name: name,
+                    sizeDescription: "\(content.count) B",
+                    fileExtension: "txt",
+                    filePath: url.path
+                )
+            )
+        }
+
+        let storage = ScopedPluginStorage(pluginId: "shelf-multirow-test", defaults: defaults)
+        let fileStorage = PurahPluginFileStorage(pluginId: "shelf-multirow-test", customBaseDirectory: tmpDir)
+        let shelfState = ShelfPluginState(storage: storage, fileStorage: fileStorage)
+        shelfState.files = shelfFiles
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let shelfRoot = DropShelfDrawerView(state: shelfState, store: store)
+            .frame(width: 340, height: 360)
+            .environment(\.colorScheme, .dark)
+
+        let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelFrame = NSRect(x: visibleRect.maxX - 360, y: visibleRect.midY - 180, width: 340, height: 360)
+        let panel = makeInactiveNonActivatingPanel(frame: panelFrame)
+
+        let hostingView = PassThroughHostingView(rootView: shelfRoot, edge: .right, store: store)
+        hostingView.frame = NSRect(origin: .zero, size: panelFrame.size)
+        hostingView.wantsLayer = true
+        panel.contentView = hostingView
+        panel.orderFrontRegardless()
+        defer {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+
+        hostingView.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        forceUpdateAllTrackingAreas(in: hostingView)
+        try await Task.sleep(for: .milliseconds(150))
+
+        let rootForWalk = panel.contentView?.superview ?? hostingView
+        let scrollView = try #require(
+            collectSubviews(in: hostingView).compactMap({ $0 as? NSScrollView }).first,
+            "Expected NSScrollView inside DropShelfDrawerView"
+        )
+        let rowDragViews = collectSubviews(in: scrollView).compactMap { $0 as? DraggableShelfItemNSView }
+        let rowHoverViews = collectSubviews(in: scrollView).compactMap { $0 as? PurahActiveHoverNSView }
+
+        #expect(rowDragViews.count == 5, "Expected 5 row DraggableShelfItemNSViews (got \(rowDragViews.count))")
+        #expect(rowHoverViews.count == 5, "Expected 5 row PurahActiveHoverNSViews (got \(rowHoverViews.count))")
+        let allDragViewsClip = rowDragViews.allSatisfy(\.clipsToBounds)
+        let allRowHoverViewsClip = rowHoverViews.allSatisfy(\.clipsToBounds)
+        #expect(allDragViewsClip, "Every DraggableShelfItemNSView must enable clipsToBounds = true")
+        #expect(allRowHoverViewsClip, "Every PurahActiveHoverNSView must enable clipsToBounds = true")
+
+        let file1DragView = try #require(rowDragViews.first(where: { $0.file.id == "shelf-file-1" }))
+        let file3DragView = try #require(rowDragViews.first(where: { $0.file.id == "shelf-file-3" }))
+
+        let file1WinRect = file1DragView.convert(file1DragView.bounds, to: nil)
+        let file1IconPoint = NSPoint(x: file1WinRect.midX, y: file1WinRect.midY)
+
+        let file3WinRect = file3DragView.convert(file3DragView.bounds, to: nil)
+        let file3RowBodyPoint = NSPoint(x: min(file3WinRect.maxX + 40, panelFrame.width - 60), y: file3WinRect.midY)
+
+        // 1. Hover File 1's icon/filename (DraggableShelfItemNSView)
+        ClipboardHoverPreviewController.shared.forceHide()
+        hostingView.teardownPrimedHoverTracking()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        try await Task.sleep(for: .milliseconds(40))
+
+        hostingView.primeHoverTrackingIfNeeded(at: file1IconPoint)
+        try await dispatchInactiveHover(
+            at: file1IconPoint,
+            in: panel,
+            rootView: rootForWalk,
+            sendEnter: true
+        )
+        try await Task.sleep(for: .milliseconds(250))
+
+        let activeDragViewsOnFile1 = rowDragViews.filter(\.isPointerInside)
+        let activeRowHoverViewsOnFile1 = rowHoverViews.filter(\.isPointerInside)
+        #expect(
+            activeDragViewsOnFile1.count == 1 && activeDragViewsOnFile1.first?.file.id == "shelf-file-1",
+            "Hovering File 1 icon/filename must activate strictly 1 DraggableShelfItemNSView for shelf-file-1 (got \(activeDragViewsOnFile1.map(\.file.id)))"
+        )
+        #expect(
+            activeRowHoverViewsOnFile1.count == 1,
+            "Hovering File 1 icon/filename must activate strictly 1 row PurahActiveHoverNSView (got \(activeRowHoverViewsOnFile1.count))"
+        )
+        #expect(
+            ClipboardHoverPreviewController.shared.activeItemId == "shelf-file-1",
+            "Hovering File 1 must preview shelf-file-1, never shelf-file-4 (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+        )
+
+        // 2. Hover File 3's row body (outside DraggableShelfItemNSView)
+        ClipboardHoverPreviewController.shared.forceHide()
+        hostingView.teardownPrimedHoverTracking()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        try await Task.sleep(for: .milliseconds(40))
+
+        hostingView.primeHoverTrackingIfNeeded(at: file3RowBodyPoint)
+        try await dispatchInactiveHover(
+            at: file3RowBodyPoint,
+            in: panel,
+            rootView: rootForWalk,
+            sendEnter: true
+        )
+        try await Task.sleep(for: .milliseconds(250))
+
+        let activeDragViewsOnFile3 = rowDragViews.filter(\.isPointerInside)
+        let activeRowHoverViewsOnFile3 = rowHoverViews.filter(\.isPointerInside)
+        #expect(
+            activeDragViewsOnFile3.isEmpty,
+            "Hovering File 3 row body outside icon/filename must activate 0 DraggableShelfItemNSViews (got \(activeDragViewsOnFile3.map(\.file.id)))"
+        )
+        #expect(
+            activeRowHoverViewsOnFile3.count == 1,
+            "Hovering File 3 row body must activate strictly 1 row PurahActiveHoverNSView (got \(activeRowHoverViewsOnFile3.count))"
+        )
+        #expect(
+            ClipboardHoverPreviewController.shared.activeItemId == "shelf-file-3",
+            "Hovering File 3 row body must preview shelf-file-3, never shelf-file-4 (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+        )
+
+        // 3. Live sequential vertical transition (shelf-file-1 -> shelf-file-2 -> shelf-file-1)
+        // WITHOUT forceHide() or teardownPrimedHoverTracking() between steps, including upward
+        // motion where Row 1 enters in the same frame before Row 2 exits.
+        let file2DragView = try #require(rowDragViews.first(where: { $0.file.id == "shelf-file-2" }))
+        let file2WinRect = file2DragView.convert(file2DragView.bounds, to: nil)
+        let file2IconPoint = NSPoint(x: file2WinRect.midX, y: file2WinRect.midY)
+
+        // Seed initial hover on shelf-file-1 cleanly once
+        ClipboardHoverPreviewController.shared.forceHide()
+        hostingView.teardownPrimedHoverTracking()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        try await Task.sleep(for: .milliseconds(40))
+
+        hostingView.primeHoverTrackingIfNeeded(at: file1IconPoint)
+        try await dispatchInactiveHover(at: file1IconPoint, in: panel, rootView: rootForWalk, sendEnter: true)
+        try await Task.sleep(for: .milliseconds(250))
+
+        let shelfPanelAt1 = findHoverPreviewPanel()
+        #expect(rowHoverViews.filter(\.isPointerInside).count == 1)
+        #expect(ClipboardHoverPreviewController.shared.activeItemId == "shelf-file-1")
+        #expect(shelfPanelAt1?.isVisible == true && (shelfPanelAt1?.alphaValue ?? 0) > 0.9)
+
+        // Downward live move: shelf-file-1 -> shelf-file-2 (no forceHide / no teardown)
+        try await dispatchLiveVerticalTransition(
+            from: file1IconPoint,
+            to: file2IconPoint,
+            enterBeforeExit: false,
+            in: panel,
+            rootView: rootForWalk
+        )
+        try await Task.sleep(for: .milliseconds(250))
+
+        let shelfEnteredAt2 = rowHoverViews.filter(\.isPointerInside)
+        let shelfDragAt2 = rowDragViews.filter(\.isPointerInside)
+        let shelfPanelAt2 = findHoverPreviewPanel()
+        #expect(shelfEnteredAt2.count == 1, "[shelf-live-transition] Downward shelf-file-1 -> shelf-file-2 must activate strictly 1 row hover view (got \(shelfEnteredAt2.count))")
+        #expect(shelfDragAt2.count == 1 && shelfDragAt2.first?.file.id == "shelf-file-2")
+        #expect(
+            ClipboardHoverPreviewController.shared.activeItemId == "shelf-file-2",
+            "[shelf-live-transition] Downward transition must hand off activeItemId to shelf-file-2 (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+        )
+        #expect(
+            shelfPanelAt2?.isVisible == true && (shelfPanelAt2?.alphaValue ?? 0) > 0.9,
+            "[shelf-live-transition] Downward transition must keep preview panel visible (isVisible=\(shelfPanelAt2?.isVisible ?? false), alpha=\(shelfPanelAt2?.alphaValue ?? -1))"
+        )
+
+        // Upward live move: shelf-file-2 -> shelf-file-1 where Row 1 enters BEFORE Row 2 exits in the same frame
+        try await dispatchLiveVerticalTransition(
+            from: file2IconPoint,
+            to: file1IconPoint,
+            enterBeforeExit: true,
+            in: panel,
+            rootView: rootForWalk
+        )
+        try await Task.sleep(for: .milliseconds(250))
+
+        let shelfEnteredBackAt1 = rowHoverViews.filter(\.isPointerInside)
+        let shelfDragBackAt1 = rowDragViews.filter(\.isPointerInside)
+        let shelfPanelBackAt1 = findHoverPreviewPanel()
+        #expect(shelfEnteredBackAt1.count == 1, "[shelf-live-transition] Upward shelf-file-2 -> shelf-file-1 must activate strictly 1 row hover view (got \(shelfEnteredBackAt1.count))")
+        #expect(shelfDragBackAt1.count == 1 && shelfDragBackAt1.first?.file.id == "shelf-file-1")
+        #expect(
+            ClipboardHoverPreviewController.shared.activeItemId == "shelf-file-1",
+            "[shelf-live-transition] Upward transition (enter before exit) must hand off activeItemId to shelf-file-1 (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+        )
+        #expect(
+            shelfPanelBackAt1?.isVisible == true && (shelfPanelBackAt1?.alphaValue ?? 0) > 0.9,
+            "[shelf-live-transition] Upward transition (enter before exit) must keep preview panel visible (isVisible=\(shelfPanelBackAt1?.isVisible ?? false), alpha=\(shelfPanelBackAt1?.alphaValue ?? -1))"
         )
     }
 }
