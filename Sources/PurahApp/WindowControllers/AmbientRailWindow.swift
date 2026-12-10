@@ -69,6 +69,11 @@ public final class AmbientRailWindow: NSPanel {
         guard isExpanded != expanded else { return }
         self.isExpanded = expanded
         updateFrame(display: true)
+        if expanded, !self.ignoresMouseEvents {
+            (contentView as? any PurahHoverPrimableView)?.primeHoverTrackingIfNeeded(at: nil)
+        } else if !expanded {
+            (contentView as? any PurahHoverPrimableView)?.teardownPrimedHoverTracking()
+        }
     }
 
     public func updateFrame(display: Bool = true) {
@@ -107,6 +112,11 @@ public final class AmbientRailWindow: NSPanel {
         let shouldIgnore = !interactive
         if self.ignoresMouseEvents != shouldIgnore {
             self.ignoresMouseEvents = shouldIgnore
+            if interactive {
+                (contentView as? any PurahHoverPrimableView)?.primeHoverTrackingIfNeeded(at: nil)
+            } else {
+                (contentView as? any PurahHoverPrimableView)?.teardownPrimedHoverTracking()
+            }
         }
     }
 

@@ -407,4 +407,567 @@ struct HoverPreviewControllerTests {
             }
         }
     }
+
+    // MARK: - Hover Preview Delivery Regression Helpers
+
+    private struct TrackingAreaSnapshot: CustomStringConvertible {
+        let viewClass: String
+        let ownerClass: String
+        let ptrHex: String
+        let rectInView: NSRect
+        let rectInWindow: NSRect
+        let options: NSTrackingArea.Options
+
+        var optionNames: [String] {
+            var names: [String] = []
+            if options.contains(.mouseEnteredAndExited) { names.append("mouseEnteredAndExited") }
+            if options.contains(.mouseMoved) { names.append("mouseMoved") }
+            if options.contains(.cursorUpdate) { names.append("cursorUpdate") }
+            if options.contains(.activeWhenFirstResponder) { names.append("activeWhenFirstResponder") }
+            if options.contains(.activeInKeyWindow) { names.append("activeInKeyWindow") }
+            if options.contains(.activeInActiveApp) { names.append("activeInActiveApp") }
+            if options.contains(.activeAlways) { names.append("activeAlways") }
+            if options.contains(.assumeInside) { names.append("assumeInside") }
+            if options.contains(.inVisibleRect) { names.append("inVisibleRect") }
+            if options.contains(.enabledDuringMouseDrag) { names.append("enabledDuringMouseDrag") }
+            return names
+        }
+
+        var description: String {
+            "view=\(viewClass) owner=\(ownerClass) ptr=\(ptrHex) winRect=\(rectInWindow) options=[\(optionNames.joined(separator: ", "))]"
+        }
+    }
+
+    private func collectTrackingAreas(in root: NSView) -> [TrackingAreaSnapshot] {
+        var result: [TrackingAreaSnapshot] = []
+        func walk(_ view: NSView) {
+            for area in view.trackingAreas {
+                let effectiveRect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+                let winRect = view.convert(effectiveRect, to: nil)
+                let ptr = UInt(bitPattern: Unmanaged.passUnretained(area).toOpaque())
+                result.append(
+                    TrackingAreaSnapshot(
+                        viewClass: String(describing: type(of: view)),
+                        ownerClass: area.owner.map { String(describing: type(of: $0)) } ?? "nil",
+                        ptrHex: String(format: "0x%lx", ptr),
+                        rectInView: effectiveRect,
+                        rectInWindow: winRect,
+                        options: area.options
+                    )
+                )
+            }
+            for sub in view.subviews {
+                walk(sub)
+            }
+        }
+        walk(root)
+        return result
+    }
+
+    private func forceUpdateAllTrackingAreas(in root: NSView) {
+        root.updateTrackingAreas()
+        for sub in root.subviews {
+            forceUpdateAllTrackingAreas(in: sub)
+        }
+    }
+
+    private func collectSubviews(in root: NSView) -> [NSView] {
+        var result: [NSView] = [root]
+        for sub in root.subviews {
+            result.append(contentsOf: collectSubviews(in: sub))
+        }
+        return result
+    }
+
+    private func makeInactiveNonActivatingPanel(frame: NSRect) -> NSPanel {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+
+        let panel = NSPanel(
+            contentRect: frame,
+            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = false
+        panel.acceptsMouseMovedEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        return panel
+    }
+
+    private func findHoverPreviewPanel() -> NSPanel? {
+        NSApp.windows
+            .compactMap { $0 as? NSPanel }
+            .first(where: { $0.level == NSWindow.Level(NSWindow.Level.floating.rawValue + 1) })
+    }
+
+    /// Simulates AppKit/WindowServer hover delivery to an inactive non-activating panel
+    /// (`NSApp.isActive == false`, `panel.isKeyWindow == false`):
+    /// - Only `.activeAlways` tracking areas are activated by WindowServer when the app is
+    ///   inactive and the window is non-key (`.activeInActiveApp` and `.activeInKeyWindow`
+    ///   are suppressed by AppKit).
+    /// - When `respectOpaqueSubviewHitTest` is `true`, if `panel.contentView?.hitTest(windowPoint)`
+    ///   lands on a custom AppKit leaf `NSView` (such as `DraggableShelfItemNSView`), tracking
+    ///   events go to that view's tracking areas instead of SwiftUI's underlying hover recognizer.
+    private func dispatchInactiveHover(
+        at windowPoint: NSPoint,
+        in panel: NSPanel,
+        rootView: NSView,
+        sendEnter: Bool = true,
+        onlyTrackingAreas: Set<ObjectIdentifier>? = nil
+    ) async throws {
+        let now = ProcessInfo.processInfo.systemUptime
+
+        if sendEnter {
+            func deliverActiveAlwaysEnters(_ view: NSView) {
+                for area in view.trackingAreas {
+                    if let filter = onlyTrackingAreas, !filter.contains(ObjectIdentifier(area)) {
+                        continue
+                    }
+                    guard area.options.contains(.activeAlways),
+                          area.options.contains(.mouseEnteredAndExited) else {
+                        continue
+                    }
+                    let effectiveRect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+                    let winRect = view.convert(effectiveRect, to: nil)
+                    guard winRect.contains(windowPoint) else { continue }
+                    let areaPtr = Unmanaged.passUnretained(area).toOpaque()
+                    if let enterEvent = NSEvent.enterExitEvent(
+                        with: .mouseEntered,
+                        location: windowPoint,
+                        modifierFlags: [],
+                        timestamp: now,
+                        windowNumber: panel.windowNumber,
+                        context: nil,
+                        eventNumber: 1,
+                        trackingNumber: Int(bitPattern: areaPtr),
+                        userData: nil
+                    ) {
+                        if let ownerResponder = area.owner as? NSResponder {
+                            ownerResponder.mouseEntered(with: enterEvent)
+                        }
+                    }
+                }
+                for sub in view.subviews {
+                    deliverActiveAlwaysEnters(sub)
+                }
+            }
+            deliverActiveAlwaysEnters(rootView)
+        }
+
+        for step in 0..<3 {
+            let pt = NSPoint(x: windowPoint.x + CGFloat(step), y: windowPoint.y)
+            if let moveEvent = NSEvent.mouseEvent(
+                with: .mouseMoved,
+                location: pt,
+                modifierFlags: [],
+                timestamp: now + Double(step) * 0.01,
+                windowNumber: panel.windowNumber,
+                context: nil,
+                eventNumber: 10 + step,
+                clickCount: 0,
+                pressure: 0
+            ) {
+                func deliverActiveAlwaysMoves(_ view: NSView) {
+                    for area in view.trackingAreas {
+                        if let filter = onlyTrackingAreas, !filter.contains(ObjectIdentifier(area)) {
+                            continue
+                        }
+                        guard area.options.contains(.activeAlways),
+                              area.options.contains(.mouseMoved) else {
+                            continue
+                        }
+                        let effectiveRect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+                        let winRect = view.convert(effectiveRect, to: nil)
+                        guard winRect.contains(pt) else { continue }
+                        if let ownerResponder = area.owner as? NSResponder {
+                            ownerResponder.mouseMoved(with: moveEvent)
+                        }
+                    }
+                    for sub in view.subviews {
+                        deliverActiveAlwaysMoves(sub)
+                    }
+                }
+                deliverActiveAlwaysMoves(rootView)
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+    }
+
+    private func dispatchInactiveExit(
+        at windowPoint: NSPoint,
+        in panel: NSPanel,
+        rootView: NSView
+    ) async throws {
+        let now = ProcessInfo.processInfo.systemUptime
+        func deliverExits(_ view: NSView) {
+            for area in view.trackingAreas {
+                guard area.options.contains(.activeAlways),
+                      area.options.contains(.mouseEnteredAndExited) else {
+                    continue
+                }
+                let areaPtr = Unmanaged.passUnretained(area).toOpaque()
+                if let exitEvent = NSEvent.enterExitEvent(
+                    with: .mouseExited,
+                    location: windowPoint,
+                    modifierFlags: [],
+                    timestamp: now,
+                    windowNumber: panel.windowNumber,
+                    context: nil,
+                    eventNumber: 99,
+                    trackingNumber: Int(bitPattern: areaPtr),
+                    userData: nil
+                ) {
+                    if let ownerResponder = area.owner as? NSResponder {
+                        ownerResponder.mouseExited(with: exitEvent)
+                    }
+                }
+            }
+            for sub in view.subviews {
+                deliverExits(sub)
+            }
+        }
+        deliverExits(rootView)
+        try await Task.sleep(for: .milliseconds(25))
+    }
+
+    // MARK: - Sub-case A: Drop Shelf hover over icon/filename & row in inactive LSUIElement app
+
+    @Test("Sub-case A: Drop Shelf hover over icon/filename (DraggableShelfItemNSView) & row body in inactive non-activating panel")
+    func testDropShelfHoverPreviewInInactiveNonActivatingPanel() async throws {
+        ClipboardHoverPreviewController.shared.forceHide()
+        defer { ClipboardHoverPreviewController.shared.forceHide() }
+
+        let suiteName = TestDefaults.uniqueName("hover_delivery_shelf")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_hover_delivery_shelf_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let sampleFileURL = tmpDir.appendingPathComponent("preview_sample.txt")
+        try Data("Drop Shelf Preview Body Line 1\nLine 2\nLine 3".utf8).write(to: sampleFileURL)
+
+        let shelfItem = ShelfFileItem(
+            name: "preview_sample.txt",
+            sizeDescription: "44 B",
+            fileExtension: "txt",
+            filePath: sampleFileURL.path
+        )
+
+        let storage = ScopedPluginStorage(pluginId: "shelf-hover-test", defaults: defaults)
+        let fileStorage = PurahPluginFileStorage(pluginId: "shelf-hover-test", customBaseDirectory: tmpDir)
+        let shelfState = ShelfPluginState(storage: storage, fileStorage: fileStorage)
+        shelfState.files = [shelfItem]
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let shelfRoot = DropShelfDrawerView(state: shelfState, store: store)
+            .frame(width: 340, height: 320)
+            .environment(\.colorScheme, .dark)
+
+        let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelFrame = NSRect(x: visibleRect.maxX - 360, y: visibleRect.midY - 160, width: 340, height: 320)
+        let panel = makeInactiveNonActivatingPanel(frame: panelFrame)
+
+        let hostingView = NSHostingView(rootView: shelfRoot)
+        hostingView.frame = NSRect(origin: .zero, size: panelFrame.size)
+        hostingView.wantsLayer = true
+        panel.contentView = hostingView
+        panel.orderFrontRegardless()
+        defer {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+
+        hostingView.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        forceUpdateAllTrackingAreas(in: hostingView)
+        try await Task.sleep(for: .milliseconds(100))
+
+        let rootForWalk = panel.contentView?.superview ?? hostingView
+
+        let dragViews = collectSubviews(in: hostingView).compactMap { $0 as? DraggableShelfItemNSView }
+        let dragView = try #require(dragViews.first(where: { $0.bounds.width > 10 }), "Expected visible DraggableShelfItemNSView")
+        let dragWinRect = dragView.convert(dragView.bounds, to: nil)
+        let iconFilenamePoint = NSPoint(x: dragWinRect.midX, y: dragWinRect.midY)
+        let rowBodyPoint = NSPoint(x: min(dragWinRect.maxX + 40, panelFrame.width - 60), y: dragWinRect.midY)
+
+        #expect(!NSApp.isActive, "Test precondition: LSUIElement app must be inactive")
+        #expect(!panel.isKeyWindow, "Test precondition: non-activating panel must not be key")
+
+        // Ensure clean unhovered starting state regardless of physical cursor position
+        ClipboardHoverPreviewController.shared.forceHide()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        try await Task.sleep(for: .milliseconds(40))
+
+        // A1: DraggableShelfItemNSView sits on top of icon/filename (hitTest == DraggableShelfItemNSView).
+        // When NSApp.isActive == false, AppKit ONLY delivers mouseEntered to .activeAlways tracking areas.
+        let dragViewAreas = collectTrackingAreas(in: dragView)
+        let dragViewHasActiveAlways = dragView.trackingAreas.contains { $0.options.contains(.activeAlways) }
+        let dragAreaIDs = Set(dragView.trackingAreas.map { ObjectIdentifier($0) })
+
+        try await dispatchInactiveHover(
+            at: iconFilenamePoint,
+            in: panel,
+            rootView: rootForWalk,
+            onlyTrackingAreas: dragAreaIDs
+        )
+        try await Task.sleep(for: .milliseconds(250))
+
+        let previewFromDragViewHover = findHoverPreviewPanel()
+
+        #expect(
+            dragViewHasActiveAlways,
+            "DraggableShelfItemNSView tracking area must use .activeAlways so hover works when Purah is inactive (actual: \(dragViewAreas))"
+        )
+        #expect(
+            previewFromDragViewHover?.isVisible == true && (previewFromDragViewHover?.alphaValue ?? 0) > 0.9,
+            "Hovering Drop Shelf icon/filename (DraggableShelfItemNSView) in inactive panel must show visible preview panel"
+        )
+
+        // A2: Row body outside DraggableShelfItemNSView (hits ShelfFileRowView .onPurahHover)
+        ClipboardHoverPreviewController.shared.forceHide()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        try await Task.sleep(for: .milliseconds(50))
+
+        try await dispatchInactiveHover(at: rowBodyPoint, in: panel, rootView: rootForWalk)
+        try await Task.sleep(for: .milliseconds(250))
+
+        let previewAfterRowHover = findHoverPreviewPanel()
+
+        #expect(
+            previewAfterRowHover?.isVisible == true && (previewAfterRowHover?.alphaValue ?? 0) > 0.9,
+            "Hovering Drop Shelf row body in inactive panel must show visible preview panel (isVisible=\(previewAfterRowHover?.isVisible ?? false), alpha=\(previewAfterRowHover?.alphaValue ?? -1))"
+        )
+    }
+
+    // MARK: - Sub-case B: Clipboard card hover in inactive LSUIElement app with .purahContextMenu & PassThroughHostingView
+
+    @Test("Sub-case B: Clipboard card hover in inactive PassThroughHostingView with outer + inner .purahContextMenu overlays")
+    func testClipboardCardHoverInPassThroughHostingView() async throws {
+        ClipboardHoverPreviewController.shared.forceHide()
+        defer { ClipboardHoverPreviewController.shared.forceHide() }
+
+        let (service, cleanupService) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanupService() }
+
+        let suiteName = TestDefaults.uniqueName("hover_delivery_clip_pt")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_hover_delivery_clip_pt_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let textItem = ClipboardItem(
+            id: "clip-hover-pt-1",
+            type: .text("Clipboard Hover Preview PassThroughHostingView Test\nSecond line\nThird line")
+        )
+        service.addItem(textItem)
+
+        let storage = ScopedPluginStorage(pluginId: "clipboard-hover-pt", defaults: defaults)
+        let fileStorage = PurahPluginFileStorage(pluginId: "clipboard-hover-pt", customBaseDirectory: tmpDir)
+        let clipState = ClipboardPluginState(storage: storage, service: service)
+        clipState.items = [textItem]
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let clipPod = store.pods.first(where: { $0.id == "clipboard" }) ?? store.pods[0]
+        store.activateDrawer(podId: clipPod.id, itemId: nil)
+
+        let context = PurahPluginContext(
+            pod: clipPod,
+            edge: clipPod.edge,
+            railWidth: 8,
+            slotHeight: 360,
+            drawerWidth: 280,
+            isExpanded: true,
+            isPinned: false,
+            accentColor: .orange,
+            palette: ThemeManager.shared.palette,
+            storage: storage,
+            fileStorage: fileStorage,
+            store: store,
+            requestExpand: {},
+            requestDismiss: {},
+            togglePin: {}
+        )
+
+        let outerEntries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "outer-pin", title: "Pin Drawer", showsCheckmark: false, action: {}))
+        ]
+        let drawerRoot = ClipboardFullDrawerView(state: clipState, context: context)
+            .frame(width: 280, height: 320)
+            .purahContextMenu(outerEntries, store: store)
+            .environment(\.colorScheme, .dark)
+
+        let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelFrame = NSRect(x: visibleRect.minX, y: visibleRect.minY, width: 420, height: visibleRect.height)
+        let panel = makeInactiveNonActivatingPanel(frame: panelFrame)
+
+        let hostingView = PassThroughHostingView(rootView: drawerRoot, edge: clipPod.edge, store: store)
+        hostingView.frame = NSRect(origin: .zero, size: panelFrame.size)
+        hostingView.wantsLayer = true
+        panel.contentView = hostingView
+        panel.orderFrontRegardless()
+        defer {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+
+        hostingView.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        forceUpdateAllTrackingAreas(in: hostingView)
+        try await Task.sleep(for: .milliseconds(100))
+
+        let rootForWalk = panel.contentView?.superview ?? hostingView
+
+        let contextCatchers = collectSubviews(in: hostingView).compactMap { $0 as? PurahContextMenuCatcherView }
+        let cardCatcher = contextCatchers.first(where: { $0.convert($0.bounds, to: nil).height < 250 })
+        let cardWinRect = cardCatcher.map { $0.convert($0.bounds, to: nil) }
+            ?? NSRect(x: 16, y: panelFrame.height - 60, width: 240, height: 60)
+        let cardCenter = NSPoint(x: cardWinRect.midX, y: cardWinRect.midY)
+
+        // B1: PassThroughHostingView must not register a duplicate self-owned tracking area on top of NSHostingView's internal one.
+        let hostingAreasOwnedBySelf = hostingView.trackingAreas.filter { $0.owner === hostingView }
+        #expect(
+            hostingAreasOwnedBySelf.count <= 1,
+            "PassThroughHostingView must not create a duplicate self-owned NSTrackingArea (found \(hostingAreasOwnedBySelf.count))"
+        )
+
+        // B2: Hover with mouseMoved ONLY (no mouseEntered at all — mirrors ignoresMouseEvents true->false under cursor)
+        ClipboardHoverPreviewController.shared.forceHide()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        panel.ignoresMouseEvents = false
+        try await Task.sleep(for: .milliseconds(40))
+        try await dispatchInactiveHover(
+            at: cardCenter,
+            in: panel,
+            rootView: rootForWalk,
+            sendEnter: false
+        )
+        try await Task.sleep(for: .milliseconds(250))
+        let p2 = findHoverPreviewPanel()
+        let moveOnlyVisible = p2?.isVisible ?? false
+        let moveOnlyAlpha = p2?.alphaValue ?? -1
+
+        // B3 (positive control): Authentic mouseEntered + mouseMoved with outer + inner .purahContextMenu overlays
+        ClipboardHoverPreviewController.shared.forceHide()
+        try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        panel.ignoresMouseEvents = false
+        try await Task.sleep(for: .milliseconds(40))
+        try await dispatchInactiveHover(
+            at: cardCenter,
+            in: panel,
+            rootView: rootForWalk,
+            sendEnter: true
+        )
+        try await Task.sleep(for: .milliseconds(250))
+
+        let p3 = findHoverPreviewPanel()
+        let fullEnterVisible = p3?.isVisible ?? false
+        let fullEnterAlpha = p3?.alphaValue ?? -1
+
+        #expect(
+            fullEnterVisible && fullEnterAlpha > 0.9,
+            "Positive control: Clipboard card hover with authentic enter + move must show visible preview panel (got isVisible=\(fullEnterVisible), alpha=\(fullEnterAlpha))"
+        )
+        #expect(
+            moveOnlyVisible && moveOnlyAlpha > 0.9,
+            "Clipboard card hover when mouseMoved arrives without prior mouseEntered (e.g. ignoresMouseEvents true->false under cursor) must show visible preview panel (got isVisible=\(moveOnlyVisible), alpha=\(moveOnlyAlpha))"
+        )
+    }
+
+    // MARK: - Sub-case C: ClipboardHoverPreviewController alpha == 0 short-circuit & fade race
+
+    @Test("Sub-case C: ClipboardHoverPreviewController recovers when panel isVisible == true with alpha == 0 (Clipboard & Drop Shelf)")
+    func testHoverPreviewControllerAlphaZeroShortCircuitAndFadeRace() async throws {
+        ClipboardHoverPreviewController.shared.forceHide()
+        defer { ClipboardHoverPreviewController.shared.forceHide() }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_hover_alpha_race_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let shelfFileURL = tmpDir.appendingPathComponent("race_sample.txt")
+        try Data("Shelf alpha race content".utf8).write(to: shelfFileURL)
+        let shelfFile = ShelfFileItem(
+            name: "race_sample.txt",
+            sizeDescription: "24 B",
+            fileExtension: "txt",
+            filePath: shelfFileURL.path
+        )
+
+        let item = ClipboardItem(
+            id: "alpha-race-item-1",
+            type: .text("Alpha race regression item\nLine 2\nLine 3")
+        )
+        let palette = ThemeManager.shared.palette
+
+        // C1: Clipboard item — show initially, verify visible at alpha > 0.9
+        ClipboardHoverPreviewController.shared.show(
+            item: item,
+            edge: .right,
+            palette: palette,
+            drawerWidth: 320,
+            dwell: 0.02
+        )
+        try await Task.sleep(for: .milliseconds(280))
+
+        let panel = try #require(findHoverPreviewPanel(), "Expected preview NSPanel to exist after initial show()")
+        #expect(panel.isVisible == true)
+        #expect(panel.alphaValue > 0.9)
+
+        // C2: Simulate stalled/interrupted fade-in (panel.isVisible == true, activeItemId == item.id, alphaValue == 0.0).
+        panel.alphaValue = 0.0
+        ClipboardHoverPreviewController.shared.show(
+            item: item,
+            edge: .right,
+            palette: palette,
+            drawerWidth: 320,
+            dwell: 0.02
+        )
+        try await Task.sleep(for: .milliseconds(280))
+
+        #expect(
+            panel.isVisible == true && panel.alphaValue > 0.9,
+            "Clipboard show(item:) must recover when panel.isVisible == true but alphaValue == 0.0 (got alpha=\(panel.alphaValue))"
+        )
+
+        // C3: Same short-circuit guard on Drop Shelf show(shelfFile:)
+        ClipboardHoverPreviewController.shared.forceHide()
+        try await Task.sleep(for: .milliseconds(50))
+
+        ClipboardHoverPreviewController.shared.show(
+            shelfFile: shelfFile,
+            edge: .right,
+            palette: palette,
+            drawerWidth: 320
+        )
+        try await Task.sleep(for: .milliseconds(320))
+        #expect(panel.isVisible == true && panel.alphaValue > 0.9)
+
+        panel.alphaValue = 0.0
+        ClipboardHoverPreviewController.shared.show(
+            shelfFile: shelfFile,
+            edge: .right,
+            palette: palette,
+            drawerWidth: 320
+        )
+        try await Task.sleep(for: .milliseconds(320))
+        #expect(
+            panel.isVisible == true && panel.alphaValue > 0.9,
+            "Drop Shelf show(shelfFile:) must recover when panel.isVisible == true but alphaValue == 0.0 (got alpha=\(panel.alphaValue))"
+        )
+    }
 }
