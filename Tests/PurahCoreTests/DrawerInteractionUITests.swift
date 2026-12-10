@@ -348,8 +348,19 @@ struct DrawerInteractionUITests {
     @Test("ShelfPluginState and DraggableShelfItemNSView drag completion callback")
     @MainActor
     func testShelfItemDragSourceCompletionCallback() {
-        let store = PurahWorkspaceStore()
-        let state = ShelfPluginState()
+        let suiteName = TestDefaults.uniqueName("test_shelf_drag_completion")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_shelf_drag_test_\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let state = ShelfPluginState(
+            storage: ScopedPluginStorage(pluginId: "shelf-drag-test", defaults: defaults),
+            fileStorage: PurahPluginFileStorage(pluginId: "shelf-drag-test", customBaseDirectory: tmpDir)
+        )
         state.mount(store: store)
         state.files.removeAll()
         state.autoRemoveOnDrag = true
@@ -460,8 +471,19 @@ struct DrawerInteractionUITests {
         let provider = NSItemProvider(object: url as NSURL)
         #expect(provider.canLoadObject(ofClass: URL.self))
 
-        let state = ShelfPluginState()
-        let store = PurahWorkspaceStore()
+        let suiteName = TestDefaults.uniqueName("test_shelf_drop_delegates")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_shelf_drop_test_\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let state = ShelfPluginState(
+            storage: ScopedPluginStorage(pluginId: "shelf-drop-test", defaults: defaults),
+            fileStorage: PurahPluginFileStorage(pluginId: "shelf-drop-test", customBaseDirectory: tmpDir)
+        )
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         var isStashTargeted = false
         var isAirDropTargeted = false
 
