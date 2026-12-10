@@ -1287,7 +1287,7 @@ public struct ShelfAirDropDelegate: DropDelegate {
 
 // MARK: - Native AppKit Drag Source View
 
-public final class DraggableShelfItemNSView: NSView, NSDraggingSource {
+public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActiveHoverTrackable {
     public var file: ShelfFileItem
     public var iconImage: NSImage?
     public var filesToDragProvider: (() -> [ShelfFileItem])?
@@ -1306,6 +1306,7 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource {
     private var isMarqueeDragging = false
     private var activeDraggedIds: [String] = []
     private var trackingArea: NSTrackingArea?
+    private(set) var isPointerInside = false
 
     public init(
         file: ShelfFileItem,
@@ -1349,22 +1350,79 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource {
         if let existing = trackingArea {
             removeTrackingArea(existing)
         }
+
+        let inside: Bool = {
+            guard let win = window, win.isVisible, !win.ignoresMouseEvents, !visibleRect.isEmpty else {
+                return false
+            }
+            let localPoint = convert(win.mouseLocationOutsideOfEventStream, from: nil)
+            return visibleRect.contains(localPoint)
+        }()
+
+        var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+        if inside {
+            opts.insert(.assumeInside)
+        }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            options: opts,
             owner: self,
             userInfo: nil
         )
         addTrackingArea(area)
         self.trackingArea = area
+
+        if inside && !isPointerInside {
+            isPointerInside = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isPointerInside else { return }
+                self.onHover?(true)
+            }
+        } else if !inside && isPointerInside {
+            isPointerInside = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isPointerInside else { return }
+                self.onHover?(false)
+            }
+        }
+    }
+
+    func resetHoverState() {
+        if isPointerInside {
+            isPointerInside = false
+            onHover?(false)
+        }
     }
 
     override public func mouseEntered(with event: NSEvent) {
+        guard !isPointerInside else { return }
+        isPointerInside = true
         onHover?(true)
     }
 
+    override public func mouseMoved(with event: NSEvent) {
+        if !isPointerInside {
+            isPointerInside = true
+            onHover?(true)
+        }
+    }
+
     override public func mouseExited(with event: NSEvent) {
-        onHover?(false)
+        if isPointerInside {
+            isPointerInside = false
+            onHover?(false)
+        }
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil, isPointerInside {
+            isPointerInside = false
+            let callback = onHover
+            DispatchQueue.main.async {
+                callback?(false)
+            }
+        }
     }
 
     override public func mouseDown(with event: NSEvent) {
@@ -1955,7 +2013,7 @@ public struct ShelfFileRowView: View {
         .help("dropshelf.doubleClickHint".localized)
         .accessibilityLabel("dropshelf.doubleClickHint".localized)
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onPurahHover { isHovered = $0 }
         // The row's controls only exist while the pointer is on it, which
         // leaves keyboard and VoiceOver users no way to reach them. A context
         // menu adds that path without changing the resting row.

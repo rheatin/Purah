@@ -480,7 +480,7 @@ public struct ClipboardItemDrawerView: View {
                 }
             }
         }
-        .onHover { isHovering in
+        .onPurahHover { isHovering in
             isHovered = isHovering
             if let item = item {
                 if isHovering {
@@ -615,7 +615,7 @@ private struct ClipboardOverviewRow: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 5) {
+            HStack(spacing: 2) {
                 let isPreviewPinned = ClipboardHoverPreviewController.shared.pinnedItemId == item.id
                 Button {
                     ClipboardHoverPreviewController.shared.togglePin(
@@ -629,7 +629,9 @@ private struct ClipboardOverviewRow: View {
                 } label: {
                     Image(systemName: isPreviewPinned ? "eye.fill" : "eye")
                         .font(.system(size: 10))
-                        .foregroundColor(isPreviewPinned ? palette.primaryAccent : (isHovered ? .secondary : .clear))
+                        .foregroundColor(isPreviewPinned ? palette.primaryAccent : tokens.hudSecondaryInk.opacity(isHovered ? 0.95 : 0.45))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(isPreviewPinned ? "Unpin preview" : "Pin interactive preview")
@@ -642,6 +644,8 @@ private struct ClipboardOverviewRow: View {
                     Image(systemName: item.isFavorite ? "star.fill" : "star")
                         .font(.system(size: 10))
                         .foregroundColor(item.isFavorite ? tokens.warningAccent : (isHovered ? rowAccent : .secondary.opacity(0.45)))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(item.isFavorite ? "Unstar item" : "Star item")
@@ -656,7 +660,7 @@ private struct ClipboardOverviewRow: View {
             cornerRadius: CGFloat(tokens.geometry.cardRadius)
         )
         .contentShape(Rectangle())
-        .onHover { hovering in
+        .onPurahHover { hovering in
             let wasHovered = isHovered
             withAnimation(PurahMotionPolicy.hover) { isHovered = hovering }
             if hovering {
@@ -1068,7 +1072,7 @@ public struct ClipboardFullDrawerView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            HStack(spacing: 5) {
+            HStack(spacing: 2) {
                 let isPreviewPinned = ClipboardHoverPreviewController.shared.pinnedItemId == item.id
                 Button {
                     ClipboardHoverPreviewController.shared.togglePin(
@@ -1082,7 +1086,9 @@ public struct ClipboardFullDrawerView: View {
                 } label: {
                     Image(systemName: isPreviewPinned ? "eye.fill" : "eye")
                         .font(.system(size: isCompact ? 9 : 10.5))
-                        .foregroundColor(isPreviewPinned ? palette.primaryAccent : (isHovered ? .secondary : .clear))
+                        .foregroundColor(isPreviewPinned ? palette.primaryAccent : tokens.hudSecondaryInk.opacity(isHovered ? 0.95 : 0.45))
+                        .frame(width: isCompact ? 18 : 20, height: isCompact ? 18 : 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(isPreviewPinned ? "Unpin preview" : "Pin interactive preview")
@@ -1097,12 +1103,14 @@ public struct ClipboardFullDrawerView: View {
                         .foregroundColor(item.isFavorite ? tokens.warningAccent : (isHovered ? palette.primaryAccent : .clear))
                         .scaleEffect(item.isFavorite ? 1.05 : 1.0)
                         .animation(PurahMotionPolicy.hover, value: item.isFavorite)
+                        .frame(width: isCompact ? 18 : 20, height: isCompact ? 18 : 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(item.isFavorite ? "Unstar item" : "Star item (keep permanently)")
                 .accessibilityLabel(item.isFavorite ? "Unstar item" : "Star item (keep permanently)")
             }
-            .padding(isCompact ? 4 : 6)
+            .padding(isCompact ? 3 : 4)
         }
         .purahItemCard(
             accent: item.isFavorite ? tokens.warningAccent : palette.primaryAccent,
@@ -1121,7 +1129,7 @@ public struct ClipboardFullDrawerView: View {
         )
         .scaleEffect(isDropTarget ? 0.985 : 1.0)
         .contentShape(Rectangle())
-        .onHover { isHovering in
+        .onPurahHover { isHovering in
             withAnimation(PurahMotionPolicy.surface) {
                 if isHovering {
                     hoveredItemId = item.id

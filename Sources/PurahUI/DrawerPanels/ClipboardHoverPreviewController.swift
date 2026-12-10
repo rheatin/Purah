@@ -477,7 +477,6 @@ public final class ClipboardHoverPreviewController {
     @ObservationIgnored private var pendingItemId: String?
     @ObservationIgnored private var showWorkItem: DispatchWorkItem?
     @ObservationIgnored private var hideWorkItem: DispatchWorkItem?
-    @ObservationIgnored private var presentationGeneration: UInt64 = 0
 
     private init() {}
 
@@ -540,7 +539,7 @@ public final class ClipboardHoverPreviewController {
         hideWorkItem?.cancel()
         hideWorkItem = nil
 
-        if activeItemId == item.id, panel?.isVisible == true {
+        if activeItemId == item.id, let p = panel, p.isVisible, p.alphaValue > 0.9 {
             return
         }
 
@@ -568,7 +567,7 @@ public final class ClipboardHoverPreviewController {
         hideWorkItem?.cancel()
         hideWorkItem = nil
 
-        if activeItemId == shelfFile.id, panel?.isVisible == true {
+        if activeItemId == shelfFile.id, let p = panel, p.isVisible, p.alphaValue > 0.9 {
             return
         }
 
@@ -592,6 +591,12 @@ public final class ClipboardHoverPreviewController {
         activeItemId = shelfFile.id
 
         let url = shelfFile.resolvedURL ?? DropShelfDrawerView.ensureDragURL(for: shelfFile)
+        let didStartAccess = shelfFile.bookmarkData != nil ? url.startAccessingSecurityScopedResource() : false
+        defer {
+            if didStartAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
         let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "icns", "svg"]
         let ext = (shelfFile.fileExtension.isEmpty ? url.pathExtension : shelfFile.fileExtension).lowercased()
 
@@ -661,16 +666,14 @@ public final class ClipboardHoverPreviewController {
         presentApertureView(view, edge: edge, drawerWidth: drawerWidth, isInteractive: isPinned)
     }
 
-    private var shouldSkipWindowFadeAnimation: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            || CGDisplayIsAsleep(CGMainDisplayID()) != 0
-            || CGDisplayIsActive(CGMainDisplayID()) == 0
-    }
-
     private func presentApertureView(_ view: ClipboardHoverApertureView, edge: MountEdge, drawerWidth: CGFloat, isInteractive: Bool = false) {
-        presentationGeneration &+= 1
+        // Resolve destination screen before allocating or attaching hostingView
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
+
         let targetPanel = getOrCreatePanel()
         targetPanel.ignoresMouseEvents = !isInteractive
+        targetPanel.appearance = ThemeManager.shared.resolvedNSAppearance
+
         let hostingView = NSHostingView(rootView: view)
         hostingView.sizingOptions = [.intrinsicContentSize]
         hostingView.wantsLayer = true
@@ -690,7 +693,6 @@ public final class ClipboardHoverPreviewController {
         let height = min(max(ceil(rawHeight), 100), 460)
 
         // Calculate detached sidecar position right adjacent to the drawer
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let visibleRect = screen.visibleFrame
         let mouseLoc = NSEvent.mouseLocation
 
@@ -708,40 +710,17 @@ public final class ClipboardHoverPreviewController {
         let rawY = mouseLoc.y - (height / 2.0)
         let y = min(max(rawY, visibleRect.minY + 10.0), visibleRect.maxY - height - 10.0)
 
-        let wasVisible = targetPanel.isVisible
-        let gen = presentationGeneration
         targetPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
         targetPanel.invalidateShadow()
-        if !wasVisible {
-            targetPanel.alphaValue = 0.0
+        // Cancel any residual animator state and present at full opacity synchronously
+        // (matching TransientHUDController & PurahContextMenu) so inactive LSUIElement
+        // panels never stall at alpha == 0 under NSAnimationContext.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            targetPanel.animator().alphaValue = 1.0
         }
+        targetPanel.alphaValue = 1.0
         targetPanel.orderFrontRegardless()
-
-        if isInteractive || shouldSkipWindowFadeAnimation {
-            // A pinned preview is a direct response to a click. Fading it in
-            // makes the panel briefly untouchable and lets a busy main thread
-            // leave it at alpha 0; show it at full opacity immediately.
-            // Also skip implicit window alpha animation under Reduce Motion or
-            // when the display is asleep/inactive so CVDisplayLink never stalls it.
-            targetPanel.alphaValue = 1.0
-        } else {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.16
-                context.allowsImplicitAnimation = true
-                targetPanel.animator().alphaValue = 1.0
-            }, completionHandler: { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    // If this non-pinned preview was hidden or superseded while fading in,
-                    // guarantee it never lingers ordered-in at alpha == 0.
-                    if self.presentationGeneration != gen && self.activeItemId == nil && self.pinnedItemId == nil {
-                        self.panel?.alphaValue = 0.0
-                        self.panel?.orderOut(nil)
-                        self.panel?.contentView = nil
-                    }
-                }
-            })
-        }
     }
 
     public func hide() {
@@ -762,7 +741,6 @@ public final class ClipboardHoverPreviewController {
     }
 
     public func forceHide() {
-        presentationGeneration &+= 1
         pinnedItemId = nil
         boundStore?.activePreviewScreenFrame = nil
         panel?.ignoresMouseEvents = true
@@ -770,37 +748,19 @@ public final class ClipboardHoverPreviewController {
         showWorkItem = nil
         hideWorkItem?.cancel()
         hideWorkItem = nil
-        performHide(immediate: true)
+        performHide()
     }
 
-    private func performHide(immediate: Bool = false) {
+    private func performHide() {
         activeItemId = nil
         guard let panel = panel else { return }
 
-        // If immediate, already effectively invisible (alpha == 0), or fade
-        // animations are disabled (Reduce Motion / asleep display), tear down
-        // synchronously so an alpha=0 window never lingers ordered-in on screen.
-        if immediate || !panel.isVisible || panel.alphaValue <= 0.01 || shouldSkipWindowFadeAnimation {
-            panel.alphaValue = 0.0
-            panel.orderOut(nil)
-            panel.contentView = nil
-            return
-        }
-
-        let gen = presentationGeneration
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.12
-            context.allowsImplicitAnimation = true
-            panel.animator().alphaValue = 0.0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self = self, self.presentationGeneration == gen, self.activeItemId == nil else { return }
-                self.panel?.alphaValue = 0.0
-                self.panel?.orderOut(nil)
-                // Immediately drop strong reference to hostingView and image bitmaps to release 100% memory!
-                self.panel?.contentView = nil
-            }
-        })
+        // hide() already debounces by 0.14s; tear down synchronously so no
+        // in-flight fade animator can ever race with a rapid re-hover or togglePin().
+        panel.alphaValue = 0.0
+        panel.orderOut(nil)
+        // Immediately drop strong reference to hostingView and image bitmaps to release 100% memory!
+        panel.contentView = nil
     }
 
     private func getOrCreatePanel() -> NSPanel {
