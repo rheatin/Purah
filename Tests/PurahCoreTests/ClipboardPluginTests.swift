@@ -98,13 +98,18 @@ struct ClipboardPluginTests {
 
     @Test("ClipboardPlugin conforms to PurahPodPlugin with pure physical rail shape")
     func testClipboardPluginConformance() {
-        let store = PurahWorkspaceStore()
-        let plugin = ClipboardPlugin()
+        let suite = TestDefaults.uniqueName("clipboard_conformance")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        // Mounting starts the shared watcher, which owns the person's real
-        // index in ~/Library/Application Support/Purah/Clipboard: the first
-        // tick captures whatever is on the pasteboard and saves it. A test
-        // process must not do that, so the pod is off while it runs.
+        let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanup() }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let storage = ScopedPluginStorage(pluginId: "clipboard", defaults: defaults)
+        let state = ClipboardPluginState(storage: storage, service: service)
+        let plugin = ClipboardPlugin(state: state)
+
         if let idx = store.pods.firstIndex(where: { $0.id == "clipboard" }) {
             store.pods[idx].isEnabled = false
         }
@@ -116,6 +121,7 @@ struct ClipboardPluginTests {
         #expect(plugin.supportedDrawerModes.contains(.composite))
 
         plugin.onMount(store: store)
+        defer { plugin.onUnmount(store: store) }
         // This test covers the stepped presentation; a fresh install is
         // composite now, so opt in explicitly.
         plugin.state.isDecomposed = true
@@ -132,6 +138,7 @@ struct ClipboardPluginTests {
             isPinned: false,
             accentColor: .orange,
             palette: ThemeManager.shared.palette,
+            storage: storage,
             store: store,
             requestExpand: {},
             requestDismiss: {},
@@ -149,8 +156,6 @@ struct ClipboardPluginTests {
         // 3. Settings view
         let settingsView = plugin.makeSettingsView(store: store)
         #expect(settingsView != nil)
-
-        plugin.onUnmount(store: store)
     }
 
     @Test("PluginPermission definitions carry detailed functional impact explanations")
@@ -168,7 +173,11 @@ struct ClipboardPluginTests {
 
     @Test("SystemAccessSettingsView instantiates with dynamic permission matrix")
     func testSystemAccessSettingsViewDynamicMatrix() {
-        let store = PurahWorkspaceStore()
+        let suite = TestDefaults.uniqueName("clipboard_system_access_settings")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         let view = SystemAccessSettingsView(store: store)
         #expect(type(of: view) == SystemAccessSettingsView.self)
 
@@ -180,10 +189,20 @@ struct ClipboardPluginTests {
 
     @Test("ClipboardPlugin decomposed mode generates stepped chips and responds to ownsSubItemId")
     func testClipboardDecomposedMode() {
-        let store = PurahWorkspaceStore()
+        let suite = TestDefaults.uniqueName("clipboard_decomposed_mode")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanup() }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         store.splitPodFromMajorGroup(id: "clipboard")
-        let plugin = ClipboardPlugin()
+        let storage = ScopedPluginStorage(pluginId: "clipboard", defaults: defaults)
+        let state = ClipboardPluginState(storage: storage, service: service)
+        let plugin = ClipboardPlugin(state: state)
         plugin.onMount(store: store)
+        defer { plugin.onUnmount(store: store) }
         plugin.state.isDecomposed = true
 
         // Seed with test clipboard items
@@ -212,6 +231,7 @@ struct ClipboardPluginTests {
             isPinned: false,
             accentColor: .orange,
             palette: ThemeManager.shared.palette,
+            storage: storage,
             store: store,
             requestExpand: {},
             requestDismiss: {},
@@ -226,15 +246,23 @@ struct ClipboardPluginTests {
         let steppedDrawer = plugin.makeSteppedDrawerView(subItemId: "clipboard-\(item1.id)", context: context)
         #expect(steppedDrawer != nil)
         #expect(type(of: steppedDrawer!) == AnyView.self)
-
-        plugin.onUnmount(store: store)
     }
 
     @Test("Clipboard decomposed hitbox calculation accurately applies vertical shift and 10pt safety padding")
     func testClipboardHitboxShiftAlignment() {
-        let store = PurahWorkspaceStore()
-        let plugin = ClipboardPlugin()
+        let suite = TestDefaults.uniqueName("clipboard_hitbox_shift")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanup() }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let storage = ScopedPluginStorage(pluginId: "clipboard", defaults: defaults)
+        let state = ClipboardPluginState(storage: storage, service: service)
+        let plugin = ClipboardPlugin(state: state)
         plugin.onMount(store: store)
+        defer { plugin.onUnmount(store: store) }
 
         let item = ClipboardItem(type: .text("Shift Alignment Test"))
         plugin.state.items = [item]
@@ -255,21 +283,28 @@ struct ClipboardPluginTests {
             #expect(frame.minY >= 0.0, "Frame must stay within visible screen bounds")
             #expect(frame.maxY <= totalScreenH, "Frame must not exceed screen height")
         }
-
-        plugin.onUnmount(store: store)
     }
 
     @Test("Clipboard state purges UserDefaults history redundancy and operates with zero UserDefaults RAM bloat")
     func testClipboardZeroUserDefaultsHistoryBloat() {
-        let defaults = UserDefaults.standard
+        let suite = TestDefaults.uniqueName("clipboard_zero_bloat")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanup() }
+
         let legacyKey = "purah.plugin.clipboard.history"
 
-        // Inject simulated legacy bloated history into UserDefaults
+        // Inject simulated legacy bloated history into isolated UserDefaults
         defaults.set("[\"legacy_bloated_item\"]", forKey: legacyKey)
         #expect(defaults.string(forKey: legacyKey) != nil)
 
         // Instantiate ClipboardPluginState - must automatically purge legacy history from UserDefaults
-        let state = ClipboardPluginState()
+        let state = ClipboardPluginState(
+            storage: ScopedPluginStorage(pluginId: "clipboard", defaults: defaults),
+            service: service
+        )
         #expect(defaults.object(forKey: legacyKey) == nil, "ClipboardPluginState must purge history from UserDefaults to eliminate resident memory bloat")
 
         // Save state - only configuration (isDecomposed) must be saved to UserDefaults, NEVER history
@@ -279,18 +314,20 @@ struct ClipboardPluginTests {
 
     @Test("ClipboardHoverPreviewController debounces show and hide without instant flickering")
     func testClipboardHoverPreviewDebounce() async {
-        let controller = ClipboardHoverPreviewController.shared
-        let item = ClipboardItem(type: .text("Quick look text"))
+        await HoverPreviewControllerTestGate.withLock {
+            let controller = ClipboardHoverPreviewController.shared
+            let item = ClipboardItem(type: .text("Quick look text"))
 
-        // Fast sequential trigger and cancel
-        controller.show(item: item, edge: .left, palette: ThemeManager.shared.palette, drawerWidth: 290.0)
-        controller.hide()
+            // Fast sequential trigger and cancel
+            controller.show(item: item, edge: .left, palette: ThemeManager.shared.palette, drawerWidth: 290.0)
+            controller.hide()
 
-        // Wait short interval (shorter than debounce delay 180ms)
-        try? await Task.sleep(nanoseconds: 50_000_000)
+            // Wait short interval (shorter than debounce delay 180ms)
+            try? await Task.sleep(nanoseconds: 50_000_000)
 
-        // Hide should have cancelled pending show
-        controller.hide()
+            // Hide should have cancelled pending show
+            controller.hide()
+        }
     }
 
     @Test("FuzzySearchEngine matches substring, word prefixes, and subsequence fuzzy queries with relevance ranking")
@@ -363,8 +400,16 @@ struct ClipboardPluginTests {
 
     @Test("ClipboardFullDrawerView instantiates properly in both compact (<220pt) and spacious (>=220pt) modes")
     func testClipboardFullDrawerViewTiers() {
-        let store = PurahWorkspaceStore()
-        let state = ClipboardPluginState()
+        let suite = TestDefaults.uniqueName("clipboard_drawer_tiers")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (service, cleanup) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanup() }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let storage = ScopedPluginStorage(pluginId: "clipboard", defaults: defaults)
+        let state = ClipboardPluginState(storage: storage, service: service)
         let pod = SlotPod(id: "clipboard", name: "Clipboard", systemIcon: "doc.on.clipboard.fill", edge: .left, range: .init(start: 0.1, length: 0.3), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 20)
 
         // 1. Compact Tier (slotHeight = 140pt)
@@ -378,6 +423,7 @@ struct ClipboardPluginTests {
             isPinned: false,
             accentColor: .orange,
             palette: ThemeManager.shared.palette,
+            storage: storage,
             store: store,
             requestExpand: {},
             requestDismiss: {},
@@ -399,6 +445,7 @@ struct ClipboardPluginTests {
             isPinned: false,
             accentColor: .orange,
             palette: ThemeManager.shared.palette,
+            storage: storage,
             store: store,
             requestExpand: {},
             requestDismiss: {},
@@ -477,6 +524,13 @@ struct ClipboardPluginTests {
     @Test("ClipboardHoverPreviewController show shelfFile renders image, text, and binary sidecar previews")
     @MainActor
     func testShelfFileHoverPreview() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runShelfFileHoverPreview()
+        }
+    }
+
+    @MainActor
+    private func runShelfFileHoverPreview() async throws {
         let controller = ClipboardHoverPreviewController.shared
         let palette = ThemeManager.shared.palette
 
@@ -518,10 +572,23 @@ struct ClipboardPluginTests {
     @Test("ClipboardHoverPreviewController togglePin pinned interactive preview mode and drawer bound lifecycle")
     @MainActor
     func testPinnedInteractivePreviewLifecycle() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runPinnedInteractivePreviewLifecycle()
+        }
+    }
+
+    @MainActor
+    private func runPinnedInteractivePreviewLifecycle() async throws {
         let controller = ClipboardHoverPreviewController.shared
         controller.forceHide()
+        defer { controller.forceHide() }
+
+        let suite = TestDefaults.uniqueName("clipboard_pinned_preview")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
         let palette = ThemeManager.shared.palette
-        let store = PurahWorkspaceStore()
+        let store = PurahWorkspaceStore(userDefaults: defaults)
 
         let item1 = ClipboardItem(id: "item-1", type: .text("Content of item 1"))
         let item2 = ClipboardItem(id: "item-2", type: .text("Content of item 2"))

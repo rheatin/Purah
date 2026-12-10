@@ -156,7 +156,7 @@ public struct AIAssistantSteppedDrawerView: View {
                     dwell: 0.4
                 )
             } else {
-                ClipboardHoverPreviewController.shared.hide()
+                ClipboardHoverPreviewController.shared.hide(forItemId: "ai-\(role.id)")
             }
         }
 
@@ -381,7 +381,7 @@ public struct AIAssistantSteppedDrawerView: View {
         .onChange(of: isExpanded) { _, expanded in
             if !expanded {
                 isContentHovered = false
-                ClipboardHoverPreviewController.shared.hide()
+                ClipboardHoverPreviewController.shared.hide(forItemId: "ai-\(role.id)")
             }
         }
         .onDisappear {
@@ -390,7 +390,7 @@ public struct AIAssistantSteppedDrawerView: View {
             currentStreamTask?.cancel()
             currentStreamTask = nil
             currentRunID = UUID()
-            ClipboardHoverPreviewController.shared.hide()
+            ClipboardHoverPreviewController.shared.hide(forItemId: "ai-\(role.id)")
         }
     }
 

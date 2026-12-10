@@ -119,7 +119,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
                           area.options.contains(.mouseEnteredAndExited) else {
                         continue
                     }
-                    let effectiveRect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+                    let effectiveRect = area.options.contains(.inVisibleRect) ? view.bounds.intersection(view.visibleRect) : area.rect
                     guard !effectiveRect.isEmpty else { continue }
                     let winRect = view.convert(effectiveRect, to: nil)
                     guard winRect.contains(winPoint) else { continue }

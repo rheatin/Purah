@@ -491,7 +491,7 @@ public struct ClipboardItemDrawerView: View {
                         drawerWidth: 290.0
                     )
                 } else {
-                    ClipboardHoverPreviewController.shared.hide()
+                    ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
                 }
             }
         }
@@ -671,11 +671,11 @@ private struct ClipboardOverviewRow: View {
                     drawerWidth: context.drawerWidth
                 )
             } else if wasHovered {
-                ClipboardHoverPreviewController.shared.hide()
+                ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
             }
         }
         .onDisappear {
-            ClipboardHoverPreviewController.shared.hide()
+            ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
         }
         .onTapGesture {
             state.copyItem(item)
@@ -1141,7 +1141,7 @@ public struct ClipboardFullDrawerView: View {
                     )
                 } else if hoveredItemId == item.id {
                     hoveredItemId = nil
-                    ClipboardHoverPreviewController.shared.hide()
+                    ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
                 }
             }
         }
