@@ -46,6 +46,20 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     private var trackingArea: NSTrackingArea?
     private(set) var isPointerInside = false
 
+    private var clippedVisibleBounds: NSRect {
+        bounds.intersection(visibleRect)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        self.clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        self.clipsToBounds = true
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
     }
@@ -57,11 +71,12 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
         }
 
         let inside: Bool = {
-            guard let win = window, win.isVisible, !win.ignoresMouseEvents, !visibleRect.isEmpty else {
+            let rect = clippedVisibleBounds
+            guard let win = window, win.isVisible, !win.ignoresMouseEvents, !rect.isEmpty else {
                 return false
             }
             let localPoint = convert(win.mouseLocationOutsideOfEventStream, from: nil)
-            return visibleRect.contains(localPoint)
+            return rect.contains(localPoint)
         }()
 
         var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
@@ -100,15 +115,26 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        let rect = clippedVisibleBounds
+        let localPoint = convert(event.locationInWindow, from: nil)
+        guard !rect.isEmpty, rect.contains(localPoint) else { return }
         guard !isPointerInside else { return }
         isPointerInside = true
         onHover?(true)
     }
 
     override func mouseMoved(with event: NSEvent) {
-        if !isPointerInside {
-            isPointerInside = true
-            onHover?(true)
+        let rect = clippedVisibleBounds
+        let localPoint = convert(event.locationInWindow, from: nil)
+        let isInside = !rect.isEmpty && rect.contains(localPoint)
+        if isInside {
+            if !isPointerInside {
+                isPointerInside = true
+                onHover?(true)
+            }
+        } else if isPointerInside {
+            isPointerInside = false
+            onHover?(false)
         }
     }
 

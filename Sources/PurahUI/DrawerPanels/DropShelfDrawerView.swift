@@ -1308,6 +1308,10 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
     private var trackingArea: NSTrackingArea?
     private(set) var isPointerInside = false
 
+    private var clippedVisibleBounds: NSRect {
+        bounds.intersection(visibleRect)
+    }
+
     public init(
         file: ShelfFileItem,
         iconImage: NSImage? = nil,
@@ -1335,6 +1339,7 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
         self.onMarqueeDragChanged = onMarqueeDragChanged
         self.onMarqueeDragEnded = onMarqueeDragEnded
         super.init(frame: .zero)
+        self.clipsToBounds = true
     }
 
     required init?(coder: NSCoder) {
@@ -1352,11 +1357,12 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
         }
 
         let inside: Bool = {
-            guard let win = window, win.isVisible, !win.ignoresMouseEvents, !visibleRect.isEmpty else {
+            let rect = clippedVisibleBounds
+            guard let win = window, win.isVisible, !win.ignoresMouseEvents, !rect.isEmpty else {
                 return false
             }
             let localPoint = convert(win.mouseLocationOutsideOfEventStream, from: nil)
-            return visibleRect.contains(localPoint)
+            return rect.contains(localPoint)
         }()
 
         var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
@@ -1395,15 +1401,26 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
     }
 
     override public func mouseEntered(with event: NSEvent) {
+        let rect = clippedVisibleBounds
+        let localPoint = convert(event.locationInWindow, from: nil)
+        guard !rect.isEmpty, rect.contains(localPoint) else { return }
         guard !isPointerInside else { return }
         isPointerInside = true
         onHover?(true)
     }
 
     override public func mouseMoved(with event: NSEvent) {
-        if !isPointerInside {
-            isPointerInside = true
-            onHover?(true)
+        let rect = clippedVisibleBounds
+        let localPoint = convert(event.locationInWindow, from: nil)
+        let isInside = !rect.isEmpty && rect.contains(localPoint)
+        if isInside {
+            if !isPointerInside {
+                isPointerInside = true
+                onHover?(true)
+            }
+        } else if isPointerInside {
+            isPointerInside = false
+            onHover?(false)
         }
     }
 
@@ -1896,7 +1913,7 @@ public struct ShelfFileRowView: View {
                         isDragging = true
                         store.isDraggingFromDrawer = true
                         store.triggerControlHaptic(.alignment)
-                        ClipboardHoverPreviewController.shared.hide()
+                        ClipboardHoverPreviewController.shared.hide(forItemId: file.id)
                     },
                     onDragCompleted: { succeeded in
                         isDragging = false
@@ -2032,14 +2049,14 @@ public struct ShelfFileRowView: View {
                     )
                 }
             } else {
-                ClipboardHoverPreviewController.shared.hide()
+                ClipboardHoverPreviewController.shared.hide(forItemId: file.id)
             }
         }
         .onAppear {
             refreshThumbnail()
         }
         .onDisappear {
-            ClipboardHoverPreviewController.shared.hide()
+            ClipboardHoverPreviewController.shared.hide(forItemId: file.id)
         }
         .onChange(of: file.filePath) { _, _ in
             refreshThumbnail()

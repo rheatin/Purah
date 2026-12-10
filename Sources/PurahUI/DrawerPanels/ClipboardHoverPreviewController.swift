@@ -473,7 +473,7 @@ public final class ClipboardHoverPreviewController {
     private weak var boundStore: PurahWorkspaceStore? = nil
 
     @ObservationIgnored private var panel: NSPanel?
-    @ObservationIgnored private var activeItemId: String?
+    @ObservationIgnored public private(set) var activeItemId: String?
     @ObservationIgnored private var pendingItemId: String?
     @ObservationIgnored private var showWorkItem: DispatchWorkItem?
     @ObservationIgnored private var hideWorkItem: DispatchWorkItem?
@@ -723,9 +723,17 @@ public final class ClipboardHoverPreviewController {
         targetPanel.orderFrontRegardless()
     }
 
-    public func hide() {
+    public func hide(forItemId itemId: String? = nil) {
         if pinnedItemId != nil {
             return
+        }
+        if let itemId {
+            if let pending = pendingItemId, pending != itemId {
+                return
+            }
+            if pendingItemId == nil, let active = activeItemId, active != itemId {
+                return
+            }
         }
         pendingItemId = nil
         showWorkItem?.cancel()
