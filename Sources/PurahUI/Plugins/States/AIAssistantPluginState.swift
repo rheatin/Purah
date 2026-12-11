@@ -428,6 +428,7 @@ public final class AIAssistantPluginState: Sendable {
     public var refineInputText: String = ""
     public var focusRequestCounter: Int = 0
     public var isShowingHistoryPanel: Bool = false
+    public var historySearchFocusNonce: Int = 0
     public var viewingStepIndex: Int? = nil
 
     /// Which field opened the slash menu. The follow-up bar and the composer

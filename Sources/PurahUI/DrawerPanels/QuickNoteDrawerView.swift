@@ -1459,6 +1459,7 @@ public struct QuickNoteDrawerView: View {
             if isFinding && state.findScope == .current { selectCurrentMatch() }
         }
         .onDisappear {
+            state.findFocusNonce = 0
             state.save()
             store.savePersistentState()
         }
@@ -1545,6 +1546,7 @@ public struct QuickNoteDrawerView: View {
             },
             matchCount: matchCount,
             currentMatch: ranges.isEmpty ? 0 : min(state.findIndex, ranges.count - 1) + 1,
+            focusTrigger: state.findFocusNonce,
             accentColor: noteColor,
             onPrevious: { stepFind(-1) },
             onNext: { stepFind(1) },
@@ -1619,6 +1621,7 @@ public struct QuickNoteDrawerView: View {
     private func closeFindBar() {
         state.isFinding = false
         state.findIndex = 0
+        state.findFocusNonce = 0
     }
 
     private func openFind(scope: NoteFindScope) {
@@ -1627,6 +1630,7 @@ public struct QuickNoteDrawerView: View {
             state.isFinding = true
         }
         state.findIndex = 0
+        state.findFocusNonce &+= 1
         if scope == .current { selectCurrentMatch() }
         store.triggerControlHaptic(.alignment)
     }
