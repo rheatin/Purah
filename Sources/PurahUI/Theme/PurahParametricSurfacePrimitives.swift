@@ -87,7 +87,7 @@ public enum PurahParametricColorResolver {
 
         case .primaryInk:
             let alpha = min(1.0, layer.opacity * clampedMult)
-            return Color(hex: tokens.variant.primaryInkHex).opacity(alpha)
+            return tokens.hudPrimaryInk.opacity(alpha)
 
         case .accent:
             let alpha = min(1.0, layer.opacity * clampedMult)
@@ -109,10 +109,9 @@ public enum PurahParametricColorResolver {
         case .border:
             return borderColorOverride ?? tokens.hairlineBorder
         case .specularWhite:
-            return Color(hex: tokens.variant.specularBorderHex)
-                .opacity(tokens.variant.specularBorderOpacity)
+            return tokens.innerSpecularBorder
         case .primaryInk:
-            return Color(hex: tokens.variant.primaryInkHex)
+            return tokens.hudPrimaryInk
         case .accent:
             return accent ?? tokens.primaryAccent
         case .customHex:
@@ -175,8 +174,31 @@ public struct PurahSeatedShadowStackBackground<S: Shape>: View {
         ZStack {
             if shadows.isEmpty || opacityMultiplier <= 0.001 {
                 shape.fill(baseFill)
+            } else if shadows.count == 1 {
+                let layer = shadows[0]
+                if layer.opacity > 0.001 {
+                    let color = PurahParametricColorResolver.shadowColor(
+                        for: layer,
+                        tokens: tokens,
+                        accent: accent,
+                        opacityMultiplier: opacityMultiplier,
+                        isInnerShadow: false
+                    )
+                    let resolvedRadius = layer.radius <= 0.01 ? 0 : max(0, layer.radius * radiusScale)
+                    shape
+                        .fill(baseFill)
+                        .shadow(
+                            color: color,
+                            radius: resolvedRadius,
+                            x: layer.x * offsetScale,
+                            y: layer.y * offsetScale
+                        )
+                } else {
+                    shape.fill(baseFill)
+                }
             } else {
-                ForEach(Array(shadows.enumerated()), id: \.offset) { _, layer in
+                ForEach(0..<shadows.count, id: \.self) { index in
+                    let layer = shadows[index]
                     if layer.opacity > 0.001 {
                         let color = PurahParametricColorResolver.shadowColor(
                             for: layer,
@@ -324,7 +346,8 @@ public struct PurahStrokeStackOverlay<S: InsettableShape>: View {
         if !strokes.isEmpty,
            !PurahSurfaceChromePolicy.skipsParametricStrokes(tokens: tokens, slot: slot) {
             ZStack {
-                ForEach(Array(strokes.enumerated()), id: \.offset) { _, pass in
+                ForEach(0..<strokes.count, id: \.self) { index in
+                    let pass = strokes[index]
                     if pass.width > 0.001 && (pass.primaryOpacity > 0.001 || pass.secondaryOpacity > 0.001) {
                         strokePassView(pass)
                     }
@@ -339,17 +362,31 @@ public struct PurahStrokeStackOverlay<S: InsettableShape>: View {
         let resolvedWidth = pass.colorRole == .border
             ? max(0.4, pass.width + borderWidthBoost)
             : pass.width
-        let gradient = strokeStyleGradient(for: pass)
 
         if pass.dashPattern.isEmpty {
-            shape
-                .strokeBorder(gradient, lineWidth: resolvedWidth)
-                .padding(pass.inset)
+            if pass.gradientMode == .uniform {
+                let baseColor = PurahParametricColorResolver.strokeBaseColor(
+                    for: pass,
+                    tokens: tokens,
+                    accent: accent,
+                    borderColorOverride: borderColorOverride
+                )
+                shape
+                    .strokeBorder(
+                        baseColor.opacity(min(1.0, pass.primaryOpacity * max(0.0, opacityMultiplier))),
+                        lineWidth: resolvedWidth
+                    )
+                    .padding(pass.inset)
+            } else {
+                shape
+                    .strokeBorder(strokeStyleGradient(for: pass), lineWidth: resolvedWidth)
+                    .padding(pass.inset)
+            }
         } else {
             shape
                 .inset(by: resolvedWidth * 0.5)
                 .stroke(
-                    gradient,
+                    strokeStyleGradient(for: pass),
                     style: StrokeStyle(
                         lineWidth: resolvedWidth,
                         lineCap: .round,

@@ -211,6 +211,9 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable, PurahSt
     public var searchableContent: String {
         switch type {
         case .text(let str):
+            if str.utf8.count <= 16_384 {
+                return str
+            }
             return String(str.purahSafeUTF8Prefix(maxBytes: 16_384))
         case .color(let hex, let r, let g, let b, _):
             let rInt = Int(r * 255)
@@ -228,28 +231,106 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable, PurahSt
 
 // MARK: - High-Performance Fuzzy Search Matching Engine
 public enum FuzzySearchEngine: Sendable {
+    /// Pre-trimmed, pre-lowercased query prepared once before scanning a collection of targets.
+    public struct PreparedQuery: Sendable {
+        public let cleanQuery: String
+        let asciiBytes: [UInt8]?
+
+        public var isEmpty: Bool { cleanQuery.isEmpty }
+
+        public init(_ query: String) {
+            let parsedASCII: [UInt8]? = {
+                func scan(_ buffer: UnsafeBufferPointer<UInt8>) -> [UInt8]? {
+                    let count = buffer.count
+                    guard count > 0, let ptr = buffer.baseAddress else { return [] }
+                    var start = 0
+                    while start < count {
+                        let b = ptr[start]
+                        if b >= 0x80 { return nil }
+                        if !FuzzySearchEngine.isASCIIWhitespace(b) { break }
+                        start &+= 1
+                    }
+                    var end = count
+                    while end > start {
+                        let b = ptr[end &- 1]
+                        if b >= 0x80 { return nil }
+                        if !FuzzySearchEngine.isASCIIWhitespace(b) { break }
+                        end &-= 1
+                    }
+                    let trimmedCount = end &- start
+                    guard trimmedCount > 0 else { return [] }
+                    var lowerBytes: [UInt8] = []
+                    lowerBytes.reserveCapacity(trimmedCount)
+                    var i = start
+                    while i < end {
+                        let b = ptr[i]
+                        if b >= 0x80 { return nil }
+                        lowerBytes.append(FuzzySearchEngine.asciiLower(b))
+                        i &+= 1
+                    }
+                    return lowerBytes
+                }
+
+                if let result = query.utf8.withContiguousStorageIfAvailable({ scan($0) }) {
+                    return result
+                }
+                let contiguous = ContiguousArray(query.utf8)
+                return contiguous.withUnsafeBufferPointer { scan($0) }
+            }()
+
+            if let ascii = parsedASCII {
+                self.asciiBytes = ascii
+                self.cleanQuery = ascii.isEmpty ? "" : String(decoding: ascii, as: UTF8.self)
+            } else {
+                self.asciiBytes = nil
+                self.cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+        }
+    }
+
+    @inline(__always)
+    fileprivate static func isASCIIWhitespace(_ b: UInt8) -> Bool {
+        b == 0x20 || (b >= 0x09 && b <= 0x0D)
+    }
+
+    @inline(__always)
+    fileprivate static func asciiLower(_ b: UInt8) -> UInt8 {
+        (b >= 65 && b <= 90) ? (b &+ 32) : b
+    }
+
     /// Evaluates whether `query` fuzzy-matches `target` and returns (matched, score).
     /// Higher score indicates higher relevance.
     public static func match(query: String, in target: String) -> (matched: Bool, score: Int) {
-        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !cleanQuery.isEmpty else { return (true, 0) }
-        let cleanTarget = target.lowercased()
+        match(prepared: PreparedQuery(query), in: target)
+    }
 
-        // 1. Exact substring match (prioritize matches appearing earlier)
-        if let range = cleanTarget.range(of: cleanQuery) {
-            let distance = cleanTarget.distance(from: cleanTarget.startIndex, to: range.lowerBound)
-            return (true, 2000 - min(distance * 2, 1000))
-        }
+    /// Evaluates whether a pre-prepared `PreparedQuery` fuzzy-matches `target` and returns (matched, score).
+    /// Uses a zero-allocation UTF-8 byte fast path for ASCII queries.
+    public static func match(prepared: PreparedQuery, in target: String) -> (matched: Bool, score: Int) {
+        guard !prepared.isEmpty else { return (true, 0) }
 
-        // 2. Word prefix matches (e.g. query "pur" matches word "Purah" in "Project Purah")
-        let words = cleanTarget.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        for (idx, word) in words.enumerated() {
-            if word.hasPrefix(cleanQuery) {
-                return (true, 1500 - idx * 10)
+        if let qBytes = prepared.asciiBytes {
+            if let result = target.utf8.withContiguousStorageIfAvailable({ buffer in
+                matchASCII(queryBytes: qBytes, in: buffer)
+            }) {
+                return result
+            }
+            let contiguous = ContiguousArray(target.utf8)
+            return contiguous.withUnsafeBufferPointer { buffer in
+                matchASCII(queryBytes: qBytes, in: buffer)
             }
         }
 
-        // 3. Subsequence fuzzy matching (all query characters appear in target in order)
+        // Non-ASCII path (CJK / accented queries):
+        // 1. Case-insensitive substring check without allocating a full lowercased copy on non-matches.
+        let cleanQuery = prepared.cleanQuery
+        if let range = target.range(of: cleanQuery, options: .caseInsensitive) {
+            let distance = target[..<range.lowerBound].utf8.count
+            return (true, 2000 - min(distance * 2, 1000))
+        }
+
+        // 2. Bounded Unicode subsequence fuzzy match.
+        let cleanTarget = String(target.purahSafeUTF8Prefix(maxBytes: 4_096)).lowercased()
         var queryIdx = cleanQuery.startIndex
         var targetIdx = cleanTarget.startIndex
         var consecutiveMatches = 0
@@ -268,5 +349,141 @@ public enum FuzzySearchEngine: Sendable {
 
         let isFullyMatched = (queryIdx == cleanQuery.endIndex)
         return (isFullyMatched, isFullyMatched ? score : 0)
+    }
+
+    @inline(__always)
+    private static func findByte(
+        _ byte: UInt8,
+        in base: UnsafePointer<UInt8>,
+        from start: Int,
+        end: Int
+    ) -> Int? {
+        let len = end &- start
+        guard len > 0 else { return nil }
+        guard let found = memchr(base.advanced(by: start), Int32(byte), len) else {
+            return nil
+        }
+        return UnsafeRawPointer(found) - UnsafeRawPointer(base)
+    }
+
+    @inline(__always)
+    private static func findCaseInsensitiveByte(
+        lower: UInt8,
+        upper: UInt8,
+        in base: UnsafePointer<UInt8>,
+        from start: Int,
+        end: Int
+    ) -> Int? {
+        let len = end &- start
+        guard len > 0 else { return nil }
+        let loHit = memchr(base.advanced(by: start), Int32(lower), len)
+        if upper == lower {
+            guard let loHit else { return nil }
+            return UnsafeRawPointer(loHit) - UnsafeRawPointer(base)
+        }
+        let loOffset: Int? = loHit.map { UnsafeRawPointer($0) - UnsafeRawPointer(base) }
+        let upperEnd = loOffset ?? end
+        let upperLen = upperEnd &- start
+        if upperLen > 0, let hiHit = memchr(base.advanced(by: start), Int32(upper), upperLen) {
+            return UnsafeRawPointer(hiHit) - UnsafeRawPointer(base)
+        }
+        return loOffset
+    }
+
+    private static func matchASCII(
+        queryBytes: [UInt8],
+        in targetBuffer: UnsafeBufferPointer<UInt8>
+    ) -> (matched: Bool, score: Int) {
+        let qCount = queryBytes.count
+        let tCount = targetBuffer.count
+        guard qCount > 0 else { return (true, 0) }
+        guard qCount <= tCount, let tPtr = targetBuffer.baseAddress else { return (false, 0) }
+
+        return queryBytes.withUnsafeBufferPointer { qBuffer in
+            guard let qPtr = qBuffer.baseAddress else { return (true, 0) }
+
+            // Subsequence pass using SIMD-backed memchr.
+            // Because every exact substring is also a subsequence, a miss here
+            // immediately proves neither Step 1 nor Step 2 can match.
+            var searchFrom = 0
+            var firstHit = -1
+            var prevHit = -2
+            var consecutiveMatches = 0
+            var subScore = 0
+
+            var qi = 0
+            while qi < qCount {
+                let qb = qPtr[qi]
+                let qbUpper = (qb >= 97 && qb <= 122) ? (qb &- 32) : qb
+                guard let hit = findCaseInsensitiveByte(
+                    lower: qb,
+                    upper: qbUpper,
+                    in: tPtr,
+                    from: searchFrom,
+                    end: tCount
+                ) else {
+                    return (false, 0)
+                }
+                if qi == 0 {
+                    firstHit = hit
+                } else if hit != prevHit &+ 1 {
+                    consecutiveMatches = 0
+                }
+                subScore &+= 10 &+ (consecutiveMatches &* 8)
+                consecutiveMatches &+= 1
+                prevHit = hit
+                searchFrom = hit &+ 1
+                qi &+= 1
+            }
+
+            // Contiguous match starting at the first occurrence of q[0] is guaranteed earliest exact match.
+            if prevHit &- firstHit == qCount &- 1 {
+                return (true, 2000 - min(firstHit * 2, 1000))
+            }
+
+            // Step 1: Exact case-insensitive substring scan starting at `firstHit`.
+            let q0 = qPtr[0]
+            let q0Upper = (q0 >= 97 && q0 <= 122) ? (q0 &- 32) : q0
+            let maxExactEnd = tCount &- qCount &+ 1
+            var nextLower = findByte(q0, in: tPtr, from: firstHit, end: maxExactEnd)
+            var nextUpper = (q0Upper != q0) ? findByte(q0Upper, in: tPtr, from: firstHit, end: maxExactEnd) : nil
+
+            while nextLower != nil || nextUpper != nil {
+                let pos: Int
+                if let lo = nextLower, let hi = nextUpper {
+                    if lo < hi {
+                        pos = lo
+                        nextLower = findByte(q0, in: tPtr, from: lo &+ 1, end: maxExactEnd)
+                    } else {
+                        pos = hi
+                        nextUpper = findByte(q0Upper, in: tPtr, from: hi &+ 1, end: maxExactEnd)
+                    }
+                } else if let lo = nextLower {
+                    pos = lo
+                    nextLower = findByte(q0, in: tPtr, from: lo &+ 1, end: maxExactEnd)
+                } else if let hi = nextUpper {
+                    pos = hi
+                    nextUpper = findByte(q0Upper, in: tPtr, from: hi &+ 1, end: maxExactEnd)
+                } else {
+                    break
+                }
+
+                var j = 1
+                while j < qCount {
+                    let tb = tPtr[pos &+ j]
+                    let tl = (tb >= 65 && tb <= 90) ? (tb &+ 32) : tb
+                    if tl != qPtr[j] {
+                        break
+                    }
+                    j &+= 1
+                }
+                if j == qCount {
+                    return (true, 2000 - min(pos * 2, 1000))
+                }
+            }
+
+            // Step 2: Subsequence fuzzy match score.
+            return (true, subScore)
+        }
     }
 }

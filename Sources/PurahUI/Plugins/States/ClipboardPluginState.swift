@@ -33,7 +33,11 @@ public final class ClipboardPluginState: Sendable {
     public var retentionPeriod: ClipboardRetentionPeriod
     public var diskQuota: ClipboardDiskQuota
     public var autoPruneOnQuota: Bool
-    public var items: [ClipboardItem]
+    public var items: [ClipboardItem] {
+        didSet {
+            itemsRevision &+= 1
+        }
+    }
     /// Search and filter live here, not in the drawer: the header's magnifier
     /// opens them in a popover and the list below is the same list.
     public var searchText: String = ""
@@ -41,6 +45,9 @@ public final class ClipboardPluginState: Sendable {
     public let storage: any PurahPluginStorage
     private let service: SystemClipboardSyncService
     @ObservationIgnored private weak var boundStore: PurahWorkspaceStore?
+    @ObservationIgnored private var itemsRevision: UInt64 = 0
+    @ObservationIgnored private var cachedFilterKey: (revision: UInt64, filter: ClipboardCategoryFilter, query: String)? = nil
+    @ObservationIgnored private var cachedFilteredItems: [ClipboardItem] = []
 
     /// Whether a query or a category is narrowing the list, so the header can
     /// show that the drawer is not showing everything.
@@ -49,35 +56,67 @@ public final class ClipboardPluginState: Sendable {
     }
 
     public var filteredItems: [ClipboardItem] {
-        var baseItems = items.filter(\.isFavorite) + items.filter { !$0.isFavorite }
-        switch selectedFilter {
+        // CRITICAL: Always read all three @Observable properties before checking the cache
+        // so SwiftUI observation tracking registers dependencies on items, selectedFilter, and searchText.
+        let currentItems = self.items
+        let filter = self.selectedFilter
+        let rawQuery = self.searchText
+
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cached = cachedFilterKey,
+           cached.revision == itemsRevision,
+           cached.filter == filter,
+           cached.query == query {
+            return cachedFilteredItems
+        }
+
+        let matchesCategory: (ClipboardItem) -> Bool
+        switch filter {
         case .all:
-            break
+            matchesCategory = { _ in true }
         case .favorite:
-            baseItems = baseItems.filter(\.isFavorite)
+            matchesCategory = { $0.isFavorite }
         case .text:
-            baseItems = baseItems.filter { if case .text = $0.type { return true }; return false }
+            matchesCategory = { if case .text = $0.type { return true }; return false }
         case .color:
-            baseItems = baseItems.filter { if case .color = $0.type { return true }; return false }
+            matchesCategory = { if case .color = $0.type { return true }; return false }
         case .image:
-            baseItems = baseItems.filter { if case .image = $0.type { return true }; return false }
+            matchesCategory = { if case .image = $0.type { return true }; return false }
         }
 
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return baseItems }
-
-        return baseItems.compactMap { item -> (item: ClipboardItem, score: Int)? in
-            let match = FuzzySearchEngine.match(query: query, in: item.searchableContent)
-            guard match.matched else { return nil }
-            return (item, match.score)
-        }
-        .sorted {
-            if $0.item.isFavorite != $1.item.isFavorite {
-                return $0.item.isFavorite && !$1.item.isFavorite
+        var favorites: [ClipboardItem] = []
+        var nonFavorites: [ClipboardItem] = []
+        for item in currentItems where matchesCategory(item) {
+            if item.isFavorite {
+                favorites.append(item)
+            } else {
+                nonFavorites.append(item)
             }
-            return $0.score > $1.score
         }
-        .map(\.item)
+        let baseItems = favorites + nonFavorites
+
+        let result: [ClipboardItem]
+        if query.isEmpty {
+            result = baseItems
+        } else {
+            let prepared = FuzzySearchEngine.PreparedQuery(query)
+            result = baseItems.compactMap { item -> (item: ClipboardItem, score: Int)? in
+                let match = FuzzySearchEngine.match(prepared: prepared, in: item.searchableContent)
+                guard match.matched else { return nil }
+                return (item, match.score)
+            }
+            .sorted {
+                if $0.item.isFavorite != $1.item.isFavorite {
+                    return $0.item.isFavorite && !$1.item.isFavorite
+                }
+                return $0.score > $1.score
+            }
+            .map(\.item)
+        }
+
+        cachedFilterKey = (itemsRevision, filter, query)
+        cachedFilteredItems = result
+        return result
     }
 
     public func clearFilters() {
