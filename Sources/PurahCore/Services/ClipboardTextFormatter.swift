@@ -55,12 +55,14 @@ public enum ClipboardTextFormatter {
     /// offers "Decode Base64" for a paragraph. Same rule the colour card
     /// already follows: "Copy as SwiftUI Code" appears only for hex values.
     public static func availableActions(for text: String) -> [Action] {
-        guard text.utf8.count <= maximumLength * 4 else { return [] }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, text.count <= maximumLength else { return [] }
+        let utf8Count = text.utf8.count
+        guard utf8Count <= maximumLength * 4 else { return [] }
+        let trimmed = fastTrimmedSlice(text)
+        guard !trimmed.isEmpty, (utf8Count <= maximumLength || text.count <= maximumLength) else { return [] }
 
         var actions: [Action] = []
-        if let object = jsonObject(trimmed) {
+        if Self.couldBeJSON(trimmed),
+           let object = jsonObject(trimmed) {
             actions += [.prettyJSON, .minifyJSON]
             // YAML and TOML have no JSON equivalent of "a bare number at the
             // top level", so only a document gets converted.
@@ -72,11 +74,80 @@ public enum ClipboardTextFormatter {
             actions.append(.decodeBase64)
         }
         actions.append(.encodeBase64)
-        if trimmed.contains("%"), trimmed.removingPercentEncoding != trimmed {
-            actions.append(.decodePercent)
+        if Self.containsByte(0x25, in: trimmed) {
+            let trimmedString = String(trimmed)
+            if trimmedString.removingPercentEncoding != trimmedString {
+                actions.append(.decodePercent)
+            }
         }
         actions.append(.encodePercent)
         return actions
+    }
+
+    private static func containsByte(_ byte: UInt8, in slice: Substring) -> Bool {
+        if let found = slice.utf8.withContiguousStorageIfAvailable({ buffer -> Bool in
+            guard let base = buffer.baseAddress, buffer.count > 0 else { return false }
+            return memchr(base, Int32(byte), buffer.count) != nil
+        }) {
+            return found
+        }
+        return slice.utf8.contains(byte)
+    }
+
+    private static func fastTrimmedSlice(_ text: String) -> Substring {
+        let utf8 = text.utf8
+        guard !utf8.isEmpty else { return text[text.startIndex..<text.startIndex] }
+        var start = utf8.startIndex
+        while start < utf8.endIndex {
+            let b = utf8[start]
+            if b >= 0x80 {
+                let fallback = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return fallback[...]
+            }
+            if b != 0x20 && (b < 0x09 || b > 0x0D) { break }
+            start = utf8.index(after: start)
+        }
+        var end = utf8.endIndex
+        while end > start {
+            let prev = utf8.index(before: end)
+            let b = utf8[prev]
+            if b >= 0x80 {
+                let fallback = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return fallback[...]
+            }
+            if b != 0x20 && (b < 0x09 || b > 0x0D) { break }
+            end = prev
+        }
+        return text[start..<end]
+    }
+
+    private static func couldBeJSON(_ slice: Substring) -> Bool {
+        let utf8 = slice.utf8
+        guard let first = utf8.first, let last = utf8.last else { return false }
+        switch first {
+        case UInt8(ascii: "{"):
+            return last == UInt8(ascii: "}")
+        case UInt8(ascii: "["):
+            return last == UInt8(ascii: "]")
+        case UInt8(ascii: "\""):
+            return utf8.count >= 2 && last == UInt8(ascii: "\"")
+        case UInt8(ascii: "t"):
+            return slice == "true"
+        case UInt8(ascii: "f"):
+            return slice == "false"
+        case UInt8(ascii: "n"):
+            return slice == "null"
+        case UInt8(ascii: "-"), UInt8(ascii: "0")...UInt8(ascii: "9"):
+            // A JSON number never contains whitespace, letters other than e/E, or colons.
+            for b in utf8 {
+                let isDigit = b >= 48 && b <= 57
+                let isNumPunct = b == 46 || b == 45 || b == 43 || b == 101 || b == 69 // . - + e E
+                if !isDigit && !isNumPunct { return false }
+            }
+            return true
+        default:
+            return false
+        }
     }
 
     /// The conversions that were *detected* in this text, as opposed to the
@@ -119,8 +190,8 @@ public enum ClipboardTextFormatter {
 
     // MARK: - JSON
 
-    private static func jsonObject(_ text: String) -> Any? {
-        guard let data = text.data(using: .utf8) else { return nil }
+    private static func jsonObject<S: StringProtocol>(_ text: S) -> Any? {
+        let data = Data(text.utf8)
         return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     }
 
@@ -139,18 +210,36 @@ public enum ClipboardTextFormatter {
 
     // MARK: - Base64
 
-    private static func decodedBase64(_ text: String) -> String? {
-        let compact = text.filter { !$0.isWhitespace }
+    private static func decodedBase64<S: StringProtocol>(_ text: S) -> String? {
+        // Fast UTF-8 preflight: reject on the first non-base64, non-whitespace byte
+        // without allocating a filtered String copy of large clipboard payloads.
+        var nonWhitespaceCount = 0
+        for b in text.utf8 {
+            if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+                || b == 43 || b == 47 || b == 61 {
+                nonWhitespaceCount &+= 1
+            } else if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
+                continue
+            } else {
+                return nil
+            }
+        }
         // A short word in the right alphabet is not base64 — it is a word.
-        guard compact.count >= 8, compact.count % 4 == 0,
-              let data = Data(base64Encoded: compact),
+        guard nonWhitespaceCount >= 8, nonWhitespaceCount % 4 == 0 else { return nil }
+        var compactBytes: [UInt8] = []
+        compactBytes.reserveCapacity(nonWhitespaceCount)
+        for b in text.utf8 where b != 0x20 && (b < 0x09 || b > 0x0D) {
+            compactBytes.append(b)
+        }
+        guard let data = Data(base64Encoded: Data(compactBytes)),
               let string = String(data: data, encoding: .utf8), !string.isEmpty
         else { return nil }
         // Binary decodes to control bytes; offering "Decode Base64" on an
         // image blob would paste mojibake.
-        return string.unicodeScalars.contains(where: { $0.value < 0x20 && $0 != "\n" && $0 != "\r" && $0 != "\t" })
-            ? nil
-            : string
+        let hasControl = string.unicodeScalars.contains { scalar in
+            scalar.value < 0x20 && scalar != "\n" && scalar != "\r" && scalar != "\t"
+        }
+        return hasControl ? nil : string
     }
 
     // MARK: - YAML
