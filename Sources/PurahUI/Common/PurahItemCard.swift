@@ -35,6 +35,8 @@ public struct PurahItemCardModifier: ViewModifier {
         let hasBorderPass = spec.cardStrokes.contains { $0.colorRole == .border }
         let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .elevatedCard)
 
+        let hasCustomRenderer = tokens.surfaceSpec.renderer != nil
+
         let glowRadius: CGFloat = tokens.glowEnabled
             ? max(3.0, 3.0 * CGFloat(tokens.glowStrength / 0.30))
             : 3.0
@@ -62,7 +64,7 @@ public struct PurahItemCardModifier: ViewModifier {
                         radiusScale: isHighlighted ? 1.30 : 0.90
                     )
                     shape.fill(stateTintFill(tokens: tokens))
-                    if !replacesAll {
+                    if !replacesAll && spec.topLightSheenStrength > 0.001 {
                         PurahTopLightSheenOverlay(
                             strength: spec.topLightSheenStrength * 0.55,
                             isDark: tokens.isDark,
@@ -71,22 +73,24 @@ public struct PurahItemCardModifier: ViewModifier {
                         )
                         .clipShape(shape)
                     }
-                    PurahSurfaceCustomChromeLayer(
-                        tokens: tokens,
-                        slot: .elevatedCard,
-                        placement: .underlay,
-                        cornerRadius: radius,
-                        isHovered: isHighlighted,
-                        isFocused: isSelected,
-                        accentColor: accent,
-                        surfaceFillHex: tokens.variant.cardFillHex
-                    )
-                    .clipShape(shape)
+                    if hasCustomRenderer {
+                        PurahSurfaceCustomChromeLayer(
+                            tokens: tokens,
+                            slot: .elevatedCard,
+                            placement: .underlay,
+                            cornerRadius: radius,
+                            isHovered: isHighlighted,
+                            isFocused: isSelected,
+                            accentColor: accent,
+                            surfaceFillHex: tokens.variant.cardFillHex
+                        )
+                        .clipShape(shape)
+                    }
                 }
             )
             .overlay(
                 ZStack {
-                    if !replacesAll {
+                    if !replacesAll && !spec.cardInnerShadows.isEmpty {
                         PurahInnerShadowStackOverlay(
                             shape: shape,
                             shadows: spec.cardInnerShadows,
@@ -95,15 +99,17 @@ public struct PurahItemCardModifier: ViewModifier {
                         )
                     }
 
-                    PurahStrokeStackOverlay(
-                        shape: shape,
-                        strokes: spec.cardStrokes,
-                        slot: .elevatedCard,
-                        tokens: tokens,
-                        accent: accent,
-                        borderColorOverride: hasInteractiveBorder ? border(tokens: tokens) : nil,
-                        borderWidthBoost: isSelected ? 0.6 : 0.0
-                    )
+                    if !spec.cardStrokes.isEmpty {
+                        PurahStrokeStackOverlay(
+                            shape: shape,
+                            strokes: spec.cardStrokes,
+                            slot: .elevatedCard,
+                            tokens: tokens,
+                            accent: accent,
+                            borderColorOverride: hasInteractiveBorder ? border(tokens: tokens) : nil,
+                            borderWidthBoost: isSelected ? 0.6 : 0.0
+                        )
+                    }
 
                     if hasInteractiveBorder && !hasBorderPass
                         && !PurahSurfaceChromePolicy.skipsParametricStrokes(tokens: tokens, slot: .elevatedCard) {
@@ -113,22 +119,23 @@ public struct PurahItemCardModifier: ViewModifier {
                         )
                     }
 
-                    PurahSurfaceCustomChromeLayer(
-                        tokens: tokens,
-                        slot: .elevatedCard,
-                        placement: .overlay,
-                        cornerRadius: radius,
-                        isHovered: isHighlighted,
-                        isFocused: isSelected,
-                        accentColor: accent,
-                        surfaceFillHex: tokens.variant.cardFillHex
-                    )
-                    .clipShape(shape)
+                    if hasCustomRenderer {
+                        PurahSurfaceCustomChromeLayer(
+                            tokens: tokens,
+                            slot: .elevatedCard,
+                            placement: .overlay,
+                            cornerRadius: radius,
+                            isHovered: isHighlighted,
+                            isFocused: isSelected,
+                            accentColor: accent,
+                            surfaceFillHex: tokens.variant.cardFillHex
+                        )
+                        .clipShape(shape)
+                    }
                 }
                 .allowsHitTesting(false)
             )
-            .animation(PurahMotionPolicy.hover, value: isHovered)
-            .animation(PurahMotionPolicy.hover, value: isActive)
+            .animation(PurahMotionPolicy.hover, value: (isHovered ? 1 : 0) | (isActive ? 2 : 0))
     }
 
     private func baseFill(tokens: PurahSurfaceTokens) -> Color {

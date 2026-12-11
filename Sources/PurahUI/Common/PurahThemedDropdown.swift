@@ -276,12 +276,14 @@ public struct PurahDropdown<Trigger: View>: View {
         triggerButton
             .fixedSize()
             .background {
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear { triggerFrame = proxy.frame(in: .global) }
-                        .onChange(of: proxy.frame(in: .global)) { _, frame in
-                            triggerFrame = frame
-                        }
+                if isExpanded {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { triggerFrame = proxy.frame(in: .global) }
+                            .onChange(of: proxy.frame(in: .global)) { _, frame in
+                                triggerFrame = frame
+                            }
+                    }
                 }
             }
             .onHover { hovering in
@@ -341,6 +343,16 @@ public struct PurahDropdown<Trigger: View>: View {
             .onReceive(NotificationCenter.default.publisher(for: PurahDropdownCoordinator.didOpenNotification)) { note in
                 guard isExpanded, (note.object as? UUID) != instanceID else { return }
                 close()
+            }
+            .onAppear {
+                if isExpanded {
+                    PurahContextMenuController.shared.dismiss()
+                    NotificationCenter.default.post(
+                        name: PurahDropdownCoordinator.didOpenNotification,
+                        object: instanceID
+                    )
+                    installMonitors()
+                }
             }
             .onDisappear {
                 hoverExitTask?.cancel()

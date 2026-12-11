@@ -11,14 +11,31 @@ import PurahCore
 /// `PurahDropdown` does: one panel built from `PurahSurfaceTokens`, hosted in
 /// its own non-activating window so it can extend past a clipped drawer card.
 public struct PurahContextMenuModifier: ViewModifier {
-    let entries: [PurahDropdownEntry]
+    let entries: [PurahDropdownEntry]?
+    let entriesProvider: (@MainActor () -> [PurahDropdownEntry])?
     let store: PurahWorkspaceStore?
     @Environment(\.colorScheme) private var colorScheme
+
+    public init(entries: [PurahDropdownEntry], store: PurahWorkspaceStore?) {
+        self.entries = entries
+        self.entriesProvider = nil
+        self.store = store
+    }
+
+    public init(
+        store: PurahWorkspaceStore?,
+        entriesProvider: @escaping @MainActor () -> [PurahDropdownEntry]
+    ) {
+        self.entries = nil
+        self.entriesProvider = entriesProvider
+        self.store = store
+    }
 
     public func body(content: Content) -> some View {
         content.overlay(
             PurahContextMenuInstaller(
                 entries: entries,
+                entriesProvider: entriesProvider,
                 store: store,
                 colorScheme: colorScheme
             )
@@ -33,6 +50,15 @@ public extension View {
         store: PurahWorkspaceStore? = nil
     ) -> some View {
         modifier(PurahContextMenuModifier(entries: entries, store: store))
+    }
+
+    /// Right-click with a lazily constructed menu, evaluated only on right-click
+    /// so scrolling lists do not allocate context menu entries during layout.
+    func purahContextMenu(
+        store: PurahWorkspaceStore? = nil,
+        entries: @escaping @MainActor () -> [PurahDropdownEntry]
+    ) -> some View {
+        modifier(PurahContextMenuModifier(store: store, entriesProvider: entries))
     }
 }
 
@@ -112,20 +138,23 @@ public enum PurahContextMenuBuilder {
 }
 
 private struct PurahContextMenuInstaller: NSViewRepresentable {
-    let entries: [PurahDropdownEntry]
+    let entries: [PurahDropdownEntry]?
+    let entriesProvider: (@MainActor () -> [PurahDropdownEntry])?
     let store: PurahWorkspaceStore?
     let colorScheme: ColorScheme
 
     func makeNSView(context: Context) -> PurahContextMenuCatcherView {
         let view = PurahContextMenuCatcherView()
-        view.entries = entries
+        view.entries = entries ?? []
+        view.entriesProvider = entriesProvider
         view.store = store
         view.colorScheme = colorScheme
         return view
     }
 
     func updateNSView(_ nsView: PurahContextMenuCatcherView, context: Context) {
-        nsView.entries = entries
+        nsView.entries = entries ?? []
+        nsView.entriesProvider = entriesProvider
         nsView.store = store
         nsView.colorScheme = colorScheme
     }
@@ -143,6 +172,7 @@ private struct PurahContextMenuInstaller: NSViewRepresentable {
 /// underneath.
 final class PurahContextMenuCatcherView: NSView {
     var entries: [PurahDropdownEntry] = []
+    var entriesProvider: (@MainActor () -> [PurahDropdownEntry])?
     weak var store: PurahWorkspaceStore?
     var colorScheme: ColorScheme = .dark
 
@@ -159,11 +189,12 @@ final class PurahContextMenuCatcherView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard !entries.isEmpty else { return }
+        let resolvedEntries = entriesProvider?() ?? entries
+        guard !resolvedEntries.isEmpty else { return }
         let screenPoint = window?.convertPoint(toScreen: event.locationInWindow)
             ?? NSEvent.mouseLocation
         PurahContextMenuController.shared.show(
-            entries: entries,
+            entries: resolvedEntries,
             at: screenPoint,
             store: store,
             colorScheme: colorScheme,

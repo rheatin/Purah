@@ -764,7 +764,6 @@ private extension ClipboardItem {
 public struct ClipboardFullDrawerView: View {
     public let state: ClipboardPluginState
     public let context: PurahPluginContext
-    @State private var hoveredItemId: String? = nil
     @State private var draggedItem: ClipboardItem? = nil
     @State private var dropTargetId: String? = nil
 
@@ -811,7 +810,17 @@ public struct ClipboardFullDrawerView: View {
                     PurahScrollableBody(indicators: .automatic) {
                         LazyVStack(spacing: isCompact ? 6 : 8) {
                             ForEach(itemsToDisplay) { item in
-                                clipboardCard(item: item)
+                                ClipboardFullCardRowView(
+                                    item: item,
+                                    isCompact: isCompact,
+                                    isDropTarget: dropTargetId == item.id,
+                                    canReorder: state.searchText.isEmpty,
+                                    state: state,
+                                    context: context,
+                                    palette: palette,
+                                    draggedItem: $draggedItem,
+                                    dropTargetId: $dropTargetId
+                                )
                             }
                         }
                         .padding(.horizontal, 8)
@@ -852,22 +861,360 @@ public struct ClipboardFullDrawerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
 
-    @ViewBuilder
-    private func clipboardCard(item: ClipboardItem) -> some View {
-        let isHovered = (hoveredItemId == item.id)
-        let isDropTarget = (dropTargetId == item.id)
+/// Static display metrics computed once per text card outside the hover-state boundary.
+@MainActor
+private struct ClipboardTextCardMetrics: Equatable {
+    let preview: String
+    let largeBytes: Int?
+    let primaryMetaText: String
+    let linesMetaText: String?
+
+    init(text: String, fullTextByteCount: Int?) {
+        self.preview = Self.boundedPreview(of: text, maxBytes: 320, maxNewlines: 4)
+        let large: Int? = fullTextByteCount ?? (text.utf8.count > 8_192 ? text.utf8.count : nil)
+        self.largeBytes = large
+        if let totalBytes = large {
+            self.primaryMetaText = ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)
+            self.linesMetaText = nil
+        } else {
+            let charCount = text.count
+            let lineCount = Self.utf8LineCount(of: text)
+            self.primaryMetaText = String(format: "clipboard.preview.charCount".localized, charCount)
+            self.linesMetaText = lineCount > 1
+                ? String(format: "clipboard.linesPrefixed".localized, lineCount)
+                : nil
+        }
+    }
+
+    /// Slices at most `maxBytes` UTF-8 bytes and stops after `maxNewlines` line breaks
+    /// so CoreText never shapes invisible lines past `.lineLimit(3)`.
+    private static func boundedPreview(of text: String, maxBytes: Int, maxNewlines: Int) -> String {
+        let prefix = text.purahSafeUTF8Prefix(maxBytes: maxBytes)
+        let utf8 = prefix.utf8
+        var newlines = 0
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex {
+            if utf8[idx] == 0x0A {
+                newlines &+= 1
+                if newlines >= maxNewlines {
+                    return String(prefix[..<idx])
+                }
+            }
+            idx = utf8.index(after: idx)
+        }
+        return String(prefix)
+    }
+
+    private static func utf8LineCount(of text: String) -> Int {
+        guard !text.isEmpty else { return 0 }
+        let countLines: (UnsafeBufferPointer<UInt8>) -> Int = { buffer in
+            guard let base = buffer.baseAddress else { return 0 }
+            let total = buffer.count
+            var lines = 1
+            var offset = 0
+            while offset < total {
+                guard let found = memchr(base.advanced(by: offset), 0x0A, total &- offset) else {
+                    break
+                }
+                lines &+= 1
+                offset = (UnsafeRawPointer(found) - UnsafeRawPointer(base)) &+ 1
+            }
+            return lines
+        }
+        if let count = text.utf8.withContiguousStorageIfAvailable(countLines) {
+            return count
+        }
+        return 1 + text.utf8.reduce(into: 0) { count, byte in
+            if byte == 0x0A { count &+= 1 }
+        }
+    }
+}
+
+private struct ClipboardReorderDropModifier: ViewModifier {
+    let isEnabled: Bool
+    let targetItem: ClipboardItem
+    let state: ClipboardPluginState
+    @Binding var draggedItem: ClipboardItem?
+    @Binding var dropTargetId: String?
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onDrop(
+                of: [.text, .fileURL],
+                delegate: ClipboardItemDropDelegate(
+                    targetItem: targetItem,
+                    state: state,
+                    draggedItem: $draggedItem,
+                    dropTargetId: $dropTargetId
+                )
+            )
+        } else {
+            content
+        }
+    }
+}
+
+private struct ClipboardTextPreviewBlock: View, Equatable {
+    let preview: String
+    let isCompact: Bool
+    let primaryInk: Color
+
+    var body: some View {
+        Text(preview)
+            .font(.system(size: isCompact ? 10.5 : 11, design: .monospaced))
+            .lineLimit(isCompact ? 2 : 3)
+            .lineSpacing(isCompact ? 1 : 2)
+            .foregroundColor(primaryInk)
+            .padding(.trailing, 38)
+    }
+}
+
+private struct ClipboardTextMetaBlock: View, Equatable {
+    let primaryMetaText: String
+    let linesMetaText: String?
+    let isCompact: Bool
+    let secondaryInk: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(primaryMetaText)
+                .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
+                .foregroundColor(secondaryInk)
+
+            if let linesText = linesMetaText {
+                Text(linesText)
+                    .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
+                    .foregroundColor(secondaryInk)
+            }
+        }
+    }
+}
+
+/// Isolated per-card row view for `ClipboardFullDrawerView`.
+/// Keeps drag/drop/tap/context-menu and static text metrics outside the hover-state
+/// boundary (`ClipboardFullCardSurfaceView`), so hovering/unhovering during scrolling
+/// re-renders only this card's lightweight hover surface instead of invalidating the
+/// full drawer list or recomputing context menus and character/line counts.
+private struct ClipboardFullCardRowView: View {
+    let item: ClipboardItem
+    let isCompact: Bool
+    let isDropTarget: Bool
+    let canReorder: Bool
+    let state: ClipboardPluginState
+    let context: PurahPluginContext
+    let palette: ThemePalette
+    @Binding var draggedItem: ClipboardItem?
+    @Binding var dropTargetId: String?
+
+    var body: some View {
+        let textMetrics: ClipboardTextCardMetrics? = {
+            if case .text(let text) = item.type {
+                return ClipboardTextCardMetrics(text: text, fullTextByteCount: item.fullTextByteCount)
+            }
+            return nil
+        }()
+
+        ClipboardFullCardSurfaceView(
+            item: item,
+            textMetrics: textMetrics,
+            isCompact: isCompact,
+            isDropTarget: isDropTarget,
+            state: state,
+            context: context,
+            palette: palette
+        )
+        .onDrag {
+            if canReorder {
+                draggedItem = item
+            }
+            context.store.isDraggingFromDrawer = true
+            return makeDragProvider(for: item)
+        }
+        .modifier(ClipboardReorderDropModifier(
+            isEnabled: canReorder,
+            targetItem: item,
+            state: state,
+            draggedItem: $draggedItem,
+            dropTargetId: $dropTargetId
+        ))
+        .onTapGesture {
+            state.copyItem(item)
+            context.performHaptic(.levelChange)
+            context.showToast("Copied to Clipboard", nil)
+            context.requestDismiss()
+        }
+        .purahContextMenu(store: context.store) {
+            clipboardContextEntries(for: item)
+        }
+    }
+
+    private func clipboardContextEntries(for item: ClipboardItem) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "clipboard-favorite",
+                title: (item.isFavorite ? "contextMenu.clipboard.unstarItem" : "contextMenu.clipboard.starItem").localized,
+                showsCheckmark: false,
+                action: {
+                    state.toggleFavorite(id: item.id)
+                    context.performHaptic(.alignment)
+                }
+            )),
+            .separator("clipboard-copy-group"),
+            .item(PurahDropdownItem(
+                id: "clipboard-copy",
+                title: "contextMenu.clipboard.copyToClipboard".localized,
+                showsCheckmark: false,
+                action: {
+                    state.copyItem(item)
+                    context.showToast("Copied to Clipboard", nil)
+                }
+            ))
+        ]
+
+        if let handoffPayload = handoffPayload(for: item),
+           let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: context.store) {
+            entries.append(sendToEntry)
+        }
+
+        if let snippet = item.swiftUIColorSnippet {
+            entries.append(.item(PurahDropdownItem(
+                id: "clipboard-copy-swift",
+                title: String(format: "contextMenu.clipboard.copySwiftUICode".localized, snippet),
+                showsCheckmark: false,
+                action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(snippet, forType: .string)
+                    context.showToast("Copied SwiftUI Code", nil)
+                }
+            )))
+        }
+
+        entries.append(.separator("clipboard-delete-group"))
+        entries.append(.item(PurahDropdownItem(
+            id: "clipboard-delete",
+            title: "contextMenu.clipboard.delete".localized,
+            systemImage: "trash",
+            isDestructive: true,
+            showsCheckmark: false,
+            action: {
+                state.deleteItem(id: item.id)
+                context.store.unpinItem(id: "clipboard-\(item.id)")
+            }
+        )))
+        return entries
+    }
+
+    private func handoffPayload(for item: ClipboardItem) -> PurahHandoffPayload? {
+        switch item.type {
+        case .text(let inlineText):
+            let estimatedBytes = item.fullTextByteCount ?? inlineText.utf8.count
+            guard estimatedBytes > 0, estimatedBytes <= PurahHandoffPayload.maximumTextBytes else {
+                return nil
+            }
+            let text = state.fullText(for: item) ?? inlineText
+            guard text.utf8.count <= PurahHandoffPayload.maximumTextBytes else { return nil }
+            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
+            if text.utf8.count <= 8_192 {
+                // Fast-path check before allocating a trimmed copy: an HTTP(S) URL starts with
+                // "http"/"HTTP" after optional whitespace and contains no internal newline.
+                let firstNonWS = text.utf8.first(where: { $0 != 0x20 && ($0 < 0x09 || $0 > 0x0D) })
+                if firstNonWS == UInt8(ascii: "h") || firstNonWS == UInt8(ascii: "H") || (firstNonWS ?? 0) >= 0x80 {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.contains(where: \.isNewline),
+                       let parsed = URL(string: trimmed),
+                       let scheme = parsed.scheme?.lowercased(),
+                       (scheme == "http" || scheme == "https") {
+                        return .url(trimmed, sourcePluginId: "clipboard")
+                    }
+                }
+            }
+            return .text(text, sourcePluginId: "clipboard")
+        case .image(let path, _, _, _, _):
+            guard !path.isEmpty else { return nil }
+            return .files([path], kind: .image, sourcePluginId: "clipboard")
+        case .color(let hex, _, _, _, _):
+            guard !hex.isEmpty else { return nil }
+            return .color(hex, sourcePluginId: "clipboard")
+        }
+    }
+
+    private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {
+        switch item.type {
+        case .text(let fallbackText):
+            let full = state.fullText(for: item) ?? fallbackText
+            return NSItemProvider(object: full as NSString)
+        case .color(let hex, _, _, _, _):
+            return NSItemProvider(object: hex as NSString)
+        case .image(let path, _, _, _, _):
+            return NSItemProvider(contentsOf: URL(fileURLWithPath: path)) ?? NSItemProvider()
+        }
+    }
+}
+
+/// Non-observable reference box holding the per-card format-pill settle timer so
+/// scheduling or cancelling during 120Hz hover sweeps never triggers a SwiftUI `@State` invalidation.
+@MainActor
+private final class ClipboardHoverSettleTimer {
+    nonisolated(unsafe) private var workItem: DispatchWorkItem?
+    private var generation: UInt64 = 0
+
+    deinit {
+        workItem?.cancel()
+    }
+
+    func schedule(delay: TimeInterval, perform action: @escaping @MainActor () -> Void) {
+        workItem?.cancel()
+        generation &+= 1
+        let expectedGeneration = generation
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == expectedGeneration else { return }
+                self.workItem = nil
+                action()
+            }
+        }
+        workItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func cancel() {
+        generation &+= 1
+        workItem?.cancel()
+        workItem = nil
+    }
+}
+
+private struct ClipboardFullCardSurfaceView: View {
+    let item: ClipboardItem
+    let textMetrics: ClipboardTextCardMetrics?
+    let isCompact: Bool
+    let isDropTarget: Bool
+    let state: ClipboardPluginState
+    let context: PurahPluginContext
+    let palette: ThemePalette
+
+    @State private var isHovered: Bool = false
+    @State private var settledFormatActions: [ClipboardTextFormatter.Action]? = nil
+    @State private var formatSettleTimer = ClipboardHoverSettleTimer()
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
 
         VStack(alignment: .leading, spacing: isCompact ? 4 : 8) {
             switch item.type {
             case .color(let hex, let r, let g, let b, let a):
                 HStack(spacing: isCompact ? 8 : 12) {
                     // Tactile glass swatch
-                    RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                    RoundedRectangle(cornerRadius: isCompact ? controlRadius : cardRadius, style: .continuous)
                         .fill(Color(hex: hex))
                         .frame(width: isCompact ? 24 : 42, height: isCompact ? 24 : 42)
                         .overlay(
-                            RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                            RoundedRectangle(cornerRadius: isCompact ? controlRadius : cardRadius, style: .continuous)
                                 .stroke(tokens.innerSpecularBorder, lineWidth: 1)
                         )
                         .shadow(color: Color(hex: hex).opacity(0.35), radius: 2, x: 0, y: 1)
@@ -885,7 +1232,7 @@ public struct ClipboardFullDrawerView: View {
                                     .padding(.vertical, 1)
                                     .background(Color(hex: hex).opacity(0.2))
                                     .foregroundColor(Color(hex: hex))
-                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                                    .cornerRadius(controlRadius)
                             }
                         }
                         .padding(.trailing, 38)
@@ -958,10 +1305,10 @@ public struct ClipboardFullDrawerView: View {
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: isCompact ? 28 : 46, height: isCompact ? 28 : 46)
-                            .cornerRadius(isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
+                            .cornerRadius(isCompact ? controlRadius : cardRadius)
                             .clipped()
                             .overlay(
-                                RoundedRectangle(cornerRadius: isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
+                                RoundedRectangle(cornerRadius: isCompact ? controlRadius : cardRadius)
                                     .stroke(tokens.innerSpecularBorder, lineWidth: 1)
                             )
                     } else {
@@ -969,7 +1316,7 @@ public struct ClipboardFullDrawerView: View {
                             .font(.system(size: isCompact ? 14 : 18))
                             .frame(width: isCompact ? 28 : 46, height: isCompact ? 28 : 46)
                             .background(tokens.hudSecondaryInk.opacity(0.12))
-                            .cornerRadius(isCompact ? CGFloat(tokens.geometry.controlRadius) : CGFloat(tokens.geometry.cardRadius))
+                            .cornerRadius(isCompact ? controlRadius : cardRadius)
                     }
 
                     VStack(alignment: .leading, spacing: isCompact ? 1 : 3) {
@@ -984,7 +1331,7 @@ public struct ClipboardFullDrawerView: View {
                                 .padding(.vertical, 0.5)
                                 .background(tokens.primaryAccent.opacity(0.15))
                                 .foregroundColor(tokens.primaryAccent)
-                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                                .cornerRadius(controlRadius)
                         }
                         .padding(.trailing, 38)
 
@@ -1003,44 +1350,34 @@ public struct ClipboardFullDrawerView: View {
                 }
 
             case .text(let text):
-                let cardPreview = String(text.purahSafeUTF8Prefix(maxBytes: 600))
-                let largeBytes: Int? = item.fullTextByteCount ?? (text.utf8.count > 8_192 ? text.utf8.count : nil)
+                let metrics = textMetrics ?? ClipboardTextCardMetrics(text: text, fullTextByteCount: item.fullTextByteCount)
                 VStack(alignment: .leading, spacing: isCompact ? 3 : 5) {
-                    Text(cardPreview)
-                        .font(.system(size: isCompact ? 10.5 : 11, design: .monospaced))
-                        .lineLimit(isCompact ? 2 : 3)
-                        .lineSpacing(isCompact ? 1 : 2)
-                        .foregroundColor(tokens.hudPrimaryInk)
-                        .padding(.trailing, 38)
+                    ClipboardTextPreviewBlock(
+                        preview: metrics.preview,
+                        isCompact: isCompact,
+                        primaryInk: tokens.hudPrimaryInk
+                    )
+                    .equatable()
 
                     HStack {
-                        if let totalBytes = largeBytes {
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))
-                                .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
-                                .foregroundColor(tokens.hudSecondaryInk)
-                        } else {
-                            Text(String(format: "clipboard.preview.charCount".localized, text.count))
-                                .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
-                                .foregroundColor(tokens.hudSecondaryInk)
-
-                            let lines = text.split(separator: "\n").count
-                            if lines > 1 {
-                                Text(String(format: "clipboard.linesPrefixed".localized, lines))
-                                    .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
-                                    .foregroundColor(tokens.hudSecondaryInk)
-                            }
-                        }
+                        ClipboardTextMetaBlock(
+                            primaryMetaText: metrics.primaryMetaText,
+                            linesMetaText: metrics.linesMetaText,
+                            isCompact: isCompact,
+                            secondaryInk: tokens.hudSecondaryInk
+                        )
+                        .equatable()
 
                         Spacer()
 
                         // Hover swaps the hint for the conversions this text
-                        // supports. At rest the card stays as it was: an icon
-                        // in the corner crowded three controls over the first
-                        // line, and a glyph alone never said what it did.
-                        if largeBytes == nil, isHovered, !ClipboardTextFormatter.availableActions(for: text).isEmpty {
+                        // supports after a brief settle so 120Hz scroll sweeps
+                        // never parse JSON/Base64 or churn buttons on brush-past.
+                        if let formatActions = settledFormatActions, !formatActions.isEmpty {
                             ClipboardFormatPills(
                                 text: text,
                                 tint: palette.primaryAccent,
+                                precomputedActions: formatActions,
                                 onToast: { message, icon in context.showToast(message, icon) }
                             )
                         } else {
@@ -1067,7 +1404,7 @@ public struct ClipboardFullDrawerView: View {
                 )
                 .frame(width: 48, height: 48)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
                 .allowsHitTesting(false)
             }
         }
@@ -1117,156 +1454,57 @@ public struct ClipboardFullDrawerView: View {
             isHovered: isHovered,
             isActive: false,
             isSelected: false,
-            cornerRadius: CGFloat(tokens.geometry.cardRadius)
+            cornerRadius: cardRadius
         )
         // Drop target only while a card is actually in flight, so the static
         // list never shows a stray highlight.
-        .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                .stroke(palette.primaryAccent, lineWidth: 1.6)
-                .opacity(isDropTarget ? 1 : 0)
-                .allowsHitTesting(false)
-        )
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: cardRadius)
+                    .stroke(palette.primaryAccent, lineWidth: 1.6)
+                    .allowsHitTesting(false)
+            }
+        }
         .scaleEffect(isDropTarget ? 0.985 : 1.0)
         .contentShape(Rectangle())
         .onPurahHover { isHovering in
-            withAnimation(PurahMotionPolicy.surface) {
-                if isHovering {
-                    hoveredItemId = item.id
-                    ClipboardHoverPreviewController.shared.show(
-                        item: item,
-                        edge: context.edge,
-                        palette: palette,
-                        drawerWidth: context.drawerWidth
-                    )
-                } else if hoveredItemId == item.id {
-                    hoveredItemId = nil
-                    ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
+            let wasHovered = isHovered
+            isHovered = isHovering
+            formatSettleTimer.cancel()
+            if isHovering {
+                ClipboardHoverPreviewController.shared.show(
+                    item: item,
+                    edge: context.edge,
+                    palette: palette,
+                    drawerWidth: context.drawerWidth
+                )
+                if case .text(let text) = item.type,
+                   (textMetrics?.largeBytes ?? item.fullTextByteCount) == nil,
+                   text.utf8.count <= 8_192 {
+                    formatSettleTimer.schedule(delay: 0.06) {
+                        guard isHovered else { return }
+                        let actions = ClipboardTextFormatter.availableActions(for: text)
+                        if !actions.isEmpty {
+                            settledFormatActions = actions
+                        }
+                    }
                 }
+            } else if wasHovered {
+                if settledFormatActions != nil {
+                    settledFormatActions = nil
+                }
+                ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
             }
         }
-        .onDrag {
-            if state.searchText.isEmpty {
-                draggedItem = item
+        .onDisappear {
+            formatSettleTimer.cancel()
+            if settledFormatActions != nil {
+                settledFormatActions = nil
             }
-            context.store.isDraggingFromDrawer = true
-            return makeDragProvider(for: item)
-        }
-        .onDrop(
-            of: [.text, .fileURL],
-            delegate: ClipboardItemDropDelegate(
-                targetItem: item,
-                state: state,
-                draggedItem: $draggedItem,
-                dropTargetId: $dropTargetId
-            )
-        )
-        .onTapGesture {
-            state.copyItem(item)
-            context.performHaptic(.levelChange)
-            context.showToast("Copied to Clipboard", nil)
-            context.requestDismiss()
-        }
-        .purahContextMenu(
-            clipboardContextEntries(for: item),
-            store: context.store
-        )
-    }
-
-    private func clipboardContextEntries(for item: ClipboardItem) -> [PurahDropdownEntry] {
-        var entries: [PurahDropdownEntry] = [
-            .item(PurahDropdownItem(
-                id: "clipboard-favorite",
-                title: (item.isFavorite ? "contextMenu.clipboard.unstarItem" : "contextMenu.clipboard.starItem").localized,
-                showsCheckmark: false,
-                action: {
-                    state.toggleFavorite(id: item.id)
-                    context.performHaptic(.alignment)
-                }
-            )),
-            .separator("clipboard-copy-group"),
-            .item(PurahDropdownItem(
-                id: "clipboard-copy",
-                title: "contextMenu.clipboard.copyToClipboard".localized,
-                showsCheckmark: false,
-                action: {
-                    state.copyItem(item)
-                    context.showToast("Copied to Clipboard", nil)
-                }
-            ))
-        ]
-
-        if let handoffPayload = handoffPayload(for: item),
-           let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: context.store) {
-            entries.append(sendToEntry)
-        }
-
-        if let snippet = item.swiftUIColorSnippet {
-            entries.append(.item(PurahDropdownItem(
-                id: "clipboard-copy-swift",
-                title: String(format: "contextMenu.clipboard.copySwiftUICode".localized, snippet),
-                showsCheckmark: false,
-                action: {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(snippet, forType: .string)
-                    context.showToast("Copied SwiftUI Code", nil)
-                }
-            )))
-        }
-
-        entries.append(.separator("clipboard-delete-group"))
-        entries.append(.item(PurahDropdownItem(
-            id: "clipboard-delete",
-            title: "contextMenu.clipboard.delete".localized,
-            systemImage: "trash",
-            isDestructive: true,
-            showsCheckmark: false,
-            action: {
-                state.deleteItem(id: item.id)
-                context.store.unpinItem(id: "clipboard-\(item.id)")
+            if isHovered {
+                isHovered = false
+                ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
             }
-        )))
-        return entries
-    }
-
-    private func handoffPayload(for item: ClipboardItem) -> PurahHandoffPayload? {
-        switch item.type {
-        case .text(let inlineText):
-            let estimatedBytes = item.fullTextByteCount ?? inlineText.utf8.count
-            guard estimatedBytes > 0, estimatedBytes <= PurahHandoffPayload.maximumTextBytes else {
-                return nil
-            }
-            let text = state.fullText(for: item) ?? inlineText
-            guard text.utf8.count <= PurahHandoffPayload.maximumTextBytes else { return nil }
-            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
-            if text.utf8.count <= 8_192 {
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.contains(where: \.isNewline),
-                   let parsed = URL(string: trimmed),
-                   let scheme = parsed.scheme?.lowercased(),
-                   (scheme == "http" || scheme == "https") {
-                    return .url(trimmed, sourcePluginId: "clipboard")
-                }
-            }
-            return .text(text, sourcePluginId: "clipboard")
-        case .image(let path, _, _, _, _):
-            guard !path.isEmpty else { return nil }
-            return .files([path], kind: .image, sourcePluginId: "clipboard")
-        case .color(let hex, _, _, _, _):
-            guard !hex.isEmpty else { return nil }
-            return .color(hex, sourcePluginId: "clipboard")
-        }
-    }
-
-    private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {
-        switch item.type {
-        case .text(let fallbackText):
-            let full = state.fullText(for: item) ?? fallbackText
-            return NSItemProvider(object: full as NSString)
-        case .color(let hex, _, _, _, _):
-            return NSItemProvider(object: hex as NSString)
-        case .image(let path, _, _, _, _):
-            return NSItemProvider(contentsOf: URL(fileURLWithPath: path)) ?? NSItemProvider()
         }
     }
 }
@@ -1554,16 +1792,21 @@ private struct ClipboardSearchPanel: View {
 struct ClipboardFormatPills: View {
     let text: String
     var tint: Color = .secondary
+    var precomputedActions: [ClipboardTextFormatter.Action]? = nil
     var onToast: ((String, String?) -> Void)? = nil
+    @State private var hasMountedMoreDropdown = false
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
+    private static let detectedSet: Set<ClipboardTextFormatter.Action> = [
+        .prettyJSON, .minifyJSON, .decodeBase64, .decodePercent
+    ]
 
     var body: some View {
-        let all = ClipboardTextFormatter.availableActions(for: text)
-        let shown = Array(ClipboardTextFormatter.detectedActions(for: text).prefix(2))
+        let all = precomputedActions ?? ClipboardTextFormatter.availableActions(for: text)
+        let shown = Array(all.filter { Self.detectedSet.contains($0) }.prefix(2))
 
         HStack(spacing: 4) {
             ForEach(shown, id: \.self) { action in
@@ -1585,31 +1828,50 @@ struct ClipboardFormatPills: View {
             }
 
             // The encoders and the YAML/TOML pair do not earn a pill of their
-            // own — they are still one click away.
+            // own — they are still one click away. Mount `PurahDropdown` lazily
+            // on first click so hovering across cards while scrolling avoids
+            // installing and tearing down Combine/PreferenceKey dropdown state.
             if all.count > shown.count {
-                PurahDropdown(
-                    entries: all.map { action in
-                        .item(PurahDropdownItem(
-                            id: action.rawValue,
-                            title: action.title,
-                            action: { apply(action) }
-                        ))
-                    },
-                    presentation: .inline(expandsUpward: true),
-                    panelWidth: 180,
-                    panelMaxHeight: 260
-                ) {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .foregroundColor(tint)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
+                if hasMountedMoreDropdown {
+                    PurahDropdown(
+                        entries: all.map { action in
+                            .item(PurahDropdownItem(
+                                id: action.rawValue,
+                                title: action.title,
+                                action: { apply(action) }
+                            ))
+                        },
+                        presentation: .inline(expandsUpward: true),
+                        panelWidth: 180,
+                        panelMaxHeight: 260,
+                        startsExpanded: true
+                    ) {
+                        moreEllipsisLabel
+                    }
+                    .fixedSize()
+                    .help("More conversions")
+                    .accessibilityLabel("More conversions")
+                } else {
+                    Button {
+                        hasMountedMoreDropdown = true
+                    } label: {
+                        moreEllipsisLabel
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("More conversions")
+                    .accessibilityLabel("More conversions")
                 }
-                .fixedSize()
-                .help("More conversions")
-                .accessibilityLabel("More conversions")
             }
         }
+    }
+
+    private var moreEllipsisLabel: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 7.5, weight: .semibold))
+            .foregroundColor(tint)
+            .padding(.horizontal, 4.5)
+            .padding(.vertical, 1)
     }
 
     private func apply(_ action: ClipboardTextFormatter.Action) {
