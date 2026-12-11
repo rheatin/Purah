@@ -722,6 +722,8 @@ struct ThemePackMarketCard: View {
                         )
                     }
                     .buttonStyle(.tactile)
+                    .help(confirmingDelete ? "destructive.confirmDeleteHelp".localized : "destructive.twoTapHelp".localized)
+                    .accessibilityLabel(confirmingDelete ? "destructive.confirmDeleteHelp".localized : "destructive.twoTapHelp".localized)
                 }
             }
         }

@@ -73,6 +73,7 @@ public struct PodSettingsPage: View {
     private let onNavigate: ((PreferencesSelection, String?) -> Void)?
     let onUninstalled: (() -> Void)?
     @State private var confirmingUninstall = false
+    @State private var uninstallArmTask: Task<Void, Never>? = nil
     @State private var storageMeasurement: PluginStorageMeasurement?
 
     private var palette: ThemePalette {
@@ -224,6 +225,16 @@ public struct PodSettingsPage: View {
         }
         .task(id: pluginId) {
             await loadStorageMeasurement()
+        }
+        .onChange(of: pluginId) { _, _ in
+            uninstallArmTask?.cancel()
+            uninstallArmTask = nil
+            confirmingUninstall = false
+        }
+        .onDisappear {
+            uninstallArmTask?.cancel()
+            uninstallArmTask = nil
+            confirmingUninstall = false
         }
     }
 
@@ -465,13 +476,20 @@ public struct PodSettingsPage: View {
 
                 Button {
                     if confirmingUninstall {
+                        uninstallArmTask?.cancel()
+                        uninstallArmTask = nil
                         store.marketManager.uninstall(id: podId)
                         confirmingUninstall = false
                         onUninstalled?()
                     } else {
-                        withAnimation { confirmingUninstall = true }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
-                            withAnimation { confirmingUninstall = false }
+                        withAnimation(PurahMotionPolicy.hover) { confirmingUninstall = true }
+                        uninstallArmTask?.cancel()
+                        uninstallArmTask = Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(3.5))
+                            guard !Task.isCancelled else { return }
+                            if confirmingUninstall {
+                                withAnimation(PurahMotionPolicy.hover) { confirmingUninstall = false }
+                            }
                         }
                     }
                 } label: {
@@ -487,6 +505,8 @@ public struct PodSettingsPage: View {
                     .cornerRadius(6)
                 }
                 .buttonStyle(.tactile)
+                .help(confirmingUninstall ? "destructive.confirmDeleteHelp".localized : "destructive.twoTapHelp".localized)
+                .accessibilityLabel(confirmingUninstall ? "destructive.confirmDeleteHelp".localized : "destructive.twoTapHelp".localized)
             }
         }
         .padding(12)

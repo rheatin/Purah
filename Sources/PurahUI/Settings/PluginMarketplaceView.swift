@@ -53,9 +53,11 @@ public struct PluginMarketplaceView: View {
     }
 
     @State private var searchFilter: String = ""
+    @State private var searchFocusNonce: Int = 0
     @FocusState private var isSearchFocused: Bool
     @State private var activeModal: MarketActiveModal? = nil
     @State private var confirmingUninstallId: String? = nil
+    @State private var uninstallArmTask: Task<Void, Never>? = nil
     @State private var feedbackBanner: String? = nil
     @State private var sideloadError: String? = nil
     @State private var showSideloadAlert: Bool = false
@@ -64,6 +66,7 @@ public struct PluginMarketplaceView: View {
     @State private var activeDevPackageURL: URL? = nil
     @State private var fallbackSegment: PurahMarketSegment = .pods
     @State private var confirmingDeleteThemeId: String? = nil
+    @State private var themeDeleteArmTask: Task<Void, Never>? = nil
     @State private var remoteThemeInstallTask: Task<Void, Never>? = nil
 
     /// Remote catalog index. Injected so previews and tests can supply a
@@ -148,10 +151,18 @@ public struct PluginMarketplaceView: View {
             catalogService.cancel()
             remoteThemeInstallTask?.cancel()
             remoteThemeInstallTask = nil
+            themeDeleteArmTask?.cancel()
+            themeDeleteArmTask = nil
+            uninstallArmTask?.cancel()
+            uninstallArmTask = nil
         }
         .onChange(of: selectedSegment) { _, _ in
             remoteThemeInstallTask?.cancel()
             remoteThemeInstallTask = nil
+            themeDeleteArmTask?.cancel()
+            themeDeleteArmTask = nil
+            uninstallArmTask?.cancel()
+            uninstallArmTask = nil
         }
         .sheet(item: $activeModal) { modal in
             switch modal {
@@ -278,6 +289,11 @@ public struct PluginMarketplaceView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.caption)
                         .foregroundColor(tokens.hudSecondaryInk)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            searchFocusNonce &+= 1
+                            isSearchFocused = true
+                        }
                     TextField(
                         selectedSegment == .themes
                             ? "market.theme.searchPlaceholder".localized
@@ -290,6 +306,8 @@ public struct PluginMarketplaceView: View {
                     if !searchFilter.isEmpty {
                         Button {
                             searchFilter = ""
+                            searchFocusNonce &+= 1
+                            isSearchFocused = true
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.caption)
@@ -301,10 +319,19 @@ public struct PluginMarketplaceView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
+                .background {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            searchFocusNonce &+= 1
+                            isSearchFocused = true
+                        }
+                }
                 .purahRecessedWell(
                     cornerRadius: CGFloat(tokens.geometry.controlRadius),
                     isFocused: isSearchFocused
                 )
+                .purahAutoFocusTextField(trigger: searchFocusNonce)
                 .frame(minWidth: 200, maxWidth: 300)
 
                 Spacer(minLength: 8)
@@ -727,9 +754,22 @@ public struct PluginMarketplaceView: View {
             },
             onDelete: {
                 if confirmingDeleteThemeId == pack.id {
+                    themeDeleteArmTask?.cancel()
+                    themeDeleteArmTask = nil
                     deleteImportedTheme(pack)
                 } else {
-                    confirmingDeleteThemeId = pack.id
+                    withAnimation(PurahMotionPolicy.hover) {
+                        confirmingDeleteThemeId = pack.id
+                    }
+                    themeDeleteArmTask?.cancel()
+                    let targetPackId = pack.id
+                    themeDeleteArmTask = Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(3.5))
+                        guard !Task.isCancelled else { return }
+                        if confirmingDeleteThemeId == targetPackId {
+                            withAnimation(PurahMotionPolicy.hover) { confirmingDeleteThemeId = nil }
+                        }
+                    }
                 }
             }
         )
@@ -1097,6 +1137,8 @@ public struct PluginMarketplaceView: View {
                     // Uninstall button with 2-step spring confirmation
                     if confirmingUninstallId == manifest.id {
                         Button {
+                            uninstallArmTask?.cancel()
+                            uninstallArmTask = nil
                             withAnimation(PurahMotionPolicy.hover) {
                                 marketManager.uninstall(id: manifest.id)
                                 confirmingUninstallId = nil
@@ -1119,15 +1161,20 @@ public struct PluginMarketplaceView: View {
                             .cornerRadius(6)
                         }
                         .buttonStyle(.tactile)
+                        .help("destructive.confirmDeleteHelp".localized)
+                        .accessibilityLabel("destructive.confirmDeleteHelp".localized)
                     } else {
                         Button {
                             withAnimation(PurahMotionPolicy.hover) {
                                 confirmingUninstallId = manifest.id
                             }
-                            Task {
-                                try? await Task.sleep(nanoseconds: 3_500_000_000)
-                                if confirmingUninstallId == manifest.id {
-                                    withAnimation { confirmingUninstallId = nil }
+                            uninstallArmTask?.cancel()
+                            let targetId = manifest.id
+                            uninstallArmTask = Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(3.5))
+                                guard !Task.isCancelled else { return }
+                                if confirmingUninstallId == targetId {
+                                    withAnimation(PurahMotionPolicy.hover) { confirmingUninstallId = nil }
                                 }
                             }
                         } label: {
@@ -1143,6 +1190,8 @@ public struct PluginMarketplaceView: View {
                             .cornerRadius(6)
                         }
                         .buttonStyle(.tactile)
+                        .help("destructive.twoTapHelp".localized)
+                        .accessibilityLabel("destructive.twoTapHelp".localized)
                     }
                 } else {
                     if manifest.isCommunity {
