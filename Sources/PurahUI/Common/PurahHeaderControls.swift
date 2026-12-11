@@ -1,5 +1,7 @@
 // Sources/PurahUI/Common/PurahHeaderControls.swift
 import SwiftUI
+import Observation
+import PurahCore
 
 /// The numbers every drawer header control is drawn from.
 ///
@@ -834,5 +836,125 @@ public struct PurahHostHeaderTrailingView: View {
         }
         .fixedSize(horizontal: true, vertical: false)
         .layoutPriority(2)
+    }
+}
+
+// MARK: - Two-Tap Destructive Header Confirmation
+
+/// State machine for two-tap destructive header controls (e.g. Clipboard &
+/// DropShelf bulk clear). The first tap arms for `timeout` (default 3s) and
+/// notifies `onArm` (haptic + hint toast) without mutating data; a second tap
+/// while armed disarms and runs `onConfirm`.
+@Observable
+@MainActor
+public final class PurahTwoTapDestructiveArmer {
+    public private(set) var isArmed: Bool = false
+    public let timeout: Duration
+    @ObservationIgnored private var disarmTask: Task<Void, Never>?
+
+    public init(timeout: Duration = .seconds(3)) {
+        self.timeout = timeout
+    }
+
+    public func handleTap(onArm: () -> Void, onConfirm: () -> Void) {
+        if isArmed {
+            disarm()
+            onConfirm()
+        } else {
+            isArmed = true
+            onArm()
+            disarmTask?.cancel()
+            let wait = timeout
+            disarmTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled else { return }
+                self?.isArmed = false
+                self?.disarmTask = nil
+            }
+        }
+    }
+
+    public func disarm() {
+        disarmTask?.cancel()
+        disarmTask = nil
+        isArmed = false
+    }
+}
+
+/// Header trash button that stays 100% identical to `PurahHeaderButton(..., role: .destructive)`
+/// at rest, then morphs into a compact red confirmation capsule on the first tap.
+public struct PurahHeaderDestructiveConfirmButton: View {
+    public let armer: PurahTwoTapDestructiveArmer
+    public let restingHelp: String
+    public let armedHelp: String
+    public let onArm: () -> Void
+    public let onConfirm: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    public init(
+        armer: PurahTwoTapDestructiveArmer,
+        restingHelp: String,
+        armedHelp: String = "destructive.confirmClearHelp".localized,
+        onArm: @escaping () -> Void,
+        onConfirm: @escaping () -> Void
+    ) {
+        self.armer = armer
+        self.restingHelp = restingHelp
+        self.armedHelp = armedHelp
+        self.onArm = onArm
+        self.onConfirm = onConfirm
+    }
+
+    public var body: some View {
+        Group {
+            if armer.isArmed {
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        armer.handleTap(onArm: onArm, onConfirm: onConfirm)
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("destructive.tapAgainShort".localized)
+                            .font(.system(size: 9.5, weight: .semibold, design: tokens.fontDesign))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(tokens.dangerAccent.highContrastInk)
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(
+                        Capsule()
+                            .fill(tokens.dangerAccent)
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(tokens.dangerAccent.opacity(0.45), lineWidth: 0.75)
+                    )
+                    .fixedSize()
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.tactile)
+                .help(armedHelp)
+                .accessibilityLabel(armedHelp)
+            } else {
+                PurahHeaderButton(
+                    systemImage: "trash",
+                    help: restingHelp,
+                    role: .destructive
+                ) {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        armer.handleTap(onArm: onArm, onConfirm: onConfirm)
+                    }
+                }
+            }
+        }
+        .onDisappear {
+            armer.disarm()
+        }
     }
 }

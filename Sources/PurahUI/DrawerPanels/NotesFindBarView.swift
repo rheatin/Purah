@@ -73,6 +73,7 @@ struct NotesFindBarView: View {
     let matchCount: Int
     /// 1-based position of the selected match, or 0 when there is none.
     let currentMatch: Int
+    var focusTrigger: Int = 0
     let accentColor: Color
     let onPrevious: () -> Void
     let onNext: () -> Void
@@ -81,6 +82,11 @@ struct NotesFindBarView: View {
     let onClose: () -> Void
 
     @FocusState private var isQueryFocused: Bool
+    @State private var wellTapNonce: Int = 0
+
+    private var effectiveFocusTrigger: Int {
+        focusTrigger &+ wellTapNonce
+    }
 
     private var countLabel: String {
         guard !query.isEmpty else { return "" }
@@ -103,6 +109,11 @@ struct NotesFindBarView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(accentColor)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        wellTapNonce &+= 1
+                        isQueryFocused = true
+                    }
 
                 TextField(scope.placeholder, text: $query)
                     .textFieldStyle(.plain)
@@ -131,11 +142,20 @@ struct NotesFindBarView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        wellTapNonce &+= 1
+                        isQueryFocused = true
+                    }
+            }
             .purahRecessedWell(
                 cornerRadius: CGFloat(tokens.geometry.controlRadius),
                 isFocused: isQueryFocused,
                 accentColor: accentColor
             )
+            .purahAutoFocusTextField(trigger: effectiveFocusTrigger, selectAll: true)
 
             HStack(spacing: 6) {
                 scopePicker
@@ -184,7 +204,16 @@ struct NotesFindBarView: View {
             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                 .stroke(accentColor.opacity(0.14), lineWidth: 0.6)
         )
-        .onAppear { isQueryFocused = true }
+        .onAppear {
+            if focusTrigger != 0 {
+                isQueryFocused = true
+            }
+        }
+        .onChange(of: focusTrigger) { _, newValue in
+            if newValue != 0 {
+                isQueryFocused = true
+            }
+        }
         .onExitCommand { onClose() }
     }
 

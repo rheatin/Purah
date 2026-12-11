@@ -1613,41 +1613,47 @@ public struct ClipboardPluginSettingsView: View {
 struct ClipboardClearHistoryButton: View {
     let state: ClipboardPluginState
     let context: PurahPluginContext
+    private let injectedArmer: PurahTwoTapDestructiveArmer?
 
-    @State private var isConfirming = false
-    @State private var armTimer: Task<Void, Never>?
+    @State private var ownedArmer = PurahTwoTapDestructiveArmer()
+
+    init(
+        state: ClipboardPluginState,
+        context: PurahPluginContext,
+        armer: PurahTwoTapDestructiveArmer? = nil
+    ) {
+        self.state = state
+        self.context = context
+        self.injectedArmer = armer
+    }
+
+    private var activeArmer: PurahTwoTapDestructiveArmer {
+        injectedArmer ?? ownedArmer
+    }
+
+    func performTap() {
+        activeArmer.handleTap(onArm: emitArmHint, onConfirm: clearUnstarredHistory)
+    }
+
+    private func emitArmHint() {
+        context.performHaptic(.alignment)
+        context.showToast("destructive.tapAgainToast".localized, "trash.fill")
+    }
+
+    private func clearUnstarredHistory() {
+        state.clearHistory(keepFavorites: true)
+        context.performHaptic(.levelChange)
+        context.showToast("Cleared unstarred clipboard items", "trash")
+    }
 
     var body: some View {
-        Group {
-            if isConfirming {
-                PurahHeaderButton(
-                    systemImage: "trash.fill",
-                    help: "destructive.confirmClearHelp".localized,
-                    tint: Color(hex: PurahHeaderMetrics.destructiveHex),
-                    isActive: true
-                ) {
-                    armTimer?.cancel()
-                    isConfirming = false
-                    state.clearHistory(keepFavorites: true)
-                    context.performHaptic(.levelChange)
-                    context.showToast("Cleared unstarred clipboard items", "trash")
-                }
-            } else {
-                PurahHeaderButton(
-                    systemImage: "trash",
-                    help: "Clear unpinned clipboard history (keeps starred items)",
-                    role: .destructive
-                ) {
-                    isConfirming = true
-                    armTimer?.cancel()
-                    armTimer = Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(3))
-                        guard !Task.isCancelled else { return }
-                        isConfirming = false
-                    }
-                }
-            }
-        }
+        PurahHeaderDestructiveConfirmButton(
+            armer: activeArmer,
+            restingHelp: "Clear unpinned clipboard history (keeps starred items) — \("destructive.twoTapHelp".localized)",
+            armedHelp: "destructive.confirmClearHelp".localized,
+            onArm: emitArmHint,
+            onConfirm: clearUnstarredHistory
+        )
     }
 }
 
@@ -1660,6 +1666,7 @@ struct ClipboardSearchButton: View {
     let accentColor: Color
 
     @State private var isShowingSearch = false
+    @State private var focusNonce = 0
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
@@ -1673,10 +1680,13 @@ struct ClipboardSearchButton: View {
             tint: accentColor,
             isActive: isShowingSearch || state.isFiltering
         ) {
+            if !isShowingSearch {
+                focusNonce &+= 1
+            }
             isShowingSearch.toggle()
         }
         .popover(isPresented: $isShowingSearch, arrowEdge: .bottom) {
-            ClipboardSearchPanel(state: state, accentColor: accentColor)
+            ClipboardSearchPanel(state: state, accentColor: accentColor, focusNonce: $focusNonce)
         }
     }
 }
@@ -1684,6 +1694,7 @@ struct ClipboardSearchButton: View {
 private struct ClipboardSearchPanel: View {
     @Bindable var state: ClipboardPluginState
     let accentColor: Color
+    @Binding var focusNonce: Int
     @Environment(\.colorScheme) private var colorScheme
 
     @FocusState private var isQueryFocused: Bool
@@ -1698,6 +1709,11 @@ private struct ClipboardSearchPanel: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(accentColor)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        focusNonce &+= 1
+                        isQueryFocused = true
+                    }
 
                 TextField("Search clips, colors, hex...", text: $state.searchText)
                     .textFieldStyle(.plain)
@@ -1707,6 +1723,8 @@ private struct ClipboardSearchPanel: View {
                 if !state.searchText.isEmpty {
                     Button {
                         state.searchText = ""
+                        focusNonce &+= 1
+                        isQueryFocused = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 10))
@@ -1718,11 +1736,20 @@ private struct ClipboardSearchPanel: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        focusNonce &+= 1
+                        isQueryFocused = true
+                    }
+            }
             .purahRecessedWell(
                 cornerRadius: CGFloat(tokens.geometry.controlRadius),
                 isFocused: isQueryFocused,
                 accentColor: accentColor
             )
+            .purahAutoFocusTextField(trigger: focusNonce, selectAll: true)
 
             HStack(spacing: 4) {
                 ForEach(ClipboardCategoryFilter.allCases) { filter in

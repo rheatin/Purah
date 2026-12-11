@@ -41,6 +41,7 @@ public final class NotesPluginState: Sendable {
     // view alone.
 
     public var isFinding: Bool = false
+    public var findFocusNonce: Int = 0
     public var findScope: NoteFindScope = .current
     public var findQuery: String = ""
     public var replaceQuery: String = ""

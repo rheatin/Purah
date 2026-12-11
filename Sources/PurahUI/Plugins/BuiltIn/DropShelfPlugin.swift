@@ -190,33 +190,45 @@ public struct DropShelfPlugin: PurahPodPlugin {
 struct ShelfHeaderTools: View {
     let state: ShelfPluginState
     let context: PurahPluginContext
+    private let injectedArmer: PurahTwoTapDestructiveArmer?
 
     /// Clearing the shelf is not undoable from inside Purah, and the trash
     /// sits one click from Select All and Zip. The first click arms it; the
     /// second one clears.
-    @State private var isConfirmingClear = false
-    @State private var clearArmTimer: Task<Void, Never>?
+    @State private var ownedArmer = PurahTwoTapDestructiveArmer()
+
+    init(
+        state: ShelfPluginState,
+        context: PurahPluginContext,
+        armer: PurahTwoTapDestructiveArmer? = nil
+    ) {
+        self.state = state
+        self.context = context
+        self.injectedArmer = armer
+    }
+
+    private var activeArmer: PurahTwoTapDestructiveArmer {
+        injectedArmer ?? ownedArmer
+    }
 
     private var allSelected: Bool {
         !state.files.isEmpty && state.selectedFileIds.count == state.files.count
     }
 
-    private func armClear() {
-        isConfirmingClear = true
-        clearArmTimer?.cancel()
-        clearArmTimer = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
-            isConfirmingClear = false
-        }
+    func performClearTap() {
+        activeArmer.handleTap(onArm: emitArmHint, onConfirm: clearShelf)
+    }
+
+    private func emitArmHint() {
+        context.performHaptic(.alignment)
+        context.showToast("destructive.tapAgainToast".localized, "trash.fill")
     }
 
     private func clearShelf() {
-        clearArmTimer?.cancel()
-        isConfirmingClear = false
         state.clear()
         context.store._shelfFiles = state.files
         context.performHaptic(.levelChange)
+        context.showToast("dropshelf.clearedToast".localized, "trash")
     }
 
     var body: some View {
@@ -243,24 +255,13 @@ struct ShelfHeaderTools: View {
                 }
             }
 
-            if isConfirmingClear {
-                PurahHeaderButton(
-                    systemImage: "trash.fill",
-                    help: "destructive.confirmClearHelp".localized,
-                    tint: Color(hex: PurahHeaderMetrics.destructiveHex),
-                    isActive: true
-                ) {
-                    clearShelf()
-                }
-            } else {
-                PurahHeaderButton(
-                    systemImage: "trash",
-                    help: "dropshelf.clearAll".localized,
-                    role: .destructive
-                ) {
-                    armClear()
-                }
-            }
+            PurahHeaderDestructiveConfirmButton(
+                armer: activeArmer,
+                restingHelp: "\("dropshelf.clearAll".localized) — \("destructive.twoTapHelp".localized)",
+                armedHelp: "destructive.confirmClearHelp".localized,
+                onArm: emitArmHint,
+                onConfirm: clearShelf
+            )
         }
     }
 }

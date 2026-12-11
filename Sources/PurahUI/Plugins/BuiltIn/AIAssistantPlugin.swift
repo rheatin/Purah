@@ -219,7 +219,13 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                     isActive: state.isShowingHistoryPanel
                 ) {
                     withAnimation(PurahMotionPolicy.surfaceSoft) {
-                        state.isShowingHistoryPanel.toggle()
+                        let willShow = !state.isShowingHistoryPanel
+                        state.isShowingHistoryPanel = willShow
+                        if willShow {
+                            state.historySearchFocusNonce &+= 1
+                        } else {
+                            state.historySearchFocusNonce = 0
+                        }
                     }
                 }
             }

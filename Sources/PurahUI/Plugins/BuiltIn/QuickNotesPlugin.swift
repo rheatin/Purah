@@ -326,9 +326,11 @@ struct NotesHeaderTools: View {
         if state.isFinding {
             state.isFinding = false
             state.findIndex = 0
+            state.findFocusNonce = 0
         } else {
             state.isFinding = true
             state.findIndex = 0
+            state.findFocusNonce &+= 1
         }
         store.triggerControlHaptic(.alignment)
     }

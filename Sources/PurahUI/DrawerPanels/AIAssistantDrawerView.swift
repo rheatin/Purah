@@ -800,8 +800,13 @@ public struct AISessionHistoryManagerView: View {
     @State private var filterStarredOnly: Bool = false
     @State private var renamingSessionId: String? = nil
     @State private var renameDraft: String = ""
+    @State private var searchTapNonce: Int = 0
     @FocusState private var isHistorySearchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
+
+    private var effectiveSearchFocusTrigger: Int {
+        state.historySearchFocusNonce &+ searchTapNonce
+    }
 
     public init(state: AIAssistantPluginState, store: PurahWorkspaceStore) {
         self.state = state
@@ -841,6 +846,11 @@ public struct AISessionHistoryManagerView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10))
                         .foregroundColor(tokens.hudSecondaryInk)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            searchTapNonce &+= 1
+                            isHistorySearchFocused = true
+                        }
                     TextField("ai.history.searchPlaceholder".localized, text: $searchQuery)
                         .textFieldStyle(.plain)
                         .font(tokens.bodyFont(size: 10.5, weight: .regular))
@@ -848,6 +858,8 @@ public struct AISessionHistoryManagerView: View {
                     if !searchQuery.isEmpty {
                         Button {
                             searchQuery = ""
+                            searchTapNonce &+= 1
+                            isHistorySearchFocused = true
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 9))
@@ -859,10 +871,19 @@ public struct AISessionHistoryManagerView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
+                .background {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            searchTapNonce &+= 1
+                            isHistorySearchFocused = true
+                        }
+                }
                 .purahRecessedWell(
                     cornerRadius: CGFloat(tokens.geometry.controlRadius),
                     isFocused: isHistorySearchFocused
                 )
+                .purahAutoFocusTextField(trigger: effectiveSearchFocusTrigger, selectAll: false)
 
                 // Filter Pill [All | ★ Starred]
                 HStack(spacing: 2) {
@@ -899,6 +920,7 @@ public struct AISessionHistoryManagerView: View {
                 // + New Button
                 Button {
                     state.createNewSession()
+                    state.historySearchFocusNonce = 0
                     withAnimation(PurahMotionPolicy.surfaceSoft) {
                         state.isShowingHistoryPanel = false
                     }
@@ -916,6 +938,7 @@ public struct AISessionHistoryManagerView: View {
 
                 // Done Button
                 Button {
+                    state.historySearchFocusNonce = 0
                     withAnimation(PurahMotionPolicy.surfaceSoft) {
                         state.isShowingHistoryPanel = false
                     }
@@ -962,6 +985,19 @@ public struct AISessionHistoryManagerView: View {
                 .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
         .shadow(color: tokens.ambientShadow, radius: 10, x: 0, y: 4)
+        .onAppear {
+            if state.historySearchFocusNonce != 0 {
+                isHistorySearchFocused = true
+            }
+        }
+        .onDisappear {
+            state.historySearchFocusNonce = 0
+        }
+        .onChange(of: state.historySearchFocusNonce) { _, newValue in
+            if newValue != 0 {
+                isHistorySearchFocused = true
+            }
+        }
     }
 
     @ViewBuilder
@@ -1015,6 +1051,7 @@ public struct AISessionHistoryManagerView: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     state.switchSession(to: session.id)
+                    state.historySearchFocusNonce = 0
                     withAnimation(PurahMotionPolicy.surfaceSoft) {
                         state.isShowingHistoryPanel = false
                     }
