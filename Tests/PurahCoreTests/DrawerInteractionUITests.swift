@@ -249,7 +249,6 @@ struct DrawerInteractionUITests {
         let isBelowInDrawer = (belowPointY >= minY && belowPointY <= maxY)
         #expect(isBelowInDrawer == false, "Empty area below Quick Notes must not be captured")
 
-        // Test 3: Area to the right of drawer
         let rightPointX = drawerW + 40.0
         let isRightInDrawer = (rightPointX <= drawerW)
         #expect(isRightInDrawer == false, "Area to the right of drawer must not be captured")

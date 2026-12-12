@@ -108,13 +108,11 @@ struct PurahWorkspaceStoreTests {
         store.setCustomPodWidth(175.0, forPodId: narrowPod.id)
         #expect(store.effectiveDrawerWidth(baseWidth: narrowPod.drawerWidth, podId: narrowPod.id) == 175.0)
 
-        // Clamping respects plugin's declared 160...250 envelope rather than inflating to 260.
         store.setCustomPodWidth(100.0, forPodId: narrowPod.id)
         #expect(store.effectiveDrawerWidth(baseWidth: narrowPod.drawerWidth, podId: narrowPod.id) == 160.0)
         store.setCustomPodWidth(300.0, forPodId: narrowPod.id)
         #expect(store.effectiveDrawerWidth(baseWidth: narrowPod.drawerWidth, podId: narrowPod.id) == 250.0)
 
-        // Active drawer hit-box width matches the custom 175pt width + corridor.
         store.setCustomPodWidth(175.0, forPodId: narrowPod.id)
         store.activeDrawerPodId = narrowPod.id
         store.activeDrawerItemId = narrowPod.id

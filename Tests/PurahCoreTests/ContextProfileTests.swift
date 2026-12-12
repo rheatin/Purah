@@ -72,7 +72,6 @@ struct ContextProfileTests {
         #expect(store.customPodWidths["notes"] == 460.0)
         #expect(store.effectiveDrawerWidth(podId: "notes") == 460.0)
 
-        // Legacy profiles encoded with drawerWidthMode/fixedDrawerWidth decode cleanly.
         let legacyJSON = """
         {
             "id": "\(UUID().uuidString)",

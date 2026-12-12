@@ -2221,7 +2221,6 @@ public final class PurahWorkspaceStore {
         }
     }
 
-    // User-configurable rail width (4px ~ 16px) and per-pod drawer overrides
     public var railBarWidth: Double = 4.0
     public var customPodColors: [String: String] = [:]
     public var customPodWidths: [String: Double] = [:]
@@ -2284,19 +2283,16 @@ public final class PurahWorkspaceStore {
             return ""
         }()
 
-        // 1. User per-pod custom width override (clamped to resolved bounds)
         if !resolvedPodId.isEmpty, let custom = customPodWidths[resolvedPodId] {
             return drawerWidthBounds(forPodId: resolvedPodId, baseWidth: baseWidth).clamped(CGFloat(custom))
         }
 
-        // 2. Autonomous plugin adaptive width resolution
         if !resolvedPodId.isEmpty,
            let provider = capabilityProvider(for: resolvedPodId),
            let pluginAdaptiveWidth = provider.adaptiveDrawerWidth(store: self) {
             return drawerWidthBounds(forPodId: resolvedPodId, baseWidth: baseWidth).clamped(pluginAdaptiveWidth)
         }
 
-        // 3. Base fallback estimation (text length and baseline fallback)
         let charCount = text.count
         let textBonus = Double(charCount) * 5.0
         let extraOffset = max(baseWidth - 280.0, 0.0)

@@ -107,7 +107,6 @@ public struct VisualLayoutSimulatorView: View {
 
                 // 4. Rail & Drawer Geometry Card
                 PurahSettingsCard(title: "layout.geometry.title".localized, icon: "ruler.fill") {
-                    // Rail bar width
                     PurahThemedSliderRow(
                         title: "layout.geometry.railWidth.title".localized,
                         subtitle: "Physical trigger bezel thickness (4px ~ 16px)",

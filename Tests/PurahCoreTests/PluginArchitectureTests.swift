@@ -593,7 +593,6 @@ struct PluginArchitectureTests {
         let fallbackWidth = store.effectiveDrawerWidth(for: "Short", baseWidth: 280.0, podId: "unknown-plugin")
         #expect(fallbackWidth >= 230.0 && fallbackWidth <= 330.0)
 
-        // 4. Built-in plugins declare explicit width bounds matching default capability providers
         #expect(music.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0))
         #expect(shelf.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0))
         #expect(notes.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 300.0, maximum: 560.0))
