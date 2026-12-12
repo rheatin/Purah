@@ -102,6 +102,8 @@ public final class PluginDynamicLoader {
     private let installedPackagePathsKey = "purah.dynamicPluginPackagePaths"
     private let pendingLoadKey = "purah.pendingDynamicPluginLoad"
     private let userDefaults: UserDefaults
+    var hardwareControlPermissionManager: PermissionManager = .shared
+    var hardwareControlHandler: (@MainActor (PurahABIHardwareControlRequest) async -> Void)?
 
     /// Last stepped items each dynamic plugin reported. The layout engine needs
     /// a sub-item count before any context exists, so the render pass caches
@@ -415,8 +417,48 @@ public final class PluginDynamicLoader {
                 isUserInitiated: false,
                 store: store
             )
+        case "setHardwareControl":
+            handleSetHardwareControl(pluginId: pluginId, payload: payload)
         default:
             break
+        }
+    }
+
+    private func handleSetHardwareControl(pluginId: String, payload: String?) {
+        let declared = resolvedManifest(for: pluginId)?.permissions ?? []
+        do {
+            try hardwareControlPermissionManager.enforceCapability(
+                pluginId: pluginId,
+                permission: .hardwareControl,
+                declaredIn: declared
+            )
+        } catch {
+            DiagnosticLogger.shared.warn(
+                "Plugin",
+                "Rejected setHardwareControl for '\(pluginId)': \(error.localizedDescription)"
+            )
+            return
+        }
+        guard let request = PurahABIHardwareControlRequest.decode(payload) else {
+            return
+        }
+        if let customHandler = hardwareControlHandler {
+            Task { @MainActor in
+                await customHandler(request)
+            }
+            return
+        }
+        Task { @MainActor in
+            if request.restoreAllDefaults == true {
+                _ = await HardwareControlService.shared.restoreAllDefaults()
+                return
+            }
+            if let chargeMode = request.chargeMode {
+                _ = await HardwareControlService.shared.setChargeMode(chargeMode)
+            }
+            if let fanMode = request.fanMode {
+                _ = await HardwareControlService.shared.setFanMode(fanMode)
+            }
         }
     }
 

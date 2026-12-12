@@ -51,17 +51,13 @@ extension HardwareVitalsDrawerView {
         let state = batteryState(metrics)
         let capacity = capacityWh(metrics)
         let showsFlow = showsPowerFlow(metrics)
+        let flowHeight = Self.powerFlowNaturalHeight(for: metrics)
         let naturalContent = Self.scopeControlHeight
-            + Self.powerControlRowHeight
             + Self.batteryBandNaturalHeight
             + Self.powerDetailNaturalHeight
-            + Self.vitalsTileGap * 3
-            + (showsFlow
-                ? Self.powerFlowNaturalHeight + Self.vitalsTileGap
-                : 0)
-            + (capacity != nil
-                ? Self.capacityBandNaturalHeight + Self.vitalsTileGap
-                : 0)
+            + Self.vitalsTileGap * 2
+            + (showsFlow ? flowHeight + Self.vitalsTileGap : 0)
+            + (capacity != nil ? Self.capacityBandNaturalHeight + Self.vitalsTileGap : 0)
         let split = VitalsTabLayout.split(
             available: availableHeight - 12,
             naturalContent: naturalContent
@@ -73,16 +69,11 @@ extension HardwareVitalsDrawerView {
                 tint: VitalsColorResolver.powerIdentity.adaptiveInk(for: colorScheme)
             )
 
-            vitalsTile(tint: nil, clipsContent: false) {
-                vitalsPowerControlRow(hasBattery: true, powerColor: powerColor)
-                    .frame(height: Self.powerControlRowHeight)
-            }
-            .zIndex(10)
-
-            vitalsTile(tint: powerColor) {
+            vitalsTile(tint: powerColor, clipsContent: false) {
                 batteryBand(metrics: metrics, state: state, powerColor: powerColor)
                     .frame(height: Self.batteryBandNaturalHeight)
             }
+            .zIndex(10)
 
             if showsFlow {
                 vitalsTile(tint: powerColor) {
@@ -90,7 +81,7 @@ extension HardwareVitalsDrawerView {
                         metrics: metrics,
                         powerColor: powerColor
                     )
-                    .frame(height: Self.powerFlowNaturalHeight)
+                    .frame(height: flowHeight)
                 }
             }
 
@@ -127,120 +118,127 @@ extension HardwareVitalsDrawerView {
         }
     }
 
-    static let powerControlRowHeight: CGFloat = 28
-    static let batteryBandNaturalHeight: CGFloat = 96
-    static let powerFlowNaturalHeight: CGFloat = 103
+    static let batteryBandNaturalHeight: CGFloat = 88
     static let capacityBandNaturalHeight: CGFloat = 62
     static let powerDetailNaturalHeight: CGFloat = 30
 
-    func vitalsPowerControlRow(
-        hasBattery: Bool,
-        powerColor: Color
-    ) -> some View {
+    static func hasPowerFlowFooter(_ metrics: HardwareVitalsInfo) -> Bool {
+        let onAC = metrics.powerSource == "AC Power"
+        return !onAC || metrics.powerSystemWatts > 0
+    }
+
+    static func powerFlowNaturalHeight(for metrics: HardwareVitalsInfo) -> CGFloat {
+        hasPowerFlowFooter(metrics) ? 98 : 82
+    }
+
+    func keepAwakeDropdownPill(alignTrailing: Bool) -> some View {
         let awakeActive = keepAwakeService.isActive
         let awakeTint = tokens.warningAccent.adaptiveInk(for: colorScheme)
+
+        return PurahDropdown(
+            entries: keepAwakeEntries,
+            presentation: .inline(expandsUpward: false, alignTrailing: alignTrailing),
+            panelWidth: 164,
+            panelMaxHeight: 180,
+            triggerHeight: 18
+        ) {
+            HStack(spacing: 3) {
+                Image(systemName: awakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(awakeActive ? awakeTint : tokens.hudSecondaryInk)
+                Text(keepAwakeTriggerLabel)
+                    .font(.system(size: 8, weight: awakeActive ? .bold : .medium, design: .monospaced))
+                    .foregroundColor(awakeActive ? awakeTint : tokens.hudPrimaryInk.opacity(0.85))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 5.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
+            }
+            .padding(.horizontal, 5)
+            .frame(height: 18)
+            .background(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .fill(
+                    awakeActive
+                        ? awakeTint.opacity(PurahHeaderMetrics.selectedFill)
+                        : tokens.hudPrimaryInk.opacity(0.055)
+                )
+            )
+            .overlay(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .stroke(
+                    awakeActive ? awakeTint.opacity(0.45) : tokens.cardBorder.opacity(0.45),
+                    lineWidth: 0.5
+                )
+            )
+        }
+        .help("vitals.power.keepAwake.help".localized)
+        .accessibilityLabel("vitals.power.keepAwake.help".localized)
+    }
+
+    func chargeControlDropdownPill(powerColor: Color) -> some View {
         let alertConfig = state.batteryAlertConfig
         let alertActive = alertConfig.isUpperEnabled || alertConfig.isLowerEnabled
+        let hardwareMode = hardwareControlService.status.chargeMode
+        let hardwareActive = hardwareMode.isCustomActive
+        let isHighlighted = hardwareActive || alertActive
+        let iconName: String = {
+            if hardwareActive { return "bolt.shield.fill" }
+            if alertActive { return "bell.badge.fill" }
+            return "bolt.shield"
+        }()
 
-        return HStack(spacing: 6) {
-            PurahDropdown(
-                entries: keepAwakeEntries,
-                presentation: .inline(expandsUpward: false, alignTrailing: false),
-                panelWidth: 168,
-                panelMaxHeight: 180,
-                triggerHeight: 20
-            ) {
-                HStack(spacing: 4) {
-                    Image(systemName: awakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundColor(awakeActive ? awakeTint : tokens.hudSecondaryInk)
-                    Text(keepAwakeTriggerLabel)
-                        .font(.system(size: 8.5, weight: awakeActive ? .bold : .medium, design: .monospaced))
-                        .foregroundColor(awakeActive ? awakeTint : tokens.hudPrimaryInk.opacity(0.85))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 6, weight: .bold))
-                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 20)
-                .background(
-                    RoundedRectangle(
-                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
-                        style: .continuous
-                    )
-                    .fill(
-                        awakeActive
-                            ? awakeTint.opacity(PurahHeaderMetrics.selectedFill)
-                            : tokens.hudPrimaryInk.opacity(0.055)
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(
-                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
-                        style: .continuous
-                    )
-                    .stroke(
-                        awakeActive ? awakeTint.opacity(0.45) : tokens.cardBorder.opacity(0.45),
-                        lineWidth: 0.5
-                    )
-                )
+        return PurahDropdown(
+            entries: chargeControlEntries,
+            presentation: .inline(expandsUpward: false, alignTrailing: true),
+            panelWidth: 204,
+            panelMaxHeight: 260,
+            triggerHeight: 18
+        ) {
+            HStack(spacing: 3) {
+                Image(systemName: iconName)
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(isHighlighted ? powerColor : tokens.hudSecondaryInk)
+                Text(chargeControlTriggerLabel)
+                    .font(.system(size: 8, weight: isHighlighted ? .bold : .medium, design: .monospaced))
+                    .foregroundColor(isHighlighted ? powerColor : tokens.hudPrimaryInk.opacity(0.85))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 5.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
             }
-            .help("vitals.power.keepAwake.help".localized)
-            .accessibilityLabel("vitals.power.keepAwake.help".localized)
-
-            Spacer(minLength: 4)
-
-            if hasBattery {
-                PurahDropdown(
-                    entries: chargeAlertEntries,
-                    presentation: .inline(expandsUpward: false, alignTrailing: true),
-                    panelWidth: 188,
-                    panelMaxHeight: 200,
-                    triggerHeight: 20
-                ) {
-                    HStack(spacing: 4) {
-                        Image(systemName: alertActive ? "bell.badge.fill" : "bell")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(alertActive ? powerColor : tokens.hudSecondaryInk)
-                        Text(chargeAlertTriggerLabel)
-                            .font(.system(size: 8.5, weight: alertActive ? .bold : .medium, design: .monospaced))
-                            .foregroundColor(alertActive ? powerColor : tokens.hudPrimaryInk.opacity(0.85))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 6, weight: .bold))
-                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .background(
-                        RoundedRectangle(
-                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
-                            style: .continuous
-                        )
-                        .fill(
-                            alertActive
-                                ? powerColor.opacity(PurahHeaderMetrics.selectedFill)
-                                : tokens.hudPrimaryInk.opacity(0.055)
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(
-                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
-                            style: .continuous
-                        )
-                        .stroke(
-                            alertActive ? powerColor.opacity(0.45) : tokens.cardBorder.opacity(0.45),
-                            lineWidth: 0.5
-                        )
-                    )
-                }
-                .help("vitals.power.chargeAlert.help".localized)
-                .accessibilityLabel("vitals.power.chargeAlert.help".localized)
-            }
+            .padding(.horizontal, 5)
+            .frame(height: 18)
+            .background(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .fill(
+                    isHighlighted
+                        ? powerColor.opacity(PurahHeaderMetrics.selectedFill)
+                        : tokens.hudPrimaryInk.opacity(0.055)
+                )
+            )
+            .overlay(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .stroke(
+                    isHighlighted ? powerColor.opacity(0.45) : tokens.cardBorder.opacity(0.45),
+                    lineWidth: 0.5
+                )
+            )
         }
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .help("vitals.power.chargeControl.help".localized)
+        .accessibilityLabel("vitals.power.chargeControl.help".localized)
     }
 
     private var keepAwakeTriggerLabel: String {
@@ -317,6 +315,17 @@ extension HardwareVitalsDrawerView {
         ]
     }
 
+    private var chargeControlTriggerLabel: String {
+        switch hardwareControlService.status.chargeMode {
+        case .chargeLimit(let percent):
+            return String(format: "vitals.power.chargeLimit.active".localized, percent)
+        case .forceDischarge(let target):
+            return String(format: "vitals.power.discharge.active".localized, target)
+        case .systemDefault:
+            return chargeAlertTriggerLabel
+        }
+    }
+
     private var chargeAlertTriggerLabel: String {
         let cfg = state.batteryAlertConfig
         switch (cfg.isLowerEnabled, cfg.isUpperEnabled) {
@@ -327,7 +336,65 @@ extension HardwareVitalsDrawerView {
         case (true, false):
             return String(format: "vitals.power.chargeAlert.summaryLower".localized, cfg.lowerPercent)
         case (false, false):
-            return "vitals.power.chargeAlert".localized
+            return "vitals.power.chargeControl".localized
+        }
+    }
+
+    private var chargeControlEntries: [PurahDropdownEntry] {
+        let hwMode = hardwareControlService.status.chargeMode
+        let hardwareEntries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "hw-charge-default",
+                title: "vitals.power.chargeLimit.default".localized,
+                systemImage: "battery.100",
+                isSelected: hwMode == .systemDefault,
+                action: { selectHardwareChargeMode(.systemDefault) }
+            )),
+            .item(PurahDropdownItem(
+                id: "hw-charge-70",
+                title: String(format: "vitals.power.chargeLimit.preset".localized, 70),
+                systemImage: "bolt.shield",
+                isSelected: hwMode == .chargeLimit(percent: 70),
+                action: { selectHardwareChargeMode(.chargeLimit(percent: 70)) }
+            )),
+            .item(PurahDropdownItem(
+                id: "hw-charge-80",
+                title: String(format: "vitals.power.chargeLimit.preset".localized, 80),
+                systemImage: "bolt.shield",
+                isSelected: hwMode == .chargeLimit(percent: 80),
+                action: { selectHardwareChargeMode(.chargeLimit(percent: 80)) }
+            )),
+            .item(PurahDropdownItem(
+                id: "hw-charge-90",
+                title: String(format: "vitals.power.chargeLimit.preset".localized, 90),
+                systemImage: "bolt.shield",
+                isSelected: hwMode == .chargeLimit(percent: 90),
+                action: { selectHardwareChargeMode(.chargeLimit(percent: 90)) }
+            )),
+            .item(PurahDropdownItem(
+                id: "hw-discharge-80",
+                title: String(format: "vitals.power.discharge.preset".localized, 80),
+                systemImage: "bolt.slash",
+                isSelected: hwMode == .forceDischarge(targetPercent: 80),
+                action: { selectHardwareChargeMode(.forceDischarge(targetPercent: 80)) }
+            )),
+            .separator("charge-reminders-section")
+        ]
+        return hardwareEntries + chargeAlertEntries
+    }
+
+    private func selectHardwareChargeMode(_ mode: SMCChargeControlMode) {
+        Task { @MainActor in
+            let permissions = PermissionManager.shared
+            if permissions.status(for: .hardwareControl) != .authorized {
+                let granted = await permissions.requestAccess(for: .hardwareControl)
+                if !granted {
+                    store.onToast?("vitals.power.hardwareControl.approvalHint".localized, "lock.shield")
+                    return
+                }
+            }
+            _ = await hardwareControlService.setChargeMode(mode)
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
         }
     }
 
@@ -422,7 +489,7 @@ extension HardwareVitalsDrawerView {
             index: hoveredCellIndex ?? -1
         ) ?? batteryFooter(metrics, state: state)
 
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 4) {
             vitalsBandHeader(
                 title: "BATTERY",
                 detail: detailWithRange(state.label, metric: .power, scope: scope),
@@ -446,11 +513,14 @@ extension HardwareVitalsDrawerView {
                     cycleScope(for: .power)
                 }
             VitalsStateRibbonLegend()
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(footerText)
                     .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 4)
+                keepAwakeDropdownPill(alignTrailing: true)
+                chargeControlDropdownPill(powerColor: powerColor)
             }
             .font(.system(size: 7.5, design: .monospaced))
         }
@@ -518,22 +588,24 @@ extension HardwareVitalsDrawerView {
                 )
             }
             .frame(maxHeight: .infinity, alignment: .center)
-            Group {
-                if onAC, systemWatts > 0 {
-                    Text(String(
-                        format: "vitals.power.input".localized,
-                        String(format: "%.1f", systemWatts),
-                        String(format: "%.2f", metrics.powerSystemVolts),
-                        String(format: "%.3f", metrics.powerSystemAmps)
-                    ))
-                } else if !onAC {
-                    Text(onBatteryFlowFooter(metrics))
+            if Self.hasPowerFlowFooter(metrics) {
+                Group {
+                    if onAC, systemWatts > 0 {
+                        Text(String(
+                            format: "vitals.power.input".localized,
+                            String(format: "%.1f", systemWatts),
+                            String(format: "%.2f", metrics.powerSystemVolts),
+                            String(format: "%.3f", metrics.powerSystemAmps)
+                        ))
+                    } else if !onAC {
+                        Text(onBatteryFlowFooter(metrics))
+                    }
                 }
+                .font(.system(size: 7.5, design: .monospaced))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             }
-            .font(.system(size: 7.5, design: .monospaced))
-            .foregroundColor(tokens.hudSecondaryInk)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -658,28 +730,28 @@ extension HardwareVitalsDrawerView {
         powerColor: Color
     ) -> some View {
         VStack(alignment: .leading, spacing: Self.vitalsTileGap) {
-            vitalsTile(tint: nil, clipsContent: false) {
-                vitalsPowerControlRow(hasBattery: false, powerColor: powerColor)
-                    .frame(height: Self.powerControlRowHeight)
+            vitalsTile(tint: powerColor, clipsContent: false) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        vitalsBandHeader(
+                            title: "BATTERY",
+                            detail: "vitals.power.noBattery".localized,
+                            tint: powerColor
+                        )
+                        keepAwakeDropdownPill(alignTrailing: true)
+                    }
+                    Text(String(
+                        format: "vitals.power.noBatteryDetail".localized,
+                        metrics.thermalStateLabel
+                    ))
+                    .font(.system(size: 7.5, design: .monospaced))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(2)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             }
             .zIndex(10)
-
-            VStack(alignment: .leading, spacing: 6) {
-                vitalsBandHeader(
-                    title: "BATTERY",
-                    detail: "vitals.power.noBattery".localized,
-                    tint: powerColor
-                )
-                Text(String(
-                    format: "vitals.power.noBatteryDetail".localized,
-                    metrics.thermalStateLabel
-                ))
-                .font(.system(size: 7.5, design: .monospaced))
-                .foregroundColor(tokens.hudSecondaryInk)
-                .lineLimit(2)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

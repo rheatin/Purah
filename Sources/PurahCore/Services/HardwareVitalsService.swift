@@ -429,6 +429,9 @@ public struct HardwareVitalsInfo: Sendable {
     public var cpuTemperatureCelsius: Double?
     public var gpuTemperatureCelsius: Double?
     public var fanRPM: Int?
+    public var fanCount: Int
+    public var fanMinRPM: Int?
+    public var fanMaxRPM: Int?
 
     // Wi-Fi link and reachability.
     public var wifiSSID: String
@@ -505,6 +508,9 @@ public struct HardwareVitalsInfo: Sendable {
         cpuTemperatureCelsius: Double? = nil,
         gpuTemperatureCelsius: Double? = nil,
         fanRPM: Int? = nil,
+        fanCount: Int = 0,
+        fanMinRPM: Int? = nil,
+        fanMaxRPM: Int? = nil,
         wifiSSID: String = "",
         wifiRSSI: Int = 0,
         wifiTransmitRateMbps: Double = 0.0,
@@ -577,6 +583,9 @@ public struct HardwareVitalsInfo: Sendable {
         self.cpuTemperatureCelsius = cpuTemperatureCelsius
         self.gpuTemperatureCelsius = gpuTemperatureCelsius
         self.fanRPM = fanRPM
+        self.fanCount = fanCount
+        self.fanMinRPM = fanMinRPM
+        self.fanMaxRPM = fanMaxRPM
         self.wifiSSID = wifiSSID
         self.wifiRSSI = wifiRSSI
         self.wifiTransmitRateMbps = wifiTransmitRateMbps
@@ -1256,12 +1265,22 @@ public final class HardwareVitalsService {
         // and the temperature is a drawer-only fact, so it is sampled while
         // someone can see it. Short of that the last reading is carried, so
         // the rail never pays for a sensor nobody is looking at.
-        let sensors: (cpu: Double?, gpu: Double?, fanRPM: Int?) = isDrawerVisible
+        let sensors: (
+            cpu: Double?,
+            gpu: Double?,
+            fanRPM: Int?,
+            fanCount: Int,
+            fanMinRPM: Int?,
+            fanMaxRPM: Int?
+        ) = isDrawerVisible
             ? HardwareSMCReader.thermalReadings()
             : (
                 metrics.cpuTemperatureCelsius,
                 metrics.gpuTemperatureCelsius,
-                metrics.fanRPM
+                metrics.fanRPM,
+                metrics.fanCount,
+                metrics.fanMinRPM,
+                metrics.fanMaxRPM
             )
         // Wi-Fi link facts are a drawer-only detail and one refresh is a few
         // milliseconds of CoreWLAN work, so they follow the drawer. The ping
@@ -1334,6 +1353,9 @@ public final class HardwareVitalsService {
             cpuTemperatureCelsius: sensors.cpu,
             gpuTemperatureCelsius: sensors.gpu,
             fanRPM: sensors.fanRPM,
+            fanCount: sensors.fanCount,
+            fanMinRPM: sensors.fanMinRPM,
+            fanMaxRPM: sensors.fanMaxRPM,
             wifiSSID: wifiService.info.ssid,
             wifiRSSI: wifiService.info.rssi,
             wifiTransmitRateMbps: wifiService.info.transmitRateMbps,

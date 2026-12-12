@@ -23,6 +23,7 @@ let package = Package(
     ],
     products: [
         .executable(name: "Purah", targets: ["PurahApp"]),
+        .executable(name: "PurahSMCHelper", targets: ["PurahSMCHelper"]),
         .library(name: "PurahCore", targets: ["PurahCore"]),
         .library(name: "PurahUI", targets: ["PurahUI"])
     ],
@@ -61,10 +62,20 @@ let package = Package(
             swiftSettings: firstPartyStrictness
         ),
         .executableTarget(
+            name: "PurahSMCHelper",
+            dependencies: ["PurahSMC"],
+            swiftSettings: firstPartyStrictness,
+            linkerSettings: [
+                .linkedFramework("IOKit"),
+                .linkedFramework("Security")
+            ]
+        ),
+        .executableTarget(
             name: "PurahApp",
             dependencies: ["PurahCore", "PurahUI"],
             exclude: [
-                "Resources/Info.plist"
+                "Resources/Info.plist",
+                "Resources/com.rheatin.purah.smc-helper.plist"
             ],
             resources: [
                 .process("Resources")
