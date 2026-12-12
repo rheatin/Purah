@@ -2401,12 +2401,11 @@ public struct HardwareVitalsDrawerView: View {
         case .gateway: return "vitals.wifi.pingTarget.gateway".localized
         case .alidns: return "223.5.5.5"
         case .cloudflare: return "1.1.1.1"
-        case .custom(let host): return host
         }
     }
 
     private var pingTargetEntries: [PurahDropdownEntry] {
-        var entries: [PurahDropdownEntry] = [
+        [
             .item(PurahDropdownItem(
                 id: "ping-gateway",
                 title: "vitals.wifi.pingTarget.gateway".localized,
@@ -2438,20 +2437,6 @@ public struct HardwareVitalsDrawerView: View {
                 }
             ))
         ]
-        if let custom = VitalsPingHostValidator.sanitize(state.customPingHost) {
-            entries.append(.separator("ping-custom"))
-            entries.append(.item(PurahDropdownItem(
-                id: "ping-custom-\(custom)",
-                title: custom,
-                systemImage: "server.rack",
-                isSelected: state.pingTarget == .custom(custom),
-                action: {
-                    state.setPingTarget(.custom(custom))
-                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                }
-            )))
-        }
-        return entries
     }
 
     private func wifiStat(label: String, value: String) -> some View {

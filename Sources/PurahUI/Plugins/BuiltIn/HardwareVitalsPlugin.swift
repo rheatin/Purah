@@ -395,8 +395,6 @@ public struct VitalsPluginSettingsView: View {
     public let state: VitalsPluginState
     public let store: PurahWorkspaceStore
     @Environment(\.colorScheme) private var colorScheme
-    @State private var customPingHostDraft: String
-    @State private var customPingHostError: Bool = false
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
@@ -406,7 +404,6 @@ public struct VitalsPluginSettingsView: View {
     public init(state: VitalsPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
         self.store = store
-        self._customPingHostDraft = State(initialValue: state.customPingHost)
     }
 
     public init(store: PurahWorkspaceStore) {
@@ -600,15 +597,15 @@ public struct VitalsPluginSettingsView: View {
             }
 
             PurahPluginSettingsCard(
-                title: "vitals.settings.controls.title".localized,
-                subtitle: "vitals.settings.controls.subtitle".localized,
-                icon: "bolt.shield",
+                title: "vitals.settings.chargeReminder.title".localized,
+                subtitle: "vitals.settings.chargeReminder.subtitle".localized,
+                icon: "bell.badge",
                 iconColor: tokens.successAccent
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("vitals.power.chargeAlert.upper".localized)
+                            Text("vitals.settings.chargeReminder.upper".localized)
                                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                             Spacer()
                             Toggle(
@@ -626,7 +623,7 @@ public struct VitalsPluginSettingsView: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.mini)
-                            .accessibilityLabel("vitals.power.chargeAlert.upper".localized)
+                            .accessibilityLabel("vitals.settings.chargeReminder.upper".localized)
                         }
 
                         HStack(spacing: 6) {
@@ -661,7 +658,7 @@ public struct VitalsPluginSettingsView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("vitals.power.chargeAlert.lower".localized)
+                            Text("vitals.settings.chargeReminder.lower".localized)
                                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                             Spacer()
                             Toggle(
@@ -679,7 +676,7 @@ public struct VitalsPluginSettingsView: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.mini)
-                            .accessibilityLabel("vitals.power.chargeAlert.lower".localized)
+                            .accessibilityLabel("vitals.settings.chargeReminder.lower".localized)
                         }
 
                         HStack(spacing: 6) {
@@ -709,58 +706,6 @@ public struct VitalsPluginSettingsView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("vitals.settings.ping.customHost".localized)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-
-                        HStack(spacing: 6) {
-                            TextField("vitals.settings.ping.placeholder".localized, text: $customPingHostDraft)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .fill(tokens.hudPrimaryInk.opacity(0.04))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .stroke(
-                                            customPingHostError ? palette.dangerAccent : palette.borderColor.opacity(0.25),
-                                            lineWidth: 0.8
-                                        )
-                                )
-                                .onSubmit {
-                                    applyCustomPingHost()
-                                }
-
-                            Button {
-                                applyCustomPingHost()
-                            } label: {
-                                Text("vitals.settings.ping.apply".localized)
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                    .foregroundColor(palette.primaryAccent)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                            .fill(palette.primaryAccent.opacity(0.12))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                            .stroke(palette.primaryAccent.opacity(0.35), lineWidth: 0.8)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        if customPingHostError {
-                            Text("vitals.settings.ping.invalidHost".localized)
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundColor(palette.dangerAccent)
                         }
                     }
                 }
@@ -1034,17 +979,6 @@ public struct VitalsPluginSettingsView: View {
                     .foregroundColor(tokens.hudSecondaryInk)
                     .padding(.top, 4)
                 }
-            }
-        }
-    }
-
-    private func applyCustomPingHost() {
-        let accepted = state.setCustomPingHost(customPingHostDraft)
-        customPingHostError = !accepted
-        if accepted {
-            customPingHostDraft = state.customPingHost
-            if !state.customPingHost.isEmpty {
-                state.setPingTarget(.custom(state.customPingHost))
             }
         }
     }

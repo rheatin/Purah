@@ -21,7 +21,6 @@ public final class VitalsPluginState: Sendable {
     public var thresholds: VitalsColorThresholds
     public var batteryAlertConfig: BatteryChargeAlertConfig
     public var pingTarget: VitalsPingTarget
-    public var customPingHost: String
     public private(set) var samplingIntervalSeconds: Int
     /// Which dashboard the body shows. It lives here, not in the drawer's
     /// view state, because the tabs moved into the header — a different view
@@ -154,28 +153,6 @@ public final class VitalsPluginState: Sendable {
         VitalsWiFiService.shared.setPingTarget(target)
     }
 
-    @discardableResult
-    public func setCustomPingHost(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            customPingHost = ""
-            storage.set("", forKey: "customPingHost")
-            if case .custom = pingTarget {
-                setPingTarget(.cloudflare)
-            }
-            return true
-        }
-        guard let sanitized = VitalsPingHostValidator.sanitize(trimmed) else {
-            return false
-        }
-        customPingHost = sanitized
-        storage.set(sanitized, forKey: "customPingHost")
-        if case .custom = pingTarget {
-            setPingTarget(.custom(sanitized))
-        }
-        return true
-    }
-
     public func fetchPublicIP(using fetcher: VitalsPublicIPFetcher = .live) async {
         guard publicIPState != .loading else { return }
         publicIPState = .loading
@@ -303,15 +280,7 @@ public final class VitalsPluginState: Sendable {
             forKey: "batteryChargeAlertConfig",
             as: BatteryChargeAlertConfig.self
         ) ?? BatteryChargeAlertConfig()
-        let storedCustomHost = resolvedStorage.string(forKey: "customPingHost")
-            .flatMap(VitalsPingHostValidator.sanitize) ?? ""
-        self.customPingHost = storedCustomHost
-        let storedTarget = resolvedStorage.codable(forKey: "pingTarget", as: VitalsPingTarget.self) ?? .cloudflare
-        if case .custom(let host) = storedTarget, VitalsPingHostValidator.sanitize(host) == nil {
-            self.pingTarget = .cloudflare
-        } else {
-            self.pingTarget = storedTarget
-        }
+        self.pingTarget = resolvedStorage.codable(forKey: "pingTarget", as: VitalsPingTarget.self) ?? .cloudflare
         self.dashboardScopes = Self.loadScopes(from: resolvedStorage)
     }
 
@@ -373,15 +342,7 @@ public final class VitalsPluginState: Sendable {
             forKey: "batteryChargeAlertConfig",
             as: BatteryChargeAlertConfig.self
         ) ?? BatteryChargeAlertConfig()
-        self.customPingHost = storage.string(forKey: "customPingHost")
-            .flatMap(VitalsPingHostValidator.sanitize) ?? ""
-        if let target = storage.codable(forKey: "pingTarget", as: VitalsPingTarget.self) {
-            if case .custom(let host) = target, VitalsPingHostValidator.sanitize(host) == nil {
-                self.pingTarget = .cloudflare
-            } else {
-                self.pingTarget = target
-            }
-        }
+        self.pingTarget = storage.codable(forKey: "pingTarget", as: VitalsPingTarget.self) ?? .cloudflare
         self.dashboardScopes = Self.loadScopes(from: storage)
         refreshRailPowerVisibility()
     }
@@ -432,7 +393,6 @@ public final class VitalsPluginState: Sendable {
         storage.setCodable(thresholds, forKey: "thresholds")
         storage.setCodable(batteryAlertConfig, forKey: "batteryChargeAlertConfig")
         storage.setCodable(pingTarget, forKey: "pingTarget")
-        storage.set(customPingHost, forKey: "customPingHost")
         storage.set(samplingIntervalSeconds, forKey: "samplingIntervalSeconds")
         persistScopes()
         refreshRailPowerVisibility()
