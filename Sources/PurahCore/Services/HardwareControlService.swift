@@ -1,5 +1,4 @@
 import Foundation
-import AppKit
 import Observation
 import ServiceManagement
 @preconcurrency import XPC
@@ -17,7 +16,7 @@ public enum SMCDaemonRegistrationStatus: Sendable, Equatable {
         case .notRegistered, .notFound:
             return .notDetermined
         case .requiresApproval:
-            return .denied
+            return .requiresApproval
         }
     }
 
@@ -71,9 +70,7 @@ public struct SMCDaemonController: Sendable {
             },
             openLoginItemsSettings: {
                 DispatchQueue.main.async {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    SMAppService.openSystemSettingsLoginItems()
                 }
             }
         )
@@ -182,19 +179,53 @@ public final class HardwareControlService {
 
     private let daemonController: SMCDaemonController
     private let transport: SMCHelperXPCTransport
+    private let hardwareChargeLimitReader: @Sendable () -> Int?
+    private let chargeControlSupportReader: @Sendable () -> Bool
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightRefreshTask: Task<SMCHelperStatus, Never>?
+    @ObservationIgnored private var hasDisarmedUnsupportedChargeMode = false
 
     public var accessStatus: AccessStatus {
         registrationStatus.accessStatus
     }
 
+    public var supportsChargeControl: Bool {
+        chargeControlSupportReader() && (status.isConnected ? status.supportedChargeControl : true)
+    }
+
     public init(
         daemonController: SMCDaemonController = .live,
-        transport: SMCHelperXPCTransport = .live()
+        transport: SMCHelperXPCTransport = .live(),
+        hardwareChargeLimitReader: @escaping @Sendable () -> Int? = {
+            HardwareSMCReader.readChargeLimitPercent()
+        },
+        chargeControlSupportReader: @escaping @Sendable () -> Bool = {
+            HardwareSMCReader.supportsWritableChargeControl()
+        }
     ) {
         self.daemonController = daemonController
         self.transport = transport
+        self.hardwareChargeLimitReader = hardwareChargeLimitReader
+        self.chargeControlSupportReader = chargeControlSupportReader
         self.registrationStatus = daemonController.status()
+        if self.registrationStatus == .enabled {
+            Task { [weak self] in
+                await self?.refreshHelperStatus()
+            }
+        }
+    }
+
+    public func effectiveChargeMode(fallbackHardwareLimit: Int? = nil) -> SMCChargeControlMode {
+        if status.isConnected && status.chargeMode != .systemDefault {
+            return status.chargeMode
+        }
+        let hwLimit = status.activeHardwareLimitPercent
+            ?? fallbackHardwareLimit
+            ?? hardwareChargeLimitReader()
+        if let hwLimit, (20...99).contains(hwLimit) {
+            return .chargeLimit(percent: hwLimit)
+        }
+        return .systemDefault
     }
 
     @discardableResult
@@ -203,9 +234,11 @@ public final class HardwareControlService {
         registrationStatus = current
         if current != .enabled {
             stopHeartbeat()
+            hasDisarmedUnsupportedChargeMode = false
             status.isConnected = false
             status.chargeMode = .systemDefault
             status.fanMode = .auto
+            status.activeHardwareLimitPercent = nil
         }
         return current.accessStatus
     }
@@ -219,7 +252,7 @@ public final class HardwareControlService {
         }
         if before == .requiresApproval {
             daemonController.openLoginItemsSettings()
-            return .denied
+            return .requiresApproval
         }
 
         do {
@@ -236,7 +269,7 @@ public final class HardwareControlService {
             return .authorized
         case .requiresApproval:
             daemonController.openLoginItemsSettings()
-            return .denied
+            return .requiresApproval
         case .notRegistered, .notFound:
             return .notDetermined
         }
@@ -257,6 +290,7 @@ public final class HardwareControlService {
             return false
         }
         registrationStatus = daemonController.status()
+        hasDisarmedUnsupportedChargeMode = false
         status = SMCHelperStatus()
         return registrationStatus != .enabled
     }
@@ -266,7 +300,16 @@ public final class HardwareControlService {
         guard refreshRegistrationStatus() == .authorized else {
             return status
         }
-        return await send(.ping)
+        if let existing = inFlightRefreshTask {
+            return await existing.value
+        }
+        let task = Task { [weak self] () -> SMCHelperStatus in
+            guard let self else { return SMCHelperStatus() }
+            defer { self.inFlightRefreshTask = nil }
+            return await self.send(.ping)
+        }
+        inFlightRefreshTask = task
+        return await task.value
     }
 
     @discardableResult
@@ -303,18 +346,54 @@ public final class HardwareControlService {
     }
 
     private func send(_ command: SMCHelperCommand) async -> SMCHelperStatus {
-        if let reply = await transport.send(command) {
-            status = reply
-            return reply
+        guard var reply = await transport.send(command) else {
+            status.isConnected = false
+            status.lastError = "Unable to reach PurahSMCHelper daemon."
+            return status
         }
-        status.isConnected = false
-        status.lastError = "Unable to reach PurahSMCHelper daemon."
-        return status
+
+        let localChargeSupport = chargeControlSupportReader()
+        if !localChargeSupport,
+           !hasDisarmedUnsupportedChargeMode,
+           reply.chargeMode != .systemDefault,
+           command != .setChargeMode(.systemDefault),
+           command != .restoreAllDefaults {
+            hasDisarmedUnsupportedChargeMode = true
+            if let disarmedReply = await transport.send(.setChargeMode(.systemDefault)) {
+                reply = disarmedReply
+            }
+        }
+
+        let effectiveChargeSupport = localChargeSupport && reply.supportedChargeControl
+        if !effectiveChargeSupport,
+           let lastError = reply.lastError,
+           Self.isChargeControlError(lastError) {
+            reply.lastError = nil
+        }
+
+        status = reply
+        return reply
+    }
+
+    private static func isChargeControlError(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("charge")
+            || lower.contains("chte")
+            || lower.contains("ch0b")
+            || lower.contains("ch0c")
+            || lower.contains("ch0j")
+            || lower.contains("chie")
+            || lower.contains("ch0i")
+            || lower.contains("chlt")
+            || lower.contains("chls")
+            || lower.contains("b0uc")
+            || lower.contains("bclm")
+            || lower.contains("chwa")
     }
 
     private func updateHeartbeatLifecycle() {
         let needsHeartbeat = registrationStatus == .enabled
-            && (status.fanMode.isManualActive || status.chargeMode.isCustomActive)
+            && (status.fanMode.isManualActive || (supportsChargeControl && status.chargeMode.isCustomActive))
         if needsHeartbeat {
             startHeartbeatIfNeeded()
         } else {
@@ -330,7 +409,7 @@ public final class HardwareControlService {
                 guard !Task.isCancelled, let self else { break }
                 guard self.registrationStatus == .enabled else { break }
                 _ = await self.send(.ping)
-                if !self.status.fanMode.isManualActive && !self.status.chargeMode.isCustomActive {
+                if !self.status.fanMode.isManualActive && !(self.supportsChargeControl && self.status.chargeMode.isCustomActive) {
                     break
                 }
             }

@@ -600,14 +600,16 @@ public struct VitalsPluginSettingsView: View {
                 }
             }
 
+            let hwService = HardwareControlService.shared
+            let hwAuthorized = PermissionManager.shared.status(for: .hardwareControl) == .authorized
             PurahPluginSettingsCard(
                 title: "vitals.settings.hardwareControl.title".localized,
-                subtitle: "vitals.settings.hardwareControl.subtitle".localized,
+                subtitle: hwService.supportsChargeControl
+                    ? "vitals.settings.hardwareControl.subtitle".localized
+                    : "vitals.settings.hardwareControl.subtitle.fanOnly".localized,
                 icon: "fanblades.fill",
                 iconColor: tokens.primaryAccent
             ) {
-                let hwAuthorized = PermissionManager.shared.status(for: .hardwareControl) == .authorized
-                let hwService = HardwareControlService.shared
                 VStack(alignment: .leading, spacing: 10) {
                     if !hwAuthorized {
                         HStack(spacing: 8) {
@@ -645,41 +647,76 @@ public struct VitalsPluginSettingsView: View {
                         )
                     }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("vitals.settings.hardwareControl.chargeLimit".localized)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        HStack(spacing: 6) {
-                            let chargeOptions: [(String, SMCChargeControlMode)] = [
-                                ("100%", .systemDefault),
-                                ("70%", .chargeLimit(percent: 70)),
-                                ("80%", .chargeLimit(percent: 80)),
-                                ("90%", .chargeLimit(percent: 90)),
-                                ("vitals.power.discharge.short80".localized, .forceDischarge(targetPercent: 80))
-                            ]
-                            ForEach(chargeOptions, id: \.0) { label, mode in
-                                let selected = hwAuthorized && hwService.status.chargeMode == mode
-                                Button {
-                                    Task { @MainActor in
-                                        _ = await hwService.setChargeMode(mode)
+                    if let lastError = hwService.status.lastError, !lastError.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(tokens.dangerAccent)
+                                .padding(.top, 1)
+                            Text(lastError)
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundColor(tokens.dangerAccent)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(8)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .fill(tokens.dangerAccent.opacity(0.08))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.dangerAccent.opacity(0.28), lineWidth: 0.8)
+                        )
+                    }
+
+                    if hwService.supportsChargeControl {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("vitals.settings.hardwareControl.chargeLimit".localized)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            HStack(spacing: 6) {
+                                let effectiveMode = hwService.effectiveChargeMode(
+                                    fallbackHardwareLimit: vitals.hardwareChargeLimitPercent
+                                )
+                                let chargeOptions: [(String, SMCChargeControlMode)] = [
+                                    ("100%", .systemDefault),
+                                    ("70%", .chargeLimit(percent: 70)),
+                                    ("80%", .chargeLimit(percent: 80)),
+                                    ("90%", .chargeLimit(percent: 90)),
+                                    ("vitals.power.discharge.short80".localized, .forceDischarge(targetPercent: 80))
+                                ]
+                                ForEach(chargeOptions, id: \.0) { label, mode in
+                                    let selected = effectiveMode == mode
+                                    Button {
+                                        Task { @MainActor in
+                                            let permissions = PermissionManager.shared
+                                            if permissions.status(for: .hardwareControl) != .authorized {
+                                                let granted = await permissions.requestAccess(for: .hardwareControl)
+                                                if !granted {
+                                                    store.openPermissionsSettings()
+                                                    return
+                                                }
+                                            }
+                                            _ = await hwService.setChargeMode(mode)
+                                        }
+                                    } label: {
+                                        Text(label)
+                                            .font(.system(size: 10, weight: selected ? .bold : .medium, design: .monospaced))
+                                            .foregroundColor(selected ? palette.primaryAccent : .secondary)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 5)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                    .fill(selected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                    .stroke(selected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: selected ? 1.2 : 0.8)
+                                            )
                                     }
-                                } label: {
-                                    Text(label)
-                                        .font(.system(size: 10, weight: selected ? .bold : .medium, design: .monospaced))
-                                        .foregroundColor(selected ? palette.primaryAccent : .secondary)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .fill(selected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .stroke(selected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: selected ? 1.2 : 0.8)
-                                        )
+                                    .buttonStyle(.plain)
+                                    .opacity(hwAuthorized || selected ? 1.0 : 0.75)
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(!hwAuthorized)
-                                .opacity(hwAuthorized ? 1.0 : 0.5)
                             }
                         }
                     }
@@ -1108,6 +1145,11 @@ public struct VitalsPluginSettingsView: View {
                     .foregroundColor(tokens.hudSecondaryInk)
                     .padding(.top, 4)
                 }
+            }
+        }
+        .task {
+            if HardwareControlService.shared.registrationStatus == .enabled {
+                _ = await HardwareControlService.shared.refreshHelperStatus()
             }
         }
     }

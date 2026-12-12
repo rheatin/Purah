@@ -1,9 +1,15 @@
 import Foundation
 import CryptoKit
 import IOKit
+import os
 import Security
 @preconcurrency import XPC
 import PurahSMC
+
+private let helperLogger = Logger(
+    subsystem: "com.rheatin.purah.smc-helper",
+    category: "daemon"
+)
 
 enum SMCChargeControlMode: Codable, Equatable, Sendable {
     case systemDefault
@@ -44,6 +50,7 @@ struct SMCHelperStatus: Codable, Equatable, Sendable {
     var supportedChargeControl: Bool
     var fanCount: Int
     var lastError: String?
+    var activeHardwareLimitPercent: Int? = nil
 }
 
 enum PeerCodeVerifier {
@@ -105,8 +112,8 @@ enum PeerCodeVerifier {
     }
 }
 
-@MainActor
-final class SMCHardwareController {
+/// Exclusively accessed on the dedicated serial `daemonQueue` in `startDaemon()`.
+final class SMCHardwareController: @unchecked Sendable {
     private struct FanSpec {
         let index: Int
         let minRPM: Double
@@ -121,27 +128,47 @@ final class SMCHardwareController {
         case chte(size: UInt8)
         case ch0bc
         case ch0j(size: UInt8)
+
+        var label: String {
+            switch self {
+            case .chte(let size): return "CHTE(\(size))"
+            case .ch0bc: return "CH0B/CH0C"
+            case .ch0j(let size): return "CH0J(\(size))"
+            }
+        }
     }
 
     private enum AdapterInhibitKey {
         case chie(size: UInt8)
         case ch0i(size: UInt8)
+
+        var label: String {
+            switch self {
+            case .chie(let size): return "CHIE(\(size))"
+            case .ch0i(let size): return "CH0I(\(size))"
+            }
+        }
     }
 
     private static let fltFourCC: UInt32 = 0x666c7420
     private static let sp78FourCC: UInt32 = 0x73703738
     private static let fpe2FourCC: UInt32 = 0x66706532
+    private static let smcWriteAttributeMask: UInt8 = 0x40
     private static let thermalFuseThresholdCelsius: Double = 92.0
     private static let heartbeatTimeoutSeconds: TimeInterval = 20.0
+    private static let idleExitTimeoutSeconds: TimeInterval = 30.0
 
     private let fans: [FanSpec]
     private let legacyFanBitmaskAvailable: Bool
     private let thermalKeys: [String]
     private let firmwareLimitKey: (key: String, size: UInt8)?
+    private let b0ucAvailable: Bool
+    private let chwaAvailable: Bool
     private let chargeInhibitKey: ChargeInhibitKey?
     private let adapterInhibitKey: AdapterInhibitKey?
 
     private var chargeMode: SMCChargeControlMode = .systemDefault
+    private var isPurahManagingCharge: Bool = false
     private var fanMode: SMCFanControlMode = .auto
     private var thermalFuseTripped: Bool = false
     private var currentlyInhibitingCharge: Bool = false
@@ -149,20 +176,33 @@ final class SMCHardwareController {
     private var lastClientContact: Date = Date()
 
     var supportedChargeControl: Bool {
-        firmwareLimitKey != nil || chargeInhibitKey != nil || adapterInhibitKey != nil
+        firmwareLimitKey != nil || chwaAvailable || chargeInhibitKey != nil
     }
 
     init() {
         self.fans = Self.discoverFans()
         var fsType: UInt32 = 0
         var fsSize: UInt8 = 0
+        var fsAttrs: UInt8 = 0
         self.legacyFanBitmaskAvailable = "FS! ".withCString {
-            purah_smc_get_key_info($0, &fsType, &fsSize) == 1 && fsSize == 2
+            purah_smc_get_key_info_with_attrs($0, &fsType, &fsSize, &fsAttrs) == 1
+                && fsSize == 2
+                && (fsAttrs & Self.smcWriteAttributeMask) != 0
         }
         self.thermalKeys = Self.discoverThermalKeys()
-        self.firmwareLimitKey = Self.probeKey("CHLS", allowedSizes: [1, 2])
+        self.firmwareLimitKey = Self.probeFirmwareLimitKey()
+        self.b0ucAvailable = Self.probeKey("B0UC", allowedSizes: [2], requireWritable: true) != nil
+        self.chwaAvailable = Self.probeKey("CHWA", allowedSizes: [1], requireWritable: true) != nil
         self.chargeInhibitKey = Self.probeChargeInhibitKey()
         self.adapterInhibitKey = Self.probeAdapterInhibitKey()
+
+        let currentHWLimit = readHardwareChargeLimitPercent()
+        let fanSummary = fans.map {
+            "F\($0.index)(mode=\($0.modeKey ?? "FS!"),target=\($0.targetKey),min=\(Int($0.minRPM)),max=\(Int($0.maxRPM)))"
+        }.joined(separator: ",")
+        helperLogger.notice(
+            "PurahSMCHelper started: fans=\(self.fans.count, privacy: .public) [\(fanSummary, privacy: .public)], supportedChargeControl=\(self.supportedChargeControl, privacy: .public), firmwareLimit=\(self.firmwareLimitKey?.key ?? "none", privacy: .public), b0uc=\(self.b0ucAvailable, privacy: .public), chwa=\(self.chwaAvailable, privacy: .public), chargeInhibit=\(self.chargeInhibitKey?.label ?? "none", privacy: .public), adapterInhibit=\(self.adapterInhibitKey?.label ?? "none", privacy: .public), hwLimit=\(currentHWLimit.map(String.init) ?? "nil", privacy: .public)"
+        )
     }
 
     func handle(_ command: SMCHelperCommand) -> SMCHelperStatus {
@@ -172,40 +212,62 @@ final class SMCHardwareController {
         case .ping:
             break
         case .setChargeMode(let mode):
+            helperLogger.info("Handling setChargeMode: \(String(describing: mode), privacy: .public)")
             applyChargeMode(mode)
         case .setFanMode(let mode):
+            helperLogger.info("Handling setFanMode: \(String(describing: mode), privacy: .public)")
             thermalFuseTripped = false
             applyFanMode(mode)
         case .restoreAllDefaults:
+            helperLogger.info("Handling restoreAllDefaults")
             restoreAllDefaults()
         }
         return currentStatus()
     }
 
     func currentStatus() -> SMCHelperStatus {
-        SMCHelperStatus(
+        let hwLimit = readHardwareChargeLimitPercent()
+        let reportedChargeMode: SMCChargeControlMode
+        if isPurahManagingCharge {
+            reportedChargeMode = chargeMode
+        } else if let hwLimit, (20...99).contains(hwLimit) {
+            reportedChargeMode = .chargeLimit(percent: hwLimit)
+        } else {
+            reportedChargeMode = .systemDefault
+        }
+        return SMCHelperStatus(
             isConnected: true,
-            chargeMode: chargeMode,
+            chargeMode: reportedChargeMode,
             fanMode: fanMode,
             thermalFuseTripped: thermalFuseTripped,
             supportedChargeControl: supportedChargeControl,
             fanCount: fans.count,
-            lastError: lastError
+            lastError: lastError,
+            activeHardwareLimitPercent: hwLimit
         )
     }
 
     func runThermalAndHeartbeatWatchdog() {
         let now = Date()
-        let clientTimedOut = now.timeIntervalSince(lastClientContact) > Self.heartbeatTimeoutSeconds
+        let idleDuration = now.timeIntervalSince(lastClientContact)
+        let clientTimedOut = idleDuration > Self.heartbeatTimeoutSeconds
         if clientTimedOut {
             if fanMode != .auto {
                 restoreFansToAuto()
             }
-            if case .forceDischarge = chargeMode {
+            if isPurahManagingCharge, case .forceDischarge = chargeMode {
                 setAdapterInhibit(false)
                 setChargeInhibit(false)
                 writeFirmwareChargeLimit(100)
                 chargeMode = .systemDefault
+                currentlyInhibitingCharge = false
+                isPurahManagingCharge = false
+            }
+            if idleDuration > Self.idleExitTimeoutSeconds,
+               fanMode == .auto,
+               !isPurahManagingCharge {
+                helperLogger.notice("PurahSMCHelper idle with no active overrides; exiting cleanly for on-demand launchd respawn.")
+                exit(0)
             }
             return
         }
@@ -220,22 +282,33 @@ final class SMCHardwareController {
     }
 
     func runChargeHysteresisTick() {
-        guard chargeMode != .systemDefault else { return }
+        guard isPurahManagingCharge, chargeMode != .systemDefault else { return }
         guard let batteryLevel = readBatteryCurrentCapacity() else { return }
         evaluateAndApplyChargeHardware(batteryLevel: batteryLevel)
     }
 
     func restoreAllDefaults() {
         restoreFansToAuto()
-        setAdapterInhibit(false)
-        setChargeInhibit(false)
-        writeFirmwareChargeLimit(100)
-        chargeMode = .systemDefault
-        currentlyInhibitingCharge = false
+        if isPurahManagingCharge {
+            setAdapterInhibit(false)
+            setChargeInhibit(false)
+            writeFirmwareChargeLimit(100)
+            chargeMode = .systemDefault
+            currentlyInhibitingCharge = false
+            isPurahManagingCharge = false
+        }
         thermalFuseTripped = false
     }
 
     private func applyChargeMode(_ mode: SMCChargeControlMode) {
+        if mode != .systemDefault && !supportedChargeControl {
+            isPurahManagingCharge = false
+            chargeMode = .systemDefault
+            lastError = "Hardware battery charge-limit control is not supported on this Mac."
+            helperLogger.error("Charge control requested (\(String(describing: mode), privacy: .public)) but hardware battery charge-limit control is not supported on this Mac")
+            return
+        }
+
         switch mode {
         case .systemDefault:
             setAdapterInhibit(false)
@@ -243,15 +316,25 @@ final class SMCHardwareController {
             writeFirmwareChargeLimit(100)
             chargeMode = .systemDefault
             currentlyInhibitingCharge = false
+            isPurahManagingCharge = false
         case .chargeLimit(let percent):
+            isPurahManagingCharge = true
             let bounded = min(max(percent, 60), 95)
             chargeMode = .chargeLimit(percent: bounded)
-            setAdapterInhibit(false)
-            writeFirmwareChargeLimit(bounded)
+            let wroteLimit: Bool
             if let level = readBatteryCurrentCapacity() {
-                evaluateAndApplyChargeHardware(batteryLevel: level)
+                wroteLimit = evaluateAndApplyChargeHardware(batteryLevel: level)
+            } else {
+                setAdapterInhibit(false)
+                wroteLimit = writeFirmwareChargeLimit(bounded)
+            }
+            if !wroteLimit && chargeInhibitKey == nil {
+                isPurahManagingCharge = false
+                chargeMode = .systemDefault
+                currentlyInhibitingCharge = false
             }
         case .forceDischarge(let target):
+            isPurahManagingCharge = true
             let bounded = min(max(target, 20), 80)
             chargeMode = .forceDischarge(targetPercent: bounded)
             if let level = readBatteryCurrentCapacity() {
@@ -262,18 +345,26 @@ final class SMCHardwareController {
         }
     }
 
-    private func evaluateAndApplyChargeHardware(batteryLevel: Int) {
+    @discardableResult
+    private func evaluateAndApplyChargeHardware(batteryLevel: Int) -> Bool {
         let clampedLevel = min(max(batteryLevel, 0), 100)
         switch chargeMode {
         case .systemDefault:
             setAdapterInhibit(false)
             setChargeInhibit(false)
-            writeFirmwareChargeLimit(100)
+            let wrote = writeFirmwareChargeLimit(100)
             currentlyInhibitingCharge = false
+            return wrote
         case .chargeLimit(let limit):
             let bounded = min(max(limit, 20), 95)
             setAdapterInhibit(false)
-            writeFirmwareChargeLimit(bounded)
+            let wrote = writeFirmwareChargeLimit(bounded)
+            if !wrote && chargeInhibitKey == nil {
+                isPurahManagingCharge = false
+                chargeMode = .systemDefault
+                currentlyInhibitingCharge = false
+                return false
+            }
             if clampedLevel >= bounded {
                 setChargeInhibit(true)
                 currentlyInhibitingCharge = true
@@ -281,29 +372,67 @@ final class SMCHardwareController {
                 setChargeInhibit(false)
                 currentlyInhibitingCharge = false
             }
+            return wrote
         case .forceDischarge(let target):
             let floor = min(max(target, 20), 80)
             if clampedLevel <= floor {
                 setAdapterInhibit(false)
-                writeFirmwareChargeLimit(floor)
+                let wrote = writeFirmwareChargeLimit(floor)
                 setChargeInhibit(true)
                 currentlyInhibitingCharge = true
                 chargeMode = .chargeLimit(percent: floor)
+                return wrote
             } else {
-                writeFirmwareChargeLimit(floor)
+                let wrote = writeFirmwareChargeLimit(floor)
                 setChargeInhibit(true)
                 setAdapterInhibit(true)
                 currentlyInhibitingCharge = true
+                return wrote
             }
         }
     }
 
-    private func writeFirmwareChargeLimit(_ percent: Int) {
-        guard let keyInfo = firmwareLimitKey else { return }
+    @discardableResult
+    private func writeFirmwareChargeLimit(_ percent: Int) -> Bool {
         let clamped = UInt8(min(max(percent, 20), 100))
-        var bytes = [UInt8](repeating: 0, count: Int(keyInfo.size))
-        bytes[0] = clamped
-        _ = writeRaw(keyInfo.key, bytes: bytes)
+        var attemptedKeys: [String] = []
+        var anySucceeded = false
+
+        if let keyInfo = firmwareLimitKey {
+            let targetSize = Int(keyInfo.size)
+            var bytes: [UInt8]
+            if let existing = readRaw(keyInfo.key, maxLength: max(targetSize, 8)),
+               existing.count == targetSize {
+                bytes = existing
+            } else {
+                bytes = [UInt8](repeating: 0, count: targetSize)
+            }
+            if !bytes.isEmpty {
+                bytes[0] = clamped
+                attemptedKeys.append(keyInfo.key)
+                if writeRaw(keyInfo.key, bytes: bytes) {
+                    anySucceeded = true
+                }
+            }
+        }
+        if b0ucAvailable {
+            attemptedKeys.append("B0UC")
+            if writeRaw("B0UC", bytes: [clamped, 0x00]) {
+                anySucceeded = true
+            }
+        } else if firmwareLimitKey == nil && chwaAvailable {
+            attemptedKeys.append("CHWA")
+            if writeRaw("CHWA", bytes: [clamped <= 80 ? 0x01 : 0x00]) {
+                anySucceeded = true
+            }
+        }
+
+        if !attemptedKeys.isEmpty && !anySucceeded {
+            let keysList = attemptedKeys.joined(separator: ", ")
+            lastError = "SMC rejected charge-limit write (\(keysList))."
+            helperLogger.error("SMC rejected charge-limit write (\(keysList, privacy: .public)) for \(clamped, privacy: .public)%")
+        }
+        return anySucceeded
     }
 
     private func setChargeInhibit(_ inhibit: Bool) {
@@ -361,11 +490,11 @@ final class SMCHardwareController {
         }
 
         var bitmask: UInt16 = 0
-        var anyFailed = false
+        var failedKeys: [String] = []
         for fan in fans {
             if let modeKey = fan.modeKey {
                 if !writeRaw(modeKey, bytes: [1]) {
-                    anyFailed = true
+                    failedKeys.append(modeKey)
                 }
             } else {
                 bitmask |= UInt16(1 << fan.index)
@@ -373,19 +502,22 @@ final class SMCHardwareController {
             let targetRPM = fan.minRPM + (fan.maxRPM - fan.minRPM) * ratio
             let clamped = min(max(targetRPM, fan.minRPM), fan.maxRPM)
             if !writeFanTargetRPM(fan: fan, rpm: clamped) {
-                anyFailed = true
+                failedKeys.append(fan.targetKey)
             }
         }
         if bitmask != 0 && legacyFanBitmaskAvailable {
             let hi = UInt8((bitmask >> 8) & 0xFF)
             let lo = UInt8(bitmask & 0xFF)
             if !writeRaw("FS! ", bytes: [hi, lo]) {
-                anyFailed = true
+                failedKeys.append("FS! ")
             }
         }
 
-        if anyFailed {
-            lastError = "One or more SMC fan keys rejected writes."
+        if !failedKeys.isEmpty {
+            let keysList = failedKeys.joined(separator: ", ")
+            lastError = "SMC rejected fan write (\(keysList))."
+            helperLogger.error("SMC rejected fan write (\(keysList, privacy: .public)) for mode \(String(describing: mode), privacy: .public)")
+            return
         }
         fanMode = mode
     }
@@ -404,8 +536,8 @@ final class SMCHardwareController {
 
     private func writeFanTargetRPM(fan: FanSpec, rpm: Double) -> Bool {
         if fan.targetType == Self.fltFourCC && fan.targetSize == 4 {
-            var floatValue = Float(rpm)
-            let bytes = withUnsafeBytes(of: &floatValue) { Array($0) }
+            var leBits = Float(rpm).bitPattern.littleEndian
+            let bytes = withUnsafeBytes(of: &leBits) { Array($0) }
             return writeRaw(fan.targetKey, bytes: bytes)
         }
         if fan.targetType == Self.fpe2FourCC && fan.targetSize == 2 {
@@ -430,9 +562,9 @@ final class SMCHardwareController {
             guard hasMin, hasMax, maxVal > 0 else { continue }
 
             let modeKey: String?
-            if probeKey("F\(idx)md", allowedSizes: [1]) != nil {
+            if probeKey("F\(idx)md", allowedSizes: [1], requireWritable: true) != nil {
                 modeKey = "F\(idx)md"
-            } else if probeKey("F\(idx)Md", allowedSizes: [1]) != nil {
+            } else if probeKey("F\(idx)Md", allowedSizes: [1], requireWritable: true) != nil {
                 modeKey = "F\(idx)Md"
             } else {
                 modeKey = nil
@@ -441,7 +573,10 @@ final class SMCHardwareController {
             let targetKey = "F\(idx)Tg"
             var targetType: UInt32 = 0
             var targetSize: UInt8 = 0
-            guard targetKey.withCString({ purah_smc_get_key_info($0, &targetType, &targetSize) == 1 }) else {
+            var targetAttrs: UInt8 = 0
+            guard targetKey.withCString({
+                purah_smc_get_key_info_with_attrs($0, &targetType, &targetSize, &targetAttrs) == 1
+            }), (targetAttrs & Self.smcWriteAttributeMask) != 0 else {
                 continue
             }
 
@@ -495,32 +630,98 @@ final class SMCHardwareController {
         return sampled
     }
 
-    private static func probeKey(_ key: String, allowedSizes: Set<UInt8>) -> (key: String, size: UInt8)? {
+    private static func probeKey(
+        _ key: String,
+        allowedSizes: Set<UInt8>,
+        requireWritable: Bool = false
+    ) -> (key: String, size: UInt8)? {
         var type: UInt32 = 0
         var size: UInt8 = 0
-        let ok = key.withCString { purah_smc_get_key_info($0, &type, &size) == 1 }
+        var attrs: UInt8 = 0
+        let ok = key.withCString { purah_smc_get_key_info_with_attrs($0, &type, &size, &attrs) == 1 }
         guard ok, allowedSizes.contains(size) else { return nil }
+        if requireWritable && (attrs & Self.smcWriteAttributeMask) == 0 {
+            return nil
+        }
         return (key, size)
     }
 
+    private static func probeFirmwareLimitKey() -> (key: String, size: UInt8)? {
+        if let info = probeKey("CHLS", allowedSizes: [1, 2], requireWritable: true) {
+            return info
+        }
+        if let info = probeKey("CHLT", allowedSizes: [1, 2, 3, 4], requireWritable: true) {
+            return info
+        }
+        if let info = probeKey("BCLM", allowedSizes: [1], requireWritable: true) {
+            return info
+        }
+        return nil
+    }
+
+    private static func decodeChargeLimitPercent(key: String, bytes: [UInt8]) -> Int? {
+        switch key {
+        case "CHLT", "CHLS", "BMSC", "BCLM":
+            guard let first = bytes.first, (20...100).contains(Int(first)) else { return nil }
+            return Int(first)
+        case "B0UC":
+            guard bytes.count == 2 else { return nil }
+            let le = Int(UInt16(bytes[0]) | (UInt16(bytes[1]) << 8))
+            guard (20...100).contains(le) else { return nil }
+            return le
+        case "CHWA":
+            guard let first = bytes.first else { return nil }
+            if first == 1 { return 80 }
+            if first == 0 { return 100 }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    private func readRaw(_ key: String, maxLength: Int = 8) -> [UInt8]? {
+        var buffer = [UInt8](repeating: 0, count: maxLength)
+        var outLength: UInt8 = 0
+        let ok = key.withCString { keyPtr in
+            buffer.withUnsafeMutableBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return false }
+                return purah_smc_read_raw(keyPtr, base, UInt8(rawBuf.count), &outLength) == 1
+            }
+        }
+        guard ok, outLength > 0 else { return nil }
+        return Array(buffer.prefix(Int(outLength)))
+    }
+
+    private func readHardwareChargeLimitPercent() -> Int? {
+        let keys = ["CHLT", "CHLS", "B0UC", "BMSC", "BCLM", "CHWA"]
+        for key in keys {
+            guard let bytes = readRaw(key, maxLength: 8) else { continue }
+            if let decoded = Self.decodeChargeLimitPercent(key: key, bytes: bytes) {
+                return decoded
+            }
+        }
+        return nil
+    }
+
     private static func probeChargeInhibitKey() -> ChargeInhibitKey? {
-        if let info = probeKey("CHTE", allowedSizes: [4]) {
+        if let info = probeKey("CHTE", allowedSizes: [4], requireWritable: true) {
             return .chte(size: info.size)
         }
-        if probeKey("CH0B", allowedSizes: [1]) != nil && probeKey("CH0C", allowedSizes: [1]) != nil {
+        if probeKey("CH0B", allowedSizes: [1], requireWritable: true) != nil
+            && probeKey("CH0C", allowedSizes: [1], requireWritable: true) != nil {
             return .ch0bc
         }
-        if let info = probeKey("CH0J", allowedSizes: [1, 4]) {
+        if let info = probeKey("CH0J", allowedSizes: [1, 4], requireWritable: true) {
             return .ch0j(size: info.size)
         }
         return nil
     }
 
     private static func probeAdapterInhibitKey() -> AdapterInhibitKey? {
-        if let info = probeKey("CHIE", allowedSizes: [1]) {
+        if let info = probeKey("CHIE", allowedSizes: [1], requireWritable: true) {
             return .chie(size: info.size)
         }
-        if let info = probeKey("CH0I", allowedSizes: [1]) {
+        if let info = probeKey("CH0I", allowedSizes: [1], requireWritable: true) {
             return .ch0i(size: info.size)
         }
         return nil
@@ -558,18 +759,22 @@ final class SMCHardwareController {
     }
 
     private func writeRaw(_ key: String, bytes: [UInt8]) -> Bool {
-        key.withCString { keyPtr in
+        let ok = key.withCString { keyPtr in
             bytes.withUnsafeBytes { rawBuf in
                 guard let base = rawBuf.baseAddress else { return false }
                 return purah_smc_write_raw(keyPtr, base, UInt8(bytes.count)) == 1
             }
         }
+        if !ok {
+            let hex = bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
+            helperLogger.error("SMC writeRaw failed for key '\(key, privacy: .public)' bytes=[\(hex, privacy: .public)]")
+        }
+        return ok
     }
 }
 
-@MainActor
 func startDaemon() -> Never {
-    let daemonQueue = DispatchQueue.main
+    let daemonQueue = DispatchQueue(label: "com.rheatin.purah.smc-helper.daemon")
     let controller = SMCHardwareController()
 
     signal(SIGTERM, SIG_IGN)
@@ -577,18 +782,16 @@ func startDaemon() -> Never {
 
     let sigTermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: daemonQueue)
     sigTermSource.setEventHandler {
-        MainActor.assumeIsolated {
-            controller.restoreAllDefaults()
-        }
+        helperLogger.notice("Received SIGTERM; restoring SMC defaults and exiting")
+        controller.restoreAllDefaults()
         exit(0)
     }
     sigTermSource.resume()
 
     let sigIntSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: daemonQueue)
     sigIntSource.setEventHandler {
-        MainActor.assumeIsolated {
-            controller.restoreAllDefaults()
-        }
+        helperLogger.notice("Received SIGINT; restoring SMC defaults and exiting")
+        controller.restoreAllDefaults()
         exit(0)
     }
     sigIntSource.resume()
@@ -596,18 +799,14 @@ func startDaemon() -> Never {
     let watchdogTimer = DispatchSource.makeTimerSource(queue: daemonQueue)
     watchdogTimer.schedule(deadline: .now() + 2, repeating: .seconds(2))
     watchdogTimer.setEventHandler {
-        MainActor.assumeIsolated {
-            controller.runThermalAndHeartbeatWatchdog()
-        }
+        controller.runThermalAndHeartbeatWatchdog()
     }
     watchdogTimer.resume()
 
     let chargeTimer = DispatchSource.makeTimerSource(queue: daemonQueue)
     chargeTimer.schedule(deadline: .now() + 5, repeating: .seconds(5))
     chargeTimer.setEventHandler {
-        MainActor.assumeIsolated {
-            controller.runChargeHysteresisTick()
-        }
+        controller.runChargeHysteresisTick()
     }
     chargeTimer.resume()
 
@@ -622,6 +821,7 @@ func startDaemon() -> Never {
         let peer = event
         let peerPID = xpc_connection_get_pid(peer)
         guard PeerCodeVerifier.verify(pid: peerPID) else {
+            helperLogger.warning("Rejected unauthorized XPC peer pid=\(peerPID, privacy: .public)")
             xpc_connection_cancel(peer)
             return
         }
@@ -635,11 +835,10 @@ func startDaemon() -> Never {
             }
             let data = Data(bytes: bytes, count: length)
             guard let command = try? JSONDecoder().decode(SMCHelperCommand.self, from: data) else {
+                helperLogger.warning("Failed to decode XPC command payload (\(length, privacy: .public) bytes)")
                 return
             }
-            let status = MainActor.assumeIsolated {
-                controller.handle(command)
-            }
+            let status = controller.handle(command)
             if let reply = xpc_dictionary_create_reply(message),
                let encoded = try? JSONEncoder().encode(status) {
                 encoded.withUnsafeBytes { rawBuf in

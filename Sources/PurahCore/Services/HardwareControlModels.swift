@@ -69,6 +69,7 @@ public struct SMCHelperStatus: Codable, Sendable, Equatable {
     public var supportedChargeControl: Bool
     public var fanCount: Int
     public var lastError: String?
+    public var activeHardwareLimitPercent: Int?
 
     public init(
         isConnected: Bool = false,
@@ -77,7 +78,8 @@ public struct SMCHelperStatus: Codable, Sendable, Equatable {
         thermalFuseTripped: Bool = false,
         supportedChargeControl: Bool = false,
         fanCount: Int = 0,
-        lastError: String? = nil
+        lastError: String? = nil,
+        activeHardwareLimitPercent: Int? = nil
     ) {
         self.isConnected = isConnected
         self.chargeMode = chargeMode
@@ -86,6 +88,7 @@ public struct SMCHelperStatus: Codable, Sendable, Equatable {
         self.supportedChargeControl = supportedChargeControl
         self.fanCount = fanCount
         self.lastError = lastError
+        self.activeHardwareLimitPercent = activeHardwareLimitPercent
     }
 }
 

@@ -182,20 +182,34 @@ extension HardwareVitalsDrawerView {
         .accessibilityLabel("vitals.power.keepAwake.help".localized)
     }
 
-    func chargeControlDropdownPill(powerColor: Color) -> some View {
+    func chargeControlDropdownPill(metrics: HardwareVitalsInfo, powerColor: Color) -> some View {
+        let supportsHardwareChargeControl = hardwareControlService.supportsChargeControl
         let alertConfig = state.batteryAlertConfig
         let alertActive = alertConfig.isUpperEnabled || alertConfig.isLowerEnabled
-        let hardwareMode = hardwareControlService.status.chargeMode
-        let hardwareActive = hardwareMode.isCustomActive
+        let effectiveMode: SMCChargeControlMode = supportsHardwareChargeControl
+            ? hardwareControlService.effectiveChargeMode(
+                fallbackHardwareLimit: metrics.hardwareChargeLimitPercent
+            )
+            : .systemDefault
+        let hardwareActive = supportsHardwareChargeControl && effectiveMode.isCustomActive
         let isHighlighted = hardwareActive || alertActive
         let iconName: String = {
+            if !supportsHardwareChargeControl {
+                return alertActive ? "bell.badge.fill" : "bell"
+            }
             if hardwareActive { return "bolt.shield.fill" }
             if alertActive { return "bell.badge.fill" }
             return "bolt.shield"
         }()
+        let helpText = supportsHardwareChargeControl
+            ? "vitals.power.chargeControl.help".localized
+            : "vitals.settings.chargeReminder.subtitle".localized
 
         return PurahDropdown(
-            entries: chargeControlEntries,
+            entries: chargeControlEntries(
+                for: effectiveMode,
+                supportsHardwareChargeControl: supportsHardwareChargeControl
+            ),
             presentation: .inline(expandsUpward: false, alignTrailing: true),
             panelWidth: 204,
             panelMaxHeight: 260,
@@ -205,7 +219,12 @@ extension HardwareVitalsDrawerView {
                 Image(systemName: iconName)
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundColor(isHighlighted ? powerColor : tokens.hudSecondaryInk)
-                Text(chargeControlTriggerLabel)
+                Text(
+                    chargeControlTriggerLabel(
+                        for: effectiveMode,
+                        supportsHardwareChargeControl: supportsHardwareChargeControl
+                    )
+                )
                     .font(.system(size: 8, weight: isHighlighted ? .bold : .medium, design: .monospaced))
                     .foregroundColor(isHighlighted ? powerColor : tokens.hudPrimaryInk.opacity(0.85))
                     .lineLimit(1)
@@ -237,8 +256,8 @@ extension HardwareVitalsDrawerView {
                 )
             )
         }
-        .help("vitals.power.chargeControl.help".localized)
-        .accessibilityLabel("vitals.power.chargeControl.help".localized)
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     private var keepAwakeTriggerLabel: String {
@@ -315,18 +334,24 @@ extension HardwareVitalsDrawerView {
         ]
     }
 
-    private var chargeControlTriggerLabel: String {
-        switch hardwareControlService.status.chargeMode {
+    private func chargeControlTriggerLabel(
+        for effectiveMode: SMCChargeControlMode,
+        supportsHardwareChargeControl: Bool
+    ) -> String {
+        guard supportsHardwareChargeControl else {
+            return chargeAlertTriggerLabel(supportsHardwareChargeControl: false)
+        }
+        switch effectiveMode {
         case .chargeLimit(let percent):
             return String(format: "vitals.power.chargeLimit.active".localized, percent)
         case .forceDischarge(let target):
             return String(format: "vitals.power.discharge.active".localized, target)
         case .systemDefault:
-            return chargeAlertTriggerLabel
+            return chargeAlertTriggerLabel(supportsHardwareChargeControl: true)
         }
     }
 
-    private var chargeAlertTriggerLabel: String {
+    private func chargeAlertTriggerLabel(supportsHardwareChargeControl: Bool) -> String {
         let cfg = state.batteryAlertConfig
         switch (cfg.isLowerEnabled, cfg.isUpperEnabled) {
         case (true, true):
@@ -336,50 +361,71 @@ extension HardwareVitalsDrawerView {
         case (true, false):
             return String(format: "vitals.power.chargeAlert.summaryLower".localized, cfg.lowerPercent)
         case (false, false):
-            return "vitals.power.chargeControl".localized
+            return supportsHardwareChargeControl
+                ? "vitals.power.chargeControl".localized
+                : "vitals.power.chargeAlert.pill".localized
         }
     }
 
-    private var chargeControlEntries: [PurahDropdownEntry] {
-        let hwMode = hardwareControlService.status.chargeMode
-        let hardwareEntries: [PurahDropdownEntry] = [
+    private func chargeControlEntries(
+        for effectiveMode: SMCChargeControlMode,
+        supportsHardwareChargeControl: Bool
+    ) -> [PurahDropdownEntry] {
+        guard supportsHardwareChargeControl else {
+            return chargeAlertEntries
+        }
+        var hardwareEntries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "hw-charge-default",
                 title: "vitals.power.chargeLimit.default".localized,
                 systemImage: "battery.100",
-                isSelected: hwMode == .systemDefault,
+                isSelected: effectiveMode == .systemDefault,
                 action: { selectHardwareChargeMode(.systemDefault) }
             )),
             .item(PurahDropdownItem(
                 id: "hw-charge-70",
                 title: String(format: "vitals.power.chargeLimit.preset".localized, 70),
                 systemImage: "bolt.shield",
-                isSelected: hwMode == .chargeLimit(percent: 70),
+                isSelected: effectiveMode == .chargeLimit(percent: 70),
                 action: { selectHardwareChargeMode(.chargeLimit(percent: 70)) }
             )),
             .item(PurahDropdownItem(
                 id: "hw-charge-80",
                 title: String(format: "vitals.power.chargeLimit.preset".localized, 80),
                 systemImage: "bolt.shield",
-                isSelected: hwMode == .chargeLimit(percent: 80),
+                isSelected: effectiveMode == .chargeLimit(percent: 80),
                 action: { selectHardwareChargeMode(.chargeLimit(percent: 80)) }
             )),
             .item(PurahDropdownItem(
                 id: "hw-charge-90",
                 title: String(format: "vitals.power.chargeLimit.preset".localized, 90),
                 systemImage: "bolt.shield",
-                isSelected: hwMode == .chargeLimit(percent: 90),
+                isSelected: effectiveMode == .chargeLimit(percent: 90),
                 action: { selectHardwareChargeMode(.chargeLimit(percent: 90)) }
-            )),
+            ))
+        ]
+        if case .chargeLimit(let percent) = effectiveMode,
+           ![70, 80, 90].contains(percent) {
+            hardwareEntries.append(
+                .item(PurahDropdownItem(
+                    id: "hw-charge-custom-\(percent)",
+                    title: String(format: "vitals.power.chargeLimit.preset".localized, percent),
+                    systemImage: "bolt.shield.fill",
+                    isSelected: true,
+                    action: { selectHardwareChargeMode(.chargeLimit(percent: percent)) }
+                ))
+            )
+        }
+        hardwareEntries.append(contentsOf: [
             .item(PurahDropdownItem(
                 id: "hw-discharge-80",
                 title: String(format: "vitals.power.discharge.preset".localized, 80),
                 systemImage: "bolt.slash",
-                isSelected: hwMode == .forceDischarge(targetPercent: 80),
+                isSelected: effectiveMode == .forceDischarge(targetPercent: 80),
                 action: { selectHardwareChargeMode(.forceDischarge(targetPercent: 80)) }
             )),
             .separator("charge-reminders-section")
-        ]
+        ])
         return hardwareEntries + chargeAlertEntries
     }
 
@@ -393,8 +439,15 @@ extension HardwareVitalsDrawerView {
                     return
                 }
             }
-            _ = await hardwareControlService.setChargeMode(mode)
-            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            let reply = await hardwareControlService.setChargeMode(mode)
+            if !reply.isConnected || reply.lastError != nil {
+                store.onToast?(
+                    reply.lastError ?? "vitals.power.hardwareControl.disconnected".localized,
+                    "exclamationmark.triangle"
+                )
+            } else {
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            }
         }
     }
 
@@ -520,7 +573,7 @@ extension HardwareVitalsDrawerView {
                     .minimumScaleFactor(0.75)
                 Spacer(minLength: 4)
                 keepAwakeDropdownPill(alignTrailing: true)
-                chargeControlDropdownPill(powerColor: powerColor)
+                chargeControlDropdownPill(metrics: metrics, powerColor: powerColor)
             }
             .font(.system(size: 7.5, design: .monospaced))
         }

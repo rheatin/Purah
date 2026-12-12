@@ -135,6 +135,28 @@ int purah_smc_get_key_info(const char *key, uint32_t *out_type, uint8_t *out_siz
     return 1;
 }
 
+int purah_smc_get_key_info_with_attrs(
+    const char *key,
+    uint32_t *out_type,
+    uint8_t *out_size,
+    uint8_t *out_attrs
+) {
+    SMCKeyInfoData info;
+    if (!purah_smc_fetch_key_info_struct(key, &info)) {
+        return 0;
+    }
+    if (out_type != NULL) {
+        *out_type = info.dataType;
+    }
+    if (out_size != NULL) {
+        *out_size = (uint8_t)info.dataSize;
+    }
+    if (out_attrs != NULL) {
+        *out_attrs = (uint8_t)info.dataAttributes;
+    }
+    return 1;
+}
+
 int purah_smc_read_raw(
     const char *key,
     void *out_bytes,

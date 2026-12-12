@@ -37,6 +37,16 @@ int purah_smc_get_key_info(
     uint8_t *out_size
 );
 
+/// Queries the FourCC data type, byte size, and attribute flags of `key` via
+/// `kSMCGetKeyInfo`. Bit `0x40` in `*out_attrs` indicates SMC write permission.
+/// Returns 1 on success and 0 on failure.
+int purah_smc_get_key_info_with_attrs(
+    const char *key,
+    uint32_t *out_type,
+    uint8_t *out_size,
+    uint8_t *out_attrs
+);
+
 /// Reads raw bytes for `key` into `out_bytes` (up to `max_len`).
 /// Returns 1 on success and 0 on failure.
 int purah_smc_read_raw(

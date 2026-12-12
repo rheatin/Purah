@@ -424,6 +424,7 @@ public struct HardwareVitalsInfo: Sendable {
     public var powerAdapterWatts: Double
     public var batteryMaxCapacityMAh: Double
     public var batteryDesignCapacityMAh: Double
+    public var hardwareChargeLimitPercent: Int?
 
     // Thermal & cooling (best effort; `nil` when the hardware hides it).
     public var cpuTemperatureCelsius: Double?
@@ -505,6 +506,7 @@ public struct HardwareVitalsInfo: Sendable {
         powerAdapterWatts: Double = 0.0,
         batteryMaxCapacityMAh: Double = 0.0,
         batteryDesignCapacityMAh: Double = 0.0,
+        hardwareChargeLimitPercent: Int? = nil,
         cpuTemperatureCelsius: Double? = nil,
         gpuTemperatureCelsius: Double? = nil,
         fanRPM: Int? = nil,
@@ -580,6 +582,7 @@ public struct HardwareVitalsInfo: Sendable {
         self.powerAdapterWatts = powerAdapterWatts
         self.batteryMaxCapacityMAh = batteryMaxCapacityMAh
         self.batteryDesignCapacityMAh = batteryDesignCapacityMAh
+        self.hardwareChargeLimitPercent = hardwareChargeLimitPercent
         self.cpuTemperatureCelsius = cpuTemperatureCelsius
         self.gpuTemperatureCelsius = gpuTemperatureCelsius
         self.fanRPM = fanRPM
@@ -1237,10 +1240,37 @@ public final class HardwareVitalsService {
             systemAmps: Double,
             adapterWatts: Double,
             maxCapacityMAh: Double,
-            designCapacityMAh: Double
-        ) = (isDrawerVisible || Self.isPowerMetricVisibleOnRail)
-            ? (batteryProbe?() ?? readBatteryInfo())
-            : (
+            designCapacityMAh: Double,
+            hardwareChargeLimitPercent: Int?
+        )
+        if isDrawerVisible || Self.isPowerMetricVisibleOnRail {
+            if let probe = batteryProbe {
+                let sampled = probe()
+                battery = (
+                    sampled.level,
+                    sampled.isCharging,
+                    sampled.source,
+                    sampled.healthPercent,
+                    sampled.cycleCount,
+                    sampled.temperatureCelsius,
+                    sampled.isPresent,
+                    sampled.voltageVolts,
+                    sampled.chargeWatts,
+                    sampled.timeRemainingMinutes,
+                    sampled.condition,
+                    sampled.systemWatts,
+                    sampled.systemVolts,
+                    sampled.systemAmps,
+                    sampled.adapterWatts,
+                    sampled.maxCapacityMAh,
+                    sampled.designCapacityMAh,
+                    nil
+                )
+            } else {
+                battery = readBatteryInfo()
+            }
+        } else {
+            battery = (
                 metrics.batteryLevel,
                 metrics.isCharging,
                 metrics.powerSource,
@@ -1257,8 +1287,10 @@ public final class HardwareVitalsService {
                 metrics.powerSystemAmps,
                 metrics.powerAdapterWatts,
                 metrics.batteryMaxCapacityMAh,
-                metrics.batteryDesignCapacityMAh
+                metrics.batteryDesignCapacityMAh,
+                metrics.hardwareChargeLimitPercent
             )
+        }
         let net = readNetworkThroughputDetailed()
         let thermal = readThermalStateLabel()
         // One full SMC read is 21 keys and about 5ms of IOKit round-trips,
@@ -1350,6 +1382,7 @@ public final class HardwareVitalsService {
             powerAdapterWatts: battery.adapterWatts,
             batteryMaxCapacityMAh: battery.maxCapacityMAh,
             batteryDesignCapacityMAh: battery.designCapacityMAh,
+            hardwareChargeLimitPercent: battery.hardwareChargeLimitPercent,
             cpuTemperatureCelsius: sensors.cpu,
             gpuTemperatureCelsius: sensors.gpu,
             fanRPM: sensors.fanRPM,
@@ -1685,7 +1718,8 @@ public final class HardwareVitalsService {
         systemAmps: Double,
         adapterWatts: Double,
         maxCapacityMAh: Double,
-        designCapacityMAh: Double
+        designCapacityMAh: Double,
+        hardwareChargeLimitPercent: Int?
     ) {
         var level = 100
         var isCharging = false
@@ -1807,6 +1841,10 @@ public final class HardwareVitalsService {
             }
         }
 
+        let hardwareChargeLimitPercent: Int? = isPresent
+            ? HardwareSMCReader.readChargeLimitPercent()
+            : nil
+
         return (
             level,
             isCharging,
@@ -1824,7 +1862,8 @@ public final class HardwareVitalsService {
             systemAmps,
             adapterWatts,
             maxCapacityMAh,
-            designCapacityMAh
+            designCapacityMAh,
+            hardwareChargeLimitPercent
         )
     }
 

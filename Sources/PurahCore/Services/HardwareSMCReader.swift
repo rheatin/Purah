@@ -1,7 +1,7 @@
 import Foundation
 import PurahSMC
 
-enum HardwareSMCReader {
+public enum HardwareSMCReader {
     struct DiscoveredSensors: Sendable {
         let cpuKeys: [String]
         let gpuKeys: [String]
@@ -149,6 +149,84 @@ enum HardwareSMCReader {
     private static func hottest(_ keys: [String]) -> Double? {
         let readings = keys.compactMap(read).filter { $0 > 1 && $0 < 150 }
         return readings.max()
+    }
+
+    public static let smcWriteAttributeMask: UInt8 = 0x40
+
+    public static func isKeyWritable(attributes: UInt8) -> Bool {
+        (attributes & smcWriteAttributeMask) != 0
+    }
+
+    private static let cachedSupportsWritableChargeControl: Bool = probeWritableChargeControl()
+
+    public static func supportsWritableChargeControl() -> Bool {
+        cachedSupportsWritableChargeControl
+    }
+
+    private static func isWritableKey(_ key: String, allowedSizes: Set<UInt8>) -> Bool {
+        var type: UInt32 = 0
+        var size: UInt8 = 0
+        var attrs: UInt8 = 0
+        let ok = key.withCString {
+            purah_smc_get_key_info_with_attrs($0, &type, &size, &attrs) == 1
+        }
+        return ok && allowedSizes.contains(size) && isKeyWritable(attributes: attrs)
+    }
+
+    private static func probeWritableChargeControl() -> Bool {
+        if isWritableKey("CHLS", allowedSizes: [1, 2]) { return true }
+        if isWritableKey("CHLT", allowedSizes: [1, 2, 3, 4]) { return true }
+        if isWritableKey("BCLM", allowedSizes: [1]) { return true }
+        if isWritableKey("CHWA", allowedSizes: [1]) { return true }
+        if isWritableKey("CHTE", allowedSizes: [4]) { return true }
+        if isWritableKey("CH0B", allowedSizes: [1]) && isWritableKey("CH0C", allowedSizes: [1]) {
+            return true
+        }
+        if isWritableKey("CH0J", allowedSizes: [1, 4]) { return true }
+        return false
+    }
+
+    private static let chargeLimitKeys = [
+        "CHLT", "CHLS", "B0UC", "BMSC", "BCLM", "CHWA"
+    ]
+
+    public static func decodeChargeLimitPercent(key: String, bytes: [UInt8]) -> Int? {
+        switch key {
+        case "CHLT", "CHLS", "BMSC", "BCLM":
+            guard let first = bytes.first, (20...100).contains(Int(first)) else { return nil }
+            return Int(first)
+        case "B0UC":
+            guard bytes.count == 2 else { return nil }
+            let le = Int(UInt16(bytes[0]) | (UInt16(bytes[1]) << 8))
+            guard (20...100).contains(le) else { return nil }
+            return le
+        case "CHWA":
+            guard let first = bytes.first else { return nil }
+            if first == 1 { return 80 }
+            if first == 0 { return 100 }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    public static func readChargeLimitPercent() -> Int? {
+        for key in chargeLimitKeys {
+            var raw = [UInt8](repeating: 0, count: 8)
+            var outLength: UInt8 = 0
+            let ok = key.withCString { keyPtr in
+                raw.withUnsafeMutableBytes { buffer in
+                    guard let base = buffer.baseAddress else { return false }
+                    return purah_smc_read_raw(keyPtr, base, UInt8(buffer.count), &outLength) == 1
+                }
+            }
+            guard ok, outLength > 0 else { continue }
+            let slice = Array(raw.prefix(Int(outLength)))
+            if let decoded = decodeChargeLimitPercent(key: key, bytes: slice) {
+                return decoded
+            }
+        }
+        return nil
     }
 
     private static func read(_ key: String) -> Double? {
