@@ -11,21 +11,25 @@ import Foundation
 import AVFoundation
 import AppKit
 import Observation
+import ServiceManagement
 
 public enum AccessStatus: String, Codable, Sendable, CaseIterable {
     case authorized
     case notDetermined
+    case requiresApproval
     case denied
     case restricted
     case standardCapability
 
+    @MainActor
     public var title: String {
         switch self {
-        case .authorized: return "Authorized"
-        case .notDetermined: return "Not Determined"
-        case .denied: return "Denied"
-        case .restricted: return "Restricted"
-        case .standardCapability: return "No Prompt Needed"
+        case .authorized: return "permissions.status.authorized".localized
+        case .notDetermined: return "permissions.status.notDetermined".localized
+        case .requiresApproval: return "permissions.status.requiresApproval".localized
+        case .denied: return "permissions.status.denied".localized
+        case .restricted: return "permissions.status.restricted".localized
+        case .standardCapability: return "permissions.status.standardCapability".localized
         }
     }
 
@@ -225,12 +229,11 @@ public final class PermissionManager {
     }
 
     public func openSystemSettings(for service: String = "Privacy_Calendars") {
-        let urlString: String
         if service == "LoginItems" {
-            urlString = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
-        } else {
-            urlString = "x-apple.systempreferences:com.apple.preference.security?\(service)"
+            SMAppService.openSystemSettingsLoginItems()
+            return
         }
+        let urlString = "x-apple.systempreferences:com.apple.preference.security?\(service)"
         if let url = URL(string: urlString) {
             NSWorkspace.shared.open(url)
         }

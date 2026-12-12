@@ -30,12 +30,21 @@ public struct SystemAccessSettingsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 header
 
-                let privacyPermissions = groupedPermissions.filter { $0.permission.isTCCRestricted }
-                let standardCapabilities = groupedPermissions.filter { !$0.permission.isTCCRestricted }
+                statusCard
+
+                let privacyPermissions = groupedPermissions.filter {
+                    $0.permission.isTCCRestricted && !$0.permission.isBackgroundHelperService
+                }
+                let backgroundServices = groupedPermissions.filter {
+                    $0.permission.isBackgroundHelperService
+                }
+                let standardCapabilities = groupedPermissions.filter {
+                    !$0.permission.isTCCRestricted
+                }
 
                 if !privacyPermissions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        sectionLabel("permissions.tcc.title".localized, color: .secondary)
+                        sectionLabel("permissions.tcc.title".localized, color: tokens.hudSecondaryInk)
 
                         ForEach(privacyPermissions, id: \.permission.rawValue) { item in
                             dynamicPermissionCard(permission: item.permission, manifests: item.manifests)
@@ -43,9 +52,19 @@ public struct SystemAccessSettingsView: View {
                     }
                 }
 
+                if !backgroundServices.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionLabel("permissions.backgroundService.title".localized, color: tokens.hudSecondaryInk)
+
+                        ForEach(backgroundServices, id: \.permission.rawValue) { item in
+                            dynamicPermissionCard(permission: item.permission, manifests: item.manifests)
+                        }
+                    }
+                }
+
                 if !standardCapabilities.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        sectionLabel("permissions.ambient.title".localized, color: .secondary)
+                        sectionLabel("permissions.ambient.title".localized, color: tokens.hudSecondaryInk)
 
                         ForEach(standardCapabilities, id: \.permission.rawValue) { item in
                             dynamicPermissionCard(permission: item.permission, manifests: item.manifests)
@@ -78,7 +97,6 @@ public struct SystemAccessSettingsView: View {
                     }
                 }
 
-                statusCard
                 Spacer(minLength: 0)
             }
             .padding(24)
@@ -137,6 +155,10 @@ public struct SystemAccessSettingsView: View {
             Button {
                 Task { @MainActor in
                     _ = await permissions.guaranteeAllAccess()
+                    if PermissionInventory.promptable().contains(where: { $0.permission == .microphone }),
+                       permissions.status(for: .microphone) == .notDetermined {
+                        _ = await permissions.requestAccess(for: .microphone)
+                    }
                     SystemCalendarSyncService.shared.syncEvents(into: store, scope: store.calendarScope)
                     await SystemRemindersSyncService.shared.syncReminders(into: store, scope: store.remindersScope)
                     NSApp.activate(ignoringOtherApps: true)
@@ -178,11 +200,11 @@ public struct SystemAccessSettingsView: View {
         let calOk = permissions.calendarStatus == .authorized
         let remOk = permissions.remindersStatus == .authorized
         if calOk && remOk {
-            return "All macOS privacy permissions authorized with live synchronization."
+            return "permissions.summary.allAuthorized".localized
         } else if calOk || remOk {
-            return "Calendar or Reminders permission pending. Affected plugins run with sample data."
+            return "permissions.summary.partial".localized
         } else {
-            return "Privacy permissions not granted yet. Calendar & Reminders will run with local sample data."
+            return "permissions.summary.none".localized
         }
     }
 
@@ -252,9 +274,17 @@ public struct SystemAccessSettingsView: View {
                             .foregroundColor(tokens.successAccent)
                             .font(.title3)
                     }
-                } else if status == .denied {
-                    if let anchor = permission.privacySettingsAnchor {
-                        Button("Settings") {
+                } else if status == .requiresApproval || status == .denied {
+                    if permission == .hardwareControl {
+                        Button("permissions.action.openLoginItems".localized) {
+                            permissions.openSystemSettings(for: permission.privacySettingsAnchor ?? "LoginItems")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(tokens.warningAccent)
+                        .font(.caption)
+                        .foregroundColor(tokens.warningAccent.contrastingSolidInk)
+                    } else if let anchor = permission.privacySettingsAnchor {
+                        Button("permissions.action.openPrivacySettings".localized) {
                             permissions.openSystemSettings(for: anchor)
                         }
                         .buttonStyle(.bordered)
@@ -265,7 +295,7 @@ public struct SystemAccessSettingsView: View {
                             .foregroundColor(tokens.dangerAccent)
                     }
                 } else {
-                    Button("Grant Access") {
+                    Button("permissions.action.grantAccess".localized) {
                         Task {
                             _ = await permissions.requestAccess(for: permission)
                             if permission == .calendar {
@@ -280,6 +310,47 @@ public struct SystemAccessSettingsView: View {
                     .font(.caption)
                     .foregroundColor(palette.primaryAccent.contrastingSolidInk)
                 }
+            }
+
+            if permission == .hardwareControl && status == .requiresApproval {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "gearshape.2.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(tokens.warningAccent)
+                        .padding(.top, 1)
+
+                    Text("permissions.hardwareControl.loginItemsHint".localized)
+                        .font(.system(size: 10))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(tokens.warningAccent.opacity(0.12))
+                .cornerRadius(6)
+            }
+
+            if permission == .hardwareControl,
+               let lastError = HardwareControlService.shared.status.lastError,
+               !lastError.isEmpty {
+                let errorAccent = status.isGranted ? tokens.warningAccent : tokens.hudSecondaryInk
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: status.isGranted ? "exclamationmark.triangle.fill" : "info.circle")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(errorAccent)
+                        .padding(.top, 1)
+
+                    Text(lastError)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(errorAccent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(errorAccent.opacity(status.isGranted ? 0.10 : 0.06))
+                .cornerRadius(6)
             }
 
             // Row 2: Requesting Plugins Badges
@@ -312,7 +383,7 @@ public struct SystemAccessSettingsView: View {
 
                 Text(permission.deniedImpactDescription)
                     .font(.system(size: 10))
-                    .foregroundColor(status.isGranted ? .secondary : .orange)
+                    .foregroundColor(status.isGranted ? tokens.hudSecondaryInk : tokens.warningAccent)
                     .lineLimit(2)
             }
             .padding(.horizontal, 8)
@@ -345,10 +416,10 @@ public struct SystemAccessSettingsView: View {
 
     private func statusColor(_ status: AccessStatus) -> Color {
         switch status {
-        case .authorized: return .green
-        case .standardCapability: return .blue
-        case .notDetermined: return .orange
-        case .denied, .restricted: return .red
+        case .authorized: return tokens.successAccent
+        case .standardCapability: return palette.primaryAccent
+        case .notDetermined, .requiresApproval: return tokens.warningAccent
+        case .denied, .restricted: return tokens.dangerAccent
         }
     }
 }

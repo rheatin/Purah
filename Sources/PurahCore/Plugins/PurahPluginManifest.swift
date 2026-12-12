@@ -104,6 +104,10 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    public var isBackgroundHelperService: Bool {
+        self == .hardwareControl
+    }
+
     public var privacySettingsAnchor: String? {
         switch self {
         case .calendar: return "Privacy_Calendars"
