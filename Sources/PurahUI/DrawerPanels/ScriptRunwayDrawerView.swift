@@ -167,12 +167,24 @@ public struct ScriptRunwayDrawerView: View {
                     }
                     .padding(.top, 1)
 
-                    Text(isShowingDiagnosis ? (diagnosis ?? "") : msg)
-                        .font(.system(size: 8, design: .monospaced))
-                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
-                        .lineLimit(isShowingDiagnosis ? 6 : 3)
-                        .multilineTextAlignment(.leading)
-                        .textSelection(.enabled)
+                    if isShowingDiagnosis {
+                        InteractiveMarkdownPreviewView(
+                            markdown: diagnosis ?? "",
+                            fontSize: 9.5,
+                            accentColor: scriptColor,
+                            showsScrollToBottomButton: false,
+                            autoFollowTail: false,
+                            onToggleChecklist: nil
+                        )
+                        .frame(maxHeight: 88)
+                    } else {
+                        Text(msg)
+                            .font(.system(size: 8, design: .monospaced))
+                            .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                    }
 
                     Spacer()
 

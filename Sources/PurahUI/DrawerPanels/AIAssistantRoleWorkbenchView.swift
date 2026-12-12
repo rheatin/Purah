@@ -1365,7 +1365,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                         InteractiveMarkdownPreviewView(
                             content: .constant(latestResult),
                             fontSize: 11.5,
-                            accentColor: roleColor
+                            accentColor: roleColor,
+                            onToggleChecklist: { lineIndex in
+                                guard let msgId = lastAssistantMsg?.id else { return }
+                                state.toggleChecklistLine(at: lineIndex, inMessageId: msgId, displayedText: latestResult)
+                            }
                         )
                     }
                 } else {
@@ -1373,7 +1377,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                     InteractiveMarkdownPreviewView(
                         content: .constant(latestResult),
                         fontSize: 11.5,
-                        accentColor: roleColor
+                        accentColor: roleColor,
+                        onToggleChecklist: { lineIndex in
+                            guard let msgId = lastAssistantMsg?.id else { return }
+                            state.toggleChecklistLine(at: lineIndex, inMessageId: msgId, displayedText: latestResult)
+                        }
                     )
                 }
             }
@@ -1630,15 +1638,15 @@ public struct AIAssistantRoleWorkbenchView: View {
             .buttonStyle(.plain)
 
             if isReasoningExpanded {
-                PurahScrollableBody {
-                    Text(reasoning)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(ink.opacity(0.65))
-                        .textSelection(.enabled)
-                        .padding(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 100)
+                InteractiveMarkdownPreviewView(
+                    markdown: reasoning,
+                    fontSize: 10,
+                    accentColor: roleColor.opacity(0.85),
+                    showsScrollToBottomButton: false,
+                    autoFollowTail: false,
+                    onToggleChecklist: nil
+                )
+                .frame(maxHeight: 120)
                 .background(composerWellSurface)
                 .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }

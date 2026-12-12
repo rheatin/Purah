@@ -33,7 +33,7 @@ public struct MarkdownTipsPopoverView: View {
                 shortcutRow(syntax: "```code```", meaning: "notes.tips.codeBlock".localized)
                 shortcutRow(syntax: "| a | b |", meaning: "notes.tips.table".localized)
                 shortcutRow(syntax: "- [ ] task", meaning: "notes.tips.checklist".localized)
-                shortcutRow(syntax: "- item", meaning: "notes.tips.list".localized)
+                shortcutRow(syntax: "- / 1. / Tab", meaning: "notes.tips.list".localized)
                 shortcutRow(syntax: "> quote", meaning: "notes.tips.quote".localized)
             }
         }
@@ -109,7 +109,7 @@ public struct InteractiveMarkdownPreviewView: View {
     public let accentColor: Color
     public let showsScrollToBottomButton: Bool
     public let autoFollowTail: Bool
-    public let onToggleChecklist: (Int) -> Void
+    public let onToggleChecklist: ((Int) -> Void)?
     public let onRequestEdit: (() -> Void)?
 
     @State private var followsTail: Bool = true
@@ -136,7 +136,7 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color,
         showsScrollToBottomButton: Bool = true,
         autoFollowTail: Bool = true,
-        onToggleChecklist: @escaping (Int) -> Void,
+        onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
     ) {
         self.markdown = markdown
@@ -159,7 +159,7 @@ public struct InteractiveMarkdownPreviewView: View {
             markdown: markdown,
             fontSize: 11.5,
             accentColor: accentColor,
-            onToggleChecklist: onToggleChecklist,
+            onToggleChecklist: Optional(onToggleChecklist),
             onRequestEdit: onRequestEdit
         )
     }
@@ -170,7 +170,7 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color = ThemeManager.shared.palette.secondaryAccent,
         showsScrollToBottomButton: Bool = true,
         autoFollowTail: Bool = true,
-        onToggleChecklist: @escaping (Int) -> Void = { _ in },
+        onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
     ) {
         self.markdown = content.wrappedValue
@@ -183,16 +183,23 @@ public struct InteractiveMarkdownPreviewView: View {
         self._followsTail = State(initialValue: autoFollowTail)
     }
 
-    private enum PreviewBlock: Identifiable {
+    struct ParsedHeading: Equatable {
+        let level: Int
+        let content: String
+    }
+
+    enum PreviewBlock: Identifiable, Equatable {
         case table(id: String, headers: [String], rows: [[String]], alignments: [Alignment])
         case codeBlock(id: String, language: String, code: String)
-        case line(id: String, index: Int, text: String)
+        case horizontalRule(id: String)
+        case line(id: String, index: Int, text: String, previousSibling: String?)
 
         var id: String {
             switch self {
             case .table(let id, _, _, _): return id
             case .codeBlock(let id, _, _): return id
-            case .line(let id, _, _): return id
+            case .horizontalRule(let id): return id
+            case .line(let id, _, _, _): return id
             }
         }
     }
@@ -205,7 +212,7 @@ public struct InteractiveMarkdownPreviewView: View {
                     // there is more below, so it keeps overlay indicators.
                     PurahScrollableBody(indicators: .automatic) {
                         LazyVStack(alignment: .leading, spacing: 6) {
-                            let blocks = parseBlocks(from: markdown)
+                            let blocks = Self.parseBlocks(from: markdown)
                             if blocks.isEmpty || blocks.allSatisfy({ isBlockEmpty($0) }) {
                                 HStack(spacing: 6) {
                                     Image(systemName: "pencil.line")
@@ -325,7 +332,9 @@ public struct InteractiveMarkdownPreviewView: View {
                    rows.allSatisfy { $0.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
         case .codeBlock(_, _, let code):
             return code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .line(_, _, let text):
+        case .horizontalRule:
+            return false
+        case .line(_, _, let text, _):
             return text.trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
@@ -349,84 +358,181 @@ public struct InteractiveMarkdownPreviewView: View {
                 code: code,
                 accentColor: accentColor
             )
-        case .line(_, let index, let text):
-            renderLine(text, index: index)
+        case .horizontalRule:
+            Rectangle()
+                .fill(tokens.hairlineBorder)
+                .frame(height: 1)
+                .padding(.vertical, 4)
+        case .line(_, let index, let text, let previousSibling):
+            renderLine(text, index: index, previousSibling: previousSibling)
         }
     }
 
+    static func parseHeading(_ line: String) -> ParsedHeading? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        for level in stride(from: 6, through: 1, by: -1) {
+            let prefix = String(repeating: "#", count: level) + " "
+            if trimmed.hasPrefix(prefix) {
+                let content = String(trimmed.dropFirst(level)).trimmingCharacters(in: .whitespaces)
+                return ParsedHeading(level: level, content: content)
+            }
+        }
+        let hashes = trimmed.prefix(while: { $0 == "#" })
+        if (1...6).contains(hashes.count), hashes.count < trimmed.count {
+            let content = String(trimmed.dropFirst(hashes.count)).trimmingCharacters(in: .whitespaces)
+            if !content.isEmpty {
+                return ParsedHeading(level: hashes.count, content: content)
+            }
+        }
+        return nil
+    }
+
+    static func isHorizontalRule(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 3, let first = trimmed.first else { return false }
+        guard first == "-" || first == "*" || first == "_" else { return false }
+        return trimmed.allSatisfy { $0 == first }
+    }
+
+    private var checkedMarkInk: Color {
+        guard let srgb = NSColor(accentColor).usingColorSpace(.sRGB) else { return .white }
+        let luminance = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
+        return luminance > 0.58 ? Color(red: 0.08, green: 0.08, blue: 0.10) : .white
+    }
+
     @ViewBuilder
-    private func renderLine(_ line: String, index: Int) -> some View {
+    private func renderLine(_ line: String, index: Int, previousSibling: String? = nil) -> some View {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
 
-        if trimmed.hasPrefix("- [ ] ") {
-            let itemText = String(trimmed.dropFirst(6))
-            HStack(alignment: .top, spacing: 6) {
-                Button {
-                    onToggleChecklist(index)
-                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                } label: {
-                    Image(systemName: "square")
-                        .font(.system(size: 11))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                }
-                .buttonStyle(.plain)
-                .help("notes.toggleChecklist".localized)
-
-                renderInlineMarkdown(itemText, fontSize: fontSize)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        if let heading = Self.parseHeading(trimmed) {
+            switch heading.level {
+            case 1:
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 4, isBold: true, usesDisplayFamily: true)
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .padding(.top, 3)
+            case 2:
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 2.5, isBold: true, usesDisplayFamily: true)
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .padding(.top, 2)
+            case 3:
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 1, isBold: true, usesDisplayFamily: true)
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .padding(.top, 1)
+            case 4:
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 0.5, isBold: true, usesDisplayFamily: true)
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .padding(.top, 1)
+            case 5:
+                renderInlineMarkdown(heading.content, fontSize: fontSize, fontWeight: .semibold, baseColor: tokens.hudSecondaryInk, usesDisplayFamily: true)
+            default:
+                renderInlineMarkdown(
+                    heading.content,
+                    fontSize: fontSize,
+                    fontWeight: .semibold,
+                    baseColor: accentColor.adaptiveInk(for: tokens.colorScheme).opacity(0.85),
+                    usesDisplayFamily: true
+                )
             }
-        } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
-            let itemText = String(trimmed.dropFirst(6))
-            HStack(alignment: .top, spacing: 6) {
-                Button {
-                    onToggleChecklist(index)
-                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-                } label: {
-                    Image(systemName: "checkmark.square.fill")
-                        .font(.system(size: 11))
-                        .foregroundColor(accentColor)
-                }
-                .buttonStyle(.plain)
-                .help("notes.toggleChecklist".localized)
-
-                renderInlineMarkdown(itemText, fontSize: fontSize)
-                    .strikethrough(true, color: .secondary.opacity(0.6))
-                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else if trimmed.hasPrefix("###") {
-            let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
-            renderInlineMarkdown(content, fontSize: 11.5, isBold: true, usesDisplayFamily: true)
-                .foregroundColor(tokens.hudPrimaryInk)
-        } else if trimmed.hasPrefix("##") {
-            let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
-            renderInlineMarkdown(content, fontSize: 12.5, isBold: true, usesDisplayFamily: true)
-                .foregroundColor(tokens.hudPrimaryInk)
-                .padding(.top, 1)
-        } else if trimmed.hasPrefix("#") {
-            let content = String(trimmed.drop(while: { $0 == "#" || $0.isWhitespace }))
-            renderInlineMarkdown(content, fontSize: 13.5, isBold: true, usesDisplayFamily: true)
-                .foregroundColor(tokens.hudPrimaryInk)
-                .padding(.top, 2)
         } else if trimmed.hasPrefix(">") {
             let content = String(trimmed.drop(while: { $0 == ">" || $0.isWhitespace }))
             HStack(spacing: 6) {
                 Rectangle()
                     .fill(accentColor.opacity(0.7))
                     .frame(width: 2.5)
-                renderInlineMarkdown(content, fontSize: 10.5, isBold: false, baseColor: .secondary)
+                renderInlineMarkdown(content, fontSize: max(9, fontSize - 1), isBold: false, baseColor: .secondary)
             }
             .padding(.vertical, 1)
-        } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-            let content = String(trimmed.dropFirst(2))
-            HStack(alignment: .top, spacing: 5) {
-                Circle()
-                    .fill(accentColor.opacity(0.85))
-                    .frame(width: 3.5, height: 3.5)
-                    .padding(.top, 5)
-                renderInlineMarkdown(content, fontSize: fontSize)
+        } else if let parsedList = QuickNotesMarkdownHelper.parseListLine(line, previousLine: previousSibling),
+                  (parsedList.hasTrailingSpace || {
+                      if case .checklist = parsedList.kind { return true }
+                      return false
+                  }()) {
+            let leadingIndentPadding = CGFloat(parsedList.indentLevel) * 14
+            switch parsedList.kind {
+            case .checklist(_, let isChecked):
+                let checkboxGraphic = ZStack {
+                    if isChecked {
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .fill(accentColor)
+                            .frame(width: 12.5, height: 12.5)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.0, weight: .bold))
+                            .foregroundColor(checkedMarkInk)
+                    } else {
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .fill(tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.06 : 0.04))
+                            .frame(width: 12.5, height: 12.5)
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .stroke(accentColor.opacity(0.65), lineWidth: 1.2)
+                            .frame(width: 12.5, height: 12.5)
+                    }
+                }
+                .padding(.top, max(1.5, (fontSize - 10.5) * 0.35))
+
+                HStack(alignment: .top, spacing: 6) {
+                    if let onToggleChecklist {
+                        Button {
+                            onToggleChecklist(index)
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(isChecked ? .levelChange : .alignment)
+                        } label: {
+                            checkboxGraphic
+                        }
+                        .buttonStyle(.plain)
+                        .help("notes.toggleChecklist".localized)
+                    } else {
+                        checkboxGraphic
+                    }
+
+                    if isChecked {
+                        renderInlineMarkdown(parsedList.content, fontSize: fontSize)
+                            .strikethrough(true, color: tokens.hudSecondaryInk.opacity(0.6))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        renderInlineMarkdown(parsedList.content, fontSize: fontSize)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.leading, leadingIndentPadding)
+
+            case .unordered:
+                HStack(alignment: .top, spacing: 6) {
+                    Group {
+                        switch parsedList.indentLevel % 3 {
+                        case 0:
+                            Circle()
+                                .fill(accentColor)
+                                .frame(width: 4.8, height: 4.8)
+                        case 1:
+                            Circle()
+                                .stroke(accentColor.opacity(0.88), lineWidth: 1.25)
+                                .frame(width: 4.8, height: 4.8)
+                        default:
+                            RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                                .fill(accentColor.opacity(0.80))
+                                .frame(width: 4.4, height: 4.4)
+                        }
+                    }
+                    .padding(.top, max(4.5, fontSize * 0.42))
+
+                    renderInlineMarkdown(parsedList.content, fontSize: fontSize)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, leadingIndentPadding)
+
+            case .ordered:
+                HStack(alignment: .top, spacing: 5) {
+                    Text(parsedList.rawMarker)
+                        .font(Self.monoFont(editorTypography, size: fontSize * 0.92, weight: .semibold))
+                        .foregroundColor(accentColor)
+                        .padding(.top, 0.5)
+
+                    renderInlineMarkdown(parsedList.content, fontSize: fontSize)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, leadingIndentPadding)
             }
         } else if trimmed.isEmpty {
             Spacer().frame(height: 3)
@@ -440,12 +546,14 @@ public struct InteractiveMarkdownPreviewView: View {
         _ text: String,
         fontSize: CGFloat,
         isBold: Bool = false,
+        fontWeight: Font.Weight? = nil,
         baseColor: Color? = nil,
         usesDisplayFamily: Bool = false
     ) -> Text {
         guard !text.isEmpty else { return Text("") }
         return Self.composeInlineMarkdown(
             text, fontSize: fontSize, isBold: isBold,
+            fontWeight: fontWeight,
             baseColor: baseColor, primaryInk: tokens.hudPrimaryInk,
             accentColor: accentColor,
             typography: editorTypography,
@@ -463,6 +571,7 @@ public struct InteractiveMarkdownPreviewView: View {
         _ text: String,
         fontSize: CGFloat,
         isBold: Bool = false,
+        fontWeight: Font.Weight? = nil,
         baseColor: Color? = nil,
         primaryInk: Color = .primary,
         accentColor: Color,
@@ -471,6 +580,7 @@ public struct InteractiveMarkdownPreviewView: View {
     ) -> Text {
         let segments = splitInlineSegments(text)
         guard !segments.isEmpty else { return Text("") }
+        let resolvedWeight = fontWeight ?? (isBold ? .bold : .regular)
 
         if #available(macOS 15.0, *) {
             var parts: [Text] = []
@@ -487,7 +597,7 @@ public struct InteractiveMarkdownPreviewView: View {
                         pad.swiftUI.font = bodyFont(
                             typography,
                             size: fontSize,
-                            weight: isBold ? .bold : .regular
+                            weight: resolvedWeight
                         )
                         parts.append(Text(pad))
                     }
@@ -512,7 +622,7 @@ public struct InteractiveMarkdownPreviewView: View {
                         pad.swiftUI.font = bodyFont(
                             typography,
                             size: fontSize,
-                            weight: isBold ? .bold : .regular
+                            weight: resolvedWeight
                         )
                         parts.append(Text(pad))
                         trailingChar = "\u{200A}"
@@ -524,7 +634,7 @@ public struct InteractiveMarkdownPreviewView: View {
                     let run = attributedRun(
                         for: segment,
                         fontSize: fontSize,
-                        isBold: isBold,
+                        weight: resolvedWeight,
                         baseColor: baseColor,
                         primaryInk: primaryInk,
                         accentColor: accentColor,
@@ -549,7 +659,7 @@ public struct InteractiveMarkdownPreviewView: View {
                 composed += attributedRun(
                     for: segment,
                     fontSize: fontSize,
-                    isBold: isBold,
+                    weight: resolvedWeight,
                     baseColor: baseColor,
                     primaryInk: primaryInk,
                     accentColor: accentColor,
@@ -569,7 +679,7 @@ public struct InteractiveMarkdownPreviewView: View {
     private static func attributedRun(
         for segment: InlineSegment,
         fontSize: CGFloat,
-        isBold: Bool,
+        weight: Font.Weight,
         baseColor: Color?,
         primaryInk: Color = .primary,
         accentColor: Color,
@@ -583,7 +693,7 @@ public struct InteractiveMarkdownPreviewView: View {
             run.swiftUI.font = familyFont(
                 typography,
                 size: fontSize,
-                weight: isBold ? .bold : .regular,
+                weight: weight,
                 usesDisplayFamily: usesDisplayFamily
             )
             run.swiftUI.foregroundColor = baseColor ?? primaryInk.opacity(0.86)
@@ -605,11 +715,36 @@ public struct InteractiveMarkdownPreviewView: View {
             run.swiftUI.font = familyFont(
                 typography,
                 size: fontSize,
-                weight: isBold ? .bold : .regular,
+                weight: weight,
                 italic: true,
                 usesDisplayFamily: usesDisplayFamily
             )
             run.swiftUI.foregroundColor = baseColor ?? primaryInk.opacity(0.86)
+
+        case .boldItalic(let str):
+            run = AttributedString(str)
+            run.inlinePresentationIntent = [.stronglyEmphasized, .emphasized]
+            run.swiftUI.font = familyFont(
+                typography,
+                size: fontSize,
+                weight: .bold,
+                italic: true,
+                usesDisplayFamily: usesDisplayFamily
+            )
+            run.swiftUI.foregroundColor = baseColor ?? primaryInk
+
+        case .strikethrough(let str):
+            run = AttributedString(str)
+            run.inlinePresentationIntent = .strikethrough
+            run.swiftUI.font = familyFont(
+                typography,
+                size: fontSize,
+                weight: weight,
+                usesDisplayFamily: usesDisplayFamily
+            )
+            let dimmed = (baseColor ?? primaryInk).opacity(0.58)
+            run.swiftUI.foregroundColor = dimmed
+            run.swiftUI.strikethroughStyle = Text.LineStyle(pattern: .solid, color: dimmed)
 
         case .code(let str):
             run = AttributedString(str)
@@ -632,7 +767,7 @@ public struct InteractiveMarkdownPreviewView: View {
                 : familyFont(
                     typography,
                     size: fontSize,
-                    weight: isBold ? .bold : .medium,
+                    weight: weight == .regular ? .medium : weight,
                     usesDisplayFamily: usesDisplayFamily
                 )
             run.swiftUI.foregroundColor = accentColor
@@ -649,7 +784,7 @@ public struct InteractiveMarkdownPreviewView: View {
         usesDisplayFamily: Bool
     ) -> Font {
         usesDisplayFamily
-            ? displayFont(typography, size: size, weight: weight)
+            ? displayFont(typography, size: size, weight: weight, italic: italic)
             : bodyFont(typography, size: size, weight: weight, italic: italic)
     }
 
@@ -695,12 +830,18 @@ public struct InteractiveMarkdownPreviewView: View {
     private static func displayFont(
         _ typography: NotesEditorTypography?,
         size: CGFloat,
-        weight: Font.Weight
+        weight: Font.Weight,
+        italic: Bool = false
     ) -> Font {
         guard let typography else {
-            return .system(size: size, weight: weight)
+            let font = Font.system(size: size, weight: weight)
+            return italic ? font.italic() : font
         }
-        return Font(typography.displayFont(size: size, weight: nsWeight(weight)))
+        let nsFont = typography.displayFont(size: size, weight: nsWeight(weight), italic: italic)
+        let font = Font(nsFont)
+        return italic && !nsFont.fontDescriptor.symbolicTraits.contains(.italic)
+            ? font.italic()
+            : font
     }
 
     private static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
@@ -721,12 +862,14 @@ public struct InteractiveMarkdownPreviewView: View {
         case plain(String)
         case bold(String)
         case italic(String)
+        case boldItalic(String)
+        case strikethrough(String)
         case code(String)
         case link(label: String, url: URL, isCode: Bool)
 
         var rawText: String {
             switch self {
-            case .plain(let str), .bold(let str), .italic(let str), .code(let str):
+            case .plain(let str), .bold(let str), .italic(let str), .boldItalic(let str), .strikethrough(let str), .code(let str):
                 return str
             case .link(let label, _, _):
                 return label
@@ -734,9 +877,10 @@ public struct InteractiveMarkdownPreviewView: View {
         }
     }
 
-    /// Scans `**bold**`, `*italic*`, and backtick-code pairs. Unlike Foundation's
-    /// CommonMark pass this accepts delimiters flush against CJK characters, which AI
-    /// answers produce constantly in Chinese.
+    /// Scans `***bold italic***`, `**bold**`, `__bold__`, `~~strikethrough~~`, `*italic*`,
+    /// `[label](url)` links, and backtick-code pairs. Unlike Foundation's CommonMark pass
+    /// this accepts delimiters flush against CJK characters, which AI answers produce
+    /// constantly in Chinese.
     static func splitInlineSegments(_ text: String) -> [InlineSegment] {
         var segments: [InlineSegment] = []
         var current = ""
@@ -744,6 +888,10 @@ public struct InteractiveMarkdownPreviewView: View {
 
         func flush() {
             if !current.isEmpty { segments.append(.plain(current)); current = "" }
+        }
+
+        func isASCIIAlphaNumeric(_ ch: Character) -> Bool {
+            ch.isASCII && (ch.isLetter || ch.isNumber)
         }
 
         while index < text.endIndex {
@@ -777,6 +925,16 @@ public struct InteractiveMarkdownPreviewView: View {
                     }
                 }
             }
+            if rest.hasPrefix("***"),
+               let close = closeRange(of: "***") {
+                let inner = String(text[rest.index(rest.startIndex, offsetBy: 3)..<close.lowerBound])
+                if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" ") {
+                    flush()
+                    segments.append(.boldItalic(inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
             if rest.hasPrefix("**"),
                let close = closeRange(of: "**") {
                 let inner = String(text[rest.index(rest.startIndex, offsetBy: 2)..<close.lowerBound])
@@ -785,6 +943,28 @@ public struct InteractiveMarkdownPreviewView: View {
                 if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" ") {
                     flush()
                     segments.append(.bold(inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
+            if rest.hasPrefix("__"),
+               let close = closeRange(of: "__") {
+                let inner = String(text[rest.index(rest.startIndex, offsetBy: 2)..<close.lowerBound])
+                let prevIsASCIIWord = index > text.startIndex && isASCIIAlphaNumeric(text[text.index(before: index)])
+                let nextIsASCIIWord = close.upperBound < text.endIndex && isASCIIAlphaNumeric(text[close.upperBound])
+                if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" "), !(prevIsASCIIWord && nextIsASCIIWord) {
+                    flush()
+                    segments.append(.bold(inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
+            if rest.hasPrefix("~~"),
+               let close = closeRange(of: "~~") {
+                let inner = String(text[rest.index(rest.startIndex, offsetBy: 2)..<close.lowerBound])
+                if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" ") {
+                    flush()
+                    segments.append(.strikethrough(inner))
                     index = close.upperBound
                     continue
                 }
@@ -815,7 +995,7 @@ public struct InteractiveMarkdownPreviewView: View {
         return segments
     }
 
-    private func parseBlocks(from markdown: String) -> [PreviewBlock] {
+    static func parseBlocks(from markdown: String) -> [PreviewBlock] {
         // Math is rewritten before the block pass, so table cells and headings
         // get the same treatment. The renderer skips fenced and inline code,
         // which is where a stray `$` means a variable, not an equation.
@@ -861,25 +1041,36 @@ public struct InteractiveMarkdownPreviewView: View {
                     continue
                 } else {
                     for item in tableLines {
-                        blocks.append(.line(id: "line_\(item.index)", index: item.index, text: item.text))
+                        let lvl = QuickNotesMarkdownHelper.leadingIndentation(of: item.text).indentLevel
+                        let prev = QuickNotesMarkdownHelper.previousSiblingLine(in: lines, before: item.index, indentLevel: lvl)
+                        blocks.append(.line(id: "line_\(item.index)", index: item.index, text: item.text, previousSibling: prev))
                     }
                     continue
                 }
             }
 
-            // 3. Normal line
-            blocks.append(.line(id: "line_\(i)", index: i, text: line))
+            // 3. Standalone horizontal rule (---, ***, ___)
+            if isHorizontalRule(trimmed) {
+                blocks.append(.horizontalRule(id: "hr_\(i)"))
+                i += 1
+                continue
+            }
+
+            // 4. Normal line
+            let lvl = QuickNotesMarkdownHelper.leadingIndentation(of: line).indentLevel
+            let prev = QuickNotesMarkdownHelper.previousSiblingLine(in: lines, before: i, indentLevel: lvl)
+            blocks.append(.line(id: "line_\(i)", index: i, text: line, previousSibling: prev))
             i += 1
         }
 
         return blocks
     }
 
-    private func isTableLine(_ trimmed: String) -> Bool {
+    private static func isTableLine(_ trimmed: String) -> Bool {
         (trimmed.hasPrefix("|") && trimmed.contains("|")) || (trimmed.contains("|") && trimmed.hasSuffix("|"))
     }
 
-    private func isSeparatorRow(_ trimmed: String) -> Bool {
+    private static func isSeparatorRow(_ trimmed: String) -> Bool {
         guard trimmed.contains("|") else { return false }
         let cells = splitTableCells(trimmed)
         guard !cells.isEmpty else { return false }
@@ -889,18 +1080,53 @@ public struct InteractiveMarkdownPreviewView: View {
         }
     }
 
-    private func splitTableCells(_ line: String) -> [String] {
+    static func splitTableCells(_ line: String) -> [String] {
         var trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("|") {
             trimmed.removeFirst()
         }
         if trimmed.hasSuffix("|") {
-            trimmed.removeLast()
+            var backslashCount = 0
+            var probe = trimmed.index(before: trimmed.endIndex)
+            while probe > trimmed.startIndex {
+                probe = trimmed.index(before: probe)
+                if trimmed[probe] == "\\" {
+                    backslashCount += 1
+                } else {
+                    break
+                }
+            }
+            if backslashCount % 2 == 0 {
+                trimmed.removeLast()
+            }
         }
-        return trimmed.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        var cells: [String] = []
+        var current = ""
+        var idx = trimmed.startIndex
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if ch == "\\" {
+                let next = trimmed.index(after: idx)
+                if next < trimmed.endIndex, trimmed[next] == "|" {
+                    current.append("|")
+                    idx = trimmed.index(after: next)
+                    continue
+                }
+            }
+            if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                idx = trimmed.index(after: idx)
+                continue
+            }
+            current.append(ch)
+            idx = trimmed.index(after: idx)
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 
-    private func parseAlignment(from separatorCell: String) -> Alignment {
+    private static func parseAlignment(from separatorCell: String) -> Alignment {
         let trimmed = separatorCell.trimmingCharacters(in: .whitespaces)
         let startsColon = trimmed.hasPrefix(":")
         let endsColon = trimmed.hasSuffix(":")
@@ -913,7 +1139,7 @@ public struct InteractiveMarkdownPreviewView: View {
         }
     }
 
-    private func buildTableBlock(from tableLines: [(index: Int, text: String)], blockId: String) -> PreviewBlock? {
+    private static func buildTableBlock(from tableLines: [(index: Int, text: String)], blockId: String) -> PreviewBlock? {
         var sepIdx: Int? = nil
         for (idx, line) in tableLines.enumerated() {
             let trimmed = line.text.trimmingCharacters(in: .whitespaces)
@@ -1125,59 +1351,63 @@ public struct MarkdownTableView: View {
         self.renderCell = renderCell
     }
 
-    private var columnRatios: [CGFloat] {
-        let colCount = max(1, headers.count)
-        guard colCount > 1 else { return [1.0] }
-
-        var weights: [CGFloat] = Array(repeating: 4.0, count: colCount)
-        for (cIdx, h) in headers.enumerated() {
-            let len = CGFloat(h.trimmingCharacters(in: .whitespaces).count)
-            if len > weights[cIdx] { weights[cIdx] = len }
+    private static func estimatedVisualWidth(of rawText: String) -> CGFloat {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        var total: CGFloat = 0
+        for scalar in trimmed.unicodeScalars {
+            let v = scalar.value
+            let isWide =
+                (0x4E00...0x9FFF).contains(v) ||
+                (0x3400...0x4DBF).contains(v) ||
+                (0x3000...0x30FF).contains(v) ||
+                (0xFF00...0xFFEF).contains(v) ||
+                (0xAC00...0xD7AF).contains(v)
+            total += isWide ? 11.0 : 6.5
         }
-        for row in rows {
-            for cIdx in 0..<min(colCount, row.count) {
-                let len = CGFloat(row[cIdx].trimmingCharacters(in: .whitespaces).count)
-                if len > weights[cIdx] { weights[cIdx] = len }
-            }
-        }
-        weights = weights.map { min(max($0, 4.0), 40.0) }
-        let totalWeight = max(weights.reduce(0, +), 1.0)
-        var ratios = weights.map { $0 / totalWeight }
-
-        let minFloor = min(0.12, 1.0 / CGFloat(colCount))
-        var deficit: CGFloat = 0
-        var aboveIndices: [Int] = []
-        for i in 0..<colCount {
-            if ratios[i] < minFloor {
-                deficit += (minFloor - ratios[i])
-                ratios[i] = minFloor
-            } else if ratios[i] > minFloor {
-                aboveIndices.append(i)
-            }
-        }
-        if deficit > 0, !aboveIndices.isEmpty {
-            let expandableTotal = aboveIndices.reduce(CGFloat(0)) { $0 + (ratios[$1] - minFloor) }
-            if expandableTotal > 0 {
-                for idx in aboveIndices {
-                    let share = (ratios[idx] - minFloor) / expandableTotal
-                    ratios[idx] -= deficit * share
-                }
-            }
-        }
-        return ratios
+        return total + 18.0
     }
 
-    private func columnWidth(for colIdx: Int, totalWidth: CGFloat) -> CGFloat? {
-        guard totalWidth > 0 else { return nil }
-        let ratios = columnRatios
-        guard colIdx < ratios.count else { return nil }
+    private var naturalColumnWidths: [CGFloat] {
+        let colCount = max(1, headers.count)
+        var widths: [CGFloat] = Array(repeating: 72.0, count: colCount)
+        for cIdx in 0..<colCount {
+            if cIdx < headers.count {
+                let w = Self.estimatedVisualWidth(of: headers[cIdx])
+                if w > widths[cIdx] { widths[cIdx] = w }
+            }
+            for row in rows where cIdx < row.count {
+                let w = Self.estimatedVisualWidth(of: row[cIdx])
+                if w > widths[cIdx] { widths[cIdx] = w }
+            }
+            widths[cIdx] = min(max(widths[cIdx], 72.0), Self.maxColumnWidth)
+        }
+        return widths
+    }
+
+    static let maxColumnWidth: CGFloat = 340.0
+
+    private var resolvedColumnLayout: (widths: [CGFloat], needsHorizontalScroll: Bool) {
+        let natural = naturalColumnWidths
         let colCount = headers.count
         let dividersWidth = CGFloat(max(colCount - 1, 0)) * 1.0
-        let availableWidth = max(totalWidth - dividersWidth, 40)
-        return max(availableWidth * ratios[colIdx], 36)
+        let naturalContentTotal = natural.reduce(0, +)
+        let naturalTotal = naturalContentTotal + dividersWidth
+
+        guard containerWidth > 0 else {
+            return (natural, false)
+        }
+        if naturalTotal <= containerWidth {
+            let available = max(containerWidth - dividersWidth, 40)
+            let scale = naturalContentTotal > 0 ? (available / naturalContentTotal) : 1.0
+            return (natural.map { $0 * scale }, false)
+        } else {
+            return (natural, true)
+        }
     }
 
-    public var body: some View {
+    @ViewBuilder
+    private func tableGridContent(columnWidths: [CGFloat]) -> some View {
         let colCount = headers.count
 
         VStack(spacing: 0) {
@@ -1186,12 +1416,13 @@ public struct MarkdownTableView: View {
                 ForEach(0..<colCount, id: \.self) { cIdx in
                     let headerText = cIdx < headers.count ? headers[cIdx] : ""
                     let alignment = cIdx < alignments.count ? alignments[cIdx] : .leading
+                    let colWidth = cIdx < columnWidths.count ? columnWidths[cIdx] : 72.0
                     renderCell(headerText, 10.5, true, accentColor)
                         .lineLimit(nil)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4.5)
                         .frame(
-                            width: columnWidth(for: cIdx, totalWidth: containerWidth),
+                            width: containerWidth > 0 ? colWidth : nil,
                             alignment: alignment
                         )
                         .frame(maxWidth: containerWidth > 0 ? nil : .infinity, alignment: alignment)
@@ -1216,12 +1447,13 @@ public struct MarkdownTableView: View {
                     ForEach(0..<colCount, id: \.self) { cIdx in
                         let cellText = cIdx < row.count ? row[cIdx] : ""
                         let alignment = cIdx < alignments.count ? alignments[cIdx] : .leading
+                        let colWidth = cIdx < columnWidths.count ? columnWidths[cIdx] : 72.0
                         renderCell(cellText, 10.0, false, nil)
                             .lineLimit(nil)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 4)
                             .frame(
-                                width: columnWidth(for: cIdx, totalWidth: containerWidth),
+                                width: containerWidth > 0 ? colWidth : nil,
                                 alignment: alignment
                             )
                             .frame(maxWidth: containerWidth > 0 ? nil : .infinity, alignment: alignment)
@@ -1246,6 +1478,21 @@ public struct MarkdownTableView: View {
                 }
             }
         }
+    }
+
+    public var body: some View {
+        let layout = resolvedColumnLayout
+
+        Group {
+            if layout.needsHorizontalScroll {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    tableGridContent(columnWidths: layout.widths)
+                }
+            } else {
+                tableGridContent(columnWidths: layout.widths)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             GeometryReader { geo in
                 Color.clear
@@ -1387,6 +1634,141 @@ public struct MarkdownCodeBlockView: View {
 }
 
 // MARK: - Quick Notes Markdown Block Models & Helper
+
+public extension QuickNotesMarkdownHelper {
+    /// Produces a compact inline-formatted `AttributedString` and its exact plain character
+    /// string for tight surfaces like AI stepped chip cards. Strips Markdown block prefixes
+    /// (`# `, `- [ ] ` -> `☐ `, `- [x] ` -> `☑ `, `- ` -> `• `, fenced code delimiters) while
+    /// preserving inline emphasis (`***bold italic***`, `**bold**`, `__bold__`, `*italic*`,
+    /// `` `code` ``, `~~strikethrough~~`).
+    @MainActor
+    static func inlinePreviewAttributedString(
+        from markdown: String,
+        fontSize: CGFloat,
+        ink: Color,
+        accentColor: Color
+    ) -> (attributed: AttributedString, plainText: String) {
+        guard !markdown.isEmpty else {
+            return (AttributedString(), "")
+        }
+        let lines = LaTeXMathRenderer.render(markdown).components(separatedBy: "\n")
+        var result = AttributedString()
+        var inCodeFence = false
+        var hasEmittedLine = false
+
+        func appendNewlineIfNeeded() {
+            if hasEmittedLine {
+                var nl = AttributedString("\n")
+                nl.swiftUI.font = .system(size: fontSize)
+                result += nl
+            }
+            hasEmittedLine = true
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") && !trimmed.dropFirst(3).contains("```") {
+                inCodeFence.toggle()
+                continue
+            }
+
+            if inCodeFence {
+                appendNewlineIfNeeded()
+                var codeRun = AttributedString(line)
+                codeRun.swiftUI.font = .system(size: fontSize * 0.92, weight: .medium, design: .monospaced)
+                codeRun.swiftUI.foregroundColor = accentColor
+                result += codeRun
+                continue
+            }
+
+            if InteractiveMarkdownPreviewView.isHorizontalRule(trimmed) {
+                appendNewlineIfNeeded()
+                var hrRun = AttributedString("———")
+                hrRun.swiftUI.font = .system(size: fontSize)
+                hrRun.swiftUI.foregroundColor = ink.opacity(0.45)
+                result += hrRun
+                continue
+            }
+
+            var isHeading = false
+            var prefixText = ""
+            var content = line
+
+            if let heading = InteractiveMarkdownPreviewView.parseHeading(trimmed) {
+                isHeading = true
+                content = heading.content
+            } else if trimmed.hasPrefix(">") {
+                content = String(trimmed.drop(while: { $0 == ">" || $0.isWhitespace }))
+                prefixText = "▎ "
+            } else if let parsed = parseListLine(line) {
+                switch parsed.kind {
+                case .checklist(_, let isChecked):
+                    prefixText = isChecked ? "☑ " : "☐ "
+                    content = parsed.content
+                case .unordered where parsed.hasTrailingSpace:
+                    prefixText = "• "
+                    content = parsed.content
+                case .ordered where parsed.hasTrailingSpace:
+                    prefixText = "\(parsed.rawMarker) "
+                    content = parsed.content
+                default:
+                    break
+                }
+            }
+
+            appendNewlineIfNeeded()
+
+            if !prefixText.isEmpty {
+                var prefixRun = AttributedString(prefixText)
+                prefixRun.swiftUI.font = .system(size: fontSize, weight: .semibold)
+                prefixRun.swiftUI.foregroundColor = accentColor
+                result += prefixRun
+            }
+
+            let segments = InteractiveMarkdownPreviewView.splitInlineSegments(content)
+            for segment in segments {
+                var run: AttributedString
+                switch segment {
+                case .plain(let str):
+                    run = AttributedString(str)
+                    run.swiftUI.font = .system(size: fontSize, weight: isHeading ? .semibold : .regular)
+                    run.swiftUI.foregroundColor = ink
+                case .bold(let str):
+                    run = AttributedString(str)
+                    run.swiftUI.font = .system(size: fontSize, weight: .bold)
+                    run.swiftUI.foregroundColor = ink
+                case .italic(let str):
+                    run = AttributedString(str)
+                    run.swiftUI.font = Font.system(size: fontSize, weight: isHeading ? .semibold : .regular).italic()
+                    run.swiftUI.foregroundColor = ink
+                case .boldItalic(let str):
+                    run = AttributedString(str)
+                    run.swiftUI.font = Font.system(size: fontSize, weight: .bold).italic()
+                    run.swiftUI.foregroundColor = ink
+                case .strikethrough(let str):
+                    run = AttributedString(str)
+                    run.swiftUI.font = .system(size: fontSize, weight: isHeading ? .semibold : .regular)
+                    let dimmed = ink.opacity(0.55)
+                    run.swiftUI.foregroundColor = dimmed
+                    run.swiftUI.strikethroughStyle = Text.LineStyle(pattern: .solid, color: dimmed)
+                case .code(let str):
+                    run = AttributedString(str)
+                    run.swiftUI.font = .system(size: fontSize * 0.92, weight: .medium, design: .monospaced)
+                    run.swiftUI.foregroundColor = accentColor
+                case .link(let label, _, let isCode):
+                    run = AttributedString(label)
+                    run.swiftUI.font = isCode
+                        ? .system(size: fontSize * 0.92, weight: .medium, design: .monospaced)
+                        : .system(size: fontSize, weight: .medium)
+                    run.swiftUI.foregroundColor = accentColor
+                }
+                result += run
+            }
+        }
+
+        return (result, String(result.characters))
+    }
+}
 
 // MARK: - Quick Note Drawer View
 
@@ -1651,6 +2033,7 @@ public struct QuickNoteDrawerView: View {
                     updateNoteText(newText)
                 },
                 typography: editorTypography,
+                store: store,
                 onTextViewCreated: { textView in
                     self.activeTextView = textView
                     // The header's assistant menu has no view hierarchy

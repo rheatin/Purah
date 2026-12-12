@@ -190,7 +190,14 @@ struct LocalizationTests {
             // +6: Script Runway's per-action timeout selector and the bounded
             // output notice.
             // +5: two-tap destructive confirmation hints, tooltips, and DropShelf cleared toast.
-            .traditionalChinese: 1254
+            // +13: localized AccessStatus titles (including .requiresApproval),
+            // Privileged Background Service section, Login Items guidance, and
+            // Permissions page action/summary copy.
+            // +1: vitals.power.hardwareControl.disconnected for daemon failure toasts.
+            // +2: vitals.power.chargeAlert.pill and vitals.settings.hardwareControl.subtitle.fanOnly for Macs with read-only SMC charge-limit keys.
+            // +12: Quick Notes Markdown table micro-toolbar & context menu actions (row/column insert, delete, alignment, new column header).
+            // +2: pinned hover preview MD/RAW toggle tooltips (clipboard.preview.showMarkdown, clipboard.preview.showRaw).
+            .traditionalChinese: 1284
         ]
 
         for (language, expected) in pinnedCoverage {

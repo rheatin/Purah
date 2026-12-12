@@ -137,7 +137,7 @@ public struct AppUpdateDialogView: View {
                             accentColor: tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme),
                             showsScrollToBottomButton: false,
                             autoFollowTail: false,
-                            onToggleChecklist: { _ in }
+                            onToggleChecklist: nil
                         )
                         .frame(height: 155)
                         .background(

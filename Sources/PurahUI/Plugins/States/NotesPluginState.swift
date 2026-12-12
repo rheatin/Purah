@@ -595,10 +595,8 @@ public final class NotesPluginState: Sendable {
 
         var modifiedLines = lines
         let targetLine = lines[lineIndex]
-        if targetLine.contains("- [ ] ") {
-            modifiedLines[lineIndex] = targetLine.replacingOccurrences(of: "- [ ] ", with: "- [x] ")
-        } else if targetLine.contains("- [x] ") {
-            modifiedLines[lineIndex] = targetLine.replacingOccurrences(of: "- [x] ", with: "- [ ] ")
+        if let toggled = QuickNotesMarkdownHelper.togglingChecklist(in: targetLine) {
+            modifiedLines[lineIndex] = toggled
         }
 
         let newContent = modifiedLines.joined(separator: "\n")

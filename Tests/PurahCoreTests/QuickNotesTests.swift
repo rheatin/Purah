@@ -1255,4 +1255,482 @@ struct QuickNotesTests {
             }
         }
     }
+
+    @Test("QuickNotesMarkdownHelper parses multi-format ordered lists, Roman/alpha disambiguation, and indented continuation")
+    func testOrderedListContinuationAndDisambiguation() {
+        // 1. Numeric period and parenthesis
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "1. First") == "2. ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "12) Twelfth") == "13) ")
+
+        // 2. Alphabetic lowercase, uppercase, and parenthesis
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "a. Alpha") == "b. ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "  a) Sub") == "  b) ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "A. Upper") == "B. ")
+
+        // 3. Roman numerals (standalone i./I., multi-letter iii., and iv. -> v.)
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "i. First") == "ii. ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "I. Upper") == "II. ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "    iii. Item") == "    iv. ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "    v. Fifth", previousLine: "    iv. Fourth") == "    vi. ")
+
+        // 4. Alphabetic disambiguation: h. followed by i. continues to j.
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "i. Nine", previousLine: "h. Eight") == "j. ")
+        let (alphaLines, alphaIdx) = QuickNotesMarkdownHelper.applyLineReturn(lines: ["h. Eight", "i. Nine"], at: 1)
+        #expect(alphaLines == ["h. Eight", "i. Nine", "j. "])
+        #expect(alphaIdx == 2)
+
+        // 5. Plus bullets and star/plus checklists with indentation
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "  + Plus item") == "  + ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "  * [x] Star task") == "  * [ ] ")
+        #expect(QuickNotesMarkdownHelper.nextContinuationPrefix(for: "    + [X] Plus task") == "    + [ ] ")
+
+        // 6. Horizontal rules and italic prose are NEVER misparsed as bullets
+        #expect(QuickNotesMarkdownHelper.parseListLine("---") == nil)
+        #expect(QuickNotesMarkdownHelper.parseListLine("***") == nil)
+        #expect(QuickNotesMarkdownHelper.parseListLine("*italic*") == nil)
+        #expect(QuickNotesMarkdownHelper.parseListLine("**bold**") == nil)
+        #expect(QuickNotesMarkdownHelper.parseListLine("Mr. Smith") == nil)
+    }
+
+    @Test("QuickNotesMarkdownHelper outdents empty indented list items on Return and switches ordered tiers on Tab/Shift+Tab")
+    func testIndentedOutdentAndOrderedTierSwitching() {
+        // 1. Empty indented item outdents one level; level-0 empty item clears
+        let (r1, i1) = QuickNotesMarkdownHelper.applyLineReturn(lines: ["  - "], at: 0)
+        #expect(r1 == ["- "])
+        #expect(i1 == 0)
+        let (r2, i2) = QuickNotesMarkdownHelper.applyLineReturn(lines: r1, at: 0)
+        #expect(r2 == [""])
+        #expect(i2 == 0)
+
+        let (r3, i3) = QuickNotesMarkdownHelper.applyLineReturn(lines: ["    i. "], at: 0)
+        #expect(r3 == ["  a. "])
+        #expect(i3 == 0)
+        let (r4, i4) = QuickNotesMarkdownHelper.applyLineReturn(lines: r3, at: 0)
+        #expect(r4 == ["1. "])
+        #expect(i4 == 0)
+        let (r5, i5) = QuickNotesMarkdownHelper.applyLineReturn(lines: r4, at: 0)
+        #expect(r5 == [""])
+        #expect(i5 == 0)
+
+        let (c1, ci1) = QuickNotesMarkdownHelper.applyLineReturn(lines: ["  - [ ] "], at: 0)
+        #expect(c1 == ["- [ ] "])
+        #expect(ci1 == 0)
+
+        // 2. Tab / Shift+Tab tier switching: 1. ->   a. ->     i. ->   a. -> 1.
+        let s0 = "1. Step"
+        let s1 = QuickNotesMarkdownHelper.indentedLine(s0)
+        let s2 = QuickNotesMarkdownHelper.indentedLine(s1)
+        let s3 = QuickNotesMarkdownHelper.outdentedLine(s2)
+        let s4 = QuickNotesMarkdownHelper.outdentedLine(s3)
+        #expect(s1 == "  a. Step")
+        #expect(s2 == "    i. Step")
+        #expect(s3 == "  a. Step")
+        #expect(s4 == "1. Step")
+
+        // 3. Parenthesis delimiter preservation
+        let p1 = QuickNotesMarkdownHelper.indentedLine("1) Paren")
+        let p2 = QuickNotesMarkdownHelper.indentedLine(p1)
+        let p3 = QuickNotesMarkdownHelper.outdentedLine(p2)
+        #expect(p1 == "  a) Paren")
+        #expect(p2 == "    i) Paren")
+        #expect(p3 == "  a) Paren")
+    }
+
+    @Test("PurahNotesNSTextView handles Tab/Shift+Tab, smart Return, indented checklist toggling, and vector list attributes")
+    @MainActor
+    func testLiveEditorListsCheckboxesAndVectorRendering() {
+        let md = """
+        - [ ] Top open
+          * [x] Nested done
+            + [X] Deep upper done
+        - Level 0 bullet
+          * Level 1 bullet
+            + Level 2 bullet
+        1. Ordered one
+          a. Ordered alpha
+            ii. Ordered roman
+        """
+        let nsMd = md as NSString
+        let accent = NSColor.systemTeal
+
+        // 1. Inactive styling sets .purahChecklistState, .purahBulletLevel, hanging indents, and ordered accents
+        let storage = NSTextStorage(string: md)
+        QuickNotesMarkdownHelper.styleAttributedString(storage, accentColor: accent, selectedRange: nil)
+
+        let openCheckLoc = nsMd.range(of: "- [ ] Top open").location
+        #expect((storage.attribute(.purahChecklistState, at: openCheckLoc, effectiveRange: nil) as? NSNumber)?.boolValue == false)
+        #expect((storage.attribute(.foregroundColor, at: openCheckLoc, effectiveRange: nil) as? NSColor) == .clear)
+
+        let nestedDonePrefixLoc = nsMd.range(of: "* [x]").location
+        #expect((storage.attribute(.purahChecklistState, at: nestedDonePrefixLoc, effectiveRange: nil) as? NSNumber)?.boolValue == true)
+        let nestedDoneTextLoc = nsMd.range(of: "Nested done").location
+        #expect((storage.attribute(.strikethroughStyle, at: nestedDoneTextLoc, effectiveRange: nil) as? Int) == NSUnderlineStyle.single.rawValue)
+
+        let deepDonePrefixLoc = nsMd.range(of: "+ [X]").location
+        #expect((storage.attribute(.purahChecklistState, at: deepDonePrefixLoc, effectiveRange: nil) as? NSNumber)?.boolValue == true)
+        let deepPara = storage.attribute(.paragraphStyle, at: deepDonePrefixLoc, effectiveRange: nil) as? NSParagraphStyle
+        #expect(deepPara?.firstLineHeadIndent == 28.0)
+        #expect((deepPara?.headIndent ?? 0) > 28.0)
+
+        let b0Loc = nsMd.range(of: "- Level 0").location
+        let b1Loc = nsMd.range(of: "* Level 1").location
+        let b2Loc = nsMd.range(of: "+ Level 2").location
+        #expect((storage.attribute(.purahBulletLevel, at: b0Loc, effectiveRange: nil) as? NSNumber)?.intValue == 0)
+        #expect((storage.attribute(.purahBulletLevel, at: b1Loc, effectiveRange: nil) as? NSNumber)?.intValue == 1)
+        #expect((storage.attribute(.purahBulletLevel, at: b2Loc, effectiveRange: nil) as? NSNumber)?.intValue == 2)
+        #expect((storage.attribute(.foregroundColor, at: b2Loc, effectiveRange: nil) as? NSColor) == .clear)
+
+        let orderedRomanLoc = nsMd.range(of: "ii.").location
+        #expect((storage.attribute(.foregroundColor, at: orderedRomanLoc, effectiveRange: nil) as? NSColor) == accent)
+        let orderedRomanFont = storage.attribute(.font, at: orderedRomanLoc, effectiveRange: nil) as? NSFont
+        #expect(orderedRomanFont?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+
+        // 2. Render PurahNotesNSTextView to bitmap cleanly with vector checkboxes & 3-tier bullets
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 280, height: 800))
+        layoutManager.addTextContainer(textContainer)
+        let textView = PurahNotesNSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: 320), textContainer: textContainer)
+        textView.accentColor = accent
+        layoutManager.ensureLayout(for: textContainer)
+
+        let rep = textView.bitmapImageRepForCachingDisplay(in: textView.bounds)
+        #expect(rep != nil)
+        if let rep {
+            textView.cacheDisplay(in: textView.bounds, to: rep)
+        }
+
+        // 3. Indented checkbox hit-testing at deep indentation (x > 48!)
+        let deepPrefixRange = nsMd.range(of: "+ [X]")
+        let deepGlyphRange = layoutManager.glyphRange(forCharacterRange: deepPrefixRange, actualCharacterRange: nil)
+        let deepGlyphRect = layoutManager.boundingRect(forGlyphRange: deepGlyphRange, in: textContainer)
+        let deepClickPoint = NSPoint(
+            x: deepGlyphRect.midX + textView.textContainerOrigin.x,
+            y: deepGlyphRect.midY + textView.textContainerOrigin.y
+        )
+        #expect(deepClickPoint.x > 48.0)
+        let hit = textView.hitTestChecklistPrefix(at: deepClickPoint)
+        #expect(hit != nil)
+        #expect(hit?.toggledString == "+ [ ] ")
+
+        // Clicking on task text body should NOT toggle the checkbox
+        let deepTextRange = nsMd.range(of: "Deep upper done")
+        let deepTextGlyph = layoutManager.glyphRange(forCharacterRange: deepTextRange, actualCharacterRange: nil)
+        let deepTextRect = layoutManager.boundingRect(forGlyphRange: deepTextGlyph, in: textContainer)
+        let textBodyPoint = NSPoint(
+            x: deepTextRect.midX + textView.textContainerOrigin.x,
+            y: deepTextRect.midY + textView.textContainerOrigin.y
+        )
+        #expect(textView.hitTestChecklistPrefix(at: textBodyPoint) == nil)
+
+        // 4. Live Tab / Shift+Tab and Return in PurahNotesNSTextView
+        textView.string = "1. First"
+        textView.setSelectedRange(NSRange(location: 8, length: 0))
+        textView.insertTab(nil)
+        #expect(textView.string == "  a. First")
+        textView.insertTab(nil)
+        #expect(textView.string == "    i. First")
+        textView.insertNewline(nil)
+        #expect(textView.string == "    i. First\n    ii. ")
+        // Empty indented Return outdents
+        textView.insertNewline(nil)
+        #expect(textView.string == "    i. First\n  a. ")
+        textView.insertBacktab(nil)
+        #expect(textView.string == "    i. First\n1. ")
+        // Level-0 empty Return clears and exits list
+        textView.insertNewline(nil)
+        #expect(textView.string == "    i. First\n")
+
+        // 5. NotesPluginState.toggleChecklist supports -, *, + and [X] at any indentation
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_notes_checklist_variants_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let pluginStorage = ScopedPluginStorage(pluginId: "test-notes-check-\(UUID().uuidString)")
+        let fileStorage = PurahPluginFileStorage(pluginId: "test-notes-check", customBaseDirectory: tempDir)
+        let state = NotesPluginState(storage: pluginStorage, fileStorage: fileStorage)
+        _ = state.createNote(
+            title: "Tasks",
+            content: "  * [ ] Star item\n    + [X] Plus done"
+        )
+        state.toggleChecklist(at: 0)
+        #expect(state.currentDocument?.content.contains("  * [x] Star item") == true)
+        state.toggleChecklist(at: 1)
+        #expect(state.currentDocument?.content.contains("    + [ ] Plus done") == true)
+    }
+
+    @Test("QuickNotesMarkdownHelper naturalColumnWidths and resolveScrollableTableGeometry handle narrow vs wide scrollable tables")
+    @MainActor
+    func testTableNaturalWidthsAndScrollableGeometry() {
+        // 1. Narrow 2-column table stretches to viewport with zero horizontal scroll
+        let narrowMd = """
+        | Key | Val |
+        | --- | --- |
+        | A | 1 |
+        """
+        let narrowTable = QuickNotesMarkdownHelper.parseBlocks(in: narrowMd, selectedRange: nil).tables[0]
+        let narrowWidths = QuickNotesMarkdownHelper.naturalColumnWidths(for: narrowTable, typography: .system)
+        #expect(narrowWidths.count == 2)
+        #expect(narrowWidths.allSatisfy { $0 >= 76 && $0 <= 260 })
+
+        let viewport = NSRect(x: 10, y: 20, width: 320, height: 80)
+        let narrowGeo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
+            naturalWidths: narrowWidths,
+            viewportRect: viewport,
+            scrollOffset: 50
+        )
+        #expect(abs(narrowGeo.totalContentWidth - 320.0) < 0.01)
+        #expect(narrowGeo.maxScrollOffset == 0)
+        #expect(narrowGeo.clampedScrollOffset == 0)
+        #expect(abs(narrowGeo.colWidths.reduce(0, +) - 320.0) < 0.01)
+        #expect(abs(narrowGeo.colXOrigins[0] - 10.0) < 0.01)
+
+        // 2. Wide 8-column table preserves natural widths and clamps scrollOffset cleanly
+        let wideMd = """
+        | Metric | Service Name | Region | P50 Latency | P99 Latency | Throughput | Error Rate | Owner Team |
+        | :--- | :--- | :---: | ---: | ---: | ---: | ---: | :--- |
+        | API Gateway | edge-router-prod | us-west-2 | 12ms | 48ms | 14,200 rps | 0.02% | Core Platform |
+        """
+        let wideTable = QuickNotesMarkdownHelper.parseBlocks(in: wideMd, selectedRange: nil).tables[0]
+        let wideWidths = QuickNotesMarkdownHelper.naturalColumnWidths(for: wideTable, typography: .system)
+        #expect(wideWidths.count == 8)
+        #expect(wideWidths.allSatisfy { $0 >= 76 && $0 <= 260 })
+        let expectedTotal = wideWidths.reduce(0, +)
+        #expect(expectedTotal > viewport.width)
+
+        let midGeo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
+            naturalWidths: wideWidths,
+            viewportRect: viewport,
+            scrollOffset: 120
+        )
+        #expect(abs(midGeo.totalContentWidth - expectedTotal) < 0.01)
+        #expect(abs(midGeo.maxScrollOffset - (expectedTotal - viewport.width)) < 0.01)
+        #expect(abs(midGeo.clampedScrollOffset - 120.0) < 0.01)
+        #expect(abs(midGeo.colXOrigins[0] - (10.0 - 120.0)) < 0.01)
+        #expect(midGeo.colWidths == wideWidths)
+
+        // Negative and overflow scroll offsets clamp safely to 0...maxScrollOffset
+        let negGeo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
+            naturalWidths: wideWidths,
+            viewportRect: viewport,
+            scrollOffset: -99
+        )
+        #expect(negGeo.clampedScrollOffset == 0)
+
+        let overGeo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
+            naturalWidths: wideWidths,
+            viewportRect: viewport,
+            scrollOffset: 99_999
+        )
+        #expect(abs(overGeo.clampedScrollOffset - overGeo.maxScrollOffset) < 0.01)
+    }
+
+    @Test("Inactive wide table rows truncate to a single 24pt line fragment without multi-line pipe wrap")
+    @MainActor
+    func testInactiveWideTableSingleLineAntiWrapLayout() {
+        let wideRow = "| Col01 Long Header | Col02 Long Header | Col03 Long Header | Col04 Long Header | Col05 Long Header | Col06 Long Header | Col07 Long Header | Col08 Long Header | Col09 Long Header | Col10 Long Header |"
+        #expect(wideRow.count > 200)
+        let wideTableMd = """
+        \(wideRow)
+        | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+        | Alpha Value 100 | Beta Value 200 | Gamma Value 300 | Delta Value 400 | Epsilon Value 500 | Zeta Value 600 | Eta Value 700 | Theta Value 800 | Iota Value 900 | Kappa Value 1000 |
+        """
+
+        let storage = NSTextStorage(string: wideTableMd)
+        QuickNotesMarkdownHelper.styleAttributedString(storage, accentColor: .systemBlue, selectedRange: nil)
+
+        // Verify paragraph style properties on inactive header and last data row
+        let nsMd = wideTableMd as NSString
+        let headerLoc = nsMd.range(of: "Col01").location
+        let headerPara = storage.attribute(.paragraphStyle, at: headerLoc, effectiveRange: nil) as? NSParagraphStyle
+        #expect(headerPara?.lineBreakMode == .byTruncatingTail)
+        #expect(headerPara?.minimumLineHeight == 24.0)
+        #expect(headerPara?.maximumLineHeight == 24.0)
+        #expect(headerPara?.lineSpacing == 0.0)
+
+        let lastRowLoc = nsMd.range(of: "Alpha Value 100").location
+        let lastRowPara = storage.attribute(.paragraphStyle, at: lastRowLoc, effectiveRange: nil) as? NSParagraphStyle
+        #expect(lastRowPara?.lineBreakMode == .byTruncatingTail)
+        #expect(lastRowPara?.paragraphSpacing == 12.0)
+
+        // Lay out inside a narrow 240pt text container and assert each non-separator row uses 1 line fragment (~24pt tall)
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 240, height: 1000))
+        layoutManager.addTextContainer(textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+
+        let parsed = QuickNotesMarkdownHelper.parseBlocks(in: wideTableMd, selectedRange: nil)
+        #expect(parsed.tables.count == 1)
+        let table = parsed.tables[0]
+
+        for (rIdx, rowRange) in table.rowRanges.enumerated() where !table.separatorRowIndices.contains(rIdx) {
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: rowRange, actualCharacterRange: nil)
+            var fragmentCount = 0
+            var totalUsedHeight: CGFloat = 0
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, usedRect, _, _, _ in
+                fragmentCount += 1
+                totalUsedHeight += usedRect.height
+            }
+            #expect(fragmentCount == 1, "Wide inactive table row \(rIdx) must never wrap across multiple line fragments")
+            #expect(abs(totalUsedHeight - 24.0) < 1.5)
+        }
+    }
+
+    @Test("QuickNotesMarkdownHelper pure GFM table mutations update cells, escape pipes, insert/delete rows & columns, and align columns")
+    @MainActor
+    func testPureGFMTableMutations() {
+        let baseMd = """
+        | Name | Role | Status |
+        | :--- | :---: | ---: |
+        | Purah | Kernel | Active |
+        | Zelda | Core | Idle |
+        """
+        let baseTable = QuickNotesMarkdownHelper.parseBlocks(in: baseMd, selectedRange: nil).tables[0]
+
+        // 1. updatingTableCell with pipe escaping and round-trip parsing
+        let updatedCellMd = QuickNotesMarkdownHelper.updatingTableCell(
+            in: baseTable,
+            rowIndex: 2,
+            colIndex: 1,
+            newValue: "UI | Core",
+            preserveTrailingNewline: false
+        )
+        #expect(updatedCellMd.contains(#"UI \| Core"#))
+        let reparsedCellTable = QuickNotesMarkdownHelper.parseBlocks(in: updatedCellMd, selectedRange: nil).tables[0]
+        #expect(reparsedCellTable.columnCount == 3)
+        #expect(reparsedCellTable.rowsCells[2][1] == "UI | Core")
+
+        // 2. insertingTableRow above and below
+        let insertedAbove = QuickNotesMarkdownHelper.insertingTableRow(
+            in: baseTable,
+            atDataRowIndexOrRawRow: 2,
+            placement: .above,
+            preserveTrailingNewline: false
+        )
+        #expect(insertedAbove.targetRawRowIndex == 2)
+        let aboveParsed = QuickNotesMarkdownHelper.parseBlocks(in: insertedAbove.markdown, selectedRange: nil).tables[0]
+        #expect(aboveParsed.rowRanges.count == 5)
+        #expect(aboveParsed.rowsCells[2] == ["", "", ""])
+        #expect(aboveParsed.rowsCells[3][0] == "Purah")
+
+        let insertedBelow = QuickNotesMarkdownHelper.insertingTableRow(
+            in: baseTable,
+            atDataRowIndexOrRawRow: 3,
+            placement: .below,
+            preserveTrailingNewline: true
+        )
+        #expect(insertedBelow.targetRawRowIndex == 4)
+        #expect(insertedBelow.markdown.hasSuffix("\n"))
+        let belowParsed = QuickNotesMarkdownHelper.parseBlocks(in: insertedBelow.markdown, selectedRange: nil).tables[0]
+        #expect(belowParsed.rowRanges.count == 5)
+        #expect(belowParsed.rowsCells[4] == ["", "", ""])
+
+        // 3. deletingTableRow & guard on header/separator and last remaining data row
+        #expect(QuickNotesMarkdownHelper.deletingTableRow(in: baseTable, rawRowIndex: 0) == nil)
+        #expect(QuickNotesMarkdownHelper.deletingTableRow(in: baseTable, rawRowIndex: 1) == nil)
+        let deletedRowMd = QuickNotesMarkdownHelper.deletingTableRow(in: baseTable, rawRowIndex: 2)
+        #expect(deletedRowMd != nil)
+        let oneRowTable = QuickNotesMarkdownHelper.parseBlocks(in: deletedRowMd!, selectedRange: nil).tables[0]
+        #expect(oneRowTable.rowRanges.count == 3)
+        #expect(oneRowTable.rowsCells[2][0] == "Zelda")
+        // Cannot delete last remaining data row
+        #expect(QuickNotesMarkdownHelper.deletingTableRow(in: oneRowTable, rawRowIndex: 2) == nil)
+
+        // 4. insertingTableColumn left and right
+        let insLeft = QuickNotesMarkdownHelper.insertingTableColumn(
+            in: baseTable,
+            colIndex: 1,
+            placement: .left,
+            defaultHeaderPrefix: "Col",
+            preserveTrailingNewline: false
+        )
+        #expect(insLeft.targetColIndex == 1)
+        let leftParsed = QuickNotesMarkdownHelper.parseBlocks(in: insLeft.markdown, selectedRange: nil).tables[0]
+        #expect(leftParsed.columnCount == 4)
+        #expect(leftParsed.rowsCells[0] == ["Name", "Col 4", "Role", "Status"])
+
+        let insRight = QuickNotesMarkdownHelper.insertingTableColumn(
+            in: baseTable,
+            colIndex: 2,
+            placement: .right,
+            defaultHeaderPrefix: "Col",
+            preserveTrailingNewline: false
+        )
+        #expect(insRight.targetColIndex == 3)
+        let rightParsed = QuickNotesMarkdownHelper.parseBlocks(in: insRight.markdown, selectedRange: nil).tables[0]
+        #expect(rightParsed.columnCount == 4)
+        #expect(rightParsed.rowsCells[0] == ["Name", "Role", "Status", "Col 4"])
+
+        // 5. deletingTableColumn & guard on single-column table
+        let delColMd = QuickNotesMarkdownHelper.deletingTableColumn(in: baseTable, colIndex: 1)
+        #expect(delColMd != nil)
+        let twoColTable = QuickNotesMarkdownHelper.parseBlocks(in: delColMd!, selectedRange: nil).tables[0]
+        #expect(twoColTable.columnCount == 2)
+        #expect(twoColTable.rowsCells[0] == ["Name", "Status"])
+
+        let oneColMd = QuickNotesMarkdownHelper.deletingTableColumn(in: twoColTable, colIndex: 1)
+        #expect(oneColMd != nil)
+        let oneColTable = QuickNotesMarkdownHelper.parseBlocks(in: oneColMd!, selectedRange: nil).tables[0]
+        #expect(oneColTable.columnCount == 1)
+        #expect(QuickNotesMarkdownHelper.deletingTableColumn(in: oneColTable, colIndex: 0) == nil)
+
+        // 6. settingTableColumnAlignment (:--- / :---: / ---:)
+        let alignRight = QuickNotesMarkdownHelper.settingTableColumnAlignment(in: baseTable, colIndex: 0, alignment: .right)
+        #expect(alignRight.contains("---:"))
+        let alignRightTable = QuickNotesMarkdownHelper.parseBlocks(in: alignRight, selectedRange: nil).tables[0]
+        #expect(alignRightTable.columnAlignments == [.right, .center, .right])
+
+        let alignCenter = QuickNotesMarkdownHelper.settingTableColumnAlignment(in: alignRightTable, colIndex: 2, alignment: .center)
+        #expect(alignCenter.contains(":---:"))
+        let alignCenterTable = QuickNotesMarkdownHelper.parseBlocks(in: alignCenter, selectedRange: nil).tables[0]
+        #expect(alignCenterTable.columnAlignments == [.right, .center, .center])
+
+        let alignLeft = QuickNotesMarkdownHelper.settingTableColumnAlignment(in: alignCenterTable, colIndex: 1, alignment: .left)
+        #expect(alignLeft.contains(":---"))
+        let alignLeftTable = QuickNotesMarkdownHelper.parseBlocks(in: alignLeft, selectedRange: nil).tables[0]
+        #expect(alignLeftTable.columnAlignments == [.right, .left, .center])
+    }
+
+    @Test("PurahNotesNSTextView renders wide scrollable Markdown table cleanly via cacheDisplay without crashes")
+    @MainActor
+    func testPurahNotesNSTextViewRendersWideScrollableTable() {
+        let wideMd = """
+        # Capacity Matrix
+
+        | Metric | Service | Region | P50 | P99 | RPS | Errors | Owner |
+        | :--- | :--- | :---: | ---: | ---: | ---: | ---: | :--- |
+        | Gateway | edge-api | us-west-2 | 11ms | 42ms | 15,000 | 0.01% | Core |
+        | Worker | job-runner | eu-west-1 | 24ms | 95ms | 4,800 | 0.04% | Infra |
+
+        Trailing prose paragraph.
+        """
+        let storage = NSTextStorage(string: wideMd)
+        let accent = NSColor.systemTeal
+        QuickNotesMarkdownHelper.styleAttributedString(storage, accentColor: accent, selectedRange: nil)
+
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 280, height: 800))
+        layoutManager.addTextContainer(textContainer)
+        let textView = PurahNotesNSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: 320), textContainer: textContainer)
+        textView.accentColor = accent
+        layoutManager.ensureLayout(for: textContainer)
+
+        let rep = textView.bitmapImageRepForCachingDisplay(in: textView.bounds)
+        #expect(rep != nil)
+        if let rep {
+            textView.cacheDisplay(in: textView.bounds, to: rep)
+        }
+
+        // Open and commit an in-cell editing session cleanly while keeping the table in grid mode
+        textView.beginEditingCell(tableIndex: 0, rowIndex: 2, colIndex: 1)
+        #expect(textView.activeCellSession?.tableIndex == 0)
+        #expect(textView.activeCellSession?.rowIndex == 2)
+        #expect(textView.activeCellSession?.colIndex == 1)
+        if let rep2 = textView.bitmapImageRepForCachingDisplay(in: textView.bounds) {
+            textView.cacheDisplay(in: textView.bounds, to: rep2)
+        }
+        textView.commitActiveCellIfNeeded(closeEditor: true, restoreFocus: false)
+        #expect(textView.activeCellSession == nil)
+    }
 }

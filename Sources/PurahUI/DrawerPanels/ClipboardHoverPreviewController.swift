@@ -11,28 +11,146 @@ public struct ClipboardHoverApertureView: View {
     public let shelfURL: URL?
     public let palette: ThemePalette
     public var isPinned: Bool = false
+    public var prefersMarkdown: Bool = false
+    public var customTitle: String? = nil
     public var onClosePinned: (() -> Void)? = nil
+    @State private var showRawMarkdown: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var isDark: Bool { colorScheme == .dark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
 
-    public init(item: ClipboardItem, palette: ThemePalette, isPinned: Bool = false, onClosePinned: (() -> Void)? = nil) {
+    public init(
+        item: ClipboardItem,
+        palette: ThemePalette,
+        isPinned: Bool = false,
+        prefersMarkdown: Bool = false,
+        customTitle: String? = nil,
+        onClosePinned: (() -> Void)? = nil
+    ) {
         self.item = item
         self.shelfFile = nil
         self.shelfURL = nil
         self.palette = palette
         self.isPinned = isPinned
+        self.prefersMarkdown = prefersMarkdown
+        self.customTitle = customTitle
         self.onClosePinned = onClosePinned
     }
 
-    public init(shelfFile: ShelfFileItem, url: URL, item: ClipboardItem? = nil, palette: ThemePalette, isPinned: Bool = false, onClosePinned: (() -> Void)? = nil) {
+    public init(
+        shelfFile: ShelfFileItem,
+        url: URL,
+        item: ClipboardItem? = nil,
+        palette: ThemePalette,
+        isPinned: Bool = false,
+        prefersMarkdown: Bool = false,
+        customTitle: String? = nil,
+        onClosePinned: (() -> Void)? = nil
+    ) {
         self.item = item
         self.shelfFile = shelfFile
         self.shelfURL = url
         self.palette = palette
         self.isPinned = isPinned
+        self.prefersMarkdown = prefersMarkdown
+        self.customTitle = customTitle
         self.onClosePinned = onClosePinned
+    }
+
+    /// Fast multi-line heuristic detecting unambiguous Markdown block structures
+    /// while avoiding false positives on JSON, XML/HTML, shell logs, or plain URLs.
+    public static func looksLikeMarkdown(_ text: String) -> Bool {
+        guard text.contains("\n") else { return false }
+        let trimmedWhole = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedWhole.isEmpty else { return false }
+
+        // Reject JSON objects/arrays and XML/HTML documents early.
+        if (trimmedWhole.hasPrefix("{") && trimmedWhole.hasSuffix("}")) ||
+           (trimmedWhole.hasPrefix("[") && trimmedWhole.hasSuffix("]")) {
+            return false
+        }
+        if trimmedWhole.hasPrefix("<?xml") || trimmedWhole.hasPrefix("<!DOCTYPE") {
+            return false
+        }
+        if trimmedWhole.hasPrefix("<"), trimmedWhole.hasSuffix(">") {
+            let firstLine = trimmedWhole.prefix(while: { $0 != "\n" }).trimmingCharacters(in: .whitespaces)
+            if firstLine.hasPrefix("<") && firstLine.hasSuffix(">") {
+                return false
+            }
+        }
+
+        let lines = text.components(separatedBy: "\n")
+        var structuredListOrQuoteLines = 0
+
+        for line in lines.prefix(80) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+
+            // 1. Fenced code block (```)
+            if trimmed.hasPrefix("```") {
+                return true
+            }
+
+            // 2. ATX heading (^#{1,6}[ \t]+\S)
+            if trimmed.hasPrefix("#") {
+                let hashes = trimmed.prefix(while: { $0 == "#" })
+                if (1...6).contains(hashes.count) {
+                    let afterHashes = trimmed.dropFirst(hashes.count)
+                    if let sep = afterHashes.first, sep == " " || sep == "\t" {
+                        if !afterHashes.trimmingCharacters(in: .whitespaces).isEmpty {
+                            return true
+                        }
+                    }
+                }
+            }
+
+            // 3. GFM table separator row (^\s*\|?[\s:-]+\|[\s|:-]*$)
+            if trimmed.contains("|"),
+               trimmed.contains("-"),
+               trimmed.allSatisfy({ $0 == "|" || $0 == "-" || $0 == ":" || $0.isWhitespace }),
+               trimmed.reduce(into: 0, { if $1 == "-" { $0 += 1 } }) >= 2 {
+                return true
+            }
+
+            // 4. Task list item (^\s*[-*+]\s+\[[ xX]\])
+            if let parsed = QuickNotesMarkdownHelper.parseListLine(line) {
+                switch parsed.kind {
+                case .checklist:
+                    return true
+                case .unordered where parsed.hasTrailingSpace && !parsed.isEmptyItem:
+                    structuredListOrQuoteLines += 1
+                case .ordered(let style) where parsed.hasTrailingSpace && !parsed.isEmptyItem:
+                    if case .numeric = style {
+                        structuredListOrQuoteLines += 1
+                    }
+                default:
+                    break
+                }
+            } else if trimmed.hasPrefix("> "),
+                      !trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces).isEmpty {
+                structuredListOrQuoteLines += 1
+            }
+
+            if structuredListOrQuoteLines >= 2 {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func isMarkdownContent(for displayText: String) -> Bool {
+        if prefersMarkdown {
+            return true
+        }
+        let ext = (shelfFile?.fileExtension.isEmpty == false
+            ? shelfFile!.fileExtension
+            : (shelfURL?.pathExtension ?? "")).lowercased()
+        if ext == "md" || ext == "markdown" {
+            return true
+        }
+        return Self.looksLikeMarkdown(displayText)
     }
 
     public var body: some View {
@@ -312,17 +430,55 @@ public struct ClipboardHoverApertureView: View {
     @ViewBuilder
     private func textPreview(text: String) -> some View {
         let preview = Self.makeBoundedPreview(for: text, fullTextByteCount: item?.fullTextByteCount)
+        let isMarkdown = isMarkdownContent(for: preview.displayText)
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "doc.text.fill")
+                Image(systemName: isMarkdown ? "doc.richtext.fill" : "doc.text.fill")
                     .foregroundColor(tokens.warningAccent)
                     .font(.caption)
-                Text(shelfFile?.name ?? "Text Snippet Full Preview")
+                Text(customTitle ?? shelfFile?.name ?? "Text Snippet Full Preview")
                     .font(tokens.monoFont(size: 12, weight: .bold))
                     .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                 Spacer()
+                if isMarkdown && isPinned {
+                    HStack(spacing: 1) {
+                        Button {
+                            showRawMarkdown = false
+                        } label: {
+                            Text("MD")
+                                .font(.system(size: 8.5, weight: !showRawMarkdown ? .bold : .medium, design: .monospaced))
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1.5)
+                                .background(!showRawMarkdown ? palette.primaryAccent.opacity(0.22) : Color.clear)
+                                .foregroundColor(!showRawMarkdown ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        }
+                        .buttonStyle(.plain)
+                        .help("clipboard.preview.showMarkdown".localized)
+                        .accessibilityLabel("clipboard.preview.showMarkdown".localized)
+
+                        Button {
+                            showRawMarkdown = true
+                        } label: {
+                            Text("RAW")
+                                .font(.system(size: 8.5, weight: showRawMarkdown ? .bold : .medium, design: .monospaced))
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1.5)
+                                .background(showRawMarkdown ? palette.primaryAccent.opacity(0.22) : Color.clear)
+                                .foregroundColor(showRawMarkdown ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        }
+                        .buttonStyle(.plain)
+                        .help("clipboard.preview.showRaw".localized)
+                        .accessibilityLabel("clipboard.preview.showRaw".localized)
+                    }
+                    .padding(1.5)
+                    .background(tokens.hudSecondaryInk.opacity(0.12))
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                }
+
                 Text(preview.badgeLabel)
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 5)
@@ -337,33 +493,62 @@ public struct ClipboardHoverApertureView: View {
             // A pinned full-text preview is long-form: keep the indicators so a
             // clipped snippet never looks like a complete one.
             let bodyHeight = Self.estimatedTextPreviewHeight(for: preview.displayText)
-            PurahScrollableBody(indicators: .automatic) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(preview.displayText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .foregroundColor(tokens.hudPrimaryInk)
+            if isMarkdown && !showRawMarkdown {
+                VStack(alignment: .leading, spacing: 0) {
+                    InteractiveMarkdownPreviewView(
+                        markdown: preview.displayText,
+                        fontSize: 11,
+                        accentColor: palette.primaryAccent.adaptiveInk(for: tokens.colorScheme),
+                        showsScrollToBottomButton: false,
+                        autoFollowTail: false,
+                        onToggleChecklist: nil
+                    )
 
                     if preview.isTruncated {
                         Text("clipboard.preview.truncated".localized)
                             .font(.system(size: 9, weight: .medium, design: .monospaced))
                             .foregroundColor(tokens.hudSecondaryInk)
-                            .padding(.top, 2)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 6)
                     }
                 }
-                .padding(8)
+                .frame(minWidth: 280, idealWidth: 356, maxWidth: 380)
+                .frame(minHeight: bodyHeight, idealHeight: min(max(bodyHeight, 120), 250), maxHeight: 260)
+                .background(tokens.recessedWellFill.opacity(0.70))
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
+                        .stroke(tokens.cardBorder, lineWidth: 0.9)
+                )
+            } else {
+                PurahScrollableBody(indicators: .automatic) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(preview.displayText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundColor(tokens.hudPrimaryInk)
+
+                        if preview.isTruncated {
+                            Text("clipboard.preview.truncated".localized)
+                                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .padding(.top, 2)
+                        }
+                    }
+                    .padding(8)
+                }
+                .frame(minWidth: 260, idealWidth: 336, maxWidth: 360)
+                .frame(minHeight: bodyHeight, idealHeight: bodyHeight, maxHeight: 220)
+                .background(tokens.recessedWellFill.opacity(0.70))
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
+                        .stroke(tokens.cardBorder, lineWidth: 0.9)
+                )
             }
-            .frame(minWidth: 260, idealWidth: 336, maxWidth: 360)
-            .frame(minHeight: bodyHeight, idealHeight: bodyHeight, maxHeight: 220)
-            .background(tokens.recessedWellFill.opacity(0.70))
-            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-            .overlay(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
-                    .stroke(tokens.cardBorder, lineWidth: 0.9)
-            )
 
             HStack {
                 Text(preview.lineCountLabel)
@@ -484,7 +669,15 @@ public final class ClipboardHoverPreviewController {
         pinnedItemId == id
     }
 
-    public func togglePin(item: ClipboardItem, edge: MountEdge, palette: ThemePalette, drawerWidth: CGFloat, store: PurahWorkspaceStore? = nil) {
+    public func togglePin(
+        item: ClipboardItem,
+        edge: MountEdge,
+        palette: ThemePalette,
+        drawerWidth: CGFloat,
+        store: PurahWorkspaceStore? = nil,
+        prefersMarkdown: Bool = false,
+        customTitle: String? = nil
+    ) {
         if pinnedItemId == item.id {
             pinnedItemId = nil
             panel?.ignoresMouseEvents = true
@@ -500,7 +693,15 @@ public final class ClipboardHoverPreviewController {
             showWorkItem = nil
             hideWorkItem?.cancel()
             hideWorkItem = nil
-            performShow(item: item, edge: edge, palette: palette, drawerWidth: drawerWidth, isPinned: true)
+            performShow(
+                item: item,
+                edge: edge,
+                palette: palette,
+                drawerWidth: drawerWidth,
+                isPinned: true,
+                prefersMarkdown: prefersMarkdown,
+                customTitle: customTitle
+            )
             if let targetPanel = panel {
                 targetPanel.ignoresMouseEvents = false
                 store?.activePreviewScreenFrame = targetPanel.frame.insetBy(dx: -28.0, dy: -20.0)
@@ -532,7 +733,15 @@ public final class ClipboardHoverPreviewController {
         }
     }
 
-    public func show(item: ClipboardItem, edge: MountEdge, palette: ThemePalette, drawerWidth: CGFloat, dwell: TimeInterval = 0.12) {
+    public func show(
+        item: ClipboardItem,
+        edge: MountEdge,
+        palette: ThemePalette,
+        drawerWidth: CGFloat,
+        dwell: TimeInterval = 0.12,
+        prefersMarkdown: Bool = false,
+        customTitle: String? = nil
+    ) {
         if pinnedItemId != nil {
             return
         }
@@ -552,7 +761,14 @@ public final class ClipboardHoverPreviewController {
         pendingItemId = item.id
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
-                self?.performShow(item: item, edge: edge, palette: palette, drawerWidth: drawerWidth)
+                self?.performShow(
+                    item: item,
+                    edge: edge,
+                    palette: palette,
+                    drawerWidth: drawerWidth,
+                    prefersMarkdown: prefersMarkdown,
+                    customTitle: customTitle
+                )
             }
         }
         showWorkItem = work
@@ -651,7 +867,15 @@ public final class ClipboardHoverPreviewController {
         presentApertureView(view, edge: edge, drawerWidth: drawerWidth, isInteractive: isPinned)
     }
 
-    private func performShow(item: ClipboardItem, edge: MountEdge, palette: ThemePalette, drawerWidth: CGFloat, isPinned: Bool = false) {
+    private func performShow(
+        item: ClipboardItem,
+        edge: MountEdge,
+        palette: ThemePalette,
+        drawerWidth: CGFloat,
+        isPinned: Bool = false,
+        prefersMarkdown: Bool = false,
+        customTitle: String? = nil
+    ) {
         pendingItemId = nil
         activeItemId = item.id
 
@@ -659,6 +883,8 @@ public final class ClipboardHoverPreviewController {
             item: item,
             palette: palette,
             isPinned: isPinned,
+            prefersMarkdown: prefersMarkdown,
+            customTitle: customTitle,
             onClosePinned: { [weak self] in
                 self?.forceHide()
             }

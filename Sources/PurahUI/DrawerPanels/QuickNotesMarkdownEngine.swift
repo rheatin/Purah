@@ -15,6 +15,12 @@ public extension NSAttributedString.Key {
     static let purahInlineCodeSpan = NSAttributedString.Key("purah.inlineCodeSpan")
     /// Marks short inline Markdown code content eligible for a rounded micro-capsule background.
     static let purahInlineCodeCapsule = NSAttributedString.Key("purah.inlineCodeCapsule")
+    /// Marks a 5-character inactive checklist prefix (`- [ ]` / `* [x]` / `+ [X]`) for custom vector checkbox drawing.
+    /// Value is an `NSNumber` boolean (`false` = unchecked, `true` = checked).
+    static let purahChecklistState = NSAttributedString.Key("purah.checklistState")
+    /// Marks a 1-character inactive unordered bullet (`-` / `*` / `+`) for custom multi-level vector bullet drawing.
+    /// Value is an `NSNumber` integer (`0, 1, 2...` nesting depth).
+    static let purahBulletLevel = NSAttributedString.Key("purah.bulletLevel")
 }
 
 /// Classifies inline Markdown code spans into Option C visual treatments:
@@ -106,6 +112,8 @@ public struct NotesEditorTypography: Equatable, Sendable {
         bodySize: 11.5,
         isCJKLocale: false
     )
+
+    public static let system = NotesEditorTypography.default
 
     @MainActor
     public static func resolve(
@@ -210,7 +218,13 @@ public struct NotesEditorTypography: Equatable, Sendable {
 public typealias FencedCodeBlock = QuickNotesMarkdownHelper.FencedCodeBlock
 public typealias TableBlock = QuickNotesMarkdownHelper.TableBlock
 public typealias TableColumnAlignment = QuickNotesMarkdownHelper.TableColumnAlignment
+public typealias RowInsertPlacement = QuickNotesMarkdownHelper.RowInsertPlacement
+public typealias ColumnInsertPlacement = QuickNotesMarkdownHelper.ColumnInsertPlacement
 public typealias ParsedMarkdownBlocks = QuickNotesMarkdownHelper.ParsedMarkdownBlocks
+public typealias OrderedListDelimiter = QuickNotesMarkdownHelper.OrderedListDelimiter
+public typealias OrderedListStyle = QuickNotesMarkdownHelper.OrderedListStyle
+public typealias ParsedListKind = QuickNotesMarkdownHelper.ParsedListKind
+public typealias ParsedListLine = QuickNotesMarkdownHelper.ParsedListLine
 
 /// Plugin-level helper providing pure Markdown editing and live NSTextStorage syntax styling.
 public struct QuickNotesMarkdownHelper: Sendable {
@@ -218,6 +232,18 @@ public struct QuickNotesMarkdownHelper: Sendable {
     public enum TableColumnAlignment: Sendable, Equatable {
         case left
         case center
+        case right
+    }
+
+    /// Relative placement when inserting a new table row.
+    public enum RowInsertPlacement: Sendable, Equatable {
+        case above
+        case below
+    }
+
+    /// Relative placement when inserting a new table column.
+    public enum ColumnInsertPlacement: Sendable, Equatable {
+        case left
         case right
     }
 
@@ -295,6 +321,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
     private static let boldRegex = try? NSRegularExpression(pattern: #"\*\*(.+?)\*\*"#)
     private static let italicRegex = try? NSRegularExpression(pattern: #"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)"#)
+    private static let strikethroughRegex = try? NSRegularExpression(pattern: #"~~(?!\s)((?:[^~\n]|~(?!~))+?)(?<!\s)~~"#)
     private static let inlineCodeBlockRegex = try? NSRegularExpression(pattern: #"```([^`\n]+?)```"#)
     private static let codeRegex = try? NSRegularExpression(pattern: #"(?<!`)`(?!`)([^`\n]+?)(?<!`)`(?!`)"#)
 
@@ -434,6 +461,37 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         if italicNeedsSyntheticSlant {
                             attrString.addAttribute(.obliqueness, value: 0.16, range: subRange)
                         }
+                    }
+                }
+
+                attrString.deleteCharacters(in: closeRange)
+                attrString.deleteCharacters(in: openRange)
+            }
+        }
+
+        // 4. Strikethrough (~~text~~)
+        if let strikethroughRegex {
+            let matches = strikethroughRegex.matches(in: attrString.string, range: NSRange(location: 0, length: (attrString.string as NSString).length))
+            for match in matches.reversed() {
+                guard match.range.length >= 4 else { continue }
+                if isInlineCode(at: match.range.location) {
+                    continue
+                }
+
+                let openRange = NSRange(location: match.range.location, length: 2)
+                let closeRange = NSRange(location: match.range.location + match.range.length - 2, length: 2)
+                let contentRange = NSRange(location: match.range.location + 2, length: match.range.length - 4)
+
+                if contentRange.length > 0 {
+                    attrString.enumerateAttribute(.font, in: contentRange, options: []) { _, subRange, _ in
+                        if isInlineCode(at: subRange.location) {
+                            return
+                        }
+                        attrString.addAttributes([
+                            .foregroundColor: ink.secondary,
+                            .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                            .strikethroughColor: ink.secondary
+                        ], range: subRange)
                     }
                 }
 
@@ -770,7 +828,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 rowRanges.append(line.trimmedRange)
                 let trimmed = line.trimmedText
                 let inner = trimmed.dropFirst().dropLast()
-                let cells = inner.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                let cells = splitTableRowCells(inner)
                 rowsCells.append(cells)
 
                 if isTableSeparatorLine(trimmed) {
@@ -975,6 +1033,852 @@ public struct QuickNotesMarkdownHelper: Sendable {
         return updated
     }
 
+    // MARK: - Natural Table Column Sizing, Scrollable Geometry & GFM Mutations
+
+    /// Splits a Markdown table row's inner content (between outer `|` delimiters) on unescaped `|`
+    /// and unescapes `\|` into literal `|` for display and in-cell editing.
+    private static func splitTableRowCells(_ inner: Substring) -> [String] {
+        var cells: [String] = []
+        var current = ""
+        var idx = inner.startIndex
+        while idx < inner.endIndex {
+            let ch = inner[idx]
+            if ch == "\\" {
+                let next = inner.index(after: idx)
+                if next < inner.endIndex, inner[next] == "|" {
+                    current.append("|")
+                    idx = inner.index(after: next)
+                    continue
+                }
+            }
+            if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                idx = inner.index(after: idx)
+                continue
+            }
+            current.append(ch)
+            idx = inner.index(after: idx)
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    /// Escapes unescaped `|` characters inside a cell value as `\|` and collapses newlines to spaces.
+    private static func escapeTableCell(_ raw: String) -> String {
+        let singleLine = raw
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        var result = ""
+        var prevWasBackslash = false
+        for ch in singleLine {
+            if ch == "|" && !prevWasBackslash {
+                result.append("\\|")
+            } else {
+                result.append(ch)
+            }
+            prevWasBackslash = (ch == "\\") && !prevWasBackslash
+        }
+        return result
+    }
+
+    /// Computes natural pixel widths for every column of a Markdown table by measuring the rendered
+    /// attributed cell content across header and data rows plus `18pt` horizontal padding, clamped
+    /// to `minColumnWidth ... maxColumnWidth`.
+    @MainActor
+    public static func naturalColumnWidths(
+        for table: TableBlock,
+        typography: NotesEditorTypography = .system,
+        minColumnWidth: CGFloat = 76,
+        maxColumnWidth: CGFloat = 260
+    ) -> [CGFloat] {
+        let colCount = max(1, table.columnCount)
+        let floorWidth = max(24, minColumnWidth)
+        let ceilingWidth = max(floorWidth, maxColumnWidth)
+        var widths = Array(repeating: floorWidth, count: colCount)
+        let firstSep = table.separatorRowIndices.min()
+
+        for (rIdx, row) in table.rowsCells.enumerated() where !table.separatorRowIndices.contains(rIdx) {
+            let isHeader = (firstSep != nil && rIdx < firstSep!) || (firstSep == nil && rIdx == 0 && table.rowRanges.count > 1)
+            for cIdx in 0..<min(colCount, row.count) {
+                let cellText = row[cIdx]
+                guard !cellText.isEmpty else { continue }
+                let alignment = cIdx < table.columnAlignments.count ? table.columnAlignments[cIdx] : .left
+                let attr = attributedTableCell(
+                    cellText,
+                    isHeader: isHeader,
+                    alignment: alignment,
+                    accentColor: .controlAccentColor,
+                    typography: typography,
+                    ink: .system
+                )
+                let measured = ceil(attr.size().width) + 18.0
+                if measured > widths[cIdx] {
+                    widths[cIdx] = min(measured, ceilingWidth)
+                }
+            }
+        }
+        return widths
+    }
+
+    /// Resolves column origins, widths, and clamped horizontal scroll metrics for a Markdown table.
+    ///
+    /// Narrow tables (`sum(naturalWidths) <= viewportRect.width`) stretch proportionally to fill
+    /// `viewportRect.width` with zero horizontal scroll; wide tables preserve `naturalWidths` and
+    /// translate column origins by `-clampedScrollOffset`.
+    public static func resolveScrollableTableGeometry(
+        naturalWidths: [CGFloat],
+        viewportRect: NSRect,
+        scrollOffset: CGFloat
+    ) -> (colXOrigins: [CGFloat], colWidths: [CGFloat], totalContentWidth: CGFloat, maxScrollOffset: CGFloat, clampedScrollOffset: CGFloat) {
+        let viewportWidth = max(0, viewportRect.width)
+        guard !naturalWidths.isEmpty else {
+            return ([viewportRect.minX], [viewportWidth], viewportWidth, 0, 0)
+        }
+        let sanitized = naturalWidths.map { max(1, $0) }
+        let rawTotal = sanitized.reduce(0, +)
+
+        if rawTotal <= viewportWidth {
+            let scale = rawTotal > 0 ? (viewportWidth / rawTotal) : 1.0
+            var colXOrigins: [CGFloat] = []
+            var colWidths: [CGFloat] = []
+            var currentX = viewportRect.minX
+            for i in 0..<sanitized.count {
+                colXOrigins.append(currentX)
+                let w: CGFloat
+                if i == sanitized.count - 1 {
+                    w = max(0, viewportRect.maxX - currentX)
+                } else {
+                    w = sanitized[i] * scale
+                }
+                colWidths.append(w)
+                currentX += w
+            }
+            return (colXOrigins, colWidths, viewportWidth, 0, 0)
+        } else {
+            let maxScrollOffset = max(0, rawTotal - viewportWidth)
+            let clampedScrollOffset = min(max(scrollOffset, 0), maxScrollOffset)
+            var colXOrigins: [CGFloat] = []
+            var currentX = viewportRect.minX - clampedScrollOffset
+            for w in sanitized {
+                colXOrigins.append(currentX)
+                currentX += w
+            }
+            return (colXOrigins, sanitized, rawTotal, maxScrollOffset, clampedScrollOffset)
+        }
+    }
+
+    private enum NormalizedTableRowRef {
+        case header
+        case data(Int)
+    }
+
+    private struct NormalizedTable {
+        var headers: [String]
+        var alignments: [TableColumnAlignment]
+        var dataRows: [[String]]
+        var rawRowMap: [Int: NormalizedTableRowRef]
+    }
+
+    private static func normalizedCells(_ cells: [String], columnCount: Int) -> [String] {
+        if cells.count == columnCount {
+            return cells
+        } else if cells.count < columnCount {
+            return cells + Array(repeating: "", count: columnCount - cells.count)
+        } else {
+            return Array(cells.prefix(columnCount))
+        }
+    }
+
+    private static func normalizeTable(_ table: TableBlock) -> NormalizedTable {
+        let colCount = max(1, table.columnCount)
+        var alignments = Array(table.columnAlignments.prefix(colCount))
+        while alignments.count < colCount {
+            alignments.append(.left)
+        }
+
+        let firstSep = table.separatorRowIndices.min()
+        let headerRawIndex: Int?
+        if let firstSep, firstSep > 0 {
+            headerRawIndex = 0
+        } else if firstSep == nil, !table.rowsCells.isEmpty {
+            headerRawIndex = 0
+        } else {
+            headerRawIndex = nil
+        }
+
+        var rawRowMap: [Int: NormalizedTableRowRef] = [:]
+        let headers: [String]
+        if let hIdx = headerRawIndex, hIdx < table.rowsCells.count {
+            headers = normalizedCells(table.rowsCells[hIdx], columnCount: colCount)
+            rawRowMap[hIdx] = .header
+        } else {
+            headers = Array(repeating: "", count: colCount)
+        }
+
+        var dataRows: [[String]] = []
+        for (rIdx, row) in table.rowsCells.enumerated() {
+            if table.separatorRowIndices.contains(rIdx) || rIdx == headerRawIndex {
+                continue
+            }
+            rawRowMap[rIdx] = .data(dataRows.count)
+            dataRows.append(normalizedCells(row, columnCount: colCount))
+        }
+
+        return NormalizedTable(
+            headers: headers,
+            alignments: alignments,
+            dataRows: dataRows,
+            rawRowMap: rawRowMap
+        )
+    }
+
+    /// Serializes normalized table components into neatly padded, pure GFM Markdown.
+    public static func serializeTable(
+        headers: [String],
+        alignments: [TableColumnAlignment],
+        dataRows: [[String]],
+        preserveTrailingNewline: Bool = false
+    ) -> String {
+        let colCount = max(
+            1,
+            headers.count,
+            alignments.count,
+            dataRows.map(\.count).max() ?? 0
+        )
+
+        var resolvedAlignments = Array(alignments.prefix(colCount))
+        while resolvedAlignments.count < colCount {
+            resolvedAlignments.append(.left)
+        }
+
+        let escapedHeaders = normalizedCells(headers, columnCount: colCount).map(escapeTableCell)
+        let escapedRows = dataRows.map { normalizedCells($0, columnCount: colCount).map(escapeTableCell) }
+
+        let sepTokens: [String] = resolvedAlignments.map { alignment in
+            switch alignment {
+            case .left: return ":---"
+            case .center: return ":---:"
+            case .right: return "---:"
+            }
+        }
+
+        var colWidths: [Int] = Array(repeating: 3, count: colCount)
+        for c in 0..<colCount {
+            colWidths[c] = max(colWidths[c], escapedHeaders[c].count, sepTokens[c].count)
+            for row in escapedRows {
+                colWidths[c] = max(colWidths[c], row[c].count)
+            }
+        }
+
+        func formatRow(_ cells: [String]) -> String {
+            let formatted = (0..<colCount).map { c -> String in
+                let cell = cells[c]
+                let padCount = max(0, colWidths[c] - cell.count)
+                return cell + String(repeating: " ", count: padCount)
+            }
+            return "| " + formatted.joined(separator: " | ") + " |"
+        }
+
+        var lines: [String] = [
+            formatRow(escapedHeaders),
+            formatRow(sepTokens)
+        ]
+        for row in escapedRows {
+            lines.append(formatRow(row))
+        }
+
+        let joined = lines.joined(separator: "\n")
+        return preserveTrailingNewline ? (joined + "\n") : joined
+    }
+
+    /// Updates a single cell at `(rowIndex, colIndex)` (raw row index in `table`) and returns serialized GFM Markdown.
+    public static func updatingTableCell(
+        in table: TableBlock,
+        rowIndex: Int,
+        colIndex: Int,
+        newValue: String,
+        preserveTrailingNewline: Bool = false
+    ) -> String {
+        var norm = normalizeTable(table)
+        let colCount = norm.headers.count
+        guard colIndex >= 0, colIndex < colCount else {
+            return serializeTable(
+                headers: norm.headers,
+                alignments: norm.alignments,
+                dataRows: norm.dataRows,
+                preserveTrailingNewline: preserveTrailingNewline
+            )
+        }
+
+        if let ref = norm.rawRowMap[rowIndex] {
+            switch ref {
+            case .header:
+                norm.headers[colIndex] = newValue
+            case .data(let dIdx):
+                if norm.dataRows.indices.contains(dIdx) {
+                    norm.dataRows[dIdx][colIndex] = newValue
+                }
+            }
+        }
+
+        return serializeTable(
+            headers: norm.headers,
+            alignments: norm.alignments,
+            dataRows: norm.dataRows,
+            preserveTrailingNewline: preserveTrailingNewline
+        )
+    }
+
+    /// Inserts an empty data row above or below `rowIndex` (raw row index in `table`), returning
+    /// the updated GFM Markdown and the new row's raw row index in the serialized table.
+    public static func insertingTableRow(
+        in table: TableBlock,
+        atDataRowIndexOrRawRow rowIndex: Int,
+        placement: RowInsertPlacement,
+        preserveTrailingNewline: Bool = false
+    ) -> (markdown: String, targetRawRowIndex: Int) {
+        var norm = normalizeTable(table)
+        let emptyRow = Array(repeating: "", count: norm.headers.count)
+
+        let insertDataIndex: Int
+        if let ref = norm.rawRowMap[rowIndex] {
+            switch ref {
+            case .header:
+                insertDataIndex = 0
+            case .data(let dIdx):
+                insertDataIndex = (placement == .above) ? dIdx : (dIdx + 1)
+            }
+        } else if table.separatorRowIndices.contains(rowIndex) {
+            insertDataIndex = 0
+        } else if rowIndex < 0 {
+            insertDataIndex = 0
+        } else {
+            insertDataIndex = norm.dataRows.count
+        }
+
+        let clampedIndex = min(max(insertDataIndex, 0), norm.dataRows.count)
+        norm.dataRows.insert(emptyRow, at: clampedIndex)
+
+        let markdown = serializeTable(
+            headers: norm.headers,
+            alignments: norm.alignments,
+            dataRows: norm.dataRows,
+            preserveTrailingNewline: preserveTrailingNewline
+        )
+        // Serialized table always has header at raw 0, separator at raw 1, dataRows[k] at raw 2 + k.
+        return (markdown, 2 + clampedIndex)
+    }
+
+    /// Deletes the data row at `rawRowIndex`, returning `nil` if `rawRowIndex` is header/separator
+    /// or if deleting would leave zero data rows.
+    public static func deletingTableRow(
+        in table: TableBlock,
+        rawRowIndex: Int,
+        preserveTrailingNewline: Bool = false
+    ) -> String? {
+        var norm = normalizeTable(table)
+        guard norm.dataRows.count > 1,
+              let ref = norm.rawRowMap[rawRowIndex],
+              case .data(let dIdx) = ref,
+              norm.dataRows.indices.contains(dIdx) else {
+            return nil
+        }
+        norm.dataRows.remove(at: dIdx)
+        return serializeTable(
+            headers: norm.headers,
+            alignments: norm.alignments,
+            dataRows: norm.dataRows,
+            preserveTrailingNewline: preserveTrailingNewline
+        )
+    }
+
+    /// Inserts a new column to the left or right of `colIndex`, returning the updated GFM Markdown
+    /// and the inserted column's zero-based index.
+    public static func insertingTableColumn(
+        in table: TableBlock,
+        colIndex: Int,
+        placement: ColumnInsertPlacement,
+        defaultHeaderPrefix: String = "Col",
+        preserveTrailingNewline: Bool = false
+    ) -> (markdown: String, targetColIndex: Int) {
+        var norm = normalizeTable(table)
+        let colCount = norm.headers.count
+        let clampedCol = min(max(colIndex, 0), max(0, colCount - 1))
+        let insertAt = (placement == .left) ? clampedCol : (clampedCol + 1)
+        let newHeader = "\(defaultHeaderPrefix) \(colCount + 1)"
+
+        norm.headers.insert(newHeader, at: insertAt)
+        norm.alignments.insert(.left, at: insertAt)
+        for i in norm.dataRows.indices {
+            norm.dataRows[i].insert("", at: insertAt)
+        }
+
+        let markdown = serializeTable(
+            headers: norm.headers,
+            alignments: norm.alignments,
+            dataRows: norm.dataRows,
+            preserveTrailingNewline: preserveTrailingNewline
+        )
+        return (markdown, insertAt)
+    }
+
+    /// Deletes the column at `colIndex`, returning `nil` if the table has only one column or `colIndex` is out of bounds.
+    public static func deletingTableColumn(
+        in table: TableBlock,
+        colIndex: Int,
+        preserveTrailingNewline: Bool = false
+    ) -> String? {
+        var norm = normalizeTable(table)
+        guard norm.headers.count > 1, norm.headers.indices.contains(colIndex) else {
+            return nil
+        }
+        norm.headers.remove(at: colIndex)
+        norm.alignments.remove(at: colIndex)
+        for i in norm.dataRows.indices {
+            norm.dataRows[i].remove(at: colIndex)
+        }
+        return serializeTable(
+            headers: norm.headers,
+            alignments: norm.alignments,
+            dataRows: norm.dataRows,
+            preserveTrailingNewline: preserveTrailingNewline
+        )
+    }
+
+    /// Updates the alignment of column `colIndex` and returns the serialized GFM Markdown.
+    public static func settingTableColumnAlignment(
+        in table: TableBlock,
+        colIndex: Int,
+        alignment: TableColumnAlignment,
+        preserveTrailingNewline: Bool = false
+    ) -> String {
+        var norm = normalizeTable(table)
+        if norm.alignments.indices.contains(colIndex) {
+            norm.alignments[colIndex] = alignment
+        }
+        return serializeTable(
+            headers: norm.headers,
+            alignments: norm.alignments,
+            dataRows: norm.dataRows,
+            preserveTrailingNewline: preserveTrailingNewline
+        )
+    }
+
+    /// Delimiter following an ordered list marker (`1.` vs `1)`).
+    public enum OrderedListDelimiter: Character, Sendable, Equatable {
+        case period = "."
+        case parenthesis = ")"
+    }
+
+    /// Numbering style for an ordered list item.
+    public enum OrderedListStyle: Sendable, Equatable {
+        case numeric(value: Int, delimiter: OrderedListDelimiter)
+        case alpha(index: Int, isUppercase: Bool, delimiter: OrderedListDelimiter)
+        case roman(value: Int, isUppercase: Bool, delimiter: OrderedListDelimiter)
+
+        public var delimiter: OrderedListDelimiter {
+            switch self {
+            case .numeric(_, let d), .alpha(_, _, let d), .roman(_, _, let d):
+                return d
+            }
+        }
+    }
+
+    /// Discriminated kind of a parsed Markdown list line.
+    public enum ParsedListKind: Sendable, Equatable {
+        case checklist(bullet: Character, isChecked: Bool)
+        case unordered(bullet: Character)
+        case ordered(OrderedListStyle)
+    }
+
+    /// Pure parsed representation of a Markdown list or checklist line.
+    public struct ParsedListLine: Sendable, Equatable {
+        public let leadingWhitespaceCount: Int
+        public let leadingIndent: String
+        public let indentLevel: Int
+        public let kind: ParsedListKind
+        /// UTF-16 length of the marker itself (`- [ ]` = 5, `-` = 1, `1.` = 2, `iii.` = 4).
+        public let markerUTF16Length: Int
+        /// UTF-16 length of marker plus optional trailing space (`- [ ] ` = 6, `- [ ]` = 5).
+        public let prefixUTF16Length: Int
+        /// Raw marker substring without leading whitespace or trailing space.
+        public let rawMarker: String
+        /// Whether a whitespace character immediately follows the marker.
+        public let hasTrailingSpace: Bool
+        /// Content following the marker and optional single trailing space.
+        public let content: String
+        /// True when no non-whitespace text appears after the prefix.
+        public let isEmptyItem: Bool
+
+        /// Continuation prefix to insert on the next line when pressing Return on a non-empty list item.
+        public func nextContinuationPrefix() -> String {
+            switch kind {
+            case .checklist(let bullet, _):
+                return "\(leadingIndent)\(bullet) [ ] "
+            case .unordered(let bullet):
+                return "\(leadingIndent)\(bullet) "
+            case .ordered(let style):
+                switch style {
+                case .numeric(let value, let delimiter):
+                    return "\(leadingIndent)\(value + 1)\(delimiter.rawValue) "
+                case .alpha(let index, let isUppercase, let delimiter):
+                    let nextIndex = index < 26 ? index + 1 : 1
+                    let base: UInt8 = isUppercase ? 65 : 97 // 'A' or 'a'
+                    let scalar = UnicodeScalar(base + UInt8(nextIndex - 1))
+                    return "\(leadingIndent)\(Character(scalar))\(delimiter.rawValue) "
+                case .roman(let value, let isUppercase, let delimiter):
+                    let nextRoman = QuickNotesMarkdownHelper.intToRoman(value + 1)
+                    let formatted = isUppercase ? nextRoman.uppercased() : nextRoman
+                    return "\(leadingIndent)\(formatted)\(delimiter.rawValue) "
+                }
+            }
+        }
+    }
+
+    /// Converts an integer (1...1000) to a lowercase canonical Roman numeral string.
+    public static func intToRoman(_ value: Int) -> String {
+        guard value > 0 else { return "i" }
+        let table: [(Int, String)] = [
+            (1000, "m"), (900, "cm"), (500, "d"), (400, "cd"),
+            (100, "c"), (90, "xc"), (50, "l"), (40, "xl"),
+            (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")
+        ]
+        var remaining = value
+        var result = ""
+        for (num, sym) in table {
+            while remaining >= num {
+                result += sym
+                remaining -= num
+            }
+        }
+        return result
+    }
+
+    /// Parses a lowercase canonical Roman numeral in `1...50`, returning `nil` for non-canonical or out-of-range strings.
+    public static func romanToInt(_ lowercase: String) -> Int? {
+        guard !lowercase.isEmpty else { return nil }
+        let values: [Character: Int] = ["i": 1, "v": 5, "x": 10, "l": 50]
+        var total = 0
+        var prev = 0
+        for ch in lowercase.reversed() {
+            guard let v = values[ch] else { return nil }
+            if v < prev {
+                total -= v
+            } else {
+                total += v
+            }
+            prev = v
+        }
+        guard total >= 1, total <= 50, intToRoman(total) == lowercase else {
+            return nil
+        }
+        return total
+    }
+
+    /// Computes leading whitespace UTF-16 count, raw indent substring, and logical nesting depth (`\t` = 2 spaces).
+    public static func leadingIndentation(of line: String) -> (utf16Count: Int, indent: String, spacesEquivalent: Int, indentLevel: Int) {
+        var utf16Count = 0
+        var spacesEquivalent = 0
+        var splitIndex = line.startIndex
+        while splitIndex < line.endIndex {
+            let ch = line[splitIndex]
+            if ch == " " {
+                spacesEquivalent += 1
+                utf16Count += 1
+                splitIndex = line.index(after: splitIndex)
+            } else if ch == "\t" {
+                spacesEquivalent += 2
+                utf16Count += 1
+                splitIndex = line.index(after: splitIndex)
+            } else {
+                break
+            }
+        }
+        let indent = String(line[..<splitIndex])
+        return (utf16Count, indent, spacesEquivalent, spacesEquivalent / 2)
+    }
+
+    /// Finds the nearest preceding sibling list line at `indentLevel` within `lines` before `index`.
+    public static func previousSiblingLine(in lines: [String], before index: Int, indentLevel: Int) -> String? {
+        guard index > 0 else { return nil }
+        var j = min(index - 1, lines.count - 1)
+        while j >= 0 {
+            let candidate = lines[j]
+            if candidate.trimmingCharacters(in: .whitespaces).isEmpty {
+                return nil
+            }
+            let level = leadingIndentation(of: candidate).indentLevel
+            if level > indentLevel {
+                j -= 1
+                continue
+            } else if level < indentLevel {
+                return nil
+            } else {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    /// Parses a single Markdown line as a checklist, unordered bullet, or ordered list item.
+    /// Pass `previousLine` (the adjacent previous sibling at the same indent level) to disambiguate `h.` -> `i.` (alphabetic) vs standalone `i.` / `iv.` -> `v.` (Roman).
+    public static func parseListLine(_ line: String, previousLine: String? = nil) -> ParsedListLine? {
+        parseListLineInternal(line, previousLine: previousLine, allowPreviousLookup: true)
+    }
+
+    private static func parseListLineInternal(_ line: String, previousLine: String?, allowPreviousLookup: Bool) -> ParsedListLine? {
+        let indentInfo = leadingIndentation(of: line)
+        let leadingUTF16Count = indentInfo.utf16Count
+        let leadingIndent = indentInfo.indent
+        let indentLevel = indentInfo.indentLevel
+
+        let rest = line[line.index(line.startIndex, offsetBy: leadingIndent.count)...]
+        guard let first = rest.first else { return nil }
+
+        // 1. Checklist: `[-*+] \[[ xX]\]` followed by end-of-line or space/tab
+        if first == "-" || first == "*" || first == "+" {
+            let idx1 = rest.index(after: rest.startIndex)
+            if idx1 < rest.endIndex, rest[idx1] == " " {
+                let idx2 = rest.index(after: idx1)
+                if idx2 < rest.endIndex, rest[idx2] == "[" {
+                    let idx3 = rest.index(after: idx2)
+                    if idx3 < rest.endIndex {
+                        let mark = rest[idx3]
+                        let idx4 = rest.index(after: idx3)
+                        if (mark == " " || mark == "x" || mark == "X"),
+                           idx4 < rest.endIndex, rest[idx4] == "]" {
+                            let idx5 = rest.index(after: idx4)
+                            let isEOL = (idx5 == rest.endIndex)
+                            let hasSpace = (!isEOL && (rest[idx5] == " " || rest[idx5] == "\t"))
+                            if isEOL || hasSpace {
+                                let contentStart = hasSpace ? rest.index(after: idx5) : idx5
+                                let content = String(rest[contentStart...])
+                                let rawMarker = String(rest[..<idx5])
+                                let isChecked = (mark == "x" || mark == "X")
+                                return ParsedListLine(
+                                    leadingWhitespaceCount: leadingUTF16Count,
+                                    leadingIndent: leadingIndent,
+                                    indentLevel: indentLevel,
+                                    kind: .checklist(bullet: first, isChecked: isChecked),
+                                    markerUTF16Length: 5,
+                                    prefixUTF16Length: hasSpace ? 6 : 5,
+                                    rawMarker: rawMarker,
+                                    hasTrailingSpace: hasSpace,
+                                    content: content,
+                                    isEmptyItem: content.trimmingCharacters(in: .whitespaces).isEmpty
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Unordered Bullet: `[-*+] ` or bare `[-*+]` at end-of-line (never matching `---` / `***` / `*italic*`)
+            if idx1 == rest.endIndex {
+                return ParsedListLine(
+                    leadingWhitespaceCount: leadingUTF16Count,
+                    leadingIndent: leadingIndent,
+                    indentLevel: indentLevel,
+                    kind: .unordered(bullet: first),
+                    markerUTF16Length: 1,
+                    prefixUTF16Length: 1,
+                    rawMarker: String(first),
+                    hasTrailingSpace: false,
+                    content: "",
+                    isEmptyItem: true
+                )
+            } else if rest[idx1] == " " || rest[idx1] == "\t" {
+                let contentStart = rest.index(after: idx1)
+                let content = String(rest[contentStart...])
+                return ParsedListLine(
+                    leadingWhitespaceCount: leadingUTF16Count,
+                    leadingIndent: leadingIndent,
+                    indentLevel: indentLevel,
+                    kind: .unordered(bullet: first),
+                    markerUTF16Length: 1,
+                    prefixUTF16Length: 2,
+                    rawMarker: String(first),
+                    hasTrailingSpace: true,
+                    content: content,
+                    isEmptyItem: content.trimmingCharacters(in: .whitespaces).isEmpty
+                )
+            }
+            return nil
+        }
+
+        // 3. Ordered list: numeric (`1.`, `12)`) or alphabetic/Roman (`a.`, `a)`, `A.`, `i.`, `I.`, `iii.`)
+        let isDigitStart = first.isASCII && first.isNumber
+        let isLetterStart = first.isASCII && first.isLetter
+        guard isDigitStart || isLetterStart else { return nil }
+
+        var scanIdx = rest.startIndex
+        if isDigitStart {
+            while scanIdx < rest.endIndex, rest[scanIdx].isASCII && rest[scanIdx].isNumber {
+                scanIdx = rest.index(after: scanIdx)
+            }
+        } else {
+            while scanIdx < rest.endIndex, rest[scanIdx].isASCII && rest[scanIdx].isLetter {
+                scanIdx = rest.index(after: scanIdx)
+            }
+        }
+
+        guard scanIdx < rest.endIndex,
+              let delimiter = OrderedListDelimiter(rawValue: rest[scanIdx]) else {
+            return nil
+        }
+
+        let afterDelim = rest.index(after: scanIdx)
+        let isEOL = (afterDelim == rest.endIndex)
+        let hasSpace = (!isEOL && (rest[afterDelim] == " " || rest[afterDelim] == "\t"))
+        guard isEOL || hasSpace else { return nil }
+
+        let token = String(rest[..<scanIdx])
+        let rawMarker = String(rest[..<afterDelim])
+        let markerUTF16Length = rawMarker.utf16.count
+        let prefixUTF16Length = markerUTF16Length + (hasSpace ? 1 : 0)
+        let contentStart = hasSpace ? rest.index(after: afterDelim) : afterDelim
+        let content = String(rest[contentStart...])
+        let isEmptyItem = content.trimmingCharacters(in: .whitespaces).isEmpty
+
+        let orderedStyle: OrderedListStyle
+        if isDigitStart {
+            guard token.count <= 9, let value = Int(token) else { return nil }
+            orderedStyle = .numeric(value: value, delimiter: delimiter)
+        } else {
+            let allLower = token.allSatisfy { $0.isASCII && $0.isLowercase }
+            let allUpper = token.allSatisfy { $0.isASCII && $0.isUppercase }
+            guard allLower || allUpper else { return nil }
+            let isUppercase = allUpper
+            let lowerToken = token.lowercased()
+
+            if token.count > 1 {
+                guard let romanValue = romanToInt(lowerToken) else { return nil }
+                orderedStyle = .roman(value: romanValue, isUppercase: isUppercase, delimiter: delimiter)
+            } else {
+                guard let lowerChar = lowerToken.first, let ascii = lowerChar.asciiValue else { return nil }
+                let alphaIndex = Int(ascii - 97) + 1 // 'a' == 97
+                let romanCandidate = romanToInt(lowerToken)
+
+                let prevParsed: ParsedListLine? = {
+                    guard allowPreviousLookup, let previousLine else { return nil }
+                    return parseListLineInternal(previousLine, previousLine: nil, allowPreviousLookup: false)
+                }()
+
+                if let prevParsed,
+                   prevParsed.indentLevel == indentLevel,
+                   case .ordered(let prevStyle) = prevParsed.kind {
+                    switch prevStyle {
+                    case .roman(_, let prevUpper, _) where prevUpper == isUppercase && romanCandidate != nil:
+                        orderedStyle = .roman(value: romanCandidate!, isUppercase: isUppercase, delimiter: delimiter)
+                    case .alpha(let prevIdx, let prevUpper, _) where prevUpper == isUppercase && alphaIndex == prevIdx + 1:
+                        orderedStyle = .alpha(index: alphaIndex, isUppercase: isUppercase, delimiter: delimiter)
+                    default:
+                        if lowerChar == "i" {
+                            orderedStyle = .roman(value: 1, isUppercase: isUppercase, delimiter: delimiter)
+                        } else if indentLevel % 3 == 2, let romanCandidate {
+                            orderedStyle = .roman(value: romanCandidate, isUppercase: isUppercase, delimiter: delimiter)
+                        } else {
+                            orderedStyle = .alpha(index: alphaIndex, isUppercase: isUppercase, delimiter: delimiter)
+                        }
+                    }
+                } else {
+                    if lowerChar == "i" {
+                        orderedStyle = .roman(value: 1, isUppercase: isUppercase, delimiter: delimiter)
+                    } else if indentLevel % 3 == 2, let romanCandidate {
+                        orderedStyle = .roman(value: romanCandidate, isUppercase: isUppercase, delimiter: delimiter)
+                    } else {
+                        orderedStyle = .alpha(index: alphaIndex, isUppercase: isUppercase, delimiter: delimiter)
+                    }
+                }
+            }
+        }
+
+        return ParsedListLine(
+            leadingWhitespaceCount: leadingUTF16Count,
+            leadingIndent: leadingIndent,
+            indentLevel: indentLevel,
+            kind: .ordered(orderedStyle),
+            markerUTF16Length: markerUTF16Length,
+            prefixUTF16Length: prefixUTF16Length,
+            rawMarker: rawMarker,
+            hasTrailingSpace: hasSpace,
+            content: content,
+            isEmptyItem: isEmptyItem
+        )
+    }
+
+    /// Returns the continuation prefix for pressing Return after `line`, or `""` for non-list lines.
+    public static func nextContinuationPrefix(for line: String, previousLine: String? = nil) -> String {
+        guard let parsed = parseListLine(line, previousLine: previousLine) else { return "" }
+        return parsed.nextContinuationPrefix()
+    }
+
+    /// Indents a line by two spaces (`Tab`). For ordered list items, switches marker to tier `(indentLevel + 1) % 3` (`1.` -> `a.` -> `i.`), preserving `.` vs `)`.
+    public static func indentedLine(_ line: String) -> String {
+        guard let parsed = parseListLine(line),
+              case .ordered(let style) = parsed.kind else {
+            return "  " + line
+        }
+        let newLevel = parsed.indentLevel + 1
+        let delim = style.delimiter.rawValue
+        let marker: String
+        switch newLevel % 3 {
+        case 0: marker = "1\(delim)"
+        case 1: marker = "a\(delim)"
+        default: marker = "i\(delim)"
+        }
+        let trailing = parsed.hasTrailingSpace ? " " : ""
+        return "  \(parsed.leadingIndent)\(marker)\(trailing)\(parsed.content)"
+    }
+
+    /// Outdents a line by up to 2 leading spaces or 1 leading tab (`Shift+Tab` / Return on empty indented item).
+    /// For ordered list items with `indentLevel > 0`, switches marker to tier `(indentLevel - 1) % 3` (`i.` -> `a.` -> `1.`), preserving `.` vs `)`.
+    public static func outdentedLine(_ line: String) -> String {
+        func stripOneIndentStep(_ s: String) -> String {
+            if s.hasPrefix("\t") {
+                return String(s.dropFirst(1))
+            } else if s.hasPrefix("  ") {
+                return String(s.dropFirst(2))
+            } else if s.hasPrefix(" ") {
+                return String(s.dropFirst(1))
+            }
+            return s
+        }
+
+        guard let parsed = parseListLine(line) else {
+            return stripOneIndentStep(line)
+        }
+        let newIndent = stripOneIndentStep(parsed.leadingIndent)
+        guard case .ordered(let style) = parsed.kind, parsed.indentLevel > 0 else {
+            let rest = line[line.index(line.startIndex, offsetBy: parsed.leadingIndent.count)...]
+            return newIndent + String(rest)
+        }
+        let newLevel = max(0, parsed.indentLevel - 1)
+        let delim = style.delimiter.rawValue
+        let marker: String
+        switch newLevel % 3 {
+        case 0: marker = "1\(delim)"
+        case 1: marker = "a\(delim)"
+        default: marker = "i\(delim)"
+        }
+        let trailing = parsed.hasTrailingSpace ? " " : ""
+        return "\(newIndent)\(marker)\(trailing)\(parsed.content)"
+    }
+
+    /// Toggles `[ ]` ↔ `[x]` on a checklist line (`-`, `*`, or `+` at any indentation), preserving the original bullet and trailing spacing.
+    public static func togglingChecklist(in line: String) -> String? {
+        guard let parsed = parseListLine(line),
+              case .checklist(let bullet, let isChecked) = parsed.kind else {
+            return nil
+        }
+        let nextMark = isChecked ? " " : "x"
+        let trailing = parsed.hasTrailingSpace ? " " : ""
+        return "\(parsed.leadingIndent)\(bullet) [\(nextMark)]\(trailing)\(parsed.content)"
+    }
+
     /// Handles smart line return and list/checklist continuation in Typora block-level live preview.
     public static func applyLineReturn(lines: [String], at index: Int) -> (updatedLines: [String], nextActiveIndex: Int) {
         guard !lines.isEmpty else {
@@ -982,36 +1886,28 @@ public struct QuickNotesMarkdownHelper: Sendable {
         }
         let safeIndex = max(0, min(index, lines.count - 1))
         let currentLine = lines[safeIndex]
-        let trimmed = currentLine.trimmingCharacters(in: .whitespaces)
+        let currentIndentLevel = leadingIndentation(of: currentLine).indentLevel
+        let prevSibling = previousSiblingLine(in: lines, before: safeIndex, indentLevel: currentIndentLevel)
 
-        // Empty checklist item: clear prefix and exit checklist mode
-        if trimmed == "- [ ]" || trimmed == "- [x]" || trimmed == "- [X]" || currentLine == "- [ ] " || currentLine == "- [x] " || currentLine == "- [X] " {
-            var updated = lines
-            updated[safeIndex] = ""
-            return (updated, safeIndex)
-        }
-        // Empty bullet item: clear prefix and exit bullet mode
-        else if trimmed == "-" || trimmed == "*" || currentLine == "- " || currentLine == "* " {
-            var updated = lines
-            updated[safeIndex] = ""
-            return (updated, safeIndex)
-        }
-        // Non-empty line: determine prefix continuation for next line
-        else {
-            let prefix: String
-            if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
-                prefix = "- [ ] "
-            } else if trimmed.hasPrefix("- ") {
-                prefix = "- "
-            } else if trimmed.hasPrefix("* ") {
-                prefix = "* "
+        if let parsed = parseListLine(currentLine, previousLine: prevSibling) {
+            if parsed.isEmptyItem {
+                var updated = lines
+                if parsed.indentLevel > 0 {
+                    updated[safeIndex] = outdentedLine(currentLine)
+                } else {
+                    updated[safeIndex] = ""
+                }
+                return (updated, safeIndex)
             } else {
-                prefix = ""
+                var updated = lines
+                updated.insert(parsed.nextContinuationPrefix(), at: safeIndex + 1)
+                return (updated, safeIndex + 1)
             }
-            var updated = lines
-            updated.insert(prefix, at: safeIndex + 1)
-            return (updated, safeIndex + 1)
         }
+
+        var updated = lines
+        updated.insert("", at: safeIndex + 1)
+        return (updated, safeIndex + 1)
     }
 
     /// Handles line edits and multi-line paste operations.
@@ -1268,6 +2164,28 @@ public struct QuickNotesMarkdownHelper: Sendable {
                                 textStorage.addAttribute(.font, value: mItalicFont, range: match.range)
                             }
                         }
+
+                        if let strikethroughRegex {
+                            let matches = strikethroughRegex.matches(in: string, range: rowRange)
+                            for match in matches {
+                                if activeRowCodeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                                    continue
+                                }
+                                guard match.range.length >= 4 else { continue }
+                                let contentRange = NSRange(location: match.range.location + 2, length: match.range.length - 4)
+                                if contentRange.length > 0 {
+                                    textStorage.addAttributes([
+                                        .foregroundColor: ink.secondary,
+                                        .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                                        .strikethroughColor: ink.secondary
+                                    ], range: contentRange)
+                                }
+                                let openRange = NSRange(location: match.range.location, length: 2)
+                                let closeRange = NSRange(location: match.range.location + match.range.length - 2, length: 2)
+                                textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
+                                textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)
+                            }
+                        }
                     }
 
                     // Highlight pipe '|' characters and separators in row
@@ -1286,14 +2204,15 @@ public struct QuickNotesMarkdownHelper: Sendable {
                     }
                 } else {
                     let isSep = table.separatorRowIndices.contains(rIdx)
+                    let fullRowLineRange = nsString.lineRange(for: rowRange)
                     if isSep {
-                        // Collapse inactive table separator row height
+                        // Collapse inactive table separator row height and prevent multi-line wrap on wide tables
                         let collapsedSepStyle = NSMutableParagraphStyle()
                         collapsedSepStyle.minimumLineHeight = 2.0
                         collapsedSepStyle.maximumLineHeight = 2.0
                         collapsedSepStyle.lineSpacing = 0.0
+                        collapsedSepStyle.lineBreakMode = .byTruncatingTail
 
-                        let fullRowLineRange = nsString.lineRange(for: rowRange)
                         textStorage.addAttributes([
                             .font: NSFont.systemFont(ofSize: 1.0),
                             .foregroundColor: NSColor.clear,
@@ -1301,7 +2220,18 @@ public struct QuickNotesMarkdownHelper: Sendable {
                             .paragraphStyle: collapsedSepStyle
                         ], range: fullRowLineRange)
                     } else {
-                        // Inactive data or header row: set foregroundColor: .clear and backgroundColor: .clear on rowRange, keeping font: systemFont(ofSize: 11.5, weight: .regular)
+                        // Inactive data or header row: keep 11.5pt .clear font while forcing single-line
+                        // truncation so wide Markdown rows never wrap invisible pipe syntax across lines.
+                        let inactiveRowStyle = NSMutableParagraphStyle()
+                        inactiveRowStyle.lineBreakMode = .byTruncatingTail
+                        inactiveRowStyle.minimumLineHeight = 24.0
+                        inactiveRowStyle.maximumLineHeight = 24.0
+                        inactiveRowStyle.lineSpacing = 0.0
+                        if rIdx == table.rowRanges.count - 1 {
+                            inactiveRowStyle.paragraphSpacing = 12.0
+                        }
+
+                        textStorage.addAttribute(.paragraphStyle, value: inactiveRowStyle, range: fullRowLineRange)
                         textStorage.addAttributes([
                             .font: typography.bodyFont(),
                             .foregroundColor: NSColor.clear,
@@ -1327,7 +2257,7 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
         let structuralRanges = fencedBlockRanges + tableBlockRanges + parsedBlocks.horizontalRules
 
-        // 5. Style line-level Markdown (Headings, Checklists, Quotes, Bullets)
+        // 5. Style line-level Markdown (Headings, Checklists, Quotes, Bullets, Ordered Lists)
         struct ParsedLine {
             let lineString: String
             let range: NSRange
@@ -1344,7 +2274,22 @@ public struct QuickNotesMarkdownHelper: Sendable {
             lines.append(ParsedLine(lineString: line, range: substringRange, trimmed: trimmedString, leadingSpaces: leadingWhitespaceCount))
         }
 
-        for line in lines {
+        let allLineStrings = lines.map(\.lineString)
+
+        func applyListParagraphStyle(for parsedList: ParsedListLine, markerFont: NSFont, lineRange: NSRange) {
+            let baseIndent = CGFloat(parsedList.indentLevel) * 14.0
+            let leadingWidth = (parsedList.leadingIndent as NSString).size(withAttributes: [.font: typography.bodyFont()]).width
+            let markerWidth = ((parsedList.rawMarker + " ") as NSString).size(withAttributes: [.font: markerFont]).width
+            let markerHangWidth = max(14.0, ceil(leadingWidth + markerWidth))
+
+            let listParagraph = NSMutableParagraphStyle()
+            listParagraph.lineSpacing = 2.5
+            listParagraph.firstLineHeadIndent = baseIndent
+            listParagraph.headIndent = baseIndent + markerHangWidth
+            textStorage.addAttribute(.paragraphStyle, value: listParagraph, range: lineRange)
+        }
+
+        for (lineIdx, line) in lines.enumerated() {
             let substringRange = line.range
             if structuralRanges.contains(where: { NSIntersectionRange($0, substringRange).length > 0 }) {
                 continue
@@ -1387,29 +2332,6 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: delimiterRange)
                 }
-            } else if trimmedString.hasPrefix("- [ ] ") {
-                let prefixRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 5)
-                textStorage.addAttributes([
-                    .foregroundColor: accentColor,
-                    .font: typography.monoFont(weight: .bold)
-                ], range: prefixRange)
-            } else if trimmedString.hasPrefix("- [x] ") || trimmedString.hasPrefix("- [X] ") {
-                let prefixRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 5)
-                textStorage.addAttributes([
-                    .foregroundColor: accentColor,
-                    .font: typography.monoFont(weight: .bold)
-                ], range: prefixRange)
-
-                let textStart = substringRange.location + leadingWhitespaceCount + 6
-                let textEnd = substringRange.location + substringRange.length
-                if textEnd > textStart {
-                    let restRange = NSRange(location: textStart, length: textEnd - textStart)
-                    textStorage.addAttributes([
-                        .foregroundColor: ink.secondary,
-                        .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                        .strikethroughColor: ink.secondary
-                    ], range: restRange)
-                }
             } else if trimmedString.hasPrefix("> ") || (trimmedString.hasPrefix(">") && trimmedString.count > 1) {
                 let quoteParagraph = NSMutableParagraphStyle()
                 quoteParagraph.lineSpacing = 2.5
@@ -1432,12 +2354,83 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 } else {
                     textStorage.addAttributes(hiddenSyntaxAttributes, range: delimiterRange)
                 }
-            } else if trimmedString.hasPrefix("- ") || trimmedString.hasPrefix("* ") {
-                let bulletRange = NSRange(location: substringRange.location + leadingWhitespaceCount, length: 1)
-                textStorage.addAttributes([
-                    .foregroundColor: accentColor,
-                    .font: typography.bodyFont(weight: .bold)
-                ], range: bulletRange)
+            } else {
+                let indentLevel = leadingIndentation(of: line.lineString).indentLevel
+                let prevSibling = previousSiblingLine(in: allLineStrings, before: lineIdx, indentLevel: indentLevel)
+                if let parsedList = parseListLine(line.lineString, previousLine: prevSibling) {
+                    let fullLineRange = nsString.lineRange(for: substringRange)
+                    switch parsedList.kind {
+                    case .checklist(_, let isChecked):
+                        let markerFont = typography.monoFont(weight: .bold)
+                        applyListParagraphStyle(for: parsedList, markerFont: markerFont, lineRange: fullLineRange)
+
+                        let prefixRange = NSRange(
+                            location: substringRange.location + parsedList.leadingWhitespaceCount,
+                            length: parsedList.markerUTF16Length
+                        )
+                        if lineActive {
+                            textStorage.addAttributes([
+                                .foregroundColor: accentColor,
+                                .font: markerFont
+                            ], range: prefixRange)
+                        } else {
+                            textStorage.addAttributes([
+                                .foregroundColor: NSColor.clear,
+                                .font: markerFont,
+                                .purahChecklistState: NSNumber(value: isChecked)
+                            ], range: prefixRange)
+                        }
+
+                        if isChecked {
+                            let textStart = substringRange.location + parsedList.leadingWhitespaceCount + parsedList.prefixUTF16Length
+                            let textEnd = substringRange.location + substringRange.length
+                            if textEnd > textStart {
+                                let restRange = NSRange(location: textStart, length: textEnd - textStart)
+                                textStorage.addAttributes([
+                                    .foregroundColor: ink.secondary,
+                                    .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                                    .strikethroughColor: ink.secondary
+                                ], range: restRange)
+                            }
+                        }
+
+                    case .unordered:
+                        guard parsedList.hasTrailingSpace else { break }
+                        let markerFont = typography.bodyFont(weight: .bold)
+                        applyListParagraphStyle(for: parsedList, markerFont: markerFont, lineRange: fullLineRange)
+
+                        let bulletRange = NSRange(
+                            location: substringRange.location + parsedList.leadingWhitespaceCount,
+                            length: parsedList.markerUTF16Length
+                        )
+                        if lineActive {
+                            textStorage.addAttributes([
+                                .foregroundColor: accentColor,
+                                .font: markerFont
+                            ], range: bulletRange)
+                        } else {
+                            textStorage.addAttributes([
+                                .foregroundColor: NSColor.clear,
+                                .font: markerFont,
+                                .purahBulletLevel: NSNumber(value: parsedList.indentLevel)
+                            ], range: bulletRange)
+                        }
+
+                    case .ordered:
+                        guard parsedList.hasTrailingSpace else { break }
+                        let markerFont = typography.monoFont(weight: .semibold)
+                        applyListParagraphStyle(for: parsedList, markerFont: markerFont, lineRange: fullLineRange)
+
+                        let markerRange = NSRange(
+                            location: substringRange.location + parsedList.leadingWhitespaceCount,
+                            length: parsedList.markerUTF16Length
+                        )
+                        textStorage.addAttributes([
+                            .foregroundColor: accentColor,
+                            .font: markerFont
+                        ], range: markerRange)
+                    }
+                }
             }
         }
 
@@ -1613,6 +2606,34 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 let lineRange = trimmedLineRange(for: match.range)
                 let openRange = NSRange(location: match.range.location, length: 1)
                 let closeRange = NSRange(location: match.range.location + match.range.length - 1, length: 1)
+                if isLineActive(lineRange) {
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
+                    textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)
+                } else {
+                    textStorage.addAttributes(hiddenSyntaxAttributes, range: openRange)
+                    textStorage.addAttributes(hiddenSyntaxAttributes, range: closeRange)
+                }
+            }
+        }
+
+        if let strikethroughRegex {
+            let matches = strikethroughRegex.matches(in: string, range: fullRange)
+            for match in matches {
+                if intersectsInlineCode(match.range) {
+                    continue
+                }
+                guard match.range.length >= 4 else { continue }
+                let contentRange = NSRange(location: match.range.location + 2, length: match.range.length - 4)
+                if contentRange.length > 0 {
+                    textStorage.addAttributes([
+                        .foregroundColor: ink.secondary,
+                        .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                        .strikethroughColor: ink.secondary
+                    ], range: contentRange)
+                }
+                let lineRange = trimmedLineRange(for: match.range)
+                let openRange = NSRange(location: match.range.location, length: 2)
+                let closeRange = NSRange(location: match.range.location + match.range.length - 2, length: 2)
                 if isLineActive(lineRange) {
                     textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: openRange)
                     textStorage.addAttribute(.foregroundColor, value: ink.secondary, range: closeRange)

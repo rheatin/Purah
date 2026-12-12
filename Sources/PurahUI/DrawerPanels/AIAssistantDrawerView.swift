@@ -132,12 +132,18 @@ public struct AIAssistantSteppedDrawerView: View {
         let inlineToolsWidth = showsInlineTools ? 32 + 12 * scale : 0
         let contentW = max(drawerW - 30 - iconSize - 12 * scale - headerToolsWidth - inlineToolsWidth, 1)
         let previewItem = ClipboardItem(id: "ai-\(role.id)", type: .text(roleOutput))
+        let chipPreview = QuickNotesMarkdownHelper.inlinePreviewAttributedString(
+            from: roleOutput,
+            fontSize: font,
+            ink: ink,
+            accentColor: roleColor.adaptiveInk(for: colorScheme)
+        )
         let isPreviewAvailable: Bool = {
             guard !isRoleRunning, !roleOutput.isEmpty else { return false }
             // The arithmetic estimate is only the pre-measurement fallback.
             // Once SwiftUI reports the content column's real width, use that.
             return AIChipTextOverflow.isTruncated(
-                text: roleOutput,
+                text: chipPreview.plainText.isEmpty ? roleOutput : chipPreview.plainText,
                 width: measuredContentWidth ?? contentW,
                 font: previewFont,
                 lineSpacing: 2,
@@ -153,7 +159,9 @@ public struct AIAssistantSteppedDrawerView: View {
                     edge: edge,
                     palette: palette,
                     drawerWidth: drawerW,
-                    dwell: 0.4
+                    dwell: 0.4,
+                    prefersMarkdown: true,
+                    customTitle: role.title
                 )
             } else {
                 ClipboardHoverPreviewController.shared.hide(forItemId: "ai-\(role.id)")
@@ -254,10 +262,8 @@ public struct AIAssistantSteppedDrawerView: View {
                             }
                         } else if !roleOutput.isEmpty {
                             // Result Ready -> Click anywhere to copy!
-                            Text(roleOutput)
-                                .font(.system(size: font))
+                            Text(chipPreview.attributed)
                                 .lineSpacing(2)
-                                .foregroundColor(ink)
                                 .lineLimit(maxLines, reservesSpace: true)
                                 .truncationMode(.tail)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -339,7 +345,9 @@ public struct AIAssistantSteppedDrawerView: View {
                                     edge: edge,
                                     palette: palette,
                                     drawerWidth: drawerW,
-                                    store: context.store
+                                    store: context.store,
+                                    prefersMarkdown: true,
+                                    customTitle: role.title
                                 )
                             } label: {
                                 Image(systemName: isPreviewPinned ? "eye.slash" : "eye")
@@ -691,27 +699,15 @@ public struct AISlashSuggestionsPopupView: View {
                 }
             }
         }
-        // Solid, not a material. Floated over the source card this menu sits on
-        // top of role pills and an answer body, and 92% + `ultraThinMaterial`
-        // let all of it read through — the panel looked broken rather than
-        // floating.
-        .background(
-            ZStack {
-                shape.fill(tokens.surface1)
-                shape.fill(tokens.cardFill)
-                PurahMaterialGrainOverlay(
-                    texture: tokens.surfaceSpec.texture,
-                    themeId: tokens.themeId,
-                    isDark: tokens.isDark,
-                    intensityScale: 0.55
-                )
-                .clipShape(shape)
-            }
-        )
-        .overlay(
-            shape.strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-        )
-        .shadow(color: tokens.ambientShadow, radius: 14, x: 0, y: -4)
+        .clipShape(shape)
+        .background {
+            PurahMenuSurfaceBackground(
+                shape: shape,
+                tokens: tokens,
+                placement: .withinWindow
+            )
+            .shadow(color: tokens.ambientShadow, radius: 14, x: 0, y: -4)
+        }
     }
 
     private func suggestionRow(item: AISlashCommandItem, isSelected: Bool) -> some View {
@@ -838,7 +834,8 @@ public struct AISessionHistoryManagerView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+        return VStack(spacing: 8) {
             // Top Bar
             HStack(spacing: 6) {
                 // Search Field
@@ -966,25 +963,15 @@ public struct AISessionHistoryManagerView: View {
             }
         }
         .padding(8)
+        .clipShape(shape)
         .background {
-            let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-            ZStack {
-                shape.fill(tokens.surface1)
-                shape.fill(tokens.cardFill)
-                PurahMaterialGrainOverlay(
-                    texture: tokens.surfaceSpec.texture,
-                    themeId: tokens.themeId,
-                    isDark: tokens.isDark,
-                    intensityScale: 0.55
-                )
-                .clipShape(shape)
-            }
+            PurahMenuSurfaceBackground(
+                shape: shape,
+                tokens: tokens,
+                placement: .withinWindow
+            )
+            .shadow(color: tokens.ambientShadow, radius: 10, x: 0, y: 4)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-        )
-        .shadow(color: tokens.ambientShadow, radius: 10, x: 0, y: 4)
         .onAppear {
             if state.historySearchFocusNonce != 0 {
                 isHistorySearchFocused = true

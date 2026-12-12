@@ -1640,6 +1640,47 @@ public final class AIAssistantPluginState: Sendable {
         })
     }
 
+    /// Toggles a Markdown checklist line (`- [ ]` <-> `- [x]`) directly inside an assistant
+    /// message in the active session and persists the updated session.
+    public func toggleChecklistLine(at lineIndex: Int, inMessageId messageId: UUID, displayedText: String? = nil) {
+        guard let sessionId = activeSession?.id,
+              let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+              let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }) else {
+            return
+        }
+        let rawContent = sessions[sIdx].messages[mIdx].content
+        var rawLines = rawContent.components(separatedBy: "\n")
+
+        if rawLines.indices.contains(lineIndex),
+           let toggled = QuickNotesMarkdownHelper.togglingChecklist(in: rawLines[lineIndex]) {
+            let matchesDisplayed: Bool = {
+                guard let displayed = displayedText else { return true }
+                let displayedLines = displayed.components(separatedBy: "\n")
+                return displayedLines.indices.contains(lineIndex) && displayedLines[lineIndex] == rawLines[lineIndex]
+            }()
+            if matchesDisplayed {
+                rawLines[lineIndex] = toggled
+                sessions[sIdx].messages[mIdx].content = rawLines.joined(separator: "\n")
+                sessions[sIdx].updatedAt = Date()
+                repository.update(sessions[sIdx])
+                return
+            }
+        }
+
+        // Fallback when a stripped action fence shifted line indices: match the line text.
+        if let displayed = displayedText {
+            let displayedLines = displayed.components(separatedBy: "\n")
+            if displayedLines.indices.contains(lineIndex),
+               let matchIdx = rawLines.firstIndex(of: displayedLines[lineIndex]),
+               let toggled = QuickNotesMarkdownHelper.togglingChecklist(in: rawLines[matchIdx]) {
+                rawLines[matchIdx] = toggled
+                sessions[sIdx].messages[mIdx].content = rawLines.joined(separator: "\n")
+                sessions[sIdx].updatedAt = Date()
+                repository.update(sessions[sIdx])
+            }
+        }
+    }
+
     public func sendPrompt(
         _ prompt: String,
         quickAction: AIQuickActionType? = nil,
