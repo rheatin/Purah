@@ -162,8 +162,6 @@ public enum PurahPluginABISymbols {
     ]
 }
 
-// MARK: - C-ABI v1.1 Wire Models
-
 /// Wire representation of a pod's live activity state (`purahActivityState`).
 public enum PurahABIActivityState: String, Codable, Sendable, Equatable {
     case idle

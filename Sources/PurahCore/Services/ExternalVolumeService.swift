@@ -1,4 +1,3 @@
-// Sources/PurahCore/Services/ExternalVolumeService.swift
 import Foundation
 import AppKit
 import Observation
@@ -29,10 +28,6 @@ public struct ExternalVolumeItem: Identifiable, Sendable, Equatable {
     }
 }
 
-/// Event-driven tracker for mounted ejectable/removable non-boot volumes.
-///
-/// Observes `NSWorkspace.didMountNotification` / `didUnmountNotification` with
-/// zero polling timers.
 @Observable
 @MainActor
 public final class ExternalVolumeService {
@@ -56,8 +51,6 @@ public final class ExternalVolumeService {
         self.notificationCenter = notificationCenter
     }
 
-    /// Pure classification rule for whether a mounted volume belongs in the
-    /// external-volume eject strip.
     public nonisolated static func isExternalEjectableVolume(
         path: String,
         isRemovable: Bool,
@@ -126,7 +119,6 @@ public final class ExternalVolumeService {
         }.value
     }
 
-    /// Starts event-driven mount/unmount observation and performs one initial scan.
     public func startObserving() {
         refresh()
         guard observerTokens.isEmpty else { return }

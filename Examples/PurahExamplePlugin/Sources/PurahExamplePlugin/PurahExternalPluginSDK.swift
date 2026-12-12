@@ -805,8 +805,6 @@ public final class PurahHostBridge {
     }
 }
 
-// MARK: - Activity State & Themed Context Menu Wire Models (ABI v1.1)
-
 /// Live activity state returned from `purahActivityState`.
 /// `"working"` asks the host to render its rail sweep and suppress alerts.
 public enum PurahExternalActivityState: String, Codable, Sendable, Equatable {
@@ -2449,8 +2447,6 @@ private struct PurahExternalTactileButtonBody: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
     }
 }
-
-// MARK: - Deterministic Search Auto-Focus & Two-Tap Confirmation (ABI v1.1)
 
 /// Zero-dependency, zero-hit-test AppKit anchor placed behind a SwiftUI text
 /// field well to deterministically focus its embedded `NSTextField` inside

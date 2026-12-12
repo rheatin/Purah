@@ -20,8 +20,6 @@ extension HardwareVitalsDrawerView {
         let metric = state.processSortMetric
         let showsSearchBar = state.isProcessSearchPresented || !state.processSearchText.isEmpty
         let rawContentHeight = max(availableHeight - 14, 0)
-        // Subtract the search bar height ONLY when expanded so resting Procs
-        // budget and render geometry remain 100% unchanged.
         let contentHeight = max(
             rawContentHeight - (showsSearchBar ? (Self.processSearchBarHeight + 6) : 0),
             0

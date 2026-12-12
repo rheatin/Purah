@@ -1,12 +1,14 @@
-// Sources/PurahCore/Services/VitalsKeepAwakeService.swift
 import Foundation
 import Observation
 import os
 import IOKit.pwr_mgt
 
-/// Discriminated union representing the Keep Awake assertion state.
-/// Making the timer metadata part of `.timed` keeps illegal states
-/// (such as an expiry timestamp while `.off` or `.indefinite`) unrepresentable.
+public enum VitalsKeepAwakePreset: Sendable, Equatable {
+    case off
+    case minutes(Int)
+    case indefinite
+}
+
 public enum VitalsKeepAwakeMode: Codable, Sendable, Equatable {
     case off
     case indefinite
@@ -17,11 +19,6 @@ public enum VitalsKeepAwakeMode: Codable, Sendable, Equatable {
     }
 }
 
-/// Manages a user-idle display-sleep prevention assertion (`IOPMAssertion`).
-///
-/// The OS assertion driver is injectable so unit tests verify the full state
-/// machine and acquire/release balance without ever holding real macOS power
-/// assertions.
 @Observable
 @MainActor
 public final class VitalsKeepAwakeService {
@@ -66,15 +63,18 @@ public final class VitalsKeepAwakeService {
 
     @ObservationIgnored private let driver: AssertionDriver
     @ObservationIgnored private let nowProvider: @Sendable () -> Date
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let assertionLock = OSAllocatedUnfairLock<UInt32?>(initialState: nil)
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
 
     public init(
         driver: AssertionDriver = .live,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.driver = driver
         self.nowProvider = now
+        self.sleep = sleep
     }
 
     deinit {
@@ -87,30 +87,26 @@ public final class VitalsKeepAwakeService {
         }
     }
 
-    /// Idempotently activates Keep Awake for `minutes` (`.timed`), or
-    /// indefinitely when `minutes == nil`. Reusing an already-held OS assertion
-    /// prevents assertion leaks when switching presets.
-    public func setPreset(minutes: Int?) {
-        guard let minutes else {
+    public func apply(_ preset: VitalsKeepAwakePreset) {
+        switch preset {
+        case .off:
+            turnOff()
+        case .indefinite:
             cancelExpiryTask()
             guard ensureAssertionAcquired() else {
                 mode = .off
                 return
             }
             mode = .indefinite
-            return
+        case .minutes(let minutes):
+            guard minutes > 0 else {
+                turnOff()
+                return
+            }
+            setTimed(duration: TimeInterval(minutes) * 60.0, minutes: minutes)
         }
-
-        guard minutes > 0 else {
-            turnOff()
-            return
-        }
-
-        setTimed(duration: TimeInterval(minutes) * 60.0, minutes: minutes)
     }
 
-    /// Activates `.timed` for an explicit wall-clock `duration`. Used by
-    /// `setPreset(minutes:)` and directly by deterministic expiry tests.
     public func setTimed(duration: TimeInterval, minutes: Int) {
         guard duration.isFinite, duration > 0, minutes > 0 else {
             turnOff()
@@ -126,9 +122,10 @@ public final class VitalsKeepAwakeService {
         let expiresAt = nowProvider().addingTimeInterval(duration)
         mode = .timed(minutes: minutes, expiresAt: expiresAt)
 
+        let sleep = self.sleep
         expiryTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: .seconds(duration))
+                try await sleep(.seconds(duration))
             } catch {
                 return
             }
@@ -137,20 +134,16 @@ public final class VitalsKeepAwakeService {
         }
     }
 
-    /// Idempotently releases any held assertion, cancels pending expiry timers,
-    /// and transitions to `.off`.
     public func turnOff() {
         cancelExpiryTask()
         releaseAssertionIfHeld()
         mode = .off
     }
 
-    /// Guaranteed teardown hook invoked on app termination.
     public func shutdown() {
         turnOff()
     }
 
-    /// Remaining whole seconds while `.timed`, or `nil` when `.off` or `.indefinite`.
     public func remainingSeconds(now: Date = Date()) -> Int? {
         guard case .timed(_, let expiresAt) = mode else { return nil }
         return max(Int(ceil(expiresAt.timeIntervalSince(now))), 0)

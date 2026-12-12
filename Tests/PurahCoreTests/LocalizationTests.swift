@@ -190,8 +190,6 @@ struct LocalizationTests {
             // +6: Script Runway's per-action timeout selector and the bounded
             // output notice.
             // +5: two-tap destructive confirmation hints, tooltips, and DropShelf cleared toast.
-            // +2: Vitals battery upper/lower charge threshold alert copy.
-            // +44: Vitals Phase 1 Procs search/context menu, Power Keep Awake/Charge Alert, Net/Disk actions & settings.
             .traditionalChinese: 1239
         ]
 

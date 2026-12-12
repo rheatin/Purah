@@ -3,6 +3,7 @@ import Testing
 import Foundation
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 @testable import PurahCore
 @testable import PurahUI
 
@@ -609,8 +610,6 @@ struct ExternalPluginABITests {
         #expect(measurement.cacheBytes == 0)
     }
 
-    // MARK: - C-ABI v1.1 Capabilities & SDK Parity
-
     private final class ABIV11CallbackBox {
         nonisolated(unsafe) static var activityCString: UnsafeMutablePointer<CChar>?
         nonisolated(unsafe) static var menuItemsCString: UnsafeMutablePointer<CChar>?
@@ -806,7 +805,6 @@ struct ExternalPluginABITests {
         var deliveredToasts: [String] = []
         store.onAlertToast = { msg, _ in deliveredToasts.append(msg) }
 
-        // 1. Plugin without supportsAlerts cannot trigger alerts.
         let silentId = "com.test.abi.silent.\(UUID().uuidString.prefix(8))"
         let silentManifest = PurahPluginManifest(
             id: silentId,
@@ -836,7 +834,6 @@ struct ExternalPluginABITests {
         #expect(!store.isPodAlerting(podId: silentId))
         #expect(deliveredToasts.isEmpty)
 
-        // 2. Plugin declaring supportsAlerts == true activates, clears, and acknowledges cleanly.
         let alertId = "com.test.abi.alerting.\(UUID().uuidString.prefix(8))"
         let alertManifest = PurahPluginManifest(
             id: alertId,
@@ -889,7 +886,6 @@ struct ExternalPluginABITests {
         )
         #expect(!store.isPodAlerting(podId: alertId))
 
-        // Re-trigger bare alert and acknowledge via DynamicABIPodPlugin.acknowledgeAllAlerts
         PluginDynamicLoader.shared.handleExternalPluginAction(
             pluginId: alertId,
             action: "setAlert",
@@ -979,7 +975,6 @@ struct ExternalPluginABITests {
             PluginRegistry.shared.unregister(id: pluginId, store: store)
         }
 
-        // 1. Symbol-driven rail context menu actions
         let menuItems = [
             PurahABIMenuItem(id: "copy", title: "Copy Value", systemImage: "doc.on.doc"),
             PurahABIMenuItem(id: "sep-1", isSeparator: true),
@@ -1004,7 +999,6 @@ struct ExternalPluginABITests {
         #expect(ABIV11CallbackBox.receivedMenuActionIds == ["reset"])
         #expect(plugin.renderRevision == revisionBefore + 1)
 
-        // 2. Host bridge "showContextMenu" opens PurahContextMenuController and routes selection back
         let request = PurahABIShowContextMenuRequest(items: menuItems, x: 160, y: 320)
         let requestJSON = try #require(String(data: try JSONEncoder().encode(request), encoding: .utf8))
         PluginDynamicLoader.shared.handleExternalPluginAction(
@@ -1013,9 +1007,8 @@ struct ExternalPluginABITests {
             payload: requestJSON
         )
         #expect(PurahContextMenuController.shared.isVisible)
-        // Down arrow highlights first selectable item ("copy"), Return activates it.
-        #expect(PurahContextMenuController.shared.handleKeyCode(125))
-        #expect(PurahContextMenuController.shared.handleKeyCode(36))
+        #expect(PurahContextMenuController.shared.handleKeyCode(UInt16(kVK_DownArrow)))
+        #expect(PurahContextMenuController.shared.handleKeyCode(UInt16(kVK_Return)))
         #expect(!PurahContextMenuController.shared.isVisible)
         #expect(ABIV11CallbackBox.receivedMenuActionIds == ["reset", "copy"])
     }

@@ -51,9 +51,6 @@ extension HardwareVitalsDrawerView {
         let state = batteryState(metrics)
         let capacity = capacityWh(metrics)
         let showsFlow = showsPowerFlow(metrics)
-        // The battery instruments are fixed: bars, the ribbon, the flow
-        // columns, the control row and CAPACITY keep their natural height at
-        // every drawer size. The extra height belongs to the energy process list.
         let naturalContent = Self.scopeControlHeight
             + Self.powerControlRowHeight
             + Self.batteryBandNaturalHeight
@@ -272,7 +269,7 @@ extension HardwareVitalsDrawerView {
                 systemImage: "moon.zzz",
                 isSelected: mode == .off,
                 action: {
-                    keepAwakeService.turnOff()
+                    keepAwakeService.apply(.off)
                     SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 }
             )),
@@ -283,7 +280,7 @@ extension HardwareVitalsDrawerView {
                 systemImage: "timer",
                 isSelected: isTimedMinutes(15),
                 action: {
-                    keepAwakeService.setPreset(minutes: 15)
+                    keepAwakeService.apply(.minutes(15))
                     SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 }
             )),
@@ -293,7 +290,7 @@ extension HardwareVitalsDrawerView {
                 systemImage: "timer",
                 isSelected: isTimedMinutes(60),
                 action: {
-                    keepAwakeService.setPreset(minutes: 60)
+                    keepAwakeService.apply(.minutes(60))
                     SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 }
             )),
@@ -303,7 +300,7 @@ extension HardwareVitalsDrawerView {
                 systemImage: "timer",
                 isSelected: isTimedMinutes(180),
                 action: {
-                    keepAwakeService.setPreset(minutes: 180)
+                    keepAwakeService.apply(.minutes(180))
                     SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 }
             )),
@@ -313,7 +310,7 @@ extension HardwareVitalsDrawerView {
                 systemImage: "infinity",
                 isSelected: mode == .indefinite,
                 action: {
-                    keepAwakeService.setPreset(minutes: nil)
+                    keepAwakeService.apply(.indefinite)
                     SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 }
             ))

@@ -2,7 +2,6 @@ import Foundation
 import CoreWLAN
 import SystemConfiguration
 
-/// Reachability probe destination for the Vitals Net/Disk Wi-Fi band.
 public enum VitalsPingTarget: Codable, Sendable, Equatable, Hashable {
     case gateway
     case cloudflare
@@ -19,7 +18,6 @@ public enum VitalsPingTarget: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// Pure boundary sanitizer preventing flag/shell injection on ping targets.
 public enum VitalsPingHostValidator: Sendable {
     public static let maxByteLength = 128
 
@@ -31,10 +29,10 @@ public enum VitalsPingHostValidator: Sendable {
             return nil
         }
         for byte in trimmed.utf8 {
-            let isUpper = byte >= 0x41 && byte <= 0x5A
-            let isLower = byte >= 0x61 && byte <= 0x7A
-            let isDigit = byte >= 0x30 && byte <= 0x39
-            let isAllowedPunctuation = byte == 0x2E || byte == 0x3A || byte == 0x2D // . : -
+            let isUpper = byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")
+            let isLower = byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z")
+            let isDigit = byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")
+            let isAllowedPunctuation = byte == UInt8(ascii: ".") || byte == UInt8(ascii: ":") || byte == UInt8(ascii: "-")
             guard isUpper || isLower || isDigit || isAllowedPunctuation else {
                 return nil
             }
@@ -48,8 +46,6 @@ public enum VitalsPublicIPError: Error, Sendable, Equatable {
     case httpError(Int)
 }
 
-/// On-demand public IP lookup. Never polled automatically; invoked only on
-/// explicit user click with a strict 4-second timeout.
 public struct VitalsPublicIPFetcher: Sendable {
     public static let endpoint = URL(string: "https://api.ipify.org")!
     public static let timeoutSeconds: TimeInterval = 4.0

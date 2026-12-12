@@ -1,4 +1,3 @@
-// Tests/PurahCoreTests/VitalsPhase1InteractiveTests.swift
 import AppKit
 import Foundation
 import os
@@ -44,8 +43,6 @@ struct VitalsPhase1CoreTests {
         var released: [UInt32] { lock.withLock(\.released) }
     }
 
-    // MARK: - 1. VitalsKeepAwakeService
-
     @Test("Keep Awake state machine transitions off -> timed -> indefinite -> off with balanced acquire/release")
     func testKeepAwakeStateMachineAndAssertionBalance() {
         let tracker = MockAssertionTracker()
@@ -57,8 +54,7 @@ struct VitalsPhase1CoreTests {
         #expect(service.remainingSeconds(now: fixedNow) == nil)
         #expect(tracker.acquired.isEmpty)
 
-        // Transition off -> timed(15m): acquires once.
-        service.setPreset(minutes: 15)
+        service.apply(.minutes(15))
         #expect(service.isActive)
         #expect(service.mode == .timed(minutes: 15, expiresAt: fixedNow.addingTimeInterval(900)))
         #expect(service.remainingSeconds(now: fixedNow) == 900)
@@ -66,24 +62,21 @@ struct VitalsPhase1CoreTests {
         #expect(tracker.acquired == [100])
         #expect(tracker.released.isEmpty)
 
-        // Switching timed -> indefinite reuses the existing OS assertion (no leak / no double acquire).
-        service.setPreset(minutes: nil)
+        service.apply(.indefinite)
         #expect(service.mode == .indefinite)
         #expect(service.isActive)
         #expect(service.remainingSeconds(now: fixedNow) == nil)
         #expect(tracker.acquired == [100])
         #expect(tracker.released.isEmpty)
 
-        // Idempotent turnOff releases once.
-        service.turnOff()
+        service.apply(.off)
         service.turnOff()
         #expect(service.mode == .off)
         #expect(!service.isActive)
         #expect(tracker.acquired == [100])
         #expect(tracker.released == [100])
 
-        // Re-acquiring after turnOff allocates a fresh assertion and shutdown releases it.
-        service.setPreset(minutes: 60)
+        service.apply(.minutes(60))
         #expect(tracker.acquired == [100, 101])
         service.shutdown()
         #expect(service.mode == .off)
@@ -93,20 +86,40 @@ struct VitalsPhase1CoreTests {
     @Test("Keep Awake timed mode auto-disarms and releases assertion upon expiry")
     func testKeepAwakeTimedExpiryAutoDisarm() async throws {
         let tracker = MockAssertionTracker()
-        let service = VitalsKeepAwakeService(driver: tracker.driver)
+        let (sleepEntered, sleepEnteredCont) = AsyncStream<Duration>.makeStream()
+        let (releaseSleep, releaseSleepCont) = AsyncStream<Void>.makeStream()
+        let (assertionReleased, assertionReleasedCont) = AsyncStream<UInt32>.makeStream()
 
-        service.setTimed(duration: 0.04, minutes: 1)
+        let baseDriver = tracker.driver
+        let observingDriver = VitalsKeepAwakeService.AssertionDriver(
+            acquire: baseDriver.acquire,
+            release: { id in
+                baseDriver.release(id)
+                assertionReleasedCont.yield(id)
+            }
+        )
+        let service = VitalsKeepAwakeService(
+            driver: observingDriver,
+            sleep: { duration in
+                sleepEnteredCont.yield(duration)
+                var iterator = releaseSleep.makeAsyncIterator()
+                _ = await iterator.next()
+                try Task.checkCancellation()
+            }
+        )
+
+        service.apply(.minutes(1))
+        var enteredIterator = sleepEntered.makeAsyncIterator()
+        let requestedDuration = await enteredIterator.next()
+        #expect(requestedDuration == .seconds(60))
         #expect(service.isActive)
         #expect(tracker.acquired.count == 1)
         #expect(tracker.released.isEmpty)
 
-        // Yield across bounded iterations rather than a wall-clock deadline so
-        // synchronous MainActor bitmap render tests running in parallel never
-        // expire the budget before `expiryTask` gets its MainActor turn.
-        for _ in 0..<50 {
-            if !service.isActive { break }
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        releaseSleepCont.yield(())
+        var releasedIterator = assertionReleased.makeAsyncIterator()
+        _ = await releasedIterator.next()
+
         #expect(service.mode == .off)
         #expect(!service.isActive)
         #expect(tracker.released == tracker.acquired)
@@ -118,13 +131,11 @@ struct VitalsPhase1CoreTests {
         tracker.lock.withLock { $0.shouldFailAcquire = true }
         let service = VitalsKeepAwakeService(driver: tracker.driver)
 
-        service.setPreset(minutes: nil)
+        service.apply(.indefinite)
         #expect(service.mode == .off)
         #expect(tracker.acquired.isEmpty)
         #expect(tracker.released.isEmpty)
     }
-
-    // MARK: - 2. BatteryThresholdEvaluator & Store Alert Cascade
 
     @Test("BatteryThresholdEvaluator respects charging direction, battery presence, and toggle flags")
     func testBatteryThresholdEvaluator() {
@@ -135,21 +146,17 @@ struct VitalsPhase1CoreTests {
             lowerPercent: 20
         )
 
-        // Desktop / no battery never breaches.
         #expect(BatteryThresholdEvaluator.breach(level: 95, isCharging: true, hasBattery: false, config: bothEnabled) == nil)
         #expect(BatteryThresholdEvaluator.breach(level: 10, isCharging: false, hasBattery: false, config: bothEnabled) == nil)
 
-        // Upper breach only when charging AND level >= upperPercent.
         #expect(BatteryThresholdEvaluator.breach(level: 79, isCharging: true, hasBattery: true, config: bothEnabled) == nil)
         #expect(BatteryThresholdEvaluator.breach(level: 80, isCharging: true, hasBattery: true, config: bothEnabled) == .upperReached(80))
         #expect(BatteryThresholdEvaluator.breach(level: 92, isCharging: false, hasBattery: true, config: bothEnabled) == nil)
 
-        // Lower breach only when NOT charging AND level <= lowerPercent.
         #expect(BatteryThresholdEvaluator.breach(level: 21, isCharging: false, hasBattery: true, config: bothEnabled) == nil)
         #expect(BatteryThresholdEvaluator.breach(level: 20, isCharging: false, hasBattery: true, config: bothEnabled) == .lowerReached(20))
         #expect(BatteryThresholdEvaluator.breach(level: 15, isCharging: true, hasBattery: true, config: bothEnabled) == nil)
 
-        // Disabled toggles produce no breach.
         let disabled = BatteryChargeAlertConfig(isUpperEnabled: false, upperPercent: 80, isLowerEnabled: false, lowerPercent: 20)
         #expect(BatteryThresholdEvaluator.breach(level: 95, isCharging: true, hasBattery: true, config: disabled) == nil)
         #expect(BatteryThresholdEvaluator.breach(level: 5, isCharging: false, hasBattery: true, config: disabled) == nil)
@@ -186,7 +193,6 @@ struct VitalsPhase1CoreTests {
         store.evaluateAlertDeliveries()
         #expect(deliveredMessages.contains(where: { $0.contains("85") }))
 
-        // Unplugging clears the upper breach so pod is no longer alerting.
         store._vitalsMetricsOverride = HardwareVitalsInfo(
             cpuUsage: 0.1,
             gpuUsage: 0.1,
@@ -198,7 +204,6 @@ struct VitalsPhase1CoreTests {
         store.evaluateAlertDeliveries()
         #expect(!store.isPodAlerting(podId: "vitals"))
 
-        // Dropping to 18% on battery raises lower breach and delivers a new toast.
         store._vitalsMetricsOverride = HardwareVitalsInfo(
             cpuUsage: 0.1,
             gpuUsage: 0.1,
@@ -212,8 +217,6 @@ struct VitalsPhase1CoreTests {
         #expect(deliveredMessages.contains(where: { $0.contains("18") }))
     }
 
-    // MARK: - 3. Ping Host Sanitizer, VPN Filter & Public IP Fetcher
-
     @Test("VitalsPingHostValidator accepts valid hosts and rejects injection attempts")
     func testPingHostValidator() {
         #expect(VitalsPingHostValidator.sanitize("1.1.1.1") == "1.1.1.1")
@@ -222,7 +225,6 @@ struct VitalsPhase1CoreTests {
         #expect(VitalsPingHostValidator.sanitize("2001:4860:4860::8888") == "2001:4860:4860::8888")
         #expect(VitalsPingHostValidator.sanitize("my-router.local") == "my-router.local")
 
-        // Rejects empty, leading flag injection, spaces, shell metacharacters, and oversize inputs.
         #expect(VitalsPingHostValidator.sanitize("") == nil)
         #expect(VitalsPingHostValidator.sanitize("   ") == nil)
         #expect(VitalsPingHostValidator.sanitize("-f") == nil)
@@ -246,21 +248,17 @@ struct VitalsPhase1CoreTests {
 
     @Test("VitalsVPNDetector filters idle link-local utun addresses and detects active VPN tunnels")
     func testVPNDetectorNonLinkLocalFilter() {
-        // Idle macOS utun0..3 with fe80:: link-local IPv6 must NOT trigger VPN pill.
         let linkLocalV6: [UInt8] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
         #expect(!VitalsVPNDetector.isActiveVPNIPv6(interfaceName: "utun0", isUp: true, isLoopback: false, addressBytes: linkLocalV6))
 
-        // Global IPv6 on utun4 or ipsec0 triggers VPN detection.
         let globalV6: [UInt8] = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
         #expect(VitalsVPNDetector.isActiveVPNIPv6(interfaceName: "utun4", isUp: true, isLoopback: false, addressBytes: globalV6))
         #expect(VitalsVPNDetector.isActiveVPNIPv6(interfaceName: "ipsec0", isUp: true, isLoopback: false, addressBytes: globalV6))
 
-        // Loopback / unspecified IPv6 and non-VPN en0 must not trigger.
         let loopbackV6: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
         #expect(!VitalsVPNDetector.isActiveVPNIPv6(interfaceName: "utun1", isUp: true, isLoopback: false, addressBytes: loopbackV6))
         #expect(!VitalsVPNDetector.isActiveVPNIPv6(interfaceName: "en0", isUp: true, isLoopback: false, addressBytes: globalV6))
 
-        // IPv4: routable tunnel IP triggers; link-local 169.254.* and 127.* and down interfaces do not.
         #expect(VitalsVPNDetector.isActiveVPNIPv4(interfaceName: "utun3", isUp: true, isLoopback: false, ipAddress: "10.8.0.2"))
         #expect(VitalsVPNDetector.isActiveVPNIPv4(interfaceName: "ppp0", isUp: true, isLoopback: false, ipAddress: "100.64.0.1"))
         #expect(!VitalsVPNDetector.isActiveVPNIPv4(interfaceName: "utun3", isUp: true, isLoopback: false, ipAddress: "169.254.12.3"))
@@ -285,8 +283,6 @@ struct VitalsPhase1CoreTests {
             _ = try await maliciousFetcher.fetch()
         }
     }
-
-    // MARK: - 4. ExternalVolumeService
 
     @Test("ExternalVolumeService filters boot/internal volumes and supports event-driven refresh and mock eject")
     func testExternalVolumeServiceFilteringAndEject() async throws {
@@ -342,8 +338,6 @@ struct VitalsPhase1CoreTests {
 @MainActor
 struct VitalsPhase1UITests {
 
-    // MARK: - 5. Process Search, Context Menu, Persistence & Drawer Renders
-
     @Test("Process search filters by fuzzy name and PID, and SIGKILL removes frozen process")
     func testProcessSearchFilteringAndFrozenRemoval() {
         let suite = TestDefaults.uniqueName("vitals_phase1_proc_search")
@@ -360,24 +354,19 @@ struct VitalsPhase1UITests {
             ProcessInfoItem(id: 8831, name: "Safari", cpuPercent: 5.5, memoryPercent: 3.0, memoryMB: 1_400)
         ]
 
-        // Empty query returns all processes unchanged.
         #expect(state.filteredProcesses(live: sample).map(\.id) == [1, 4210, 5192, 8831])
 
-        // Name fuzzy search.
         state.processSearchText = "xcd"
         #expect(state.filteredProcesses(live: sample).map(\.id) == [4210])
 
-        // PID search.
         state.processSearchText = "8831"
         #expect(state.filteredProcesses(live: sample).map(\.id) == [8831])
 
-        // Pause + frozen removal on force kill.
         state.clearProcessSearch()
         state.toggleProcessListPause(currentProcesses: sample)
         state.removeFrozenProcess(pid: 4210)
         #expect(state.displayedProcesses(live: []).map(\.id) == [1, 5192, 8831])
 
-        // Context menu omits signals for PID 1 and exposes Copy, Reveal, SIGTERM, and destructive SIGKILL for PID > 1.
         let store = PurahWorkspaceStore(userDefaults: defaults)
         let drawer = HardwareVitalsDrawerView(state: state, store: store)
 
@@ -424,13 +413,11 @@ struct VitalsPhase1UITests {
         #expect(reloaded.customPingHost == "dns.google")
         #expect(reloaded.pingTarget == .custom("dns.google"))
 
-        // Public IP starts idle and only loads on explicit fetch.
         #expect(state.publicIPState == .idle)
         let mockFetcher = VitalsPublicIPFetcher { _ in "198.51.100.77" }
         await state.fetchPublicIP(using: mockFetcher)
         #expect(state.publicIPState == .loaded("198.51.100.77"))
 
-        // Reset shared Wi-Fi target back to default after test.
         VitalsWiFiService.shared.setPingTarget(.cloudflare)
     }
 
@@ -493,7 +480,7 @@ struct VitalsPhase1UITests {
             driver: .init(acquire: { _ in 42 }, release: { _ in })
         )
         defer { mockKeepAwake.shutdown() }
-        mockKeepAwake.setPreset(minutes: 60)
+        mockKeepAwake.apply(.minutes(60))
 
         let mockVolumes = ExternalVolumeService(
             volumeProvider: {
@@ -518,7 +505,6 @@ struct VitalsPhase1UITests {
             ProcessInfoItem(id: 303, name: "Terminal", cpuPercent: 3.1, memoryPercent: 0.4, memoryMB: 180)
         ]
 
-        // 1. Procs tab: resting vs search expanded + filtered.
         state.dashboardTab = .processes
         state.clearProcessSearch()
         let procsResting = try render(HardwareVitalsDrawerView(
@@ -543,7 +529,6 @@ struct VitalsPhase1UITests {
         #expect(differingPixelCount(procsResting, procsSearching) > 100)
         state.clearProcessSearch()
 
-        // 2. Power tab: laptop (Keep Awake + Charge Alert) & desktop (Keep Awake).
         state.dashboardTab = .power
         state.setBatteryAlertConfig(BatteryChargeAlertConfig(isUpperEnabled: true, upperPercent: 80, isLowerEnabled: true, lowerPercent: 20))
         let powerLaptop = try render(HardwareVitalsDrawerView(
@@ -564,7 +549,6 @@ struct VitalsPhase1UITests {
         ))
         #expect(inkPixelCount(powerDesktop) > 400)
 
-        // 3. Net/Disk tab: resting height is preserved at 378pt, and external volume strip + public IP render cleanly.
         #expect(HardwareVitalsDrawerView.ioContentNaturalHeight == 378)
         state.dashboardTab = .io
         state.publicIPState = .loaded("203.0.113.9")

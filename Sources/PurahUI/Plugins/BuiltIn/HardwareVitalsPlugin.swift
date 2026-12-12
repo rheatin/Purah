@@ -599,7 +599,6 @@ public struct VitalsPluginSettingsView: View {
                 }
             }
 
-            // Card: Power & Network Interactive Controls (Battery Charge Alerts & Custom Ping Host)
             PurahPluginSettingsCard(
                 title: "vitals.settings.controls.title".localized,
                 subtitle: "vitals.settings.controls.subtitle".localized,
@@ -607,7 +606,6 @@ public struct VitalsPluginSettingsView: View {
                 iconColor: tokens.successAccent
             ) {
                 VStack(alignment: .leading, spacing: 10) {
-                    // Upper Charge Limit Alert
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("vitals.power.chargeAlert.upper".localized)
@@ -661,7 +659,6 @@ public struct VitalsPluginSettingsView: View {
                         }
                     }
 
-                    // Low Battery Alert
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("vitals.power.chargeAlert.lower".localized)
@@ -715,7 +712,6 @@ public struct VitalsPluginSettingsView: View {
                         }
                     }
 
-                    // Custom Ping Host
                     VStack(alignment: .leading, spacing: 5) {
                         Text("vitals.settings.ping.customHost".localized)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))

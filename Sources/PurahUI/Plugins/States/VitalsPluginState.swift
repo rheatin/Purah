@@ -37,10 +37,8 @@ public final class VitalsPluginState: Sendable {
     /// jumping under the pointer. Intentionally never persisted to UserDefaults.
     public var isProcessListPaused: Bool = false
     public var frozenProcesses: [ProcessInfoItem] = []
-    /// Ephemeral inline search state for the Processes tab.
     public var isProcessSearchPresented: Bool = false
     public var processSearchText: String = ""
-    /// Ephemeral on-demand public IP lookup state (never polled automatically).
     public var publicIPState: VitalsPublicIPState = .idle
     /// One range per dashboard. A tab compares several metrics against the
     /// same window, so the range belongs to the page, not to each band.

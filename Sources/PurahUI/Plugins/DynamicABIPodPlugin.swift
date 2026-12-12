@@ -825,9 +825,6 @@ public func purahHostActionBridgeDispatcher(
 public final class DynamicABIPodPlugin: PurahPodPlugin {
     @ObservationIgnored public nonisolated let manifest: PurahPluginManifest
 
-    /// Bumped by the `"refresh"` host bridge action so SwiftUI re-reads rail
-    /// descriptors, colors, stepped chips, activity, and header slots without
-    /// rebuilding windows.
     public private(set) var renderRevision: UInt64 = 0
 
     @ObservationIgnored private let railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
@@ -853,13 +850,9 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     @ObservationIgnored private let dynamicBarColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
     @ObservationIgnored private let dynamicAccentColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
 
-    /// `purahActivityState() -> "idle" | "working"` — optional activity sweep state.
     @ObservationIgnored private let activityStateFn: (@convention(c) () -> UnsafePointer<CChar>?)?
-    /// `purahContextMenuItemsJSON(contextJSON) -> JSON` — optional rail/drawer context menu items.
     @ObservationIgnored private let contextMenuItemsJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    /// `purahOnContextMenuAction(contextJSON, actionId)` — clicked item callback.
     @ObservationIgnored private let onContextMenuActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
-    /// `purahAcknowledgeAllAlerts()` — notifies the plugin that the user acknowledged its alerts.
     @ObservationIgnored private let acknowledgeAllAlertsFn: (@convention(c) () -> Void)?
 
     /// `purahUpdateContext(view, contextJSON)` — pushes a new payload into a
@@ -1426,8 +1419,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         return hex.flatMap { Color(hex: $0) }
     }
 
-    // MARK: - Activity Sweep (ABI v1.1)
-
     public func activity(store: PurahWorkspaceStore) -> PurahPodActivity {
         _ = renderRevision
         guard let activityStateFn, let out = activityStateFn() else {
@@ -1437,8 +1428,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         return PurahABIActivityState.decode(raw)?.podActivity ?? .idle
     }
 
-    // MARK: - Alert Acknowledgment (ABI v1.1)
-
     public func acknowledgeAllAlerts(context: PurahPluginContext) {
         hostBridge.registerStore(context.store, for: manifest.id)
         hostBridge.clearTrackedAlerts(for: manifest.id)
@@ -1446,8 +1435,6 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         context.store.acknowledgeAllAlerts(forPodId: manifest.id)
         acknowledgeAllAlertsFn?()
     }
-
-    // MARK: - Custom Context Menu Actions (ABI v1.1)
 
     public func contextMenuActions(subItemId: String?, context: PurahPluginContext) -> [PurahMenuAction] {
         hostBridge.registerStore(context.store, for: manifest.id)

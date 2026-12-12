@@ -1,7 +1,5 @@
-// Sources/PurahCore/Services/BatteryThresholdEvaluator.swift
 import Foundation
 
-/// Persisted battery charge-bound alert configuration.
 public struct BatteryChargeAlertConfig: Codable, Sendable, Equatable {
     public var isUpperEnabled: Bool
     public var upperPercent: Int
@@ -29,7 +27,6 @@ public enum BatteryChargeBreach: Sendable, Equatable {
     case lowerReached(Int)
 }
 
-/// Pure boundary-free evaluator for battery upper/lower charge notifications.
 public enum BatteryThresholdEvaluator: Sendable {
     public static func breach(
         level: Int,

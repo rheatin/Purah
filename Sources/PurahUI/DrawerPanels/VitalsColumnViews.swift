@@ -798,8 +798,6 @@ struct VitalsThroughputBand: View {
     let valueFormatter: (Double) -> String
     let extra: AnyView?
     let onCycle: () -> Void
-    /// Optional interactive header accessory replacing the static `detail` text
-    /// without adding vertical height (e.g., Network copyable IP / VPN / Public IP).
     var headerDetailContent: AnyView? = nil
     /// Render/test seam: opens the readout on one row's bucket without a mouse.
     var previewHoveredRow: Int? = nil

@@ -2250,9 +2250,7 @@ public enum VitalsVPNDetector: Sendable {
     public static func isGlobalIPv6(addressBytes: [UInt8]) -> Bool {
         guard addressBytes.count == 16 else { return false }
         let firstByte = addressBytes[0]
-        // Reject link-local (fe80::/10) / site-local (fec0::/10) and multicast (ff00::/8).
         guard firstByte != 0xfe, firstByte != 0xff else { return false }
-        // Reject unspecified (::) and loopback (::1).
         let isZeroPrefix = addressBytes[0..<15].allSatisfy { $0 == 0 }
         if isZeroPrefix && (addressBytes[15] == 0 || addressBytes[15] == 1) {
             return false
