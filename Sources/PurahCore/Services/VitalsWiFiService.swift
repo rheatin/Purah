@@ -1,5 +1,89 @@
 import Foundation
 import CoreWLAN
+import SystemConfiguration
+
+public enum VitalsPingTarget: Codable, Sendable, Equatable, Hashable {
+    case gateway
+    case cloudflare
+    case alidns
+    case custom(String)
+
+    public var fixedHost: String? {
+        switch self {
+        case .gateway: return nil
+        case .cloudflare: return "1.1.1.1"
+        case .alidns: return "223.5.5.5"
+        case .custom(let host): return VitalsPingHostValidator.sanitize(host)
+        }
+    }
+}
+
+public enum VitalsPingHostValidator: Sendable {
+    public static let maxByteLength = 128
+
+    public static func sanitize(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.utf8.count <= maxByteLength,
+              !trimmed.hasPrefix("-") else {
+            return nil
+        }
+        for byte in trimmed.utf8 {
+            let isUpper = byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")
+            let isLower = byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z")
+            let isDigit = byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")
+            let isAllowedPunctuation = byte == UInt8(ascii: ".") || byte == UInt8(ascii: ":") || byte == UInt8(ascii: "-")
+            guard isUpper || isLower || isDigit || isAllowedPunctuation else {
+                return nil
+            }
+        }
+        return trimmed
+    }
+}
+
+public enum VitalsPublicIPError: Error, Sendable, Equatable {
+    case invalidResponse
+    case httpError(Int)
+}
+
+public struct VitalsPublicIPFetcher: Sendable {
+    public static let endpoint = URL(string: "https://api.ipify.org")!
+    public static let timeoutSeconds: TimeInterval = 4.0
+
+    private let loader: @Sendable (URL) async throws -> String
+
+    public init(loader: @escaping @Sendable (URL) async throws -> String) {
+        self.loader = loader
+    }
+
+    public static let live = VitalsPublicIPFetcher { url in
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeoutSeconds
+        config.timeoutIntervalForResource = timeoutSeconds
+        config.waitsForConnectivity = false
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        var request = URLRequest(url: url, timeoutInterval: timeoutSeconds)
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw VitalsPublicIPError.httpError(http.statusCode)
+        }
+        guard let raw = String(data: data, encoding: .utf8) else {
+            throw VitalsPublicIPError.invalidResponse
+        }
+        return raw
+    }
+
+    public func fetch() async throws -> String {
+        let raw = try await loader(Self.endpoint)
+        guard let sanitized = VitalsPingHostValidator.sanitize(raw) else {
+            throw VitalsPublicIPError.invalidResponse
+        }
+        return sanitized
+    }
+}
 
 public struct VitalsWiFiInfo: Sendable, Equatable {
     public var ssid: String
@@ -39,21 +123,37 @@ public final class VitalsWiFiService {
     public static let shared = VitalsWiFiService()
 
     public private(set) var info = VitalsWiFiInfo()
+    public private(set) var pingTarget: VitalsPingTarget = .cloudflare
 
     private var pingTask: Task<Void, Never>?
+    private var pingGeneration: UInt64 = 0
+
+    public func setPingTarget(_ target: VitalsPingTarget) {
+        guard pingTarget != target else { return }
+        pingTarget = target
+        info.latencyMs = nil
+        info.packetLossPercent = nil
+        if pingTask != nil {
+            stop()
+            start()
+        }
+    }
 
     public func start() {
         guard pingTask == nil else { return }
         refreshLink()
+        pingGeneration &+= 1
+        let generation = pingGeneration
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.pingOnce()
+                await self?.pingOnce(generation: generation)
                 try? await Task.sleep(for: .seconds(5))
             }
         }
     }
 
     public func stop() {
+        pingGeneration &+= 1
         pingTask?.cancel()
         pingTask = nil
     }
@@ -84,20 +184,56 @@ public final class VitalsWiFiService {
         }
     }
 
-    private func pingOnce() async {
-        guard !Task.isCancelled else { return }
+    public nonisolated static func defaultIPv4Gateway() -> String? {
+        guard let raw = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+              let router = raw["Router"] as? String else {
+            return nil
+        }
+        return VitalsPingHostValidator.sanitize(router)
+    }
+
+    public nonisolated static func resolveHost(
+        for target: VitalsPingTarget,
+        gatewayResolver: () -> String? = defaultIPv4Gateway
+    ) -> String? {
+        switch target {
+        case .gateway:
+            return gatewayResolver().flatMap(VitalsPingHostValidator.sanitize)
+        case .cloudflare:
+            return "1.1.1.1"
+        case .alidns:
+            return "223.5.5.5"
+        case .custom(let raw):
+            return VitalsPingHostValidator.sanitize(raw)
+        }
+    }
+
+    private func pingOnce(generation: UInt64) async {
+        guard !Task.isCancelled, pingGeneration == generation else { return }
+        let target = pingTarget
         let result = await Task.detached(priority: .utility) {
-            Self.runPing()
+            guard let host = Self.resolveHost(for: target) else {
+                return (latency: Double?.none, loss: Double?.none)
+            }
+            return Self.runPing(host: host)
         }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, pingGeneration == generation else { return }
         info.latencyMs = result.latency
         info.packetLossPercent = result.loss
     }
 
-    private nonisolated static func runPing() -> (latency: Double?, loss: Double?) {
+    private nonisolated static func runPing(host: String) -> (latency: Double?, loss: Double?) {
+        guard let safeHost = VitalsPingHostValidator.sanitize(host) else {
+            return (nil, nil)
+        }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/sbin/ping")
-        process.arguments = ["-c", "3", "-W", "1000", "-t", "2", "1.1.1.1"]
+        if safeHost.contains(":") {
+            process.executableURL = URL(fileURLWithPath: "/sbin/ping6")
+            process.arguments = ["-c", "3", "-i", "0.2", safeHost]
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/sbin/ping")
+            process.arguments = ["-c", "3", "-W", "1000", "-t", "2", safeHost]
+        }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice

@@ -3,6 +3,7 @@ import Testing
 import Foundation
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 @testable import PurahCore
 @testable import PurahUI
 
@@ -291,7 +292,9 @@ struct ExternalPluginABITests {
         // Actions the SDK can dispatch: `action: "<name>"` in PurahHostBridge.
         let actions = ["expand", "dismiss", "togglePin", "showToast",
                        "showWarning", "openSettings", "performHaptic",
-                       "requestLayoutRecalculation", "setDecomposed"]
+                       "requestLayoutRecalculation", "refresh", "setAlert",
+                       "clearAlert", "showContextMenu", "setDecomposed",
+                       "askAI", "handoff_send"]
         for action in actions {
             #expect(sdk.contains("action: \"\(action)\""),
                     "SDK no longer dispatches '\(action)' — update this list")
@@ -605,6 +608,409 @@ struct ExternalPluginABITests {
         let measurement = try #require(PluginStorageScanner.measure(pluginId: "sample-pod", roots: roots))
         #expect(measurement.dataBytes > 0)
         #expect(measurement.cacheBytes == 0)
+    }
+
+    private final class ABIV11CallbackBox {
+        nonisolated(unsafe) static var activityCString: UnsafeMutablePointer<CChar>?
+        nonisolated(unsafe) static var menuItemsCString: UnsafeMutablePointer<CChar>?
+        nonisolated(unsafe) static var lastMenuContextJSON: String?
+        nonisolated(unsafe) static var receivedMenuActionIds: [String] = []
+        nonisolated(unsafe) static var acknowledgeCallCount: Int = 0
+
+        static func reset() {
+            if let p = activityCString { free(p); activityCString = nil }
+            if let p = menuItemsCString { free(p); menuItemsCString = nil }
+            lastMenuContextJSON = nil
+            receivedMenuActionIds = []
+            acknowledgeCallCount = 0
+        }
+
+        static func setActivity(_ raw: String?) {
+            if let p = activityCString { free(p); activityCString = nil }
+            if let raw { activityCString = strdup(raw) }
+        }
+
+        static func setMenuItemsJSON(_ json: String?) {
+            if let p = menuItemsCString { free(p); menuItemsCString = nil }
+            if let json { menuItemsCString = strdup(json) }
+        }
+    }
+
+    private static let testActivityFn: @convention(c) () -> UnsafePointer<CChar>? = {
+        ABIV11CallbackBox.activityCString.map { UnsafePointer($0) }
+    }
+
+    private static let testMenuItemsFn: @convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>? = { ctxPtr in
+        ABIV11CallbackBox.lastMenuContextJSON = String(cString: ctxPtr)
+        return ABIV11CallbackBox.menuItemsCString.map { UnsafePointer($0) }
+    }
+
+    private static let testOnMenuActionFn: @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void = { ctxPtr, actionPtr in
+        ABIV11CallbackBox.lastMenuContextJSON = String(cString: ctxPtr)
+        ABIV11CallbackBox.receivedMenuActionIds.append(String(cString: actionPtr))
+    }
+
+    private static let testAcknowledgeAlertsFn: @convention(c) () -> Void = {
+        ABIV11CallbackBox.acknowledgeCallCount += 1
+    }
+
+    @MainActor
+    private static func makeTestContext(
+        pod: SlotPod,
+        store: PurahWorkspaceStore
+    ) -> PurahPluginContext {
+        PurahPluginContext(
+            pod: pod,
+            edge: .right,
+            railWidth: 8,
+            slotHeight: 140,
+            drawerWidth: 290,
+            isExpanded: true,
+            isPinned: false,
+            accentColor: .blue,
+            palette: ThemeManager.shared.palette,
+            store: store,
+            requestExpand: {},
+            requestDismiss: {},
+            togglePin: {}
+        )
+    }
+
+    @Test("ABI v1.1 registers additive optional symbols, capabilities, and SDK helpers")
+    func testABIV11SymbolAndSDKParity() throws {
+        let symbolNames = Set(PurahPluginABISymbols.all.map(\.name))
+        for symbol in [
+            PurahPluginABISymbols.activityState,
+            PurahPluginABISymbols.contextMenuItems,
+            PurahPluginABISymbols.onContextMenuAction,
+            PurahPluginABISymbols.acknowledgeAllAlerts
+        ] {
+            #expect(symbolNames.contains(symbol), "Missing ABI v1.1 symbol '\(symbol)'")
+        }
+
+        for capability in ["rail.activity", "rail.refresh", "alerts.pod", "contextMenu.custom"] {
+            #expect(PurahPluginABI.capabilities.contains(capability), "Missing capability '\(capability)'")
+        }
+
+        let hostSDK = try String(contentsOf: Self.hostSDKFile, encoding: .utf8)
+        let exampleSDK = try String(contentsOf: Self.sdkFile, encoding: .utf8)
+        #expect(hostSDK == exampleSDK)
+        for token in [
+            "struct PurahExternalMenuItem",
+            "func refresh(pluginId:",
+            "func setAlert(",
+            "func clearAlert(",
+            "func showContextMenu(",
+            "func purahExternalAutoFocusTextField(trigger: Int, selectAll: Bool = false)",
+            "struct PurahExternalTwoTapConfirmButton"
+        ] {
+            #expect(hostSDK.contains(token), "PurahExternalPluginSDK.swift is missing '\(token)'")
+        }
+    }
+
+    @Test("Bridge refresh action bumps @Observable renderRevision without rebuilding windows")
+    @MainActor
+    func testRefreshBumpsRenderRevisionWithoutWindowRebuild() {
+        let pluginId = "com.test.abi.refresh.\(UUID().uuidString.prefix(8))"
+        let store = PurahWorkspaceStore(userDefaults: TestDefaults.make("test_abi_refresh"))
+        let manifest = PurahPluginManifest(
+            id: pluginId,
+            displayName: "Refresh Test",
+            systemIcon: "arrow.clockwise",
+            description: "Tests lightweight push refresh",
+            defaultEdge: .right,
+            preferredZone: .glance,
+            defaultColorHex: "#00D1FF"
+        )
+        let plugin = DynamicABIPodPlugin(manifest: manifest)
+        let pod = manifest.makeDefaultSlotPod(isEnabled: true)
+        store.pods.append(pod)
+
+        PluginRegistry.shared.register(plugin, store: store)
+        PluginDynamicLoader.shared.registerStore(store, for: pluginId)
+        PluginDynamicLoader.shared.markLoadedForTesting(id: pluginId)
+        defer {
+            PluginDynamicLoader.shared.unmarkLoadedForTesting(id: pluginId)
+            PluginRegistry.shared.unregister(id: pluginId, store: store)
+        }
+
+        var rebuildCount = 0
+        store.onWindowsRebuildNeeded = { rebuildCount += 1 }
+        let context = Self.makeTestContext(pod: pod, store: store)
+
+        final class ObservationFlags: @unchecked Sendable {
+            private let lock = NSLock()
+            private var hit: Set<String> = []
+
+            func mark(_ key: String) {
+                lock.lock()
+                hit.insert(key)
+                lock.unlock()
+            }
+
+            func contains(_ key: String) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return hit.contains(key)
+            }
+        }
+
+        let startRevision = plugin.renderRevision
+        let flags = ObservationFlags()
+
+        withObservationTracking {
+            _ = plugin.railBarDescriptor(context: context)
+        } onChange: { flags.mark("rail") }
+        withObservationTracking {
+            _ = plugin.dynamicBarColor(context: context)
+        } onChange: { flags.mark("color") }
+        withObservationTracking {
+            _ = plugin.steppedItems(context: context)
+        } onChange: { flags.mark("stepped") }
+        withObservationTracking {
+            _ = plugin.activity(store: store)
+        } onChange: { flags.mark("activity") }
+        withObservationTracking {
+            _ = plugin.headerAccessory(context: context)
+        } onChange: { flags.mark("accessory") }
+        withObservationTracking {
+            _ = plugin.headerTrailingItems(context: context)
+        } onChange: { flags.mark("trailing") }
+
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: pluginId,
+            action: "refresh",
+            payload: nil
+        )
+
+        #expect(plugin.renderRevision == startRevision + 1)
+        #expect(rebuildCount == 0)
+        #expect(flags.contains("rail"))
+        #expect(flags.contains("color"))
+        #expect(flags.contains("stepped"))
+        #expect(flags.contains("activity"))
+        #expect(flags.contains("accessory"))
+        #expect(flags.contains("trailing"))
+    }
+
+    @Test("Bridge setAlert, clearAlert, and purahAcknowledgeAllAlerts honor supportsAlerts gate")
+    @MainActor
+    func testCompositePodAlertLifecycle() throws {
+        ABIV11CallbackBox.reset()
+        defer { ABIV11CallbackBox.reset() }
+
+        let store = PurahWorkspaceStore(userDefaults: TestDefaults.make("test_abi_alerts"))
+        store.isAlertMasterEnabled = true
+        store.alertChannels = Set(AlertChannel.allCases)
+        var deliveredToasts: [String] = []
+        store.onAlertToast = { msg, _ in deliveredToasts.append(msg) }
+
+        let silentId = "com.test.abi.silent.\(UUID().uuidString.prefix(8))"
+        let silentManifest = PurahPluginManifest(
+            id: silentId,
+            displayName: "Silent",
+            systemIcon: "bell.slash",
+            description: "No alerts declared",
+            defaultEdge: .right,
+            preferredZone: .glance,
+            defaultColorHex: "#888888",
+            supportsAlerts: false
+        )
+        let silentPlugin = DynamicABIPodPlugin(manifest: silentManifest)
+        store.pods.append(silentManifest.makeDefaultSlotPod(isEnabled: true))
+        PluginRegistry.shared.register(silentPlugin, store: store)
+        PluginDynamicLoader.shared.registerStore(store, for: silentId)
+        PluginDynamicLoader.shared.markLoadedForTesting(id: silentId)
+        defer {
+            PluginDynamicLoader.shared.unmarkLoadedForTesting(id: silentId)
+            PluginRegistry.shared.unregister(id: silentId, store: store)
+        }
+
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: silentId,
+            action: "setAlert",
+            payload: #"{"id":"a1","title":"Blocked","message":"Should not fire"}"#
+        )
+        #expect(!store.isPodAlerting(podId: silentId))
+        #expect(deliveredToasts.isEmpty)
+
+        let alertId = "com.test.abi.alerting.\(UUID().uuidString.prefix(8))"
+        let alertManifest = PurahPluginManifest(
+            id: alertId,
+            displayName: "Alerting",
+            systemIcon: "bell.fill",
+            description: "Declares supportsAlerts",
+            defaultEdge: .right,
+            preferredZone: .glance,
+            defaultColorHex: "#FF3B30",
+            supportsAlerts: true
+        )
+        let alertPlugin = DynamicABIPodPlugin(
+            manifest: alertManifest,
+            acknowledgeAllAlertsFn: Self.testAcknowledgeAlertsFn
+        )
+        let pod = alertManifest.makeDefaultSlotPod(isEnabled: true)
+        store.pods.append(pod)
+        PluginRegistry.shared.register(alertPlugin, store: store)
+        PluginDynamicLoader.shared.registerStore(store, for: alertId)
+        PluginDynamicLoader.shared.markLoadedForTesting(id: alertId)
+        defer {
+            PluginDynamicLoader.shared.unmarkLoadedForTesting(id: alertId)
+            PluginRegistry.shared.unregister(id: alertId, store: store)
+        }
+
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: alertId,
+            action: "setAlert",
+            payload: #"{"id":"cpu","title":"CPU","message":"98%"}"#
+        )
+        #expect(store.isPodAlerting(podId: alertId))
+        #expect(deliveredToasts == ["CPU: 98%"])
+
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: alertId,
+            action: "setAlert",
+            payload: #"{"id":"mem","title":"Memory","message":"95%"}"#
+        )
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: alertId,
+            action: "clearAlert",
+            payload: #"{"id":"cpu"}"#
+        )
+        #expect(store.isPodAlerting(podId: alertId))
+
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: alertId,
+            action: "clearAlert",
+            payload: #"{"id":"mem"}"#
+        )
+        #expect(!store.isPodAlerting(podId: alertId))
+
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: alertId,
+            action: "setAlert",
+            payload: nil
+        )
+        #expect(store.isPodAlerting(podId: alertId))
+
+        let context = Self.makeTestContext(pod: pod, store: store)
+        alertPlugin.acknowledgeAllAlerts(context: context)
+        #expect(!store.isPodAlerting(podId: alertId))
+        #expect(ABIV11CallbackBox.acknowledgeCallCount == 1)
+    }
+
+    @Test("purahActivityState bridges idle/working to PurahPodActivity with safe fallback")
+    @MainActor
+    func testActivityStateBridge() {
+        ABIV11CallbackBox.reset()
+        defer { ABIV11CallbackBox.reset() }
+
+        let store = PurahWorkspaceStore(userDefaults: TestDefaults.make("test_abi_activity"))
+        let manifest = PurahPluginManifest(
+            id: "com.test.abi.activity",
+            displayName: "Activity",
+            systemIcon: "waveform",
+            description: "Activity sweep test",
+            defaultEdge: .right,
+            preferredZone: .glance,
+            defaultColorHex: "#00D1FF"
+        )
+
+        let noSymbolPlugin = DynamicABIPodPlugin(manifest: manifest)
+        #expect(noSymbolPlugin.activity(store: store) == .idle)
+
+        let plugin = DynamicABIPodPlugin(
+            manifest: manifest,
+            activityStateFn: Self.testActivityFn
+        )
+
+        ABIV11CallbackBox.setActivity("working")
+        #expect(plugin.activity(store: store) == .working)
+
+        ABIV11CallbackBox.setActivity("idle")
+        #expect(plugin.activity(store: store) == .idle)
+
+        ABIV11CallbackBox.setActivity("\"working\"")
+        #expect(plugin.activity(store: store) == .working)
+
+        ABIV11CallbackBox.setActivity("unexpected-future-state")
+        #expect(plugin.activity(store: store) == .idle)
+
+        ABIV11CallbackBox.setActivity(nil)
+        #expect(plugin.activity(store: store) == .idle)
+    }
+
+    @Test("Context menu actions and showContextMenu bridge forward clicks to purahOnContextMenuAction")
+    @MainActor
+    func testContextMenuSymbolsAndBridgeAction() throws {
+        ABIV11CallbackBox.reset()
+        defer {
+            PurahContextMenuController.shared.dismiss()
+            ABIV11CallbackBox.reset()
+        }
+
+        let pluginId = "com.test.abi.menu.\(UUID().uuidString.prefix(8))"
+        let store = PurahWorkspaceStore(userDefaults: TestDefaults.make("test_abi_menu"))
+        let manifest = PurahPluginManifest(
+            id: pluginId,
+            displayName: "Menu Test",
+            systemIcon: "list.bullet",
+            description: "Context menu test",
+            defaultEdge: .right,
+            preferredZone: .glance,
+            defaultColorHex: "#00D1FF"
+        )
+        let plugin = DynamicABIPodPlugin(
+            manifest: manifest,
+            contextMenuItemsJSONFn: Self.testMenuItemsFn,
+            onContextMenuActionFn: Self.testOnMenuActionFn
+        )
+        let pod = manifest.makeDefaultSlotPod(isEnabled: true)
+        store.pods.append(pod)
+        PluginRegistry.shared.register(plugin, store: store)
+        PluginDynamicLoader.shared.registerStore(store, for: pluginId)
+        PluginDynamicLoader.shared.markLoadedForTesting(id: pluginId)
+        defer {
+            PluginDynamicLoader.shared.unmarkLoadedForTesting(id: pluginId)
+            PluginRegistry.shared.unregister(id: pluginId, store: store)
+        }
+
+        let menuItems = [
+            PurahABIMenuItem(id: "copy", title: "Copy Value", systemImage: "doc.on.doc"),
+            PurahABIMenuItem(id: "sep-1", isSeparator: true),
+            PurahABIMenuItem(id: "reset", title: "Reset", systemImage: "trash", isDestructive: true)
+        ]
+        let menuJSON = try #require(String(data: try JSONEncoder().encode(menuItems), encoding: .utf8))
+        ABIV11CallbackBox.setMenuItemsJSON(menuJSON)
+
+        let context = Self.makeTestContext(pod: pod, store: store)
+        let actions = plugin.contextMenuActions(subItemId: "chip-cpu", context: context)
+        #expect(actions.count == 2)
+        #expect(actions[0].id == "copy")
+        #expect(actions[0].title == "Copy Value")
+        #expect(actions[0].systemImage == "doc.on.doc")
+        #expect(!actions[0].isDestructive)
+        #expect(actions[1].id == "reset")
+        #expect(actions[1].isDestructive)
+        #expect(ABIV11CallbackBox.lastMenuContextJSON?.contains("\"subItemId\":\"chip-cpu\"") == true)
+
+        let revisionBefore = plugin.renderRevision
+        actions[1].action()
+        #expect(ABIV11CallbackBox.receivedMenuActionIds == ["reset"])
+        #expect(plugin.renderRevision == revisionBefore + 1)
+
+        let request = PurahABIShowContextMenuRequest(items: menuItems, x: 160, y: 320)
+        let requestJSON = try #require(String(data: try JSONEncoder().encode(request), encoding: .utf8))
+        PluginDynamicLoader.shared.handleExternalPluginAction(
+            pluginId: pluginId,
+            action: "showContextMenu",
+            payload: requestJSON
+        )
+        #expect(PurahContextMenuController.shared.isVisible)
+        #expect(PurahContextMenuController.shared.handleKeyCode(UInt16(kVK_DownArrow)))
+        #expect(PurahContextMenuController.shared.handleKeyCode(UInt16(kVK_Return)))
+        #expect(!PurahContextMenuController.shared.isVisible)
+        #expect(ABIV11CallbackBox.receivedMenuActionIds == ["reset", "copy"])
     }
 }
 

@@ -238,9 +238,14 @@ public struct HardwareVitalsDrawerView: View {
     /// Test seam for the process table, which otherwise needs a live kernel
     /// sample to render a row.
     let processesOverride: [ProcessInfoItem]?
+    let keepAwakeService: VitalsKeepAwakeService
+    let externalVolumeService: ExternalVolumeService
+    let publicIPFetcher: VitalsPublicIPFetcher
     @State private var overviewHover: VitalsOverviewHover?
     @State var hoveredBatteryCell: Int?
     @State var hoveredProcessID: Int32?
+    @State var processSearchFocusNonce: Int = 0
+    @FocusState var isProcessSearchFocused: Bool
 
     @Environment(\.colorScheme) var colorScheme
 
@@ -268,6 +273,9 @@ public struct HardwareVitalsDrawerView: View {
         self.batteryStateOverride = nil
         self.columnHoverPreviews = [:]
         self.processesOverride = nil
+        self.keepAwakeService = .shared
+        self.externalVolumeService = .shared
+        self.publicIPFetcher = .live
     }
 
     /// Test seam: a drawer reads one service instance, so a probe-injected
@@ -276,7 +284,10 @@ public struct HardwareVitalsDrawerView: View {
     init(
         state: VitalsPluginState,
         store: PurahWorkspaceStore,
-        service: HardwareVitalsService
+        service: HardwareVitalsService,
+        keepAwakeService: VitalsKeepAwakeService? = nil,
+        externalVolumeService: ExternalVolumeService? = nil,
+        publicIPFetcher: VitalsPublicIPFetcher = .live
     ) {
         self.state = state
         self.store = store
@@ -288,6 +299,14 @@ public struct HardwareVitalsDrawerView: View {
         self.batteryStateOverride = nil
         self.columnHoverPreviews = [:]
         self.processesOverride = nil
+        self.keepAwakeService = keepAwakeService ?? VitalsKeepAwakeService(
+            driver: .init(acquire: { _ in 1 }, release: { _ in })
+        )
+        self.externalVolumeService = externalVolumeService ?? ExternalVolumeService(
+            volumeProvider: { [] },
+            notificationCenter: NotificationCenter()
+        )
+        self.publicIPFetcher = publicIPFetcher
     }
 
     /// Test seam for render harnesses that need a fixed curve (for example a
@@ -302,7 +321,10 @@ public struct HardwareVitalsDrawerView: View {
         renderNow: Date? = nil,
         batteryStateOverride: [VitalsHistoryPoint]? = nil,
         columnHoverPreviews: [VitalsMetricType: Int] = [:],
-        processesOverride: [ProcessInfoItem]? = nil
+        processesOverride: [ProcessInfoItem]? = nil,
+        keepAwakeService: VitalsKeepAwakeService? = nil,
+        externalVolumeService: ExternalVolumeService? = nil,
+        publicIPFetcher: VitalsPublicIPFetcher = .live
     ) {
         self.state = state
         self.store = store
@@ -314,6 +336,14 @@ public struct HardwareVitalsDrawerView: View {
         self.batteryStateOverride = batteryStateOverride
         self.columnHoverPreviews = columnHoverPreviews
         self.processesOverride = processesOverride
+        self.keepAwakeService = keepAwakeService ?? VitalsKeepAwakeService(
+            driver: .init(acquire: { _ in 1 }, release: { _ in })
+        )
+        self.externalVolumeService = externalVolumeService ?? ExternalVolumeService(
+            volumeProvider: { [] },
+            notificationCenter: NotificationCenter()
+        )
+        self.publicIPFetcher = publicIPFetcher
     }
 
     private func columnBuckets(
@@ -514,6 +544,7 @@ public struct HardwareVitalsDrawerView: View {
             vitals.isDrawerVisible = true
             state.mount(store: store)
             vitals.startMonitoring(interval: TimeInterval(state.samplingIntervalSeconds))
+            externalVolumeService.startObserving()
             // Every tab now has a process list under its instruments, so the
             // drawer keeps one process sample warm while it is on screen.
             let shouldSampleProcesses = !state.isProcessListPaused
@@ -522,6 +553,9 @@ public struct HardwareVitalsDrawerView: View {
         }
         .onDisappear {
             vitals.isDrawerVisible = false
+            externalVolumeService.stopObserving()
+            processSearchFocusNonce = 0
+            state.clearProcessSearch()
             state.resumeProcessList()
             vitals.setProcessesTabVisible(false)
         }
@@ -1289,6 +1323,7 @@ public struct HardwareVitalsDrawerView: View {
     /// rather than as a tinted background.
     func vitalsTile<Content: View>(
         tint: Color?,
+        clipsContent: Bool = true,
         @ViewBuilder content: () -> Content
     ) -> some View {
         let radius = CGFloat(tokens.geometry.cardRadius)
@@ -1302,12 +1337,19 @@ public struct HardwareVitalsDrawerView: View {
         let hasBorderPass = spec.cardStrokes.contains { $0.colorRole == .border }
         let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .elevatedCard)
 
-        return content()
+        let bodyContent = content()
             // Fill the frame the call site set, so the tile's fill and stroke
             // cover the whole slot rather than only the content's natural
             // height. Every call site gives the tile an explicit height.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipShape(shape)
+
+        return Group {
+            if clipsContent {
+                bodyContent.clipShape(shape)
+            } else {
+                bodyContent
+            }
+        }
             .background {
                 ZStack {
                     PurahSeatedShadowStackBackground(
@@ -1812,11 +1854,14 @@ public struct HardwareVitalsDrawerView: View {
         let netDomain = throughputDomain([downBuckets, upBuckets])
         let diskDomain = throughputDomain([readBuckets, writeBuckets])
         let rateFormatter: (Double) -> String = { formatSpeed($0) }
+        let externalVolumes = externalVolumeService.volumes
+        let effectiveIONaturalHeight = Self.ioContentNaturalHeight
+            + (externalVolumes.isEmpty ? 0 : Self.externalVolumeStripHeight + Self.vitalsTileGap)
         // The plots keep their natural height; surplus height goes to the
         // network process list below them.
         let split = VitalsTabLayout.split(
             available: availableHeight - 12,
-            naturalContent: Self.ioContentNaturalHeight
+            naturalContent: effectiveIONaturalHeight
         )
 
         let instruments = VStack(spacing: Self.vitalsTileGap) {
@@ -1861,7 +1906,8 @@ public struct HardwareVitalsDrawerView: View {
                     rangeFooter: "",
                     valueFormatter: rateFormatter,
                     extra: nil,
-                    onCycle: { cycleScope(for: .io) }
+                    onCycle: { cycleScope(for: .io) },
+                    headerDetailContent: AnyView(networkHeaderDetail(metrics: metrics, netColor: netColor))
                 )
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -1869,10 +1915,11 @@ public struct HardwareVitalsDrawerView: View {
                 .frame(height: Self.networkBandNaturalHeight, alignment: .topLeading)
             }
 
-            vitalsTile(tint: netColor) {
+            vitalsTile(tint: netColor, clipsContent: false) {
                 wifiBand(metrics: metrics, netColor: netColor, grid: downBuckets)
                     .frame(height: Self.wifiBandNaturalHeight, alignment: .topLeading)
             }
+            .zIndex(10)
 
             vitalsTile(tint: diskColor) {
                 VitalsThroughputBand(
@@ -1927,6 +1974,13 @@ public struct HardwareVitalsDrawerView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.diskBandNaturalHeight, alignment: .topLeading)
             }
+
+            if !externalVolumes.isEmpty {
+                vitalsTile(tint: diskColor) {
+                    externalVolumeStrip(volumes: externalVolumes, diskColor: diskColor)
+                        .frame(height: Self.externalVolumeStripHeight, alignment: .leading)
+                }
+            }
         }
         .frame(height: split.content, alignment: .top)
 
@@ -1947,13 +2001,236 @@ public struct HardwareVitalsDrawerView: View {
     private static let networkBandNaturalHeight: CGFloat = 122
     private static let diskBandNaturalHeight: CGFloat = 148
     private static let wifiBandNaturalHeight: CGFloat = 72
+    static let externalVolumeStripHeight: CGFloat = 28
     /// The range control, three bands and the three gaps between them.
-    private static let ioContentNaturalHeight: CGFloat =
+    static let ioContentNaturalHeight: CGFloat =
         scopeControlHeight
         + networkBandNaturalHeight
         + wifiBandNaturalHeight
         + diskBandNaturalHeight
         + vitalsTileGap * 3
+
+    private func networkHeaderDetail(
+        metrics: HardwareVitalsInfo,
+        netColor: Color
+    ) -> some View {
+        let canCopyLocalIP = !metrics.localIPAddress.isEmpty && metrics.localIPAddress != "—"
+        return HStack(spacing: 4) {
+            Button {
+                guard canCopyLocalIP else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(metrics.localIPAddress, forType: .string)
+                store.onToast?(
+                    String(format: "vitals.network.copiedIP".localized, metrics.localIPAddress),
+                    "doc.on.doc"
+                )
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                Text("\(metrics.networkInterfaceName) · \(metrics.localIPAddress)")
+                    .font(.system(size: 7.5, design: .monospaced))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(
+                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                            style: .continuous
+                        )
+                        .fill(tokens.hudPrimaryInk.opacity(canCopyLocalIP ? 0.045 : 0))
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canCopyLocalIP)
+            .help("vitals.network.copyIP.help".localized)
+            .accessibilityLabel("vitals.network.copyIP.help".localized)
+
+            if let vpnInterface = metrics.activeVPNInterface {
+                let vpnTint = tokens.successAccent.adaptiveInk(for: colorScheme)
+                Text("VPN")
+                    .font(.system(size: 6.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(vpnTint)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(
+                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                            style: .continuous
+                        )
+                        .fill(vpnTint.opacity(0.16))
+                    )
+                    .overlay(
+                        RoundedRectangle(
+                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                            style: .continuous
+                        )
+                        .stroke(vpnTint.opacity(0.35), lineWidth: 0.5)
+                    )
+                    .fixedSize()
+                    .help(String(format: "vitals.network.vpnHelp".localized, vpnInterface))
+            }
+
+            publicIPButton(netColor: netColor)
+        }
+    }
+
+    @ViewBuilder
+    private func publicIPButton(netColor: Color) -> some View {
+        switch state.publicIPState {
+        case .loaded(let ip):
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(ip, forType: .string)
+                store.onToast?(
+                    String(format: "vitals.network.copiedIP".localized, ip),
+                    "doc.on.doc"
+                )
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 7, weight: .semibold))
+                    Text(ip)
+                        .font(.system(size: 7, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                }
+                .foregroundColor(netColor)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        style: .continuous
+                    )
+                    .fill(netColor.opacity(0.12))
+                )
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("vitals.network.publicIP.copyHelp".localized)
+            .accessibilityLabel("vitals.network.publicIP.copyHelp".localized)
+
+        case .loading:
+            Image(systemName: "globe")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundColor(netColor.opacity(0.6))
+                .frame(width: 16, height: 14)
+
+        case .idle, .failed:
+            let helpKey = state.publicIPState == .failed
+                ? "vitals.network.publicIP.failed"
+                : "vitals.network.publicIP.fetchHelp"
+            Button {
+                let fetcher = publicIPFetcher
+                Task { @MainActor in
+                    await state.fetchPublicIP(using: fetcher)
+                    if state.publicIPState == .failed {
+                        store.onToast?("vitals.network.publicIP.failed".localized, "exclamationmark.triangle")
+                    }
+                }
+            } label: {
+                Image(systemName: "globe")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(
+                        state.publicIPState == .failed
+                            ? tokens.warningAccent.adaptiveInk(for: colorScheme)
+                            : tokens.hudSecondaryInk
+                    )
+                    .frame(width: 16, height: 14)
+                    .background(
+                        RoundedRectangle(
+                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                            style: .continuous
+                        )
+                        .fill(tokens.hudPrimaryInk.opacity(0.05))
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(helpKey.localized)
+            .accessibilityLabel(helpKey.localized)
+        }
+    }
+
+    private func externalVolumeStrip(
+        volumes: [ExternalVolumeItem],
+        diskColor: Color
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text("vitals.disk.externalVolumes".localized)
+                .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .fixedSize()
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(volumes) { volume in
+                        let isEjecting = externalVolumeService.ejectingIDs.contains(volume.id)
+                        let freeGB = Double(volume.availableBytes) / 1_000_000_000.0
+                        HStack(spacing: 4) {
+                            Image(systemName: "externaldrive.fill")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(diskColor)
+                            Text(volume.name)
+                                .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                                .lineLimit(1)
+                            if volume.totalBytes > 0 {
+                                Text("\(compactGB(freeGB))G")
+                                    .font(.system(size: 7.5, design: .monospaced))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                                    .fixedSize()
+                            }
+                            Button {
+                                Task { @MainActor in
+                                    do {
+                                        try await externalVolumeService.eject(volume)
+                                        store.onToast?(
+                                            String(format: "vitals.disk.ejectedToast".localized, volume.name),
+                                            "eject.fill"
+                                        )
+                                    } catch {
+                                        store.onToast?(
+                                            String(format: "vitals.disk.ejectFailedToast".localized, volume.name),
+                                            "exclamationmark.triangle"
+                                        )
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "eject.fill")
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundColor(isEjecting ? tokens.hudSecondaryInk.opacity(0.45) : tokens.hudPrimaryInk.opacity(0.85))
+                                    .frame(width: 16, height: 16)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isEjecting)
+                            .help(String(format: "vitals.disk.eject.help".localized, volume.name))
+                            .accessibilityLabel(String(format: "vitals.disk.eject.help".localized, volume.name))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(
+                                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                                style: .continuous
+                            )
+                            .fill(tokens.hudPrimaryInk.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(
+                                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                                style: .continuous
+                            )
+                            .stroke(tokens.cardBorder.opacity(0.45), lineWidth: 0.5)
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
 
     private func wifiBand(
         metrics: HardwareVitalsInfo,
@@ -2014,7 +2291,7 @@ public struct HardwareVitalsDrawerView: View {
             HStack(spacing: 10) {
                 wifiStat(label: "vitals.wifi.speed".localized, value: speed)
                 wifiStat(label: "vitals.wifi.channel".localized, value: channel)
-                wifiStat(label: "vitals.wifi.latency".localized, value: latency)
+                wifiPingTargetDropdown(latency: latency, netColor: netColor)
                 wifiStat(label: "vitals.wifi.loss".localized, value: loss)
                 Spacer(minLength: 0)
             }
@@ -2075,6 +2352,106 @@ public struct HardwareVitalsDrawerView: View {
         if rssi >= -50 { return tokens.successAccent }
         if rssi >= -70 { return VitalsColorResolver.warningYellow }
         return palette.dangerAccent
+    }
+
+    private func wifiPingTargetDropdown(latency: String, netColor: Color) -> some View {
+        PurahDropdown(
+            entries: pingTargetEntries,
+            presentation: .inline(expandsUpward: false, alignTrailing: true),
+            panelWidth: 164,
+            panelMaxHeight: 160,
+            triggerHeight: 16
+        ) {
+            HStack(spacing: 3) {
+                Text(pingTargetShortLabel)
+                    .font(.system(size: 8.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                Text(latency)
+                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 6, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .fill(tokens.hudPrimaryInk.opacity(0.055))
+            )
+            .overlay(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .stroke(tokens.cardBorder.opacity(0.4), lineWidth: 0.5)
+            )
+        }
+        .help("vitals.wifi.pingTarget.help".localized)
+        .accessibilityLabel("vitals.wifi.pingTarget.help".localized)
+    }
+
+    private var pingTargetShortLabel: String {
+        switch state.pingTarget {
+        case .gateway: return "vitals.wifi.pingTarget.gateway".localized
+        case .alidns: return "223.5.5.5"
+        case .cloudflare: return "1.1.1.1"
+        case .custom(let host): return host
+        }
+    }
+
+    private var pingTargetEntries: [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "ping-gateway",
+                title: "vitals.wifi.pingTarget.gateway".localized,
+                systemImage: "wifi.router",
+                isSelected: state.pingTarget == .gateway,
+                action: {
+                    state.setPingTarget(.gateway)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "ping-alidns",
+                title: "223.5.5.5",
+                systemImage: "network",
+                isSelected: state.pingTarget == .alidns,
+                action: {
+                    state.setPingTarget(.alidns)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "ping-cloudflare",
+                title: "1.1.1.1",
+                systemImage: "network",
+                isSelected: state.pingTarget == .cloudflare,
+                action: {
+                    state.setPingTarget(.cloudflare)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            ))
+        ]
+        if let custom = VitalsPingHostValidator.sanitize(state.customPingHost) {
+            entries.append(.separator("ping-custom"))
+            entries.append(.item(PurahDropdownItem(
+                id: "ping-custom-\(custom)",
+                title: custom,
+                systemImage: "server.rack",
+                isSelected: state.pingTarget == .custom(custom),
+                action: {
+                    state.setPingTarget(.custom(custom))
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )))
+        }
+        return entries
     }
 
     private func wifiStat(label: String, value: String) -> some View {

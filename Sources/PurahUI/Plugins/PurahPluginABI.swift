@@ -1,5 +1,6 @@
 // Sources/PurahUI/Plugins/PurahPluginABI.swift
 import Foundation
+import PurahCore
 
 /// Version of the zero-dependency C ABI an external plugin must target.
 ///
@@ -37,9 +38,13 @@ public enum PurahPluginABI {
         "settings.schema",
         "rail.state",
         "rail.dynamicColor",
+        "rail.activity",
+        "rail.refresh",
         "polling.hostTimer",
         "ai.ask",
         "alerts.edge",
+        "alerts.pod",
+        "contextMenu.custom",
         "handoff.receive",
         "handoff.send"
     ]
@@ -114,6 +119,10 @@ public enum PurahPluginABISymbols {
 
     public static let dynamicBarColor = "purahDynamicBarColorHex"
     public static let dynamicAccentColor = "purahDynamicAccentColorHex"
+    public static let activityState = "purahActivityState"
+    public static let contextMenuItems = "purahContextMenuItemsJSON"
+    public static let onContextMenuAction = "purahOnContextMenuAction"
+    public static let acknowledgeAllAlerts = "purahAcknowledgeAllAlerts"
     public static let onPollingTick = "purahOnPollingTick"
     public static let handleAIResponse = "purahHandleAIResponse"
     public static let handoffTargets = "purahHandoffTargetsJSON"
@@ -142,9 +151,126 @@ public enum PurahPluginABISymbols {
         .init(name: onUnmount, requirement: .optional, exampleExports: true),
         .init(name: dynamicBarColor, requirement: .optional, exampleExports: true),
         .init(name: dynamicAccentColor, requirement: .optional, exampleExports: true),
+        .init(name: activityState, requirement: .optional, exampleExports: false),
+        .init(name: contextMenuItems, requirement: .optional, exampleExports: false),
+        .init(name: onContextMenuAction, requirement: .optional, exampleExports: false),
+        .init(name: acknowledgeAllAlerts, requirement: .optional, exampleExports: false),
         .init(name: onPollingTick, requirement: .optional, exampleExports: true),
         .init(name: handleAIResponse, requirement: .optional, exampleExports: false),
         .init(name: handoffTargets, requirement: .optional, exampleExports: true),
         .init(name: receiveHandoff, requirement: .optional, exampleExports: true)
     ]
+}
+
+/// Wire representation of a pod's live activity state (`purahActivityState`).
+public enum PurahABIActivityState: String, Codable, Sendable, Equatable {
+    case idle
+    case working
+
+    public var podActivity: PurahPodActivity {
+        switch self {
+        case .idle: return .idle
+        case .working: return .working
+        }
+    }
+
+    public static func decode(_ raw: String) -> PurahABIActivityState? {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            .lowercased()
+        return PurahABIActivityState(rawValue: cleaned)
+    }
+}
+
+/// Wire representation of a themed context menu item shared by
+/// `purahContextMenuItemsJSON` and the `"showContextMenu"` host bridge action.
+public struct PurahABIMenuItem: Codable, Sendable, Equatable {
+    public var id: String
+    public var title: String
+    public var systemImage: String?
+    public var isDestructive: Bool?
+    public var isSeparator: Bool?
+
+    public init(
+        id: String,
+        title: String = "",
+        systemImage: String? = nil,
+        isDestructive: Bool? = nil,
+        isSeparator: Bool? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.isDestructive = isDestructive
+        self.isSeparator = isSeparator
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, systemImage, isDestructive, isSeparator
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        systemImage = try c.decodeIfPresent(String.self, forKey: .systemImage)
+        isDestructive = try c.decodeIfPresent(Bool.self, forKey: .isDestructive)
+        isSeparator = try c.decodeIfPresent(Bool.self, forKey: .isSeparator)
+    }
+
+    public static func decodeList(_ json: String) -> [PurahABIMenuItem] {
+        guard let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([PurahABIMenuItem].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+}
+
+/// Optional JSON payload for `"setAlert"` and `"clearAlert"` bridge actions.
+public struct PurahABIAlertPayload: Codable, Sendable, Equatable {
+    public var id: String?
+    public var title: String?
+    public var message: String?
+
+    public init(id: String? = nil, title: String? = nil, message: String? = nil) {
+        self.id = id
+        self.title = title
+        self.message = message
+    }
+
+    public var composedMessage: String? {
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMessage = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (trimmedTitle?.isEmpty == false ? trimmedTitle : nil,
+                trimmedMessage?.isEmpty == false ? trimmedMessage : nil) {
+        case let (t?, m?):
+            return "\(t): \(m)"
+        case let (nil, m?):
+            return m
+        case let (t?, nil):
+            return t
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    public static func decode(_ raw: String?) -> PurahABIAlertPayload? {
+        guard let raw, !raw.isEmpty, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(PurahABIAlertPayload.self, from: data)
+    }
+}
+
+/// JSON payload for the `"showContextMenu"` host bridge action.
+public struct PurahABIShowContextMenuRequest: Codable, Sendable, Equatable {
+    public var items: [PurahABIMenuItem]
+    public var x: Double?
+    public var y: Double?
+
+    public init(items: [PurahABIMenuItem], x: Double? = nil, y: Double? = nil) {
+        self.items = items
+        self.x = x
+        self.y = y
+    }
 }

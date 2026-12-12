@@ -10,14 +10,22 @@ import PurahCore
 /// ranking rules live in `VitalsProcessListBudget` / `ProcessInspectorRanking`.
 
 extension HardwareVitalsDrawerView {
+    static let processSearchBarHeight: CGFloat = 26
+
     // MARK: - Tab: Processes
     func processesTabContent(
         metrics: HardwareVitalsInfo,
         availableHeight: CGFloat
     ) -> some View {
         let metric = state.processSortMetric
-        let contentHeight = max(availableHeight - 14, 0)
-        let processes = processesOverride ?? state.displayedProcesses(live: metrics.topProcesses)
+        let showsSearchBar = state.isProcessSearchPresented || !state.processSearchText.isEmpty
+        let rawContentHeight = max(availableHeight - 14, 0)
+        let contentHeight = max(
+            rawContentHeight - (showsSearchBar ? (Self.processSearchBarHeight + 6) : 0),
+            0
+        )
+        let baseProcesses = processesOverride ?? state.displayedProcesses(live: metrics.topProcesses)
+        let processes = VitalsPluginState.filterProcesses(baseProcesses, query: state.processSearchText)
         // The drawer decides whether the list scrolls; the scroll view itself
         // is lazy so all 500+ sampled processes are reachable without building
         // every row up front.
@@ -60,11 +68,19 @@ extension HardwareVitalsDrawerView {
                         state.setProcessSortMetric(candidate)
                     }
 
+                    processListSearchToggleButton()
                     processListPauseButton(liveProcesses: metrics.topProcesses)
                 }
 
+                if showsSearchBar {
+                    processSearchBar()
+                }
+
                 if visibleRows.isEmpty {
-                    processEmptyState(tint: tint)
+                    processEmptyState(
+                        tint: tint,
+                        isFiltered: !state.processSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
                 } else if needsScroll {
                     PurahScrollableBody {
                         LazyVStack(spacing: 0) {
@@ -98,6 +114,106 @@ extension HardwareVitalsDrawerView {
         // so a minimum would let the tile stretch while its content stayed at
         // its natural height, leaving a void at the bottom of the card.
         .frame(height: max(availableHeight, 0), alignment: .top)
+    }
+
+    func processListSearchToggleButton() -> some View {
+        let isActive = state.isProcessSearchPresented || !state.processSearchText.isEmpty
+        let activeTint = processAccent
+        let helpText = "vitals.processes.search.help".localized
+        return Button {
+            if isActive {
+                state.clearProcessSearch()
+                isProcessSearchFocused = false
+            } else {
+                state.isProcessSearchPresented = true
+                processSearchFocusNonce &+= 1
+                isProcessSearchFocused = true
+            }
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(isActive ? activeTint : tokens.hudSecondaryInk)
+                .frame(width: 20, height: Self.scopeControlHeight)
+                .background(
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        style: .continuous
+                    )
+                    .fill(
+                        isActive
+                            ? activeTint.opacity(PurahHeaderMetrics.selectedFill)
+                            : tokens.hudPrimaryInk.opacity(0.06)
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        style: .continuous
+                    )
+                    .stroke(
+                        isActive ? activeTint.opacity(0.45) : tokens.cardBorder.opacity(0.45),
+                        lineWidth: 0.5
+                    )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.tactile)
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+
+    func processSearchBar() -> some View {
+        let queryBinding = Binding(
+            get: { state.processSearchText },
+            set: { state.processSearchText = $0 }
+        )
+        return HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    processSearchFocusNonce &+= 1
+                    isProcessSearchFocused = true
+                }
+
+            TextField("vitals.processes.searchPlaceholder".localized, text: queryBinding)
+                .textFieldStyle(.plain)
+                .font(tokens.bodyFont(size: 10, weight: .regular))
+                .foregroundColor(tokens.hudPrimaryInk)
+                .focused($isProcessSearchFocused)
+
+            if !state.processSearchText.isEmpty {
+                Button {
+                    state.processSearchText = ""
+                    processSearchFocusNonce &+= 1
+                    isProcessSearchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 9))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                }
+                .buttonStyle(.plain)
+                .help("help.clearSearch".localized)
+                .accessibilityLabel("help.clearSearch".localized)
+            }
+        }
+        .padding(.horizontal, 7)
+        .frame(height: Self.processSearchBarHeight)
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    processSearchFocusNonce &+= 1
+                    isProcessSearchFocused = true
+                }
+        }
+        .purahRecessedWell(
+            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+            isFocused: isProcessSearchFocused
+        )
+        .purahAutoFocusTextField(trigger: processSearchFocusNonce)
     }
 
     func toggleProcessListPause(liveProcesses: [ProcessInfoItem]) {
@@ -163,12 +279,12 @@ extension HardwareVitalsDrawerView {
         .accessibilityLabel(helpText)
     }
 
-    func processEmptyState(tint: Color) -> some View {
+    func processEmptyState(tint: Color, isFiltered: Bool = false) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: "checkmark.circle")
+            Image(systemName: isFiltered ? "magnifyingglass" : "checkmark.circle")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(tint.opacity(0.7))
-            Text("vitals.process.empty".localized)
+            Text((isFiltered ? "vitals.processes.noMatches" : "vitals.process.empty").localized)
                 .font(tokens.bodyFont(size: 9, weight: .medium))
                 .foregroundColor(tokens.hudSecondaryInk)
         }
@@ -422,6 +538,72 @@ extension HardwareVitalsDrawerView {
             .fill(tokens.hudPrimaryInk.opacity(isHovered ? 0.055 : 0))
         )
         .contentShape(Rectangle())
+        .purahContextMenu(store: store) {
+            processRowContextMenuEntries(for: proc)
+        }
+    }
+
+    func processRowContextMenuEntries(for proc: ProcessInfoItem) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "proc-copy-\(proc.id)",
+                title: "vitals.processes.context.copyNamePID".localized,
+                systemImage: "doc.on.doc",
+                showsCheckmark: false,
+                action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("\(proc.name) (PID \(proc.id))", forType: .string)
+                    store.onToast?(
+                        String(format: "vitals.processes.copiedToast".localized, proc.name, proc.id),
+                        "doc.on.doc"
+                    )
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "proc-reveal-\(proc.id)",
+                title: "vitals.processes.context.revealInFinder".localized,
+                systemImage: "folder",
+                showsCheckmark: false,
+                action: {
+                    if let url = HardwareVitalsService.processExecutableURL(pid: proc.id) {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    } else {
+                        store.onToast?("vitals.processes.revealFailed".localized, "exclamationmark.triangle")
+                    }
+                }
+            ))
+        ]
+
+        if proc.id != 1 {
+            entries.append(.separator("proc-signals-\(proc.id)"))
+            entries.append(.item(PurahDropdownItem(
+                id: "proc-sigterm-\(proc.id)",
+                title: "vitals.processes.context.terminate".localized,
+                systemImage: "stop.circle",
+                showsCheckmark: false,
+                action: {
+                    vitals.terminateProcess(pid: proc.id)
+                    if state.isProcessListPaused {
+                        state.removeFrozenProcess(pid: proc.id)
+                    }
+                }
+            )))
+            entries.append(.item(PurahDropdownItem(
+                id: "proc-sigkill-\(proc.id)",
+                title: "vitals.processes.context.forceKill".localized,
+                systemImage: "xmark.octagon",
+                isDestructive: true,
+                showsCheckmark: false,
+                action: {
+                    vitals.forceKillProcess(pid: proc.id)
+                    if state.isProcessListPaused {
+                        state.removeFrozenProcess(pid: proc.id)
+                    }
+                }
+            )))
+        }
+
+        return entries
     }
 
     func processAlarmColor(

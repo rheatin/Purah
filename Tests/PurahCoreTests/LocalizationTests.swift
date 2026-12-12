@@ -190,7 +190,7 @@ struct LocalizationTests {
             // +6: Script Runway's per-action timeout selector and the bounded
             // output notice.
             // +5: two-tap destructive confirmation hints, tooltips, and DropShelf cleared toast.
-            .traditionalChinese: 1193
+            .traditionalChinese: 1239
         ]
 
         for (language, expected) in pinnedCoverage {

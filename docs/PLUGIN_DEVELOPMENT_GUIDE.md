@@ -767,11 +767,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-宿主公布 16 项能力名：`context.live`、`context.themeTokens`、
+宿主公布 20 项能力名：`context.live`、`context.themeTokens`、
 `context.grantedPermissions`、`drawer.composite`、`drawer.stepped`、
 `drawer.overview`、`header.accessory`、`header.trailing`、
-`settings.schema`、`rail.state`、`rail.dynamicColor`、`polling.hostTimer`、
-`ai.ask`、`alerts.edge`、`handoff.receive`、`handoff.send`。唯一权威列表在 `PurahPluginABI.capabilities`；
+`settings.schema`、`rail.state`、`rail.dynamicColor`、`rail.activity`、`rail.refresh`、`polling.hostTimer`、
+`ai.ask`、`alerts.edge`、`alerts.pod`、`contextMenu.custom`、`handoff.receive`、`handoff.send`。唯一权威列表在 `PurahPluginABI.capabilities`；
 SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 
 ### 5.1 C-ABI 导出符号全表（`PluginDynamicLoader` 通过 `dlsym` 发现）
@@ -798,6 +798,10 @@ SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 | `purahOnRailBarTapWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | 可选 | `(contextJSON, subItemId)` 点击回调；返回非零 (`1`) 抑制宿主默认展开与震动，返回 `0` 走默认逻辑 |
 | `purahOnMount` / `purahOnUnmount` | `() -> Void` | 可选 | Pod 挂载/卸载生命周期回调 |
 | `purahDynamicBarColorHex` / `purahDynamicAccentColorHex` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `"#RRGGBB"` 覆盖动态轨条色或强调色（空串或 `nil` 回退清单颜色） |
+| `purahActivityState` | `() -> UnsafePointer<CChar>?` | 可选 | 返回 `"idle"` 或 `"working"`（`"working"` 时宿主绘制边缘轨条扫光并抑制冲突告警） |
+| `purahContextMenuItemsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalMenuItem]` JSON，向宿主主题化右键菜单注入插件动作 |
+| `purahOnContextMenuAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void` | 可选 | `(contextJSON, actionId)` — 接收右键菜单（或 `showContextMenu` 桥接调用）被点击的条目 ID |
+| `purahAcknowledgeAllAlerts` | `() -> Void` | 可选 | 用户在轨条上确认/消除本插件告警时的通知回调 |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | 可选 | 宿主代管定时回调（配合清单 `pollingInterval` 使用；禁止插件私自创建 `Timer`） |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | 可选 | `(requestId, answer, error)` — 接收 `PurahHostBridge.shared.askAI` 的异步回复 |
 | `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalHandoffTarget]` JSON，声明本插件可接收的跨模块联动目标（自动接入右键「发送到…」与边缘轨条拖放） |

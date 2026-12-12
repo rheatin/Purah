@@ -798,6 +798,7 @@ struct VitalsThroughputBand: View {
     let valueFormatter: (Double) -> String
     let extra: AnyView?
     let onCycle: () -> Void
+    var headerDetailContent: AnyView? = nil
     /// Render/test seam: opens the readout on one row's bucket without a mouse.
     var previewHoveredRow: Int? = nil
     var previewHoveredIndex: Int? = nil
@@ -860,7 +861,10 @@ struct VitalsThroughputBand: View {
                     .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                     .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                     .lineLimit(1)
-                if !detail.isEmpty {
+                    .fixedSize(horizontal: true, vertical: false)
+                if let headerDetailContent {
+                    headerDetailContent
+                } else if !detail.isEmpty {
                     Text(detail)
                         .font(.system(size: 7.5, design: .monospaced))
                         .foregroundColor(tokens.hudSecondaryInk)
@@ -872,6 +876,8 @@ struct VitalsThroughputBand: View {
                     .foregroundColor(tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
             }
 
             ForEach(Array(displayedRows.enumerated()), id: \.offset) { index, row in

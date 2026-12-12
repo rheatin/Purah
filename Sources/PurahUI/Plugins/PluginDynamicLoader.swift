@@ -79,8 +79,14 @@ public final class PluginDynamicLoader {
         weak var value: PurahWorkspaceStore?
     }
 
+    private struct WeakDynamicPlugin {
+        weak var value: DynamicABIPodPlugin?
+    }
+
     private var loadedHandles: [String: UnsafeMutableRawPointer] = [:]
     private var loadedDylibPaths: [String: String] = [:]
+    private var loadedPlugins: [String: WeakDynamicPlugin] = [:]
+    private var activeExternalAlertIds: [String: Set<String>] = [:]
     /// `unloadPlugin` deliberately keeps images mapped. Track their canonical
     /// paths so a second `dlopen` cannot silently return that cached image.
     private var residentDylibPaths: Set<String> = []
@@ -287,6 +293,20 @@ public final class PluginDynamicLoader {
         pluginStores[pluginId]?.value
     }
 
+    public func clearTrackedExternalAlerts(for pluginId: String) {
+        activeExternalAlertIds.removeValue(forKey: pluginId)
+    }
+
+    private func resolvedDynamicPlugin(for pluginId: String) -> DynamicABIPodPlugin? {
+        (PluginRegistry.shared.plugin(for: pluginId) as? DynamicABIPodPlugin)
+            ?? loadedPlugins[pluginId]?.value
+    }
+
+    private func resolvedManifest(for pluginId: String) -> PurahPluginManifest? {
+        PluginRegistry.shared.manifest(for: pluginId)
+            ?? loadedPlugins[pluginId]?.value?.manifest
+    }
+
     /// Whether this id belongs to a plugin this process actually loaded.
     ///
     /// The action bridge receives the plugin id from inside the dylib, so it
@@ -313,6 +333,12 @@ public final class PluginDynamicLoader {
     /// is compiled out of release builds.
     func markLoadedForTesting(id: String) {
         testingLoadedIds.insert(id)
+    }
+
+    func unmarkLoadedForTesting(id: String) {
+        testingLoadedIds.remove(id)
+        activeExternalAlertIds.removeValue(forKey: id)
+        loadedPlugins.removeValue(forKey: id)
     }
     #endif
 
@@ -360,6 +386,14 @@ public final class PluginDynamicLoader {
             SensoryFeedbackService.shared.performControlHapticIfEnabled(hapticType)
         case "requestLayoutRecalculation":
             store.recalculateLayout()
+        case "refresh":
+            resolvedDynamicPlugin(for: pluginId)?.bumpRenderRevision()
+        case "setAlert":
+            handleSetAlert(pluginId: pluginId, payload: payload, store: store)
+        case "clearAlert":
+            handleClearAlert(pluginId: pluginId, payload: payload, store: store)
+        case "showContextMenu":
+            showExternalContextMenu(pluginId: pluginId, payload: payload, store: store)
         case "setDecomposed":
             // Lets a plugin's own settings page offer the same bar ↔ chips
             // switch the Sculptor dock offers. The host owns persistence.
@@ -384,6 +418,92 @@ public final class PluginDynamicLoader {
         default:
             break
         }
+    }
+
+    private func handleSetAlert(pluginId: String, payload: String?, store: PurahWorkspaceStore) {
+        guard let manifest = resolvedManifest(for: pluginId), manifest.supportsAlerts else {
+            return
+        }
+        let alertPayload = PurahABIAlertPayload.decode(payload)
+        let alertKey = (alertPayload?.id?.isEmpty == false) ? alertPayload!.id! : pluginId
+        activeExternalAlertIds[pluginId, default: []].insert(alertKey)
+        if alertKey != pluginId {
+            store.resetAlertAcknowledgment(id: alertKey)
+        }
+        store.setPluginAlert(id: pluginId, isAlerting: true)
+        if let message = alertPayload?.composedMessage {
+            store.deliverAlert(
+                forPodId: pluginId,
+                id: pluginId,
+                message: message,
+                icon: manifest.systemIcon
+            )
+        }
+    }
+
+    private func handleClearAlert(pluginId: String, payload: String?, store: PurahWorkspaceStore) {
+        let alertPayload = PurahABIAlertPayload.decode(payload)
+        if let specificId = alertPayload?.id, !specificId.isEmpty, specificId != pluginId {
+            activeExternalAlertIds[pluginId]?.remove(specificId)
+            store.acknowledgeAlert(id: specificId)
+            if activeExternalAlertIds[pluginId]?.isEmpty ?? true {
+                activeExternalAlertIds.removeValue(forKey: pluginId)
+                store.setPluginAlert(id: pluginId, isAlerting: false)
+                store.acknowledgeAllAlerts(forPodId: pluginId)
+            }
+        } else {
+            activeExternalAlertIds.removeValue(forKey: pluginId)
+            store.setPluginAlert(id: pluginId, isAlerting: false)
+            store.acknowledgeAllAlerts(forPodId: pluginId)
+        }
+    }
+
+    private func showExternalContextMenu(
+        pluginId: String,
+        payload: String?,
+        store: PurahWorkspaceStore
+    ) {
+        guard let payload,
+              let data = payload.data(using: .utf8),
+              let request = try? JSONDecoder().decode(PurahABIShowContextMenuRequest.self, from: data),
+              !request.items.isEmpty else {
+            return
+        }
+        let plugin = resolvedDynamicPlugin(for: pluginId)
+        let entries: [PurahDropdownEntry] = request.items.enumerated().compactMap { index, item in
+            if item.isSeparator == true {
+                let sepId = item.id.isEmpty ? "sep-\(index)" : item.id
+                return .separator(sepId)
+            }
+            guard !item.id.isEmpty, !item.title.isEmpty else { return nil }
+            return .item(PurahDropdownItem(
+                id: item.id,
+                title: item.title,
+                systemImage: item.systemImage,
+                isDestructive: item.isDestructive ?? false,
+                showsCheckmark: false,
+                action: { [weak plugin, weak store] in
+                    MainActor.assumeIsolated {
+                        guard let plugin, let store else { return }
+                        plugin.invokeContextMenuAction(actionId: item.id, store: store)
+                    }
+                }
+            ))
+        }
+        guard !entries.isEmpty else { return }
+        let screenPoint: NSPoint
+        if let x = request.x, let y = request.y, x.isFinite, y.isFinite {
+            screenPoint = NSPoint(x: x, y: y)
+        } else {
+            screenPoint = NSEvent.mouseLocation
+        }
+        let colorScheme: ColorScheme = PurahABIContextPayload.resolvedIsDark() ? .dark : .light
+        PurahContextMenuController.shared.show(
+            entries: entries,
+            at: screenPoint,
+            store: store,
+            colorScheme: colorScheme
+        )
     }
 
     /// One `askAI` bridge call in, one `purahHandleAIResponse` call out.
@@ -532,6 +652,12 @@ public final class PluginDynamicLoader {
         let barColorFn = dlsym(handle, PurahPluginABISymbols.dynamicBarColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
         let accentColorFn = dlsym(handle, PurahPluginABISymbols.dynamicAccentColor).map { unsafeBitCast($0, to: JSONOutFunc.self) }
 
+        typealias ActivityStateFunc = @convention(c) () -> UnsafePointer<CChar>?
+        let activityStateFn = dlsym(handle, PurahPluginABISymbols.activityState).map { unsafeBitCast($0, to: ActivityStateFunc.self) }
+        let contextMenuItemsJSONFn = dlsym(handle, PurahPluginABISymbols.contextMenuItems).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let onContextMenuActionFn = dlsym(handle, PurahPluginABISymbols.onContextMenuAction).map { unsafeBitCast($0, to: HeaderActionFunc.self) }
+        let acknowledgeAllAlertsFn = dlsym(handle, PurahPluginABISymbols.acknowledgeAllAlerts).map { unsafeBitCast($0, to: VoidFunc.self) }
+
         typealias UpdateViewFunc = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
         typealias TapWithContextFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
         typealias PollingFunc = @convention(c) (UnsafePointer<CChar>) -> Void
@@ -586,6 +712,10 @@ public final class PluginDynamicLoader {
             onHeaderActionFn: onHeaderActionFn,
             dynamicBarColorFn: barColorFn,
             dynamicAccentColorFn: accentColorFn,
+            activityStateFn: activityStateFn,
+            contextMenuItemsJSONFn: contextMenuItemsJSONFn,
+            onContextMenuActionFn: onContextMenuActionFn,
+            acknowledgeAllAlertsFn: acknowledgeAllAlertsFn,
             updateViewFn: updateViewFn,
             onRailTapWithContextFn: tapWithContextFn,
             onPollingTickFn: pollingFn,
@@ -598,6 +728,7 @@ public final class PluginDynamicLoader {
 
         loadedHandles[plugin.manifest.id] = handle
         loadedDylibPaths[plugin.manifest.id] = path
+        loadedPlugins[plugin.manifest.id] = WeakDynamicPlugin(value: plugin)
         return plugin
     }
 
@@ -613,6 +744,8 @@ public final class PluginDynamicLoader {
             _ = handle // Intentionally retained: see doc comment.
         }
         loadedDylibPaths.removeValue(forKey: id)
+        loadedPlugins.removeValue(forKey: id)
+        activeExternalAlertIds.removeValue(forKey: id)
     }
 
     // MARK: - Trust gates

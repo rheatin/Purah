@@ -27,9 +27,13 @@ public enum PurahExternalPluginABI {
         "settings.schema",
         "rail.state",
         "rail.dynamicColor",
+        "rail.activity",
+        "rail.refresh",
         "polling.hostTimer",
         "ai.ask",
         "alerts.edge",
+        "alerts.pod",
+        "contextMenu.custom",
         "handoff.receive",
         "handoff.send"
     ]
@@ -516,6 +520,9 @@ public struct PurahExternalContext: Codable, Sendable {
     /// Permissions declared in the manifest that the user has currently granted.
     public let grantedPermissions: [String]
     public let theme: PurahExternalThemeTokens?
+    /// Active stepped sub-item id when answering a chip context menu request;
+    /// `nil` for composite pod calls.
+    public let subItemId: String?
 
     public init(
         pluginId: String,
@@ -536,7 +543,8 @@ public struct PurahExternalContext: Codable, Sendable {
         primaryAccentHex: String = "#00D1FF",
         borderColorHex: String = "#888888",
         grantedPermissions: [String] = [],
-        theme: PurahExternalThemeTokens? = nil
+        theme: PurahExternalThemeTokens? = nil,
+        subItemId: String? = nil
     ) {
         self.pluginId = pluginId
         self.hostABIVersion = hostABIVersion
@@ -557,6 +565,7 @@ public struct PurahExternalContext: Codable, Sendable {
         self.borderColorHex = borderColorHex
         self.grantedPermissions = grantedPermissions
         self.theme = theme
+        self.subItemId = subItemId
     }
 
     enum CodingKeys: String, CodingKey {
@@ -564,7 +573,7 @@ public struct PurahExternalContext: Codable, Sendable {
         case edge, railWidth, slotHeight, drawerWidth
         case isExpanded, isPinned, isDark, accentColorHex, storageDirectoryPath
         case visibleSubItemIds, isDecomposed, paletteStyle, primaryAccentHex, borderColorHex
-        case grantedPermissions, theme
+        case grantedPermissions, theme, subItemId
     }
 
     public init(from decoder: Decoder) throws {
@@ -588,6 +597,7 @@ public struct PurahExternalContext: Codable, Sendable {
         self.borderColorHex = try c.decodeIfPresent(String.self, forKey: .borderColorHex) ?? "#888888"
         self.grantedPermissions = try c.decodeIfPresent([String].self, forKey: .grantedPermissions) ?? []
         self.theme = try? c.decodeIfPresent(PurahExternalThemeTokens.self, forKey: .theme)
+        self.subItemId = try c.decodeIfPresent(String.self, forKey: .subItemId)
     }
 
     public static func decode(from cString: UnsafePointer<CChar>) -> PurahExternalContext? {
@@ -657,6 +667,74 @@ public final class PurahHostBridge {
         invoke(pluginId: pluginId, action: "requestLayoutRecalculation", payload: nil)
     }
 
+    /// Lightweight push-refresh (ABI v1.1). Signals the host to re-read rail
+    /// descriptors, dynamic colors, stepped chips, activity state, and header
+    /// slots on the next frame without rebuilding windows.
+    public func refresh(pluginId: String) {
+        invoke(pluginId: pluginId, action: "refresh", payload: nil)
+    }
+
+    /// Activates a pod-level alert on the host rail (ABI v1.1).
+    /// Requires `"supportsAlerts": true` in the plugin manifest.
+    public func setAlert(
+        pluginId: String,
+        id: String? = nil,
+        title: String? = nil,
+        message: String? = nil
+    ) {
+        if id == nil && title == nil && message == nil {
+            invoke(pluginId: pluginId, action: "setAlert", payload: nil)
+            return
+        }
+        struct AlertPayload: Encodable {
+            let id: String?
+            let title: String?
+            let message: String?
+        }
+        let body = AlertPayload(id: id, title: title, message: message)
+        guard let data = try? JSONEncoder().encode(body),
+              let json = String(data: data, encoding: .utf8) else { return }
+        invoke(pluginId: pluginId, action: "setAlert", payload: json)
+    }
+
+    /// Clears or acknowledges an active pod-level alert (ABI v1.1).
+    public func clearAlert(pluginId: String, id: String? = nil) {
+        guard let id, !id.isEmpty else {
+            invoke(pluginId: pluginId, action: "clearAlert", payload: nil)
+            return
+        }
+        struct ClearPayload: Encodable {
+            let id: String
+        }
+        guard let data = try? JSONEncoder().encode(ClearPayload(id: id)),
+              let json = String(data: data, encoding: .utf8) else { return }
+        invoke(pluginId: pluginId, action: "clearAlert", payload: json)
+    }
+
+    /// Opens Purah's themed context menu at `screenPoint` (or the current
+    /// mouse location when `nil`) and forwards the clicked item's `id` back
+    /// through `purahOnContextMenuAction(contextJSON, actionId)` (ABI v1.1).
+    public func showContextMenu(
+        pluginId: String,
+        items: [PurahExternalMenuItem],
+        at screenPoint: CGPoint? = nil
+    ) {
+        guard !items.isEmpty else { return }
+        struct Request: Encodable {
+            let items: [PurahExternalMenuItem]
+            let x: Double?
+            let y: Double?
+        }
+        let request = Request(
+            items: items,
+            x: screenPoint.map { Double($0.x) },
+            y: screenPoint.map { Double($0.y) }
+        )
+        guard let data = try? JSONEncoder().encode(request),
+              let json = String(data: data, encoding: .utf8) else { return }
+        invoke(pluginId: pluginId, action: "showContextMenu", payload: json)
+    }
+
     /// Switch between the composite bar and stepped chips. The host persists
     /// the choice and re-runs layout; this is the same state the Sculptor dock
     /// toggles.
@@ -724,6 +802,66 @@ public final class PurahHostBridge {
                 }
             }
         }
+    }
+}
+
+/// Live activity state returned from `purahActivityState`.
+/// `"working"` asks the host to render its rail sweep and suppress alerts.
+public enum PurahExternalActivityState: String, Codable, Sendable, Equatable {
+    case idle
+    case working
+
+    public func toCString() -> UnsafePointer<CChar> {
+        PurahCStringPool.internStatic(rawValue)
+    }
+}
+
+/// Menu item descriptor shared by `purahContextMenuItemsJSON` and
+/// `PurahHostBridge.shared.showContextMenu(pluginId:items:at:)`.
+public struct PurahExternalMenuItem: Identifiable, Codable, Sendable, Equatable {
+    public var id: String
+    public var title: String
+    public var systemImage: String?
+    public var isDestructive: Bool?
+    public var isSeparator: Bool?
+
+    public init(
+        id: String,
+        title: String = "",
+        systemImage: String? = nil,
+        isDestructive: Bool? = nil,
+        isSeparator: Bool? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.isDestructive = isDestructive
+        self.isSeparator = isSeparator
+    }
+
+    public static func item(
+        id: String,
+        title: String,
+        systemImage: String? = nil,
+        isDestructive: Bool = false
+    ) -> PurahExternalMenuItem {
+        PurahExternalMenuItem(
+            id: id,
+            title: title,
+            systemImage: systemImage,
+            isDestructive: isDestructive ? true : nil,
+            isSeparator: nil
+        )
+    }
+
+    public static func separator(id: String = UUID().uuidString) -> PurahExternalMenuItem {
+        PurahExternalMenuItem(id: id, title: "", isSeparator: true)
+    }
+
+    public static func encodeListToCString(_ items: [PurahExternalMenuItem]) -> UnsafePointer<CChar>? {
+        guard let data = try? JSONEncoder().encode(items),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return PurahCStringPool.publishTransient(json)
     }
 }
 
@@ -2307,6 +2445,348 @@ private struct PurahExternalTactileButtonBody: View {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+/// Zero-dependency, zero-hit-test AppKit anchor placed behind a SwiftUI text
+/// field well to deterministically focus its embedded `NSTextField` inside
+/// Purah's non-activating rail windows (`LSUIElement` accessory app).
+///
+/// Never intercepts pointer events (`hitTest(_:) -> nil`) and only activates
+/// the app / key window on an explicit non-zero trigger change — never on hover.
+@MainActor
+public final class PurahExternalAutoFocusAnchorNSView: NSView {
+    public var lastTrigger: Int = 0
+
+    private var pendingFocus: Bool = false
+    private var pendingSelectAll: Bool = false
+    private var focusGeneration: UInt64 = 0
+    private var scheduledWorkItem: DispatchWorkItem?
+    private var retryWorkItem: DispatchWorkItem?
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            cancelScheduledWork()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil && pendingFocus {
+            pendingFocus = false
+            focusEmbeddedTextField(selectAll: pendingSelectAll)
+        }
+    }
+
+    public func cancelPendingFocus() {
+        pendingFocus = false
+        cancelScheduledWork()
+    }
+
+    private func cancelScheduledWork() {
+        focusGeneration &+= 1
+        scheduledWorkItem?.cancel()
+        scheduledWorkItem = nil
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+    }
+
+    public func requestFocus(selectAll: Bool) {
+        pendingSelectAll = selectAll
+        guard window != nil else {
+            pendingFocus = true
+            return
+        }
+        pendingFocus = false
+        focusEmbeddedTextField(selectAll: selectAll)
+    }
+
+    public func focusEmbeddedTextField(selectAll: Bool) {
+        cancelScheduledWork()
+        let token = focusGeneration
+
+        let primary = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.focusGeneration == token, let window = self.window else { return }
+                self.scheduledWorkItem = nil
+                if let textField = Self.findEditableTextField(near: self) {
+                    Self.applyFocus(to: textField, in: window, selectAll: selectAll)
+                    return
+                }
+
+                let retry = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.focusGeneration == token, let window = self.window else { return }
+                        self.retryWorkItem = nil
+                        if let textField = Self.findEditableTextField(near: self) {
+                            Self.applyFocus(to: textField, in: window, selectAll: selectAll)
+                        }
+                    }
+                }
+                self.retryWorkItem = retry
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: retry)
+            }
+        }
+        scheduledWorkItem = primary
+        DispatchQueue.main.async(execute: primary)
+    }
+
+    public static func findEditableTextField(near anchor: NSView) -> NSTextField? {
+        var current = anchor.superview
+        var depth = 0
+        while let container = current, depth < 4 {
+            let candidates = collectEditableTextFields(in: container)
+            if !candidates.isEmpty {
+                if let matched = matchCandidate(candidates, for: anchor, in: container) {
+                    return matched
+                }
+                if depth < 2 {
+                    return candidates[0]
+                }
+            }
+            current = container.superview
+            depth += 1
+        }
+        return nil
+    }
+
+    public static func applyFocus(to textField: NSTextField, in window: NSWindow, selectAll: Bool) {
+        NSApp?.activate(ignoringOtherApps: true)
+
+        if !window.isKeyWindow {
+            if window is NSPanel && window.styleMask.contains(.nonactivatingPanel) {
+                window.makeKey()
+            } else {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+
+        let alreadyEditing = textField.currentEditor() != nil && window.firstResponder === textField.currentEditor()
+        if !alreadyEditing {
+            window.makeFirstResponder(textField)
+        }
+
+        if selectAll && !alreadyEditing && !textField.stringValue.isEmpty {
+            textField.currentEditor()?.selectAll(nil)
+        }
+    }
+
+    private static func collectEditableTextFields(in root: NSView) -> [NSTextField] {
+        var result: [NSTextField] = []
+        func visit(_ view: NSView) {
+            guard !view.isHidden else { return }
+            if let textField = view as? NSTextField,
+               textField.isEditable,
+               textField.isEnabled,
+               !textField.isHiddenOrHasHiddenAncestor {
+                result.append(textField)
+                return
+            }
+            for subview in view.subviews {
+                visit(subview)
+            }
+        }
+        visit(root)
+        return result
+    }
+
+    private static func matchCandidate(
+        _ candidates: [NSTextField],
+        for anchor: NSView,
+        in container: NSView
+    ) -> NSTextField? {
+        guard !anchor.bounds.isEmpty else {
+            return candidates.count == 1 ? candidates[0] : nil
+        }
+        let anchorRect = anchor.convert(anchor.bounds, to: container).insetBy(dx: -2, dy: -2)
+        if let centered = candidates.first(where: { candidate in
+            let rect = candidate.convert(candidate.bounds, to: container)
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            return anchorRect.contains(center)
+        }) {
+            return centered
+        }
+        return candidates.first(where: { candidate in
+            let rect = candidate.convert(candidate.bounds, to: container)
+            return anchorRect.intersects(rect)
+        })
+    }
+}
+
+private struct PurahExternalAutoFocusRepresentable: NSViewRepresentable {
+    let trigger: Int
+    let selectAll: Bool
+
+    func makeNSView(context: Context) -> PurahExternalAutoFocusAnchorNSView {
+        PurahExternalAutoFocusAnchorNSView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: PurahExternalAutoFocusAnchorNSView, context: Context) {
+        if trigger != nsView.lastTrigger {
+            nsView.lastTrigger = trigger
+            if trigger != 0 {
+                nsView.requestFocus(selectAll: selectAll)
+            }
+        }
+    }
+
+    static func dismantleNSView(_ nsView: PurahExternalAutoFocusAnchorNSView, coordinator: ()) {
+        nsView.cancelPendingFocus()
+    }
+}
+
+public extension View {
+    /// Reliably focuses the editable `TextField` inside this container whenever
+    /// `trigger` changes to a non-zero value. Never steals focus on hover.
+    func purahExternalAutoFocusTextField(trigger: Int, selectAll: Bool = false) -> some View {
+        background(
+            PurahExternalAutoFocusRepresentable(trigger: trigger, selectAll: selectAll)
+                .allowsHitTesting(false)
+        )
+    }
+
+    /// Convenience overload that focuses the embedded `TextField` whenever
+    /// `trigger` transitions to `true`.
+    func purahExternalAutoFocusTextField(trigger: Bool, selectAll: Bool = false) -> some View {
+        purahExternalAutoFocusTextField(trigger: trigger ? 1 : 0, selectAll: selectAll)
+    }
+}
+
+/// Zero-dependency two-tap destructive confirmation button for external
+/// plugins. The first tap arms a red confirmation pill that auto-disarms after
+/// `timeout` (default 3 seconds); a second tap while armed executes `onConfirm`.
+public struct PurahExternalTwoTapConfirmButton: View {
+    public let systemImage: String
+    public let armedSystemImage: String
+    public let armedTitle: String
+    public let restingHelp: String
+    public let armedHelp: String
+    public var context: PurahExternalContext?
+    public var timeout: Duration
+    public var onArm: (() -> Void)?
+    public let onConfirm: () -> Void
+
+    @State private var isArmed: Bool = false
+    @State private var isHovered: Bool = false
+    @State private var disarmTask: Task<Void, Never>?
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        systemImage: String = "trash",
+        armedSystemImage: String = "trash.fill",
+        armedTitle: String = "Confirm",
+        restingHelp: String,
+        armedHelp: String? = nil,
+        context: PurahExternalContext? = nil,
+        timeout: Duration = .seconds(3),
+        onArm: (() -> Void)? = nil,
+        onConfirm: @escaping () -> Void
+    ) {
+        self.systemImage = systemImage
+        self.armedSystemImage = armedSystemImage
+        self.armedTitle = armedTitle
+        self.restingHelp = restingHelp
+        self.armedHelp = armedHelp ?? "Click again to confirm"
+        self.context = context
+        self.timeout = timeout
+        self.onArm = onArm
+        self.onConfirm = onConfirm
+    }
+
+    public var body: some View {
+        let theme = context?.theme
+        let isDark = context?.isDark ?? (colorScheme == .dark)
+        let danger = theme?.dangerAccent ?? Color.red
+        let secondaryInk = theme?.secondaryInk ?? Color.secondary
+        let design = theme?.fontDesign ?? .rounded
+        let controlRadius = CGFloat(theme?.controlRadius ?? 6)
+
+        Group {
+            if isArmed {
+                Button(action: handleTap) {
+                    HStack(spacing: 3) {
+                        Image(systemName: armedSystemImage)
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(armedTitle)
+                            .font(theme?.bodyFont(size: 9.5, weight: .semibold)
+                                  ?? .system(size: 9.5, weight: .semibold, design: design))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(purahContrastInk(on: danger))
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(Capsule().fill(danger))
+                    .overlay(Capsule().stroke(danger.opacity(0.45), lineWidth: 0.75))
+                    .fixedSize()
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(armedHelp)
+                .accessibilityLabel(armedHelp)
+            } else {
+                Button(action: handleTap) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(isHovered ? danger : secondaryInk)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(isHovered ? danger.opacity(isDark ? 0.18 : 0.12) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    isHovered = hovering
+                }
+                .help(restingHelp)
+                .accessibilityLabel(restingHelp)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isArmed)
+        .onDisappear {
+            disarm()
+        }
+    }
+
+    private func handleTap() {
+        if isArmed {
+            disarm()
+            onConfirm()
+        } else {
+            isArmed = true
+            onArm?()
+            disarmTask?.cancel()
+            let wait = timeout
+            disarmTask = Task { @MainActor in
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled else { return }
+                isArmed = false
+                disarmTask = nil
+            }
+        }
+    }
+
+    private func disarm() {
+        disarmTask?.cancel()
+        disarmTask = nil
+        isArmed = false
     }
 }
 

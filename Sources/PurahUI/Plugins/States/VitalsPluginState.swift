@@ -5,6 +5,13 @@ import Foundation
 import Observation
 import PurahCore
 
+public enum VitalsPublicIPState: Sendable, Equatable {
+    case idle
+    case loading
+    case loaded(String)
+    case failed
+}
+
 @Observable
 @MainActor
 public final class VitalsPluginState: Sendable {
@@ -12,6 +19,9 @@ public final class VitalsPluginState: Sendable {
     public var maxRailMetrics: Int
     public var enabledMetrics: [VitalsMetricType]
     public var thresholds: VitalsColorThresholds
+    public var batteryAlertConfig: BatteryChargeAlertConfig
+    public var pingTarget: VitalsPingTarget
+    public var customPingHost: String
     public private(set) var samplingIntervalSeconds: Int
     /// Which dashboard the body shows. It lives here, not in the drawer's
     /// view state, because the tabs moved into the header — a different view
@@ -27,6 +37,9 @@ public final class VitalsPluginState: Sendable {
     /// jumping under the pointer. Intentionally never persisted to UserDefaults.
     public var isProcessListPaused: Bool = false
     public var frozenProcesses: [ProcessInfoItem] = []
+    public var isProcessSearchPresented: Bool = false
+    public var processSearchText: String = ""
+    public var publicIPState: VitalsPublicIPState = .idle
     /// One range per dashboard. A tab compares several metrics against the
     /// same window, so the range belongs to the page, not to each band.
     /// "Never chosen" resolves to the default one-hour view; the Overview
@@ -103,8 +116,75 @@ public final class VitalsPluginState: Sendable {
         isProcessListPaused ? frozenProcesses : live
     }
 
+    public func filteredProcesses(live: [ProcessInfoItem]) -> [ProcessInfoItem] {
+        Self.filterProcesses(displayedProcesses(live: live), query: processSearchText)
+    }
+
+    public static func filterProcesses(
+        _ processes: [ProcessInfoItem],
+        query: String
+    ) -> [ProcessInfoItem] {
+        let prepared = FuzzySearchEngine.PreparedQuery(query)
+        guard !prepared.isEmpty else { return processes }
+        return processes.filter { proc in
+            FuzzySearchEngine.match(prepared: prepared, in: proc.name).matched
+                || FuzzySearchEngine.match(prepared: prepared, in: String(proc.id)).matched
+        }
+    }
+
+    public func clearProcessSearch() {
+        processSearchText = ""
+        isProcessSearchPresented = false
+    }
+
     public func removeFrozenProcess(pid: Int32) {
         frozenProcesses.removeAll { $0.id == pid }
+    }
+
+    public func setBatteryAlertConfig(_ config: BatteryChargeAlertConfig) {
+        batteryAlertConfig = config
+        storage.setCodable(config, forKey: "batteryChargeAlertConfig")
+        boundStore?._vitalsBatteryAlertConfig = config
+        refreshRailPowerVisibility()
+    }
+
+    public func setPingTarget(_ target: VitalsPingTarget) {
+        pingTarget = target
+        storage.setCodable(target, forKey: "pingTarget")
+        VitalsWiFiService.shared.setPingTarget(target)
+    }
+
+    @discardableResult
+    public func setCustomPingHost(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            customPingHost = ""
+            storage.set("", forKey: "customPingHost")
+            if case .custom = pingTarget {
+                setPingTarget(.cloudflare)
+            }
+            return true
+        }
+        guard let sanitized = VitalsPingHostValidator.sanitize(trimmed) else {
+            return false
+        }
+        customPingHost = sanitized
+        storage.set(sanitized, forKey: "customPingHost")
+        if case .custom = pingTarget {
+            setPingTarget(.custom(sanitized))
+        }
+        return true
+    }
+
+    public func fetchPublicIP(using fetcher: VitalsPublicIPFetcher = .live) async {
+        guard publicIPState != .loading else { return }
+        publicIPState = .loading
+        do {
+            let ip = try await fetcher.fetch()
+            publicIPState = .loaded(ip)
+        } catch {
+            publicIPState = .failed
+        }
     }
 
     public func scope(for tab: VitalsDashboardTab) -> VitalsTimeScope {
@@ -219,6 +299,19 @@ public final class VitalsPluginState: Sendable {
             resolvedStorage.set(clampedLimit, forKey: "maxRailMetrics")
         }
         self.thresholds = resolvedStorage.codable(forKey: "thresholds", as: VitalsColorThresholds.self) ?? VitalsColorThresholds()
+        self.batteryAlertConfig = resolvedStorage.codable(
+            forKey: "batteryChargeAlertConfig",
+            as: BatteryChargeAlertConfig.self
+        ) ?? BatteryChargeAlertConfig()
+        let storedCustomHost = resolvedStorage.string(forKey: "customPingHost")
+            .flatMap(VitalsPingHostValidator.sanitize) ?? ""
+        self.customPingHost = storedCustomHost
+        let storedTarget = resolvedStorage.codable(forKey: "pingTarget", as: VitalsPingTarget.self) ?? .cloudflare
+        if case .custom(let host) = storedTarget, VitalsPingHostValidator.sanitize(host) == nil {
+            self.pingTarget = .cloudflare
+        } else {
+            self.pingTarget = storedTarget
+        }
         self.dashboardScopes = Self.loadScopes(from: resolvedStorage)
     }
 
@@ -276,6 +369,19 @@ public final class VitalsPluginState: Sendable {
         if let thresh = storage.codable(forKey: "thresholds", as: VitalsColorThresholds.self) {
             self.thresholds = thresh
         }
+        self.batteryAlertConfig = storage.codable(
+            forKey: "batteryChargeAlertConfig",
+            as: BatteryChargeAlertConfig.self
+        ) ?? BatteryChargeAlertConfig()
+        self.customPingHost = storage.string(forKey: "customPingHost")
+            .flatMap(VitalsPingHostValidator.sanitize) ?? ""
+        if let target = storage.codable(forKey: "pingTarget", as: VitalsPingTarget.self) {
+            if case .custom(let host) = target, VitalsPingHostValidator.sanitize(host) == nil {
+                self.pingTarget = .cloudflare
+            } else {
+                self.pingTarget = target
+            }
+        }
         self.dashboardScopes = Self.loadScopes(from: storage)
         refreshRailPowerVisibility()
     }
@@ -324,6 +430,9 @@ public final class VitalsPluginState: Sendable {
         storage.set(isDecomposed, forKey: "isDecomposed")
         storage.setCodable(enabledMetrics, forKey: "enabledMetrics")
         storage.setCodable(thresholds, forKey: "thresholds")
+        storage.setCodable(batteryAlertConfig, forKey: "batteryChargeAlertConfig")
+        storage.setCodable(pingTarget, forKey: "pingTarget")
+        storage.set(customPingHost, forKey: "customPingHost")
         storage.set(samplingIntervalSeconds, forKey: "samplingIntervalSeconds")
         persistScopes()
         refreshRailPowerVisibility()
@@ -350,8 +459,10 @@ public final class VitalsPluginState: Sendable {
     public func mount(store: PurahWorkspaceStore) {
         self.boundStore = store
         self.thresholds = store._vitalsThresholds
+        self.batteryAlertConfig = store._vitalsBatteryAlertConfig
         self.isDecomposed = store._isVitalsDecomposed
         self.enabledMetrics = store._vitalsEnabledMetrics
+        VitalsWiFiService.shared.setPingTarget(pingTarget)
         reconcileHeaderMetric()
         refreshRailPowerVisibility()
         vitalsService.startMonitoring(
@@ -395,7 +506,10 @@ public final class VitalsPluginState: Sendable {
             railIsDecomposed = isDecomposed
         }
         HardwareVitalsService.isPowerMetricVisibleOnRail =
-            headerMetric == .power || (railIsDecomposed && railMetrics.contains(.power))
+            headerMetric == .power
+            || (railIsDecomposed && railMetrics.contains(.power))
+            || batteryAlertConfig.isUpperEnabled
+            || batteryAlertConfig.isLowerEnabled
     }
 
     private func reconcileProcessSortMetric() {

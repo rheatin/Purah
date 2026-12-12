@@ -761,11 +761,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-The 16 advertised capability names are `context.live`,
+The 20 advertised capability names are `context.live`,
 `context.themeTokens`, `context.grantedPermissions`, `drawer.composite`,
 `drawer.stepped`, `drawer.overview`, `header.accessory`, `header.trailing`,
-`settings.schema`, `rail.state`, `rail.dynamicColor`, `polling.hostTimer`,
-`ai.ask`, `alerts.edge`, `handoff.receive`, and `handoff.send`. They are the single list in
+`settings.schema`, `rail.state`, `rail.dynamicColor`, `rail.activity`, `rail.refresh`, `polling.hostTimer`,
+`ai.ask`, `alerts.edge`, `alerts.pod`, `contextMenu.custom`, `handoff.receive`, and `handoff.send`. They are the single list in
 `PurahPluginABI.capabilities`; the SDK's `PurahExternalPluginABI.capabilities`
 is only the compile-time vocabulary.
 
@@ -793,6 +793,10 @@ is only the compile-time vocabulary.
 | `purahOnRailBarTapWithContext` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | Optional | `(contextJSON, subItemId)` tap handler; return `1` if handled, `0` for default host expand + haptic |
 | `purahOnMount` / `purahOnUnmount` | `() -> Void` | Optional | Lifecycle hooks when mounted or unmounted from a rail |
 | `purahDynamicBarColorHex` / `purahDynamicAccentColorHex` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Live `"#RRGGBB"` color override for rail bar or drawer accent |
+| `purahActivityState` | `() -> UnsafePointer<CChar>?` | Optional | Returns `"idle"` or `"working"` (`"working"` drives the host rail activity sweep and suppresses conflicting alert beacons) |
+| `purahContextMenuItemsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalMenuItem]` JSON contributing actions to the host's themed right-click menu |
+| `purahOnContextMenuAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void` | Optional | `(contextJSON, actionId)` — receives clicked menu item ids from rail menus or `showContextMenu` |
+| `purahAcknowledgeAllAlerts` | `() -> Void` | Optional | Notifies the plugin when the user acknowledges all alerts on its pod |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | Optional | Host-managed timer tick (requires `pollingInterval` in manifest; never spawn private `Timer`s) |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | Optional | `(requestId, answer, error)` return leg for `PurahHostBridge.shared.askAI` |
 | `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalHandoffTarget]` JSON declaring cross-pod handoff targets (automatically exposed in "Send to…" submenus and rail drops) |
