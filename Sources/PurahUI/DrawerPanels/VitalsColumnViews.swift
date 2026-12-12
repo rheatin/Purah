@@ -425,6 +425,7 @@ struct VitalsMetricColumnBand: View {
     var collapsesWhenEmpty = false
     var showsFooter = true
     var headerAccessory: AnyView? = nil
+    var valueReservedWidth: CGFloat? = nil
     /// Render/test seam: opens the readout on one bucket without a mouse.
     var previewHoveredIndex: Int? = nil
 
@@ -491,16 +492,25 @@ struct VitalsMetricColumnBand: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .layoutPriority(1)
                 }
-                Text(hoveredBucket.map { valueFormatter($0.mean) } ?? liveValue)
+                let reading = Text(hoveredBucket.map { valueFormatter($0.mean) } ?? liveValue)
                     .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(tint)
                     .lineLimit(1)
                     // The reading is the fact; the subtitle gives way first.
                     // At the 300pt stepped width this keeps `136 / 245 GB`
                     // whole and squeezes the detail instead of the number.
                     .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(2)
+                if let valueReservedWidth {
+                    reading
+                        .frame(minWidth: valueReservedWidth, alignment: .trailing)
+                        .layoutPriority(2)
+                } else {
+                    reading
+                        .layoutPriority(2)
+                }
             }
+            .zIndex(20)
 
             if !displayedBuckets.isEmpty || !collapsesWhenEmpty {
                 VitalsColumnStrip(

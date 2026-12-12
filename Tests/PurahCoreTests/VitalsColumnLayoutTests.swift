@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import PurahCore
 @testable import PurahUI
@@ -172,5 +174,45 @@ struct VitalsColumnLayoutTests {
             #expect(text == "\(time) · 1 hr")
             #expect(time.split(separator: ":").count == 2)
         }
+    }
+
+    @Test("VitalsMetricColumnBand renders with reserved trailing value width and header accessory")
+    @MainActor
+    func metricColumnBandRendersWithReservedWidth() throws {
+        let band = VitalsMetricColumnBand(
+            metric: .cpu,
+            title: "CPU",
+            detail: "Apple M3 · 30 sec",
+            rangeLabel: "30 sec",
+            liveValue: "7%",
+            tint: .green,
+            buckets: [bucket(0.07), bucket(0.54), bucket(1.0)],
+            domain: .percentage,
+            scope: .realTime30s,
+            thresholds: VitalsColorThresholds(),
+            nowLabel: "now",
+            liveFooter: nil,
+            rangeFooter: "",
+            valueFormatter: { "\(Int(($0 * 100).rounded()))%" },
+            plotMinHeight: 20,
+            plotMaxHeight: nil,
+            extra: nil,
+            onCycle: {},
+            showsFooter: false,
+            headerAccessory: AnyView(Text("1200 RPM").font(.system(size: 7.5, design: .monospaced))),
+            valueReservedWidth: 48
+        )
+
+        #expect(band.valueReservedWidth == 48)
+
+        let hosting = NSHostingView(rootView: band.frame(width: 320, height: 80))
+        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+
+        let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        #expect(bitmap.pixelsWide > 0)
+        #expect(bitmap.pixelsHigh > 0)
     }
 }

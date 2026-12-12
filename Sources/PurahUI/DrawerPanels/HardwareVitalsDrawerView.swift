@@ -316,7 +316,8 @@ public struct HardwareVitalsDrawerView: View {
                 register: {},
                 unregister: {}
             ),
-            transport: SMCHelperXPCTransport(send: { _ in nil })
+            transport: SMCHelperXPCTransport(send: { _ in nil }),
+            hardwareChargeLimitReader: { nil }
         )
     }
 
@@ -362,7 +363,8 @@ public struct HardwareVitalsDrawerView: View {
                 register: {},
                 unregister: {}
             ),
-            transport: SMCHelperXPCTransport(send: { _ in nil })
+            transport: SMCHelperXPCTransport(send: { _ in nil }),
+            hardwareChargeLimitReader: { nil }
         )
     }
 
@@ -570,6 +572,11 @@ public struct HardwareVitalsDrawerView: View {
             let shouldSampleProcesses = !state.isProcessListPaused
             vitals.setProcessesTabVisible(shouldSampleProcesses)
             state.refreshMetrics(includeProcesses: shouldSampleProcesses)
+            if hardwareControlService.registrationStatus == .enabled {
+                Task { @MainActor in
+                    _ = await hardwareControlService.refreshHelperStatus()
+                }
+            }
         }
         .onDisappear {
             vitals.isDrawerVisible = false
@@ -1406,10 +1413,11 @@ public struct HardwareVitalsDrawerView: View {
                         surfaceFillHex: tokens.variant.cardFillHex
                     )
                     .clipShape(shape)
-                }
-            }
-            .overlay {
-                ZStack {
+
+                    // Draw tile borders and inner shadows inside `.background`
+                    // rather than `.overlay` so unclipped inline dropdowns
+                    // (`clipsContent: false`) rise cleanly above the tile
+                    // frame without a 1pt stroke bleeding across the open menu.
                     if !replacesAll {
                         PurahInnerShadowStackOverlay(
                             shape: shape,
@@ -1547,6 +1555,7 @@ public struct HardwareVitalsDrawerView: View {
                     headerAccessory: metrics.fanCount > 0
                         ? AnyView(fanControlDropdownPill(metrics: metrics, cpuColor: cpuColor))
                         : nil,
+                    valueReservedWidth: 48,
                     previewHoveredIndex: columnHoverPreviews[.cpu]
                 )
                 .padding(.horizontal, 10)
@@ -1593,6 +1602,7 @@ public struct HardwareVitalsDrawerView: View {
                         }
                     ),
                     onCycle: { cycleScope(for: .compute) },
+                    valueReservedWidth: 48,
                     previewHoveredIndex: columnHoverPreviews[.gpu]
                 )
                 .padding(.horizontal, 10)
@@ -1646,6 +1656,7 @@ public struct HardwareVitalsDrawerView: View {
                         }
                     ),
                     onCycle: { cycleScope(for: .compute) },
+                    valueReservedWidth: 48,
                     previewHoveredIndex: columnHoverPreviews[.ram]
                 )
                 .padding(.horizontal, 10)
@@ -2495,10 +2506,19 @@ public struct HardwareVitalsDrawerView: View {
                 Image(systemName: isManual ? "fanblades.fill" : "fanblades")
                     .font(.system(size: 7.5, weight: .semibold))
                     .foregroundColor(accent)
-                Text(label)
-                    .font(.system(size: 7.5, weight: isManual ? .bold : .medium, design: .monospaced))
-                    .foregroundColor(isManual ? accent : tokens.hudPrimaryInk.opacity(0.85))
-                    .lineLimit(1)
+                ZStack(alignment: .trailing) {
+                    Text("9999 RPM")
+                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    Text(label)
+                        .font(.system(size: 7.5, weight: isManual ? .bold : .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(isManual ? accent : tokens.hudPrimaryInk.opacity(0.85))
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 5.5, weight: .bold))
                     .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
@@ -2583,8 +2603,15 @@ public struct HardwareVitalsDrawerView: View {
                     return
                 }
             }
-            _ = await hardwareControlService.setFanMode(mode)
-            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            let reply = await hardwareControlService.setFanMode(mode)
+            if !reply.isConnected || reply.lastError != nil {
+                store.onToast?(
+                    reply.lastError ?? "vitals.power.hardwareControl.disconnected".localized,
+                    "exclamationmark.triangle"
+                )
+            } else {
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            }
         }
     }
 
