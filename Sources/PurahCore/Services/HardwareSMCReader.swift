@@ -1,12 +1,6 @@
 import Foundation
 import PurahSMC
 
-/// Best-effort thermal sensors and fan specifications through AppleSMC.
-///
-/// Discovers scalar CPU (`Tp*`, `TPD*`, `TC0P`, `TC0D`) and GPU (`Tg*`, `TG0P`,
-/// `TG0D`) thermal keys dynamically once per process launch so newer Apple
-/// Silicon generations (such as M5 Pro / `Mac17,8`) work without hardcoded key
-/// tables, falling back to legacy lists only if `#KEY` enumeration fails.
 enum HardwareSMCReader {
     struct DiscoveredSensors: Sendable {
         let cpuKeys: [String]
@@ -26,12 +20,20 @@ enum HardwareSMCReader {
     ]
     private static let legacyFanKeys = ["F0Ac", "F1Ac"]
 
-    /// Supported scalar thermal FourCCs: `flt `, `sp78`, `fpe2`.
-    /// Non-scalar keys such as `ioft` (`TG0B`) are automatically skipped.
+    private static func fourCC(_ code: StaticString) -> UInt32 {
+        precondition(code.utf8CodeUnitCount == 4)
+        return code.withUTF8Buffer { buffer in
+            (UInt32(buffer[0]) << 24)
+                | (UInt32(buffer[1]) << 16)
+                | (UInt32(buffer[2]) << 8)
+                | UInt32(buffer[3])
+        }
+    }
+
     private static let scalarThermalTypes: Set<UInt32> = [
-        0x666c7420, // flt
-        0x73703738, // sp78
-        0x66706532  // fpe2
+        fourCC("flt "),
+        fourCC("sp78"),
+        fourCC("fpe2")
     ]
 
     private static let maxKeysPerFamily = 24

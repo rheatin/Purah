@@ -190,8 +190,6 @@ struct LocalizationTests {
             // +6: Script Runway's per-action timeout selector and the bounded
             // output notice.
             // +5: two-tap destructive confirmation hints, tooltips, and DropShelf cleared toast.
-            // -2: removed 6 obsolete custom ping host / controls keys; added 4 clear chargeReminder keys.
-            // +20: Phase 2 SMC hardware charge limit, force discharge, fan speed control, and uninstall helper copy.
             .traditionalChinese: 1257
         ]
 

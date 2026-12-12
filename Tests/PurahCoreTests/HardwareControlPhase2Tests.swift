@@ -1,4 +1,3 @@
-// Tests/PurahCoreTests/HardwareControlPhase2Tests.swift
 import Testing
 import Foundation
 import os
@@ -80,7 +79,6 @@ struct HardwareControlPhase2Tests {
 
     @Test("Charge hysteresis inhibits at >= limit, allows at <= limit - 3, and enforces 20% force-discharge floor")
     func testChargeHysteresisAndDischargeFloor() {
-        // Reaching limit inhibits charging
         let hitLimit = SMCHardwareSafetyPolicy.evaluateChargeControl(
             mode: .chargeLimit(percent: 80),
             batteryLevel: 80,
@@ -90,7 +88,6 @@ struct HardwareControlPhase2Tests {
         #expect(hitLimit.inhibitAdapter == false)
         #expect(hitLimit.nextMode == .chargeLimit(percent: 80))
 
-        // Inside 3% deadband (78%) keeps inhibiting
         let inDeadband = SMCHardwareSafetyPolicy.evaluateChargeControl(
             mode: .chargeLimit(percent: 80),
             batteryLevel: 78,
@@ -98,7 +95,6 @@ struct HardwareControlPhase2Tests {
         )
         #expect(inDeadband.inhibitCharging == true)
 
-        // Dropping to limit - 3 (77%) re-enables charging
         let belowDeadband = SMCHardwareSafetyPolicy.evaluateChargeControl(
             mode: .chargeLimit(percent: 80),
             batteryLevel: 77,
@@ -106,7 +102,6 @@ struct HardwareControlPhase2Tests {
         )
         #expect(belowDeadband.inhibitCharging == false)
 
-        // Force discharge above target inhibits adapter
         let discharging = SMCHardwareSafetyPolicy.evaluateChargeControl(
             mode: .forceDischarge(targetPercent: 80),
             batteryLevel: 88,
@@ -116,7 +111,6 @@ struct HardwareControlPhase2Tests {
         #expect(discharging.inhibitCharging == true)
         #expect(discharging.nextMode == .forceDischarge(targetPercent: 80))
 
-        // Reaching target clears adapter inhibit and transitions to chargeLimit
         let reachedTarget = SMCHardwareSafetyPolicy.evaluateChargeControl(
             mode: .forceDischarge(targetPercent: 80),
             batteryLevel: 80,
@@ -126,7 +120,6 @@ struct HardwareControlPhase2Tests {
         #expect(reachedTarget.inhibitCharging == true)
         #expect(reachedTarget.nextMode == .chargeLimit(percent: 80))
 
-        // Force discharge below 20% floor clamps to 20% and stops discharging immediately
         let floorGuard = SMCHardwareSafetyPolicy.evaluateChargeControl(
             mode: .forceDischarge(targetPercent: 10),
             batteryLevel: 20,
@@ -135,7 +128,6 @@ struct HardwareControlPhase2Tests {
         #expect(floorGuard.inhibitAdapter == false)
         #expect(floorGuard.nextMode == .chargeLimit(percent: 20))
 
-        // System default clears all inhibits and restores 100% firmware limit
         let defaults = SMCHardwareSafetyPolicy.evaluateChargeControl(
             mode: .systemDefault,
             batteryLevel: 95,
@@ -188,12 +180,10 @@ struct HardwareControlPhase2Tests {
         let service = HardwareControlService(daemonController: controller, transport: transport)
         #expect(service.accessStatus == .notDetermined)
 
-        // First registration requiring approval transitions to .denied and opens Login Items
         let afterRegister = await service.requestEnableHelper()
         #expect(afterRegister == .denied)
         #expect(openedLoginItems.withLock { $0 } == 1)
 
-        // Once user approves in System Settings -> .enabled -> .authorized
         regState.withLock { $0 = .enabled }
         #expect(service.refreshRegistrationStatus() == .authorized)
 
@@ -204,7 +194,6 @@ struct HardwareControlPhase2Tests {
         let fanReply = await service.setFanMode(.presetCool)
         #expect(fanReply.fanMode == .presetCool)
 
-        // Uninstalling restores all defaults before disconnecting and unregistering
         let uninstalled = await service.uninstallHelper()
         #expect(uninstalled)
         #expect(service.accessStatus == .notDetermined)
@@ -238,17 +227,14 @@ struct HardwareControlPhase2Tests {
         #expect(PluginPermission.hardwareControl.isTCCRestricted)
         #expect(PluginPermission.hardwareControl.privacySettingsAnchor == "LoginItems")
 
-        // Onboarding promptable() must never include .hardwareControl
         let promptablePermissions = PermissionInventory.promptable().map(\.permission)
         #expect(!promptablePermissions.contains(.hardwareControl))
 
-        // Explicit requestAccess invokes the hardware requester
         let granted = await manager.requestAccess(for: .hardwareControl)
         #expect(granted)
         #expect(hwPromptCount.withLock { $0 } == 1)
         #expect(manager.status(for: .hardwareControl) == .authorized)
 
-        // Capability enforcement succeeds when declared & authorized, fails when undeclared
         #expect(throws: Never.self) {
             try manager.enforceCapability(pluginId: "vitals", permission: .hardwareControl, declaredIn: [.machTelemetry, .hardwareControl])
         }
@@ -256,7 +242,6 @@ struct HardwareControlPhase2Tests {
             try manager.enforceCapability(pluginId: "other", permission: .hardwareControl, declaredIn: [.machTelemetry])
         }
 
-        // Denied/notDetermined fails enforceCapability with permissionNotAuthorized
         hwStatus.withLock { $0 = .denied }
         manager.refreshStatuses()
         #expect(throws: PurahCapabilityError.permissionNotAuthorized(pluginId: "vitals", permission: .hardwareControl)) {
@@ -298,7 +283,6 @@ struct HardwareControlPhase2Tests {
             )
         )
 
-        // 1. Plugin WITHOUT .hardwareControl declared -> blocked even if helper is authorized
         hwAuthorized.withLock { $0 = true }
         loader.hardwareControlPermissionManager.refreshStatuses()
 
@@ -327,7 +311,6 @@ struct HardwareControlPhase2Tests {
         await Task.yield()
         #expect(dispatched.withLock { $0 }.isEmpty)
 
-        // 2. Plugin WITH .hardwareControl declared, helper NOT authorized -> blocked
         hwAuthorized.withLock { $0 = false }
         loader.hardwareControlPermissionManager.refreshStatuses()
 
@@ -356,7 +339,6 @@ struct HardwareControlPhase2Tests {
         await Task.yield()
         #expect(dispatched.withLock { $0 }.isEmpty)
 
-        // 3. Plugin WITH .hardwareControl declared AND authorized -> dispatched!
         hwAuthorized.withLock { $0 = true }
         loader.hardwareControlPermissionManager.refreshStatuses()
 

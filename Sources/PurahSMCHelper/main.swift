@@ -1,4 +1,3 @@
-// Sources/PurahSMCHelper/main.swift
 import Foundation
 import CryptoKit
 import IOKit
@@ -6,15 +5,13 @@ import Security
 @preconcurrency import XPC
 import PurahSMC
 
-// MARK: - Wire Models (mirrors PurahCore HardwareControlModels)
-
-enum SMCChargeControlMode: Codable, Equatable {
+enum SMCChargeControlMode: Codable, Equatable, Sendable {
     case systemDefault
     case chargeLimit(percent: Int)
     case forceDischarge(targetPercent: Int)
 }
 
-enum SMCFanControlMode: Codable, Equatable {
+enum SMCFanControlMode: Codable, Equatable, Sendable {
     case auto
     case presetSilent
     case presetCool
@@ -32,14 +29,14 @@ enum SMCFanControlMode: Codable, Equatable {
     }
 }
 
-enum SMCHelperCommand: Codable, Equatable {
+enum SMCHelperCommand: Codable, Equatable, Sendable {
     case ping
     case setChargeMode(SMCChargeControlMode)
     case setFanMode(SMCFanControlMode)
     case restoreAllDefaults
 }
 
-struct SMCHelperStatus: Codable, Equatable {
+struct SMCHelperStatus: Codable, Equatable, Sendable {
     var isConnected: Bool
     var chargeMode: SMCChargeControlMode
     var fanMode: SMCFanControlMode
@@ -48,8 +45,6 @@ struct SMCHelperStatus: Codable, Equatable {
     var fanCount: Int
     var lastError: String?
 }
-
-// MARK: - Code Signature Verification Gate
 
 enum PeerCodeVerifier {
     private static let requiredAppIdentifier = "com.rheatin.purah"
@@ -110,10 +105,8 @@ enum PeerCodeVerifier {
     }
 }
 
-// MARK: - Dynamic AppleSMC Driver
-
-/// All state is serialized exclusively on `daemonQueue`.
-final class SMCHardwareController: @unchecked Sendable {
+@MainActor
+final class SMCHardwareController {
     private struct FanSpec {
         let index: Int
         let minRPM: Double
@@ -242,8 +235,6 @@ final class SMCHardwareController: @unchecked Sendable {
         thermalFuseTripped = false
     }
 
-    // MARK: - Charge Control
-
     private func applyChargeMode(_ mode: SMCChargeControlMode) {
         switch mode {
         case .systemDefault:
@@ -358,8 +349,6 @@ final class SMCHardwareController: @unchecked Sendable {
         }
     }
 
-    // MARK: - Fan Control
-
     private func applyFanMode(_ mode: SMCFanControlMode) {
         guard !fans.isEmpty else {
             fanMode = .auto
@@ -425,8 +414,6 @@ final class SMCHardwareController: @unchecked Sendable {
         }
         return false
     }
-
-    // MARK: - Discovery & Probes
 
     private static func discoverFans() -> [FanSpec] {
         var rawCount = 0.0
@@ -580,10 +567,9 @@ final class SMCHardwareController: @unchecked Sendable {
     }
 }
 
-// MARK: - Daemon Entrypoint
-
+@MainActor
 func startDaemon() -> Never {
-    let daemonQueue = DispatchQueue(label: "com.rheatin.purah.smc-helper.daemon")
+    let daemonQueue = DispatchQueue.main
     let controller = SMCHardwareController()
 
     signal(SIGTERM, SIG_IGN)
@@ -591,14 +577,18 @@ func startDaemon() -> Never {
 
     let sigTermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: daemonQueue)
     sigTermSource.setEventHandler {
-        controller.restoreAllDefaults()
+        MainActor.assumeIsolated {
+            controller.restoreAllDefaults()
+        }
         exit(0)
     }
     sigTermSource.resume()
 
     let sigIntSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: daemonQueue)
     sigIntSource.setEventHandler {
-        controller.restoreAllDefaults()
+        MainActor.assumeIsolated {
+            controller.restoreAllDefaults()
+        }
         exit(0)
     }
     sigIntSource.resume()
@@ -606,14 +596,18 @@ func startDaemon() -> Never {
     let watchdogTimer = DispatchSource.makeTimerSource(queue: daemonQueue)
     watchdogTimer.schedule(deadline: .now() + 2, repeating: .seconds(2))
     watchdogTimer.setEventHandler {
-        controller.runThermalAndHeartbeatWatchdog()
+        MainActor.assumeIsolated {
+            controller.runThermalAndHeartbeatWatchdog()
+        }
     }
     watchdogTimer.resume()
 
     let chargeTimer = DispatchSource.makeTimerSource(queue: daemonQueue)
     chargeTimer.schedule(deadline: .now() + 5, repeating: .seconds(5))
     chargeTimer.setEventHandler {
-        controller.runChargeHysteresisTick()
+        MainActor.assumeIsolated {
+            controller.runChargeHysteresisTick()
+        }
     }
     chargeTimer.resume()
 
@@ -643,7 +637,9 @@ func startDaemon() -> Never {
             guard let command = try? JSONDecoder().decode(SMCHelperCommand.self, from: data) else {
                 return
             }
-            let status = controller.handle(command)
+            let status = MainActor.assumeIsolated {
+                controller.handle(command)
+            }
             if let reply = xpc_dictionary_create_reply(message),
                let encoded = try? JSONEncoder().encode(status) {
                 encoded.withUnsafeBytes { rawBuf in

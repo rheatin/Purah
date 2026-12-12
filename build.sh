@@ -148,7 +148,6 @@ mkdir -p "$RESOURCES_DIR"
 mkdir -p "$HELPER_TOOLS_DIR"
 mkdir -p "$LAUNCH_DAEMONS_DIR"
 
-# Copy main binary and privileged SMC helper daemon
 cp -p "$EXECUTABLE_PATH" "${MACOS_DIR}/Purah"
 cp -p "$HELPER_PATH" "${HELPER_TOOLS_DIR}/PurahSMCHelper"
 

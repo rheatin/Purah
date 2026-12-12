@@ -4,6 +4,13 @@
 #include <string.h>
 #include <pthread.h>
 
+typedef enum {
+    kPurahSMCReadKey = 5,
+    kPurahSMCWriteKey = 6,
+    kPurahSMCGetKeyFromIndex = 8,
+    kPurahSMCGetKeyInfo = 9
+} PurahSMCSelector;
+
 typedef struct {
     unsigned char major, minor, build, reserved;
     unsigned short release;
@@ -103,7 +110,7 @@ static int purah_smc_fetch_key_info_struct(const char *key, SMCKeyInfoData *out_
     SMCKeyData_t output;
     memset(&input, 0, sizeof input);
     input.key = purah_four_cc(key);
-    input.data8 = 9; /* kSMCGetKeyInfo */
+    input.data8 = kPurahSMCGetKeyInfo;
     if (!purah_smc_call(&input, &output)) {
         return 0;
     }
@@ -149,7 +156,7 @@ int purah_smc_read_raw(
     memset(&read_input, 0, sizeof read_input);
     read_input.key = purah_four_cc(key);
     read_input.keyInfo = info;
-    read_input.data8 = 5; /* kSMCReadKey */
+    read_input.data8 = kPurahSMCReadKey;
     if (!purah_smc_call(&read_input, &read_output)) {
         return 0;
     }
@@ -179,7 +186,7 @@ int purah_smc_write_raw(const char *key, const void *bytes, uint8_t len) {
     memset(&write_input, 0, sizeof write_input);
     write_input.key = purah_four_cc(key);
     write_input.keyInfo = info;
-    write_input.data8 = 6; /* kSMCWriteKey */
+    write_input.data8 = kPurahSMCWriteKey;
     memcpy(write_input.bytes, bytes, len);
     if (!purah_smc_call(&write_input, &write_output)) {
         return 0;
@@ -215,7 +222,7 @@ int purah_smc_get_key_at_index(
     SMCKeyData_t input;
     SMCKeyData_t output;
     memset(&input, 0, sizeof input);
-    input.data8 = 8; /* kSMCGetKeyFromIndex */
+    input.data8 = kPurahSMCGetKeyFromIndex;
     input.data32 = index;
     if (!purah_smc_call(&input, &output) || output.result != 0) {
         return 0;
@@ -244,7 +251,7 @@ int purah_smc_read_number(const char *key, double *value) {
     memset(&read_input, 0, sizeof read_input);
     read_input.key = purah_four_cc(key);
     read_input.keyInfo = info;
-    read_input.data8 = 5; /* kSMCReadKey */
+    read_input.data8 = kPurahSMCReadKey;
     if (!purah_smc_call(&read_input, &read_output)) {
         return 0;
     }

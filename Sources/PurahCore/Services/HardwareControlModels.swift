@@ -1,4 +1,3 @@
-// Sources/PurahCore/Services/HardwareControlModels.swift
 import Foundation
 
 public enum SMCChargeControlMode: Codable, Sendable, Equatable, Hashable {

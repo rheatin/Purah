@@ -1,4 +1,3 @@
-// Sources/PurahCore/Services/HardwareControlService.swift
 import Foundation
 import AppKit
 import Observation
