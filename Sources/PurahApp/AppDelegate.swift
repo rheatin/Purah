@@ -579,6 +579,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         AppUpdaterManager.shared.stopPeriodicChecks()
         alertDeliveryMonitor?.stop()
         SystemAudioLiveMonitor.shared.stop()
+        VitalsKeepAwakeService.shared.shutdown()
         HardwareVitalsService.shared.saveHistoryToDisk()
         SystemClipboardSyncService.shared.flushPendingSave()
         store.savePersistentState()

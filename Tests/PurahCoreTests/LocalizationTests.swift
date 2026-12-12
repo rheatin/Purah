@@ -190,7 +190,8 @@ struct LocalizationTests {
             // +6: Script Runway's per-action timeout selector and the bounded
             // output notice.
             // +5: two-tap destructive confirmation hints, tooltips, and DropShelf cleared toast.
-            .traditionalChinese: 1193
+            // +2: Vitals battery upper/lower charge threshold alert copy.
+            .traditionalChinese: 1195
         ]
 
         for (language, expected) in pinnedCoverage {

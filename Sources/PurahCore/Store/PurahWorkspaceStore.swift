@@ -1929,7 +1929,8 @@ public final class PurahWorkspaceStore {
             return computeVitalsBreaches(
                 metrics: metrics,
                 enabled: Set(_vitalsEnabledMetrics),
-                thresholds: _vitalsThresholds
+                thresholds: _vitalsThresholds,
+                batteryAlertConfig: _vitalsBatteryAlertConfig
             )
         }
         return liveVitalsBreaches
@@ -1940,7 +1941,8 @@ public final class PurahWorkspaceStore {
         let breaches = computeVitalsBreaches(
             metrics: metrics,
             enabled: Set(_vitalsEnabledMetrics),
-            thresholds: _vitalsThresholds
+            thresholds: _vitalsThresholds,
+            batteryAlertConfig: _vitalsBatteryAlertConfig
         )
         guard !liveVitalsBreaches.elementsEqual(breaches, by: { $0.id == $1.id && $0.message == $1.message }) else {
             return
@@ -1951,10 +1953,9 @@ public final class PurahWorkspaceStore {
     private func computeVitalsBreaches(
         metrics: HardwareVitalsInfo,
         enabled: Set<VitalsMetricType>,
-        thresholds: VitalsColorThresholds
+        thresholds: VitalsColorThresholds,
+        batteryAlertConfig: BatteryChargeAlertConfig
     ) -> [(id: String, message: String)] {
-        guard !enabled.isEmpty else { return [] }
-
         var breaches: [(id: String, message: String)] = []
 
         func add(_ id: String, _ message: String) {
@@ -1974,6 +1975,25 @@ public final class PurahWorkspaceStore {
             let battery = Double(metrics.batteryLevel) / 100.0
             if !metrics.isCharging && battery <= thresholds.batteryLow / 2.0 {
                 add("vitals-power", String(format: "vitals.pill.power".localized, metrics.batteryLevel))
+            }
+        }
+        if let batteryBreach = BatteryThresholdEvaluator.breach(
+            level: metrics.batteryLevel,
+            isCharging: metrics.isCharging,
+            hasBattery: metrics.batteryIsPresent,
+            config: batteryAlertConfig
+        ) {
+            switch batteryBreach {
+            case .upperReached(let level):
+                add(
+                    "vitals-battery-upper",
+                    String(format: "vitals.power.alert.upperReached".localized, level)
+                )
+            case .lowerReached(let level):
+                add(
+                    "vitals-battery-lower",
+                    String(format: "vitals.power.alert.lowerReached".localized, level)
+                )
             }
         }
         if enabled.contains(.disk), metrics.diskTotalGB > 0 {
@@ -2071,6 +2091,7 @@ public final class PurahWorkspaceStore {
     @ObservationIgnored private var _cachedVitalsDecomposed: Bool?
     @ObservationIgnored private var _cachedVitalsEnabledMetrics: [VitalsMetricType]?
     @ObservationIgnored private var _cachedVitalsThresholds: VitalsColorThresholds?
+    @ObservationIgnored private var _cachedVitalsBatteryAlertConfig: BatteryChargeAlertConfig?
     @ObservationIgnored private var _cachedScriptsEnabledActionIds: [String]?
     @ObservationIgnored private var _cachedAIRolePresets: [AIRolePreset]?
 
@@ -2078,11 +2099,13 @@ public final class PurahWorkspaceStore {
         _cachedVitalsDecomposed = nil
         _cachedVitalsEnabledMetrics = nil
         _cachedVitalsThresholds = nil
+        _cachedVitalsBatteryAlertConfig = nil
         _cachedScriptsEnabledActionIds = nil
         _cachedAIRolePresets = nil
         _ = _isVitalsDecomposed
         _ = _vitalsEnabledMetrics
         _ = _vitalsThresholds
+        _ = _vitalsBatteryAlertConfig
         _ = _scriptsEnabledActionIds
         _ = _aiRolePresets
     }
@@ -3494,6 +3517,26 @@ public final class PurahWorkspaceStore {
             _cachedVitalsThresholds = newValue
             let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
             storage.setCodable(newValue, forKey: "thresholds")
+            refreshLiveVitalsBreaches()
+        }
+    }
+    package var _vitalsBatteryAlertConfig: BatteryChargeAlertConfig {
+        get {
+            _ = _pluginStorageRevision
+            if let cached = _cachedVitalsBatteryAlertConfig { return cached }
+            let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
+            let resolved = storage.codable(
+                forKey: "batteryChargeAlertConfig",
+                as: BatteryChargeAlertConfig.self
+            ) ?? BatteryChargeAlertConfig()
+            _cachedVitalsBatteryAlertConfig = resolved
+            return resolved
+        }
+        set {
+            bumpPluginStorageRevision()
+            _cachedVitalsBatteryAlertConfig = newValue
+            let storage = ScopedPluginStorage(pluginId: "vitals", defaults: userDefaults)
+            storage.setCodable(newValue, forKey: "batteryChargeAlertConfig")
             refreshLiveVitalsBreaches()
         }
     }

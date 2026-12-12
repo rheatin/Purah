@@ -397,6 +397,7 @@ public struct HardwareVitalsInfo: Sendable {
     public var localIPAddress: String
     public var networkTotalReceivedGB: Double
     public var networkTotalSentGB: Double
+    public var activeVPNInterface: String?
 
     // Disk I/O
     public var diskReadBytesPerSec: Double
@@ -478,6 +479,7 @@ public struct HardwareVitalsInfo: Sendable {
         localIPAddress: String = "—",
         networkTotalReceivedGB: Double = 0.0,
         networkTotalSentGB: Double = 0.0,
+        activeVPNInterface: String? = nil,
         diskReadBytesPerSec: Double = 0.0,
         diskWriteBytesPerSec: Double = 0.0,
         diskReadTotalGB: Double = 0.0,
@@ -549,6 +551,7 @@ public struct HardwareVitalsInfo: Sendable {
         self.localIPAddress = localIPAddress
         self.networkTotalReceivedGB = networkTotalReceivedGB
         self.networkTotalSentGB = networkTotalSentGB
+        self.activeVPNInterface = activeVPNInterface
         self.diskReadBytesPerSec = diskReadBytesPerSec
         self.diskWriteBytesPerSec = diskWriteBytesPerSec
         self.diskReadTotalGB = diskReadTotalGB
@@ -1305,6 +1308,7 @@ public final class HardwareVitalsService {
             localIPAddress: net.localIP,
             networkTotalReceivedGB: net.totalReceivedGB,
             networkTotalSentGB: net.totalSentGB,
+            activeVPNInterface: net.activeVPNInterface,
             diskReadBytesPerSec: diskIO.readBytesPerSec,
             diskWriteBytesPerSec: diskIO.writeBytesPerSec,
             diskReadTotalGB: max(diskIO.readTotalGB, metrics.diskReadTotalGB),
@@ -1438,6 +1442,44 @@ public final class HardwareVitalsService {
             kill(pid, SIGTERM)
         }
 
+        scheduleProcessRefreshAfterSignal()
+    }
+
+    public func terminateProcess(pid: Int32) {
+        guard pid > 1 else { return }
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            if !app.terminate() {
+                _ = Darwin.kill(pid, SIGTERM)
+            }
+        } else {
+            _ = Darwin.kill(pid, SIGTERM)
+        }
+        scheduleProcessRefreshAfterSignal()
+    }
+
+    public func forceKillProcess(pid: Int32) {
+        guard pid > 1 else { return }
+        _ = Darwin.kill(pid, SIGKILL)
+        scheduleProcessRefreshAfterSignal()
+    }
+
+    public static func processExecutableURL(pid: Int32) -> URL? {
+        guard pid > 0 else { return nil }
+        if let bundleURL = NSRunningApplication(processIdentifier: pid)?.bundleURL {
+            return bundleURL
+        }
+        var pathBuffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let pathLength = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
+        guard pathLength > 0 else { return nil }
+        let path = pathBuffer.withUnsafeBufferPointer { pointer -> String? in
+            guard let baseAddress = pointer.baseAddress else { return nil }
+            return String(validatingCString: baseAddress)
+        }
+        guard let path, !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    private func scheduleProcessRefreshAfterSignal() {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
@@ -2084,11 +2126,12 @@ public final class HardwareVitalsService {
         totalReceivedGB: Double,
         totalSentGB: Double,
         interfaceName: String,
-        localIP: String
+        localIP: String,
+        activeVPNInterface: String?
     ) {
         var ifap: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifap) == 0, let first = ifap else {
-            return (0.0, 0.0, 0.0, 0.0, "en0", "—")
+            return (0.0, 0.0, 0.0, 0.0, "en0", "—", nil)
         }
         defer { freeifaddrs(ifap) }
 
@@ -2097,6 +2140,7 @@ public final class HardwareVitalsService {
         var primaryInterface = "en0"
         var primaryIP = "—"
         var foundPrimary = false
+        var activeVPNInterface: String?
 
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
 
@@ -2108,11 +2152,12 @@ public final class HardwareVitalsService {
 
             if isUp && !isLoopback {
                 if let addr = cur.pointee.ifa_addr {
-                    if addr.pointee.sa_family == UInt8(AF_LINK), let data = cur.pointee.ifa_data {
+                    let family = addr.pointee.sa_family
+                    if family == UInt8(AF_LINK), let data = cur.pointee.ifa_data {
                         let ifData = data.assumingMemoryBound(to: if_data.self).pointee
                         totalIn += UInt64(ifData.ifi_ibytes)
                         totalOut += UInt64(ifData.ifi_obytes)
-                    } else if addr.pointee.sa_family == UInt8(AF_INET) {
+                    } else if family == UInt8(AF_INET) {
                         var addrBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                         let sin = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
                         var inAddr = sin.sin_addr
@@ -2128,6 +2173,16 @@ public final class HardwareVitalsService {
                                     foundPrimary = true
                                 }
                             }
+                            if activeVPNInterface == nil,
+                               VitalsVPNDetector.isActiveVPNIPv4(interfaceName: name, isUp: isUp, isLoopback: isLoopback, ipAddress: ipStr) {
+                                activeVPNInterface = name
+                            }
+                        }
+                    } else if family == UInt8(AF_INET6), activeVPNInterface == nil {
+                        let sin6 = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+                        let bytes = withUnsafeBytes(of: sin6.sin6_addr) { Array($0) }
+                        if VitalsVPNDetector.isActiveVPNIPv6(interfaceName: name, isUp: isUp, isLoopback: isLoopback, addressBytes: bytes) {
+                            activeVPNInterface = name
                         }
                     }
                 }
@@ -2164,8 +2219,64 @@ public final class HardwareVitalsService {
             totalReceivedGB,
             totalSentGB,
             primaryInterface,
-            primaryIP
+            primaryIP,
+            activeVPNInterface
         )
     }
 
+}
+
+/// Pure VPN tunnel address classifier.
+///
+/// macOS creates idle `utun0..3` interfaces with link-local `fe80::` IPv6
+/// addresses even when no VPN is connected. Requiring a non-link-local IPv4
+/// or global (non-`0xfe`, non-multicast, non-loopback/unspecified) IPv6
+/// address eliminates those false positives.
+public enum VitalsVPNDetector: Sendable {
+    public static func isVPNInterfaceName(_ name: String) -> Bool {
+        name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp")
+    }
+
+    public static func isRoutableIPv4(_ ipAddress: String) -> Bool {
+        guard !ipAddress.isEmpty,
+              ipAddress != "0.0.0.0",
+              !ipAddress.hasPrefix("127."),
+              !ipAddress.hasPrefix("169.254.") else {
+            return false
+        }
+        return true
+    }
+
+    public static func isGlobalIPv6(addressBytes: [UInt8]) -> Bool {
+        guard addressBytes.count == 16 else { return false }
+        let firstByte = addressBytes[0]
+        // Reject link-local (fe80::/10) / site-local (fec0::/10) and multicast (ff00::/8).
+        guard firstByte != 0xfe, firstByte != 0xff else { return false }
+        // Reject unspecified (::) and loopback (::1).
+        let isZeroPrefix = addressBytes[0..<15].allSatisfy { $0 == 0 }
+        if isZeroPrefix && (addressBytes[15] == 0 || addressBytes[15] == 1) {
+            return false
+        }
+        return true
+    }
+
+    public static func isActiveVPNIPv4(
+        interfaceName: String,
+        isUp: Bool,
+        isLoopback: Bool,
+        ipAddress: String
+    ) -> Bool {
+        guard isUp, !isLoopback, isVPNInterfaceName(interfaceName) else { return false }
+        return isRoutableIPv4(ipAddress)
+    }
+
+    public static func isActiveVPNIPv6(
+        interfaceName: String,
+        isUp: Bool,
+        isLoopback: Bool,
+        addressBytes: [UInt8]
+    ) -> Bool {
+        guard isUp, !isLoopback, isVPNInterfaceName(interfaceName) else { return false }
+        return isGlobalIPv6(addressBytes: addressBytes)
+    }
 }

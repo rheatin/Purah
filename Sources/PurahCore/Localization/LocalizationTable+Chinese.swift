@@ -843,6 +843,8 @@ extension LocalizationTables {
         "vitals.power.adapterCaption": "协商上限",
         "vitals.power.systemCaption": "实际功耗",
         "vitals.power.batteryCaption": "充电或放电",
+        "vitals.power.alert.upperReached": "电池已充至 %d%%",
+        "vitals.power.alert.lowerReached": "电池电量降至 %d%%",
         "vitals.a11y.core": "核心 %d，%d%%",
         "vitals.a11y.corePerformance": "性能核心 %d，%d%%",
         "vitals.a11y.coreEfficiency": "能效核心 %d，%d%%",

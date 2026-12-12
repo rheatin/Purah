@@ -843,6 +843,8 @@ extension LocalizationTables {
         "vitals.power.adapterCaption": "negotiated ceiling",
         "vitals.power.systemCaption": "actual draw",
         "vitals.power.batteryCaption": "charging or discharging",
+        "vitals.power.alert.upperReached": "Battery reached %d%%",
+        "vitals.power.alert.lowerReached": "Battery dropped to %d%%",
         "vitals.a11y.core": "Core %d, %d percent",
         "vitals.a11y.corePerformance": "Performance core %d, %d percent",
         "vitals.a11y.coreEfficiency": "Efficiency core %d, %d percent",
