@@ -95,6 +95,199 @@ internal struct PurahActiveBlurBackdropView: NSViewRepresentable {
     }
 }
 
+// MARK: - Unified Parametric Menu Surface
+
+public enum PurahMenuBackdropPlacement: Sendable {
+    case withinWindow
+    case behindWindow
+}
+
+internal struct PurahMenuBlurBackdropView: NSViewRepresentable {
+    let colorScheme: ColorScheme
+    let placement: PurahMenuBackdropPlacement
+
+    static func makeConfiguredView(
+        colorScheme: ColorScheme,
+        placement: PurahMenuBackdropPlacement
+    ) -> PassThroughVisualEffectView {
+        let view = PassThroughVisualEffectView()
+        view.blendingMode = (placement == .behindWindow ? .behindWindow : .withinWindow)
+        view.state = .active
+        view.material = .menu
+        view.isEmphasized = false
+        view.alphaValue = 1.0
+        view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return view
+    }
+
+    func makeNSView(context: Context) -> PassThroughVisualEffectView {
+        Self.makeConfiguredView(colorScheme: colorScheme, placement: placement)
+    }
+
+    func updateNSView(_ view: PassThroughVisualEffectView, context: Context) {
+        let targetBlending: NSVisualEffectView.BlendingMode =
+            (placement == .behindWindow ? .behindWindow : .withinWindow)
+        if view.blendingMode != targetBlending {
+            view.blendingMode = targetBlending
+        }
+        let targetAppearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        if view.appearance?.name != targetAppearance?.name {
+            view.appearance = targetAppearance
+        }
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: PassThroughVisualEffectView,
+        context: Context
+    ) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+}
+
+public struct PurahMenuSurfaceBackground<S: InsettableShape>: View {
+    public let shape: S
+    public let tokens: PurahSurfaceTokens
+    public let placement: PurahMenuBackdropPlacement
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    public init(
+        shape: S,
+        tokens: PurahSurfaceTokens,
+        placement: PurahMenuBackdropPlacement = .withinWindow
+    ) {
+        self.shape = shape
+        self.tokens = tokens
+        self.placement = placement
+    }
+
+    public var body: some View {
+        ZStack {
+            if reduceTransparency {
+                shape.fill(tokens.surface1)
+                shape.strokeBorder(
+                    tokens.hairlineBorder,
+                    lineWidth: CGFloat(tokens.geometry.borderWidth)
+                )
+            } else {
+                switch tokens.surfaceSpec.backdropMode {
+                case .hudGlass:
+                    let glassVeilOpacity: Double = switch placement {
+                    case .withinWindow:
+                        tokens.isDark ? 0.18 : 0.22
+                    case .behindWindow:
+                        tokens.isDark ? 0.10 : 0.14
+                    }
+                    ZStack {
+                        PurahMenuBlurBackdropView(
+                            colorScheme: tokens.colorScheme,
+                            placement: placement
+                        )
+                        .allowsHitTesting(false)
+                        Rectangle()
+                            .fill(Color(hex: tokens.variant.drawerFillHex).opacity(glassVeilOpacity))
+                            .allowsHitTesting(false)
+                        PurahTopLightSheenOverlay(
+                            strength: tokens.surfaceSpec.topLightSheenStrength * 0.48,
+                            isDark: tokens.isDark,
+                            backdropMode: .hudGlass,
+                            crispness: tokens.surfaceSpec.sheenSpecularCrispness
+                        )
+                    }
+                    .clipShape(shape)
+
+                    PurahStrokeStackOverlay(
+                        shape: shape,
+                        strokes: tokens.surfaceSpec.cardStrokes,
+                        slot: .elevatedCard,
+                        tokens: tokens,
+                        accent: tokens.primaryAccent
+                    )
+
+                case .frostedMaterial:
+                    ZStack {
+                        Rectangle()
+                            .fill(.regularMaterial)
+                            .allowsHitTesting(false)
+                        Rectangle()
+                            .fill(
+                                Color(hex: tokens.variant.cardFillHex)
+                                    .opacity(max(tokens.variant.cardFillOpacity, 0.78))
+                            )
+                            .allowsHitTesting(false)
+                        PurahTopLightSheenOverlay(
+                            strength: tokens.surfaceSpec.topLightSheenStrength * 0.24,
+                            isDark: tokens.isDark,
+                            backdropMode: .frostedMaterial,
+                            crispness: tokens.surfaceSpec.sheenSpecularCrispness
+                        )
+                        PurahMaterialGrainOverlay(
+                            texture: tokens.surfaceSpec.texture,
+                            themeId: tokens.themeId,
+                            isDark: tokens.isDark,
+                            intensityScale: 0.25
+                        )
+                        .opacity(0.25)
+                    }
+                    .clipShape(shape)
+
+                    PurahStrokeStackOverlay(
+                        shape: shape,
+                        strokes: tokens.surfaceSpec.cardStrokes,
+                        slot: .elevatedCard,
+                        tokens: tokens,
+                        accent: tokens.primaryAccent
+                    )
+
+                case .opaqueMatte:
+                    ZStack {
+                        Rectangle()
+                            .fill(tokens.surface1)
+                            .allowsHitTesting(false)
+                        Rectangle()
+                            .fill(tokens.cardFill)
+                            .allowsHitTesting(false)
+                        PurahTopLightSheenOverlay(
+                            strength: tokens.surfaceSpec.topLightSheenStrength * 0.16,
+                            isDark: tokens.isDark,
+                            backdropMode: .opaqueMatte,
+                            crispness: tokens.surfaceSpec.sheenSpecularCrispness
+                        )
+                        PurahMaterialGrainOverlay(
+                            texture: tokens.surfaceSpec.texture,
+                            themeId: tokens.themeId,
+                            isDark: tokens.isDark,
+                            intensityScale: 0.25
+                        )
+                        .opacity(0.25)
+                    }
+                    .clipShape(shape)
+
+                    shape
+                        .inset(by: 0.5)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [tokens.innerSpecularBorder.opacity(0.40), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                    shape.strokeBorder(
+                        tokens.cardBorder,
+                        lineWidth: CGFloat(tokens.geometry.borderWidth)
+                    )
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Unified Parametric Drawer Background Modifier
 public struct LiquidDrawerBackgroundModifier: ViewModifier {
     public let shape: UnevenRoundedRectangle

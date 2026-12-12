@@ -582,7 +582,15 @@ internal struct PurahContextMenuPanelView: View {
         )
         VStack(spacing: 0) {
             if let parent = session.submenuPath.last {
-                submenuBackRow(title: parent.title)
+                PurahMenuSubmenuBackRow(
+                    title: parent.title,
+                    tokens: tokens,
+                    rowHeight: rowHeight
+                ) {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        session.popSubmenu()
+                    }
+                }
             }
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
@@ -591,11 +599,7 @@ internal struct PurahContextMenuPanelView: View {
                         case .item(let item):
                             row(item)
                         case .separator:
-                            Rectangle()
-                                .fill(tokens.hairlineBorder)
-                                .frame(height: 1)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
+                            PurahMenuSeparator(tokens: tokens)
                         }
                     }
                 }
@@ -605,40 +609,17 @@ internal struct PurahContextMenuPanelView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .frame(width: width, height: resolvedHeight)
-        .liquidDrawerBackground(
-            shape: panelShape,
-            accentColor: tokens.primaryAccent,
-            includesOuterShadow: false
-        )
+        .background {
+            PurahMenuSurfaceBackground(
+                shape: panelShape,
+                tokens: tokens,
+                placement: .behindWindow
+            )
+        }
+        .clipShape(panelShape)
+        .contentShape(panelShape)
         .onChange(of: resolvedHeight) { _, newHeight in
             onHeightChange?(newHeight)
-        }
-    }
-
-    private func submenuBackRow(title: String) -> some View {
-        Button {
-            withAnimation(PurahMotionPolicy.microLight) {
-                session.popSubmenu()
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 8.5, weight: .semibold))
-                Text(title)
-                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundColor(tokens.hudSecondaryInk)
-            .padding(.horizontal, 9)
-            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(tokens.hairlineBorder)
-                .frame(height: 1)
         }
     }
 
@@ -675,46 +656,11 @@ private struct PurahContextMenuRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                if let icon = item.systemImage {
-                    Image(systemName: icon)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(item.iconTint ?? tokens.hudSecondaryInk)
-                        .frame(width: 13)
-                } else if let swatch = item.swatchColor {
-                    Circle()
-                        .fill(swatch)
-                        .frame(width: 7, height: 7)
-                        .overlay(Circle().strokeBorder(tokens.innerSpecularBorder, lineWidth: 0.5))
-                        .frame(width: 13)
-                }
-                Text(item.title)
-                    .font(tokens.bodyFont(size: 10, weight: item.isSelected ? .bold : .regular))
-                    .lineLimit(1)
-                    .foregroundColor(
-                        item.isDestructive
-                            ? tokens.dangerAccent
-                            : tokens.hudPrimaryInk.opacity(item.isSelected ? 1.0 : 0.9)
-                    )
-                Spacer(minLength: 0)
-                if !item.children.isEmpty {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
-                } else if item.isSelected && item.showsCheckmark {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(tokens.primaryAccent)
-                }
-            }
-            .padding(.horizontal, 9)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .fill(isHighlighted ? tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.10 : 0.07) : Color.clear)
-                    .padding(.horizontal, 3)
+            PurahMenuRowLabel(
+                item: item,
+                tokens: tokens,
+                isHighlighted: isHighlighted
             )
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(item.isDisabled)

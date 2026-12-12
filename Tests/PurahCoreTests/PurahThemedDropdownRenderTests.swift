@@ -8,7 +8,8 @@ import Testing
 @MainActor
 struct PurahThemedDropdownRenderTests {
     private static var shouldCapture: Bool {
-        ProcessInfo.processInfo.environment["PURAH_CAPTURE_DROPDOWN"] == "1"
+        let env = ProcessInfo.processInfo.environment
+        return env["PURAH_CAPTURE_DROPDOWN"] == "1" || env["PURAH_CAPTURE_DROPDOWN_RENDERS"] == "1"
     }
 
     private func outputDirectory() throws -> URL {
@@ -222,6 +223,129 @@ struct PurahThemedDropdownRenderTests {
         #expect(!PurahContextMenuController.shared.isVisible)
     }
 
+    @Test("Menu blur backdrop configures withinWindow vs behindWindow with menu material, active state, and click-through")
+    func menuBlurBackdropInvariants() {
+        for placement in [PurahMenuBackdropPlacement.withinWindow, .behindWindow] {
+            let expectedBlending: NSVisualEffectView.BlendingMode =
+                (placement == .behindWindow ? .behindWindow : .withinWindow)
+            for scheme in [ColorScheme.dark, ColorScheme.light] {
+                let view = PurahMenuBlurBackdropView.makeConfiguredView(
+                    colorScheme: scheme,
+                    placement: placement
+                )
+                #expect(view.blendingMode == expectedBlending)
+                #expect(view.state == .active)
+                #expect(view.material == .menu)
+                #expect(!view.isEmphasized)
+                #expect(view.alphaValue == 1.0)
+                #expect(view.hitTest(NSPoint(x: 10, y: 10)) == nil)
+                let expectedName: NSAppearance.Name = (scheme == .dark) ? .darkAqua : .aqua
+                #expect(view.appearance?.name == expectedName)
+            }
+        }
+    }
+
+    @Test("Context menu and dropdown render cleanly across Liquid Glass and Daylight Paper in light and dark modes")
+    func menuSurfacesRenderAcrossLiquidGlassAndDaylightPaper() throws {
+        let cases: [(name: String, pack: PurahThemePack, scheme: ColorScheme)] = [
+            ("liquid-dark", BuiltInThemePacks.liquidNative, .dark),
+            ("liquid-light", BuiltInThemePacks.liquidNative, .light),
+            ("daylight-light", BuiltInThemePacks.daylightPaper, .light),
+            ("daylight-dark", BuiltInThemePacks.daylightPaper, .dark)
+        ]
+
+        let entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "openai", title: "OpenAI", systemImage: "network", isSelected: true)),
+            .separator("providers"),
+            .item(PurahDropdownItem(id: "anthropic", title: "Anthropic", systemImage: "sparkles")),
+            .item(PurahDropdownItem(id: "local", title: "Local Model", systemImage: "desktopcomputer"))
+        ]
+
+        for item in cases {
+            let tokens = PurahSurfaceTokens(themePack: item.pack, colorScheme: item.scheme)
+
+            // 1. Context menu panel
+            let contextHosting = NSHostingView(
+                rootView: PurahContextMenuPanelView(entries: entries, tokens: tokens, onSelect: { _ in })
+                    .environment(\.colorScheme, item.scheme)
+            )
+            contextHosting.sizingOptions = [.intrinsicContentSize]
+            contextHosting.appearance = NSAppearance(named: item.scheme == .dark ? .darkAqua : .aqua)
+            contextHosting.layoutSubtreeIfNeeded()
+            // 3 rows (72) + 1 separator (7) + 8 vertical padding = 87pt
+            #expect(contextHosting.fittingSize.width == 208, "\(item.name) context menu width mismatch")
+            #expect(contextHosting.fittingSize.height == 87, "\(item.name) context menu height mismatch")
+
+            contextHosting.frame = NSRect(origin: .zero, size: contextHosting.fittingSize)
+            contextHosting.layoutSubtreeIfNeeded()
+            contextHosting.displayIfNeeded()
+            let contextBitmap = try #require(contextHosting.bitmapImageRepForCachingDisplay(in: contextHosting.bounds))
+            contextHosting.cacheDisplay(in: contextHosting.bounds, to: contextBitmap)
+            #expect(contextBitmap.pixelsWide > 0 && contextBitmap.pixelsHigh > 0)
+
+            // 2. Inline expanded dropdown panel
+            let size = CGSize(width: 280, height: 180)
+            let dropdownView = ZStack(alignment: .topLeading) {
+                Color(red: 0.86, green: 0.12, blue: 0.58)
+                PurahDropdown(
+                    entries: entries,
+                    presentation: .inline(),
+                    panelWidth: 208,
+                    panelMaxHeight: 240,
+                    triggerHeight: 26,
+                    startsExpanded: true,
+                    tokensOverride: tokens
+                ) {
+                    Text("Provider")
+                        .font(tokens.bodyFont(size: 10, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                }
+                .padding(16)
+            }
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, item.scheme)
+
+            let dropdownHosting = NSHostingView(rootView: dropdownView)
+            dropdownHosting.frame = NSRect(origin: .zero, size: size)
+            dropdownHosting.appearance = NSAppearance(named: item.scheme == .dark ? .darkAqua : .aqua)
+            dropdownHosting.layoutSubtreeIfNeeded()
+            dropdownHosting.displayIfNeeded()
+
+            let bitmap = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width),
+                pixelsHigh: Int(size.height),
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ))
+            bitmap.size = size
+            dropdownHosting.cacheDisplay(in: dropdownHosting.bounds, to: bitmap)
+
+            var panelPixels = 0
+            var magentaPixels = 0
+            for y in 50..<110 {
+                for x in 20..<220 {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    panelPixels += 1
+                    if color.redComponent > 0.7,
+                       color.blueComponent > 0.4,
+                       color.greenComponent < 0.35 {
+                        magentaPixels += 1
+                    }
+                }
+            }
+            let magentaShare = Double(magentaPixels) / Double(max(panelPixels, 1))
+            #expect(magentaShare < 0.05, "\(item.name) inline dropdown leaked backdrop: \(magentaShare)")
+        }
+    }
+
     @Test("Expanded panel renders rows over an opaque themed surface")
     func expandedPanelRendersRows() throws {
         guard Self.shouldCapture else { return }
@@ -230,6 +354,8 @@ struct PurahThemedDropdownRenderTests {
         let cases: [(name: String, pack: PurahThemePack, scheme: ColorScheme)] = [
             ("liquid-dark", BuiltInThemePacks.liquidNative, .dark),
             ("liquid-light", BuiltInThemePacks.liquidNative, .light),
+            ("daylight-light", BuiltInThemePacks.daylightPaper, .light),
+            ("daylight-dark", BuiltInThemePacks.daylightPaper, .dark),
             ("tactile-dark", BuiltInThemePacks.tactileStudio, .dark),
             ("sheikah-dark", BuiltInThemePacks.sheikahSlate, .dark)
         ]

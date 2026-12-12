@@ -366,7 +366,10 @@ public struct PurahDropdown<Trigger: View>: View {
             .popover(isPresented: $isExpanded, arrowEdge: arrowEdge ?? .bottom) {
                 panel(inPopover: true)
                     .presentationBackground {
-                        PurahDropdownPanelBackground(tokensOverride: tokensOverride)
+                        PurahDropdownPanelBackground(
+                            tokensOverride: tokensOverride,
+                            placement: .behindWindow
+                        )
                     }
                     .onExitCommand {
                         close()
@@ -424,9 +427,20 @@ public struct PurahDropdown<Trigger: View>: View {
 
     private func panel(inPopover: Bool) -> some View {
         let height = estimatedPanelHeight
-        return VStack(spacing: 0) {
+        let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+        let content = VStack(spacing: 0) {
             if !submenuPath.isEmpty {
-                submenuBackRow
+                PurahMenuSubmenuBackRow(
+                    title: submenuPath.last?.title ?? "",
+                    tokens: tokens
+                ) {
+                    guard isExpanded else { return }
+                    hoverExitTask?.cancel()
+                    hoverExitTask = nil
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        _ = submenuPath.popLast()
+                    }
+                }
             }
 
             PurahScrollableBody(indicators: .automatic) {
@@ -436,11 +450,7 @@ public struct PurahDropdown<Trigger: View>: View {
                         case .item(let item):
                             optionButton(item)
                         case .separator:
-                            Rectangle()
-                                .fill(tokens.hairlineBorder)
-                                .frame(height: 1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
+                            PurahMenuSeparator(tokens: tokens)
                         }
                     }
                 }
@@ -449,18 +459,28 @@ public struct PurahDropdown<Trigger: View>: View {
             .frame(height: max(height - (submenuPath.isEmpty ? 0 : 24), 24))
         }
         .frame(width: panelWidth, height: height)
-        .background {
-            PurahDropdownPanelBackground(tokensOverride: tokensOverride)
-                .shadow(
-                    color: inPopover ? .clear : tokens.contactShadow,
-                    radius: 10,
-                    x: 0,
-                    y: 3
-                )
+        .clipShape(shape)
+        .contentShape(shape)
+
+        return Group {
+            if inPopover {
+                content
+            } else {
+                content
+                    .background {
+                        PurahDropdownPanelBackground(
+                            tokensOverride: tokensOverride,
+                            placement: .withinWindow
+                        )
+                        .shadow(
+                            color: tokens.contactShadow,
+                            radius: 12,
+                            x: 0,
+                            y: 4
+                        )
+                    }
+            }
         }
-        .clipShape(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-        )
         .onExitCommand {
             close()
         }
@@ -487,36 +507,6 @@ public struct PurahDropdown<Trigger: View>: View {
         )
     }
 
-    private var submenuBackRow: some View {
-        Button {
-            guard isExpanded else { return }
-            hoverExitTask?.cancel()
-            hoverExitTask = nil
-            withAnimation(PurahMotionPolicy.microLight) {
-                _ = submenuPath.popLast()
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 8.5, weight: .semibold))
-                Text(submenuPath.last?.title ?? "")
-                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundColor(tokens.hudSecondaryInk)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(tokens.hairlineBorder)
-                .frame(height: 1)
-        }
-    }
-
     private func optionButton(_ item: PurahDropdownItem) -> some View {
         Button {
             if item.children.isEmpty {
@@ -531,48 +521,11 @@ public struct PurahDropdown<Trigger: View>: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                if let icon = item.systemImage {
-                    Image(systemName: icon)
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(item.iconTint ?? tokens.hudSecondaryInk)
-                        .frame(width: 12)
-                } else if let swatch = item.swatchColor {
-                    Circle()
-                        .fill(swatch)
-                        .frame(width: 7, height: 7)
-                        .overlay(
-                            Circle().strokeBorder(tokens.innerSpecularBorder, lineWidth: 0.5)
-                        )
-                        .frame(width: 12)
-                }
-                Text(item.title)
-                    .font(tokens.bodyFont(size: 9.5, weight: item.isSelected ? .bold : .regular))
-                    .lineLimit(1)
-                    .foregroundColor(
-                        item.isDestructive
-                            ? tokens.dangerAccent
-                            : tokens.hudPrimaryInk.opacity(item.isSelected ? 1.0 : 0.82)
-                    )
-                Spacer(minLength: 0)
-                if !item.children.isEmpty {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
-                } else if item.isSelected && item.showsCheckmark {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(tokens.primaryAccent)
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-            .background(
-                hoveringOptionID == item.id
-                    ? tokens.hudPrimaryInk.opacity(0.08)
-                    : Color.clear
+            PurahMenuRowLabel(
+                item: item,
+                tokens: tokens,
+                isHighlighted: hoveringOptionID == item.id
             )
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(item.isDisabled)
@@ -702,28 +655,131 @@ public struct PurahDropdown<Trigger: View>: View {
 struct PurahDropdownPanelBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     var tokensOverride: PurahSurfaceTokens?
+    var placement: PurahMenuBackdropPlacement = .withinWindow
 
     var body: some View {
         let tokens = tokensOverride ?? PurahSurfaceTokens(colorScheme: colorScheme)
         let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-        ZStack {
-            // A menu is a reading surface, not a pane over the desktop. Build
-            // it from the theme's own opaque surface and its elevated control
-            // fill: `cardFill` is translucent by design, so using it alone lets
-            // the wallpaper and the drawer text show through the rows. Every
-            // pack — present and future — gets this without a per-theme branch.
-            shape.fill(tokens.surface1)
-            shape.fill(tokens.controlElevatedFill)
-            PurahMaterialGrainOverlay(
-                texture: tokens.surfaceSpec.texture,
-                themeId: tokens.themeId,
-                isDark: tokens.isDark,
-                intensityScale: 0.55
-            )
-            .clipShape(shape)
-        }
-        .overlay(
-            shape.strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        PurahMenuSurfaceBackground(
+            shape: shape,
+            tokens: tokens,
+            placement: placement
         )
+    }
+}
+
+/// Shared row label used by both `PurahDropdown` and `PurahContextMenu` so
+/// dropdown lists and right-click menus render with identical metrics,
+/// typography, and hover highlights across every theme pack.
+internal struct PurahMenuRowLabel: View {
+    let item: PurahDropdownItem
+    let tokens: PurahSurfaceTokens
+    let isHighlighted: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let icon = item.systemImage {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(item.iconTint ?? tokens.hudSecondaryInk)
+                    .frame(width: 13)
+            } else if let swatch = item.swatchColor {
+                Circle()
+                    .fill(swatch)
+                    .frame(width: 7, height: 7)
+                    .overlay(
+                        Circle().strokeBorder(tokens.innerSpecularBorder, lineWidth: 0.5)
+                    )
+                    .frame(width: 13)
+            }
+            Text(item.title)
+                .font(tokens.bodyFont(size: 10, weight: item.isSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .foregroundColor(
+                    item.isDestructive
+                        ? tokens.dangerAccent
+                        : tokens.hudPrimaryInk.opacity(item.isSelected ? 1.0 : 0.90)
+                )
+            Spacer(minLength: 0)
+            if !item.children.isEmpty {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
+            } else if item.isSelected && item.showsCheckmark {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(tokens.primaryAccent)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+        .background {
+            if isHighlighted {
+                let highlightShape = RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                if tokens.surfaceSpec.backdropMode == .hudGlass {
+                    highlightShape
+                        .fill(tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.12 : 0.085))
+                        .overlay(
+                            highlightShape.strokeBorder(
+                                tokens.innerSpecularBorder.opacity(tokens.isDark ? 0.22 : 0.45),
+                                lineWidth: 0.5
+                            )
+                        )
+                        .padding(.horizontal, 3)
+                } else {
+                    highlightShape
+                        .fill(tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.09 : 0.065))
+                        .padding(.horizontal, 3)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Shared submenu navigation header row for `PurahDropdown` and `PurahContextMenu`.
+internal struct PurahMenuSubmenuBackRow: View {
+    let title: String
+    let tokens: PurahSurfaceTokens
+    var rowHeight: CGFloat = 24
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(title)
+                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(tokens.hudSecondaryInk)
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(tokens.hairlineBorder)
+                .frame(height: 1)
+        }
+    }
+}
+
+/// Shared hairline separator rule for `PurahDropdown` and `PurahContextMenu`.
+internal struct PurahMenuSeparator: View {
+    let tokens: PurahSurfaceTokens
+
+    var body: some View {
+        Rectangle()
+            .fill(tokens.hairlineBorder)
+            .frame(height: 1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
     }
 }
