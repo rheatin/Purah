@@ -34,8 +34,7 @@ extension PurahWorkspaceStore {
             customPodColors: customPodColors,
             pinnedDrawerItemIds: pinnedDrawerItemIds,
             externalDecomposedStates: externalDecomposedSnapshot,
-            drawerWidthMode: drawerWidthMode,
-            fixedDrawerWidth: fixedDrawerWidth
+            customPodWidths: customPodWidths
         )
     }
 
@@ -94,8 +93,7 @@ extension PurahWorkspaceStore {
         customPodColors = profile.customPodColors
         pinnedDrawerItemIds = profile.pinnedDrawerItemIds
         restoreExternalDecomposed(profile.externalDecomposedStates)
-        drawerWidthMode = profile.drawerWidthMode
-        fixedDrawerWidth = profile.fixedDrawerWidth
+        customPodWidths = profile.customPodWidths
 
         var store = _contextProfiles
         store.activeProfileId = id
@@ -130,8 +128,7 @@ extension PurahWorkspaceStore {
         pods == profile.pods
             && customPodColors == profile.customPodColors
             && pinnedDrawerItemIds == profile.pinnedDrawerItemIds
-            && drawerWidthMode == profile.drawerWidthMode
-            && fixedDrawerWidth == profile.fixedDrawerWidth
+            && customPodWidths == profile.customPodWidths
     }
 
     public func deleteProfile(id: UUID) {

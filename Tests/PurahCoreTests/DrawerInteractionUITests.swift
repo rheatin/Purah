@@ -71,15 +71,17 @@ struct DrawerInteractionUITests {
         #expect(extracted?.absoluteString == "https://zoom.us/j/12345678")
     }
 
-    @Test("Drawer width mode calculates valid bounds for fixed and adaptive modes")
+    @Test("Per-pod custom width and adaptive text fallback calculate valid bounds")
     @MainActor
     func testDrawerWidthCalculations() {
-        let store = PurahWorkspaceStore()
-        store.drawerWidthMode = .fixed
-        store.fixedDrawerWidth = 300.0
-        #expect(store.effectiveDrawerWidth(for: "Short", baseWidth: 280) == 300.0)
+        let isolated = TestDefaults.make(TestDefaults.uniqueName("test_drawer_width_calc"))
+        let store = PurahWorkspaceStore(userDefaults: isolated)
 
-        store.drawerWidthMode = .adaptive
+        store.setCustomPodWidth(460.0, forPodId: "notes")
+        #expect(store.effectiveDrawerWidth(for: "Short", baseWidth: 280, podId: "notes") == 460.0)
+        store.resetCustomPodWidth(forPodId: "notes")
+        #expect(store.effectiveDrawerWidth(podId: "notes") == 400.0)
+
         let shortWidth = store.effectiveDrawerWidth(for: "Hi", baseWidth: 280)
         let longWidth = store.effectiveDrawerWidth(for: "Very long event title that needs more space to breathe on screen", baseWidth: 280)
         #expect(shortWidth >= 230.0)
@@ -157,7 +159,6 @@ struct DrawerInteractionUITests {
     @MainActor
     func testCalendarAdaptiveJoinWidth() {
         let store = PurahWorkspaceStore()
-        store.drawerWidthMode = .adaptive
 
         let standardWidth = store.effectiveDrawerWidth(for: "Quick Sync", baseWidth: 280.0)
         let meetingWithJoinWidth = store.effectiveDrawerWidth(for: "Quick Sync", baseWidth: 310.0)
@@ -236,7 +237,7 @@ struct DrawerInteractionUITests {
         let cardTop = totalH * (1.0 - notesPod.range.start)
         let minY = max(cardBottom - 4.0, 0.0)
         let maxY = min(cardTop + 4.0, totalH)
-        let drawerW = store.effectiveDrawerWidth(baseWidth: notesPod.drawerWidth) + 8.0
+        let drawerW = store.effectiveDrawerWidth(baseWidth: notesPod.drawerWidth, podId: notesPod.id) + 8.0
 
         // Test 1: Empty desktop area above Quick Notes (strictly above maxY)
         let abovePointY = min(maxY + 60.0, totalH - 5.0)
@@ -248,8 +249,7 @@ struct DrawerInteractionUITests {
         let isBelowInDrawer = (belowPointY >= minY && belowPointY <= maxY)
         #expect(isBelowInDrawer == false, "Empty area below Quick Notes must not be captured")
 
-        // Test 3: Area to the right of drawer (x = 320 where drawerW ~ 288)
-        let rightPointX = 320.0
+        let rightPointX = drawerW + 40.0
         let isRightInDrawer = (rightPointX <= drawerW)
         #expect(isRightInDrawer == false, "Area to the right of drawer must not be captured")
 

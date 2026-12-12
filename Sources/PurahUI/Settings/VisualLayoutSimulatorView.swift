@@ -107,74 +107,21 @@ public struct VisualLayoutSimulatorView: View {
 
                 // 4. Rail & Drawer Geometry Card
                 PurahSettingsCard(title: "layout.geometry.title".localized, icon: "ruler.fill") {
-                    VStack(spacing: 16) {
-                        // Rail bar width
-                        PurahThemedSliderRow(
-                            title: "layout.geometry.railWidth.title".localized,
-                            subtitle: "Physical trigger bezel thickness (4px ~ 16px)",
-                            value: Binding(
-                                get: { store.railBarWidth },
-                                set: {
-                                    store.railBarWidth = $0
-                                    store.savePersistentState()
-                                    store.onWindowsRebuildNeeded?()
-                                }
-                            ),
-                            range: 4.0...16.0,
-                            step: 1.0,
-                            valueBadgeText: "\(Int(store.railBarWidth)) px"
-                        )
-
-                        Divider()
-                            .background(palette.borderColor.opacity(0.3))
-
-                        // Drawer extrusion width mode
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("layout.geometry.drawerWidth.title".localized)
-                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                        .foregroundColor(tokens.hudPrimaryInk)
-                                    Text("simulator.widthMode".localized)
-                                        .font(.caption2)
-                                        .foregroundColor(tokens.hudSecondaryInk)
-                                }
-                                Spacer()
-                                PurahThemedSegmentedPicker(
-                                    options: DrawerWidthMode.allCases,
-                                    selection: Binding(
-                                        get: { store.drawerWidthMode },
-                                        set: {
-                                            store.drawerWidthMode = $0
-                                            store.savePersistentState()
-                                        }
-                                    ),
-                                    titleForOption: { $0.localizedDisplayName }
-                                )
-                                .frame(width: 170)
+                    PurahThemedSliderRow(
+                        title: "layout.geometry.railWidth.title".localized,
+                        subtitle: "Physical trigger bezel thickness (4px ~ 16px)",
+                        value: Binding(
+                            get: { store.railBarWidth },
+                            set: {
+                                store.railBarWidth = $0
+                                store.savePersistentState()
+                                store.onWindowsRebuildNeeded?()
                             }
-
-                            if store.drawerWidthMode == .fixed {
-                                PurahThemedSliderRow(
-                                    title: "layout.geometry.fixedLength.title".localized,
-                                    value: Binding(
-                                        get: { store.fixedDrawerWidth },
-                                        set: {
-                                            store.fixedDrawerWidth = $0
-                                            store.savePersistentState()
-                                        }
-                                    ),
-                                    range: 220.0...330.0,
-                                    step: 5.0,
-                                    valueBadgeText: "\(Int(store.fixedDrawerWidth)) px"
-                                )
-                            } else {
-                                Text("layout.geometry.adaptiveSubtitle".localized)
-                                    .font(.caption2)
-                                    .foregroundColor(tokens.hudSecondaryInk)
-                            }
-                        }
-                    }
+                        ),
+                        range: 4.0...16.0,
+                        step: 1.0,
+                        valueBadgeText: "\(Int(store.railBarWidth)) px"
+                    )
                 }
 
                 // Frontmost-App Profile Switching sits last: it is a

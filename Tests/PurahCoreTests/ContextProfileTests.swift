@@ -48,8 +48,8 @@ struct ContextProfileTests {
         #expect(restored.majorGroupId == expected.majorGroupId)
     }
 
-    @Test("Applying a profile restores colours, pins and drawer width")
-    func testApplyRestoresAncillaryState() {
+    @Test("Applying a profile restores colours, pins and per-pod drawer widths")
+    func testApplyRestoresAncillaryState() throws {
         let store = makeStore()
         guard let pod = store.pods.first(where: { $0.isEnabled }) else {
             Issue.record("expected an enabled pod")
@@ -58,21 +58,37 @@ struct ContextProfileTests {
 
         store.customPodColors[pod.id] = "#FF0000"
         store.pinnedDrawerItemIds = ["clipboard-1", "todo-2"]
-        store.drawerWidthMode = .fixed
-        store.fixedDrawerWidth = 340
+        store.setCustomPodWidth(460.0, forPodId: "notes")
         let profile = store.saveProfile(named: "Desk")
 
         store.customPodColors[pod.id] = "#00FF00"
         store.pinnedDrawerItemIds = []
-        store.drawerWidthMode = .adaptive
-        store.fixedDrawerWidth = 260
+        store.setCustomPodWidth(320.0, forPodId: "notes")
 
         store.applyProfile(id: profile.id)
 
         #expect(store.customPodColors[pod.id] == "#FF0000")
         #expect(store.pinnedDrawerItemIds == ["clipboard-1", "todo-2"])
-        #expect(store.drawerWidthMode == .fixed)
-        #expect(store.fixedDrawerWidth == 340)
+        #expect(store.customPodWidths["notes"] == 460.0)
+        #expect(store.effectiveDrawerWidth(podId: "notes") == 460.0)
+
+        let legacyJSON = """
+        {
+            "id": "\(UUID().uuidString)",
+            "name": "Legacy Desk",
+            "createdAt": 0,
+            "updatedAt": 0,
+            "pods": [],
+            "customPodColors": {},
+            "pinnedDrawerItemIds": [],
+            "externalDecomposedStates": {},
+            "drawerWidthMode": "fixed",
+            "fixedDrawerWidth": 310
+        }
+        """
+        let decoded = try JSONDecoder().decode(ContextProfile.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.name == "Legacy Desk")
+        #expect(decoded.customPodWidths.isEmpty)
     }
 
     @Test("Applying a profile marks it active")

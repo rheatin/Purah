@@ -178,6 +178,10 @@ public struct CalendarPlugin: PurahPodPlugin {
         return 310.0
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0)
+    }
+
     private func effectiveEvents(store: PurahWorkspaceStore) -> [CalendarEventItem] {
         if state.events.isEmpty {
             // The plugin state is empty before its first sync (or when its

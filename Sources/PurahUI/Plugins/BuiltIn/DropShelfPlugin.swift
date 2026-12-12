@@ -59,6 +59,9 @@ public struct DropShelfPlugin: PurahPodPlugin {
     public func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 130.0 }
     public func preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 250.0 }
     public func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 360.0 }
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0)
+    }
 
     public var supportedDropTypes: [UTType] {
         [.fileURL, .image, .png, .tiff, .url, .utf8PlainText, .plainText]

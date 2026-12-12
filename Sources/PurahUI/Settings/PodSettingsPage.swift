@@ -312,6 +312,67 @@ public struct PodSettingsPage: View {
                 .foregroundColor(tokens.hudSecondaryInk)
             }
 
+            Divider()
+                .background(palette.borderColor.opacity(0.25))
+
+            let baseWidth = activePlugin.manifest.defaultDrawerWidth
+            let bounds = store.drawerWidthBounds(forPodId: podId, baseWidth: baseWidth)
+            let defaultWidth = store.defaultDrawerWidth(forPodId: podId, baseWidth: baseWidth)
+            let currentWidth = store.effectiveDrawerWidth(baseWidth: baseWidth, podId: podId)
+            let widthSpan = Double(bounds.maximum - bounds.minimum)
+            let sliderStep: Double? = widthSpan >= 10.0 ? 5.0 : nil
+            let hasCustomWidth = store.customPodWidths[podId] != nil
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("pod.settings.drawerWidth".localized)
+                            .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+
+                        Text(String(format: "pod.settings.drawerWidth.subtitle".localized, Int(defaultWidth.rounded())))
+                            .font(.caption2)
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
+
+                    Spacer()
+
+                    Button("pod.settings.resetWidth".localized) {
+                        store.resetCustomPodWidth(forPodId: podId)
+                    }
+                    .buttonStyle(.tactile)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(hasCustomWidth ? palette.primaryAccent : tokens.hudSecondaryInk.opacity(0.5))
+                    .disabled(!hasCustomWidth)
+
+                    Text("\(Int(currentWidth.rounded())) pt")
+                        .font(tokens.monoFont(size: 10.5, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(palette.primaryAccent.opacity(0.12))
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                }
+
+                if widthSpan > 0 {
+                    let widthBinding = Binding<Double>(
+                        get: { Double(store.effectiveDrawerWidth(baseWidth: baseWidth, podId: podId)) },
+                        set: { store.setCustomPodWidth($0, forPodId: podId) }
+                    )
+                    let widthRange = Double(bounds.minimum)...Double(bounds.maximum)
+                    Group {
+                        if let sliderStep {
+                            Slider(value: widthBinding, in: widthRange, step: sliderStep)
+                                .accessibilityLabel("pod.settings.drawerWidth".localized)
+                        } else {
+                            Slider(value: widthBinding, in: widthRange)
+                                .accessibilityLabel("pod.settings.drawerWidth".localized)
+                        }
+                    }
+                    .tint(tokens.primaryAccent)
+                }
+            }
+
             let supportsStepped = activePlugin.supportedDrawerModes.contains(.stepped)
             let showsDisplayModePicker = supportsStepped && activePlugin.supportedDrawerModes.contains(.composite)
             let showsStackedNotice = supportsStepped && store.isInSharedMajorPod(podId: podId)

@@ -95,6 +95,10 @@ public struct TerminalPlugin: PurahPodPlugin {
         520.0
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 420.0, maximum: 560.0)
+    }
+
     public func onRailBarTap(subItemId: String?, context: PurahPluginContext) {
         context.performHaptic(.alignment)
         context.requestExpand()

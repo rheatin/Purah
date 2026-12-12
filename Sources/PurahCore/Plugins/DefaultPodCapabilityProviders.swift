@@ -29,6 +29,10 @@ struct DefaultCalendarCapabilityProvider: PurahPodCapabilityProvider {
         return 310.0
     }
 
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0)
+    }
+
     func preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat {
         max(minimumDrawerHeight(store: store), 260.0)
     }
@@ -75,6 +79,9 @@ struct DefaultTodoCapabilityProvider: PurahPodCapabilityProvider {
     var decomposedPolicy: PurahDecomposedPolicy { .todoDefault }
 
     func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 340.0 }
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 280.0, maximum: 460.0)
+    }
     func isDecomposed(store: PurahWorkspaceStore) -> Bool {
         if store.isInSharedMajorPod(podId: podId) { return false }
         return true
@@ -164,6 +171,10 @@ struct DefaultVitalsCapabilityProvider: PurahPodCapabilityProvider {
         400.0
     }
 
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 360.0, maximum: 520.0)
+    }
+
     func hasPinnedChild(store: PurahWorkspaceStore) -> Bool {
         store._vitalsEnabledMetrics.contains { store.isItemPinned(id: "vitals-\($0.rawValue)") }
     }
@@ -208,6 +219,10 @@ struct DefaultScriptsCapabilityProvider: PurahPodCapabilityProvider {
             return 360.0
         }
         return 300.0
+    }
+
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0)
     }
 
     func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat {
@@ -285,6 +300,10 @@ struct DefaultAICapabilityProvider: PurahPodCapabilityProvider {
         isDecomposed(store: store) ? 390.0 : 420.0
     }
 
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 340.0, maximum: 560.0)
+    }
+
     func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat {
         if !isDecomposed(store: store) {
             return 260.0
@@ -337,16 +356,24 @@ struct DefaultCompositeCapabilityProvider: PurahPodCapabilityProvider {
     let minHeight: CGFloat
     let adaptiveWidth: CGFloat?
     let preferredHeight: CGFloat?
+    let widthBounds: PurahDrawerWidthBounds?
 
     var decomposedPolicy: PurahDecomposedPolicy {
         PurahDecomposedPolicy(maxRailItems: 1, minChipHeight: minHeight, maxChipHeight: 800.0, spacing: 0.0, overflowStrategy: .truncate)
     }
 
-    init(podId: String, minHeight: CGFloat, adaptiveWidth: CGFloat? = nil, preferredHeight: CGFloat? = nil) {
+    init(
+        podId: String,
+        minHeight: CGFloat,
+        adaptiveWidth: CGFloat? = nil,
+        preferredHeight: CGFloat? = nil,
+        widthBounds: PurahDrawerWidthBounds? = nil
+    ) {
         self.podId = podId
         self.minHeight = minHeight
         self.adaptiveWidth = adaptiveWidth
         self.preferredHeight = preferredHeight
+        self.widthBounds = widthBounds
     }
 
     func isDecomposed(store: PurahWorkspaceStore) -> Bool {
@@ -365,6 +392,10 @@ struct DefaultCompositeCapabilityProvider: PurahPodCapabilityProvider {
 
     func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? {
         adaptiveWidth
+    }
+
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        widthBounds
     }
 
     func preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat {
@@ -395,5 +426,8 @@ struct DefaultClipboardCapabilityProvider: PurahPodCapabilityProvider {
 
     func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 150.0 }
     func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 380.0 }
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 320.0, maximum: 520.0)
+    }
     func preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 280.0 }
 }

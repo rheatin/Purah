@@ -137,6 +137,11 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     public var minLengthRatio: Double
     public var defaultColorHex: String
     public var defaultDrawerWidth: Double
+    /// Declared composite-drawer width bounds. When present, the host honors
+    /// them directly (subject only to the structural minimum and canvas
+    /// maximum) rather than applying Base's fallback window.
+    public let minimumDrawerWidth: Double?
+    public let maximumDrawerWidth: Double?
     public var category: PluginFootprintCategory
     public var permissions: [PluginPermission]
 
@@ -213,6 +218,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         minLengthRatio: Double = 0.10,
         defaultColorHex: String,
         defaultDrawerWidth: Double = 260.0,
+        minimumDrawerWidth: Double? = nil,
+        maximumDrawerWidth: Double? = nil,
         category: PluginFootprintCategory = .lightweight,
         permissions: [PluginPermission] = [],
         unsupportedPermissions: [String] = [],
@@ -242,6 +249,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         self.minLengthRatio = minLengthRatio
         self.defaultColorHex = defaultColorHex
         self.defaultDrawerWidth = defaultDrawerWidth
+        self.minimumDrawerWidth = minimumDrawerWidth
+        self.maximumDrawerWidth = maximumDrawerWidth
         self.category = category
         self.permissions = permissions
         self.unsupportedPermissions = unsupportedPermissions
@@ -263,7 +272,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, displayName, systemIcon, author, version, description
         case defaultEdge, preferredZone, ergonomicWeight, minLengthRatio, defaultColorHex
-        case defaultDrawerWidth
+        case defaultDrawerWidth, minimumDrawerWidth, maximumDrawerWidth
         case category, permissions, website, tags, isCommunity, downloadUrl
         case minimumDrawerHeight, preferredDrawerHeight, defaultDecomposed, pollingInterval
         case usesAI, supportsAlerts, alertStyle, entry, handoffTargets
@@ -283,6 +292,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         minLengthRatio = try container.decode(Double.self, forKey: .minLengthRatio)
         defaultColorHex = try container.decode(String.self, forKey: .defaultColorHex)
         defaultDrawerWidth = try container.decodeIfPresent(Double.self, forKey: .defaultDrawerWidth) ?? 260.0
+        minimumDrawerWidth = try container.decodeIfPresent(Double.self, forKey: .minimumDrawerWidth)
+        maximumDrawerWidth = try container.decodeIfPresent(Double.self, forKey: .maximumDrawerWidth)
         if let cat = try? container.decodeIfPresent(PluginFootprintCategory.self, forKey: .category) {
             category = cat
         } else if let catStr = try? container.decodeIfPresent(String.self, forKey: .category),
@@ -333,6 +344,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         try container.encode(minLengthRatio, forKey: .minLengthRatio)
         try container.encode(defaultColorHex, forKey: .defaultColorHex)
         try container.encode(defaultDrawerWidth, forKey: .defaultDrawerWidth)
+        try container.encodeIfPresent(minimumDrawerWidth, forKey: .minimumDrawerWidth)
+        try container.encodeIfPresent(maximumDrawerWidth, forKey: .maximumDrawerWidth)
         try container.encode(category, forKey: .category)
         try container.encode(permissions.map(\.rawValue) + unsupportedPermissions, forKey: .permissions)
         try container.encodeIfPresent(website, forKey: .website)

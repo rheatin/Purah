@@ -39,7 +39,7 @@ struct PurahConfigBackupTests {
         let defaults = TestDefaults.make(suite)
         let store = PurahWorkspaceStore(userDefaults: defaults)
 
-        store.fixedDrawerWidth = 320.0
+        store.setCustomPodWidth(460.0, forPodId: "notes")
         store.railBarWidth = 10.0
         store.savePersistentState()
 
@@ -53,7 +53,7 @@ struct PurahConfigBackupTests {
         #expect(backup.schemaVersion == PurahConfigBackupManager.currentSchemaVersion)
         // Metadata must track the shipping version, not a stale literal.
         #expect(backup.appVersion == PurahCore.version)
-        #expect(backup.settings["purah.fixedDrawerWidth"] == .double(320.0))
+        #expect(backup.settings["purah.customPodWidths"] != nil)
         #expect(backup.settings["purah.railBarWidth"] == .double(10.0))
     }
 
@@ -63,7 +63,7 @@ struct PurahConfigBackupTests {
         let defaultsA = TestDefaults.make(suiteA)
         let storeA = PurahWorkspaceStore(userDefaults: defaultsA)
 
-        storeA.fixedDrawerWidth = 350.0
+        storeA.setCustomPodWidth(480.0, forPodId: "notes")
         storeA.railBarWidth = 12.0
         defaultsA.set("zh-Hans", forKey: "purah.appLanguage")
         storeA.savePersistentState()
@@ -76,7 +76,8 @@ struct PurahConfigBackupTests {
 
         try PurahConfigBackupManager.importBackupData(exportedData, into: storeB, defaults: defaultsB)
 
-        #expect(storeB.fixedDrawerWidth == 350.0)
+        #expect(storeB.customPodWidths["notes"] == 480.0)
+        #expect(storeB.effectiveDrawerWidth(podId: "notes") == 480.0)
         #expect(storeB.railBarWidth == 12.0)
         #expect(defaultsB.string(forKey: "purah.appLanguage") == "zh-Hans")
     }
@@ -87,20 +88,17 @@ struct PurahConfigBackupTests {
         let defaults = TestDefaults.make(suite)
         let store = PurahWorkspaceStore(userDefaults: defaults)
 
-        store.fixedDrawerWidth = 400.0
+        store.setCustomPodWidth(480.0, forPodId: "notes")
         store.railBarWidth = 16.0
-        store.drawerWidthMode = .adaptive
         store.leftRailPage = 2
         defaults.set("custom_val", forKey: "purah.customKey")
         store.savePersistentState()
 
         PurahConfigBackupManager.resetToFactoryDefaults(store: store, defaults: defaults)
 
-        #expect(store.fixedDrawerWidth == 290.0)
+        #expect(store.customPodWidths.isEmpty)
+        #expect(store.effectiveDrawerWidth(podId: "notes") == 400.0)
         #expect(store.railBarWidth == 4.0)
-        // A factory reset returns the user to a fresh install, and a fresh
-        // install starts on Adaptive so each plugin's declared width wins.
-        #expect(store.drawerWidthMode == .adaptive)
         #expect(store.leftRailPage == 0)
         #expect(defaults.string(forKey: "purah.customKey") == nil)
         #expect(defaults.bool(forKey: "purah.didAutoInstallAIPlugin") == true)

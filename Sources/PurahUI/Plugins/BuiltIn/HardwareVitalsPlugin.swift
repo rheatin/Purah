@@ -205,6 +205,10 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         400.0
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 360.0, maximum: 520.0)
+    }
+
     public func hasPinnedChild(store: PurahWorkspaceStore) -> Bool {
         let metrics = !store._vitalsEnabledMetrics.isEmpty ? store._vitalsEnabledMetrics : state.enabledMetrics
         return metrics.contains { store.isItemPinned(id: "vitals-\($0.rawValue)") }

@@ -401,6 +401,7 @@ struct AIAssistantPluginTests {
         let provider = DefaultAICapabilityProvider()
         #expect(provider.podId == "ai")
         #expect(provider.adaptiveDrawerWidth(store: store) == 420.0)
+        #expect(provider.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 340.0, maximum: 560.0))
         #expect(provider.minimumDrawerHeight(store: store) == 260.0)
 
         // Toggle decomposed mode

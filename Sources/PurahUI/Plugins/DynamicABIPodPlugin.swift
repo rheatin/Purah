@@ -1190,6 +1190,14 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         CGFloat(manifest.defaultDrawerWidth)
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds.resolve(
+            declaredMinimum: manifest.minimumDrawerWidth.map { CGFloat($0) },
+            declaredMaximum: manifest.maximumDrawerWidth.map { CGFloat($0) },
+            defaultWidth: CGFloat(manifest.defaultDrawerWidth)
+        )
+    }
+
     // MARK: - Declared dimensions (manifest-driven)
 
     /// The manifest declares the composite drawer's ergonomic range. The host

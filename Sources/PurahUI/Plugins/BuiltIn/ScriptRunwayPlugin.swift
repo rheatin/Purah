@@ -83,6 +83,10 @@ public struct ScriptRunwayPlugin: PurahPodPlugin {
         return 300.0
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0)
+    }
+
     public func hasPinnedChild(store: PurahWorkspaceStore) -> Bool {
         let actions = !store._scriptsEnabledActionIds.isEmpty ? store.scriptsEnabledActions : state.enabledActions
         return actions.contains { store.isItemPinned(id: "scripts-\($0.id)") }
