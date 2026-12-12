@@ -52,12 +52,13 @@ extension HardwareVitalsDrawerView {
         let capacity = capacityWh(metrics)
         let showsFlow = showsPowerFlow(metrics)
         // The battery instruments are fixed: bars, the ribbon, the flow
-        // columns and CAPACITY keep their natural height at every drawer
-        // size. The extra height belongs to the energy process list.
+        // columns, the control row and CAPACITY keep their natural height at
+        // every drawer size. The extra height belongs to the energy process list.
         let naturalContent = Self.scopeControlHeight
+            + Self.powerControlRowHeight
             + Self.batteryBandNaturalHeight
             + Self.powerDetailNaturalHeight
-            + Self.vitalsTileGap * 2
+            + Self.vitalsTileGap * 3
             + (showsFlow
                 ? Self.powerFlowNaturalHeight + Self.vitalsTileGap
                 : 0)
@@ -74,6 +75,12 @@ extension HardwareVitalsDrawerView {
                 for: .power,
                 tint: VitalsColorResolver.powerIdentity.adaptiveInk(for: colorScheme)
             )
+
+            vitalsTile(tint: nil, clipsContent: false) {
+                vitalsPowerControlRow(hasBattery: true, powerColor: powerColor)
+                    .frame(height: Self.powerControlRowHeight)
+            }
+            .zIndex(10)
 
             vitalsTile(tint: powerColor) {
                 batteryBand(metrics: metrics, state: state, powerColor: powerColor)
@@ -123,10 +130,286 @@ extension HardwareVitalsDrawerView {
         }
     }
 
+    static let powerControlRowHeight: CGFloat = 28
     static let batteryBandNaturalHeight: CGFloat = 96
     static let powerFlowNaturalHeight: CGFloat = 103
     static let capacityBandNaturalHeight: CGFloat = 62
     static let powerDetailNaturalHeight: CGFloat = 30
+
+    func vitalsPowerControlRow(
+        hasBattery: Bool,
+        powerColor: Color
+    ) -> some View {
+        let awakeActive = keepAwakeService.isActive
+        let awakeTint = tokens.warningAccent.adaptiveInk(for: colorScheme)
+        let alertConfig = state.batteryAlertConfig
+        let alertActive = alertConfig.isUpperEnabled || alertConfig.isLowerEnabled
+
+        return HStack(spacing: 6) {
+            PurahDropdown(
+                entries: keepAwakeEntries,
+                presentation: .inline(expandsUpward: false, alignTrailing: false),
+                panelWidth: 168,
+                panelMaxHeight: 180,
+                triggerHeight: 20
+            ) {
+                HStack(spacing: 4) {
+                    Image(systemName: awakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(awakeActive ? awakeTint : tokens.hudSecondaryInk)
+                    Text(keepAwakeTriggerLabel)
+                        .font(.system(size: 8.5, weight: awakeActive ? .bold : .medium, design: .monospaced))
+                        .foregroundColor(awakeActive ? awakeTint : tokens.hudPrimaryInk.opacity(0.85))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 20)
+                .background(
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        style: .continuous
+                    )
+                    .fill(
+                        awakeActive
+                            ? awakeTint.opacity(PurahHeaderMetrics.selectedFill)
+                            : tokens.hudPrimaryInk.opacity(0.055)
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        style: .continuous
+                    )
+                    .stroke(
+                        awakeActive ? awakeTint.opacity(0.45) : tokens.cardBorder.opacity(0.45),
+                        lineWidth: 0.5
+                    )
+                )
+            }
+            .help("vitals.power.keepAwake.help".localized)
+            .accessibilityLabel("vitals.power.keepAwake.help".localized)
+
+            Spacer(minLength: 4)
+
+            if hasBattery {
+                PurahDropdown(
+                    entries: chargeAlertEntries,
+                    presentation: .inline(expandsUpward: false, alignTrailing: true),
+                    panelWidth: 188,
+                    panelMaxHeight: 200,
+                    triggerHeight: 20
+                ) {
+                    HStack(spacing: 4) {
+                        Image(systemName: alertActive ? "bell.badge.fill" : "bell")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(alertActive ? powerColor : tokens.hudSecondaryInk)
+                        Text(chargeAlertTriggerLabel)
+                            .font(.system(size: 8.5, weight: alertActive ? .bold : .medium, design: .monospaced))
+                            .foregroundColor(alertActive ? powerColor : tokens.hudPrimaryInk.opacity(0.85))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 6, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .background(
+                        RoundedRectangle(
+                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                            style: .continuous
+                        )
+                        .fill(
+                            alertActive
+                                ? powerColor.opacity(PurahHeaderMetrics.selectedFill)
+                                : tokens.hudPrimaryInk.opacity(0.055)
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(
+                            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                            style: .continuous
+                        )
+                        .stroke(
+                            alertActive ? powerColor.opacity(0.45) : tokens.cardBorder.opacity(0.45),
+                            lineWidth: 0.5
+                        )
+                    )
+                }
+                .help("vitals.power.chargeAlert.help".localized)
+                .accessibilityLabel("vitals.power.chargeAlert.help".localized)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private var keepAwakeTriggerLabel: String {
+        switch keepAwakeService.mode {
+        case .off:
+            return "vitals.power.keepAwake".localized
+        case .indefinite:
+            return "vitals.power.keepAwake.activeIndefinite".localized
+        case .timed(let minutes, _):
+            let remaining = keepAwakeService.remainingSeconds(now: renderNow ?? Date())
+                .map { max(Int(ceil(Double($0) / 60.0)), 1) } ?? minutes
+            return String(format: "vitals.power.keepAwake.activeMinutes".localized, remaining)
+        }
+    }
+
+    private var keepAwakeEntries: [PurahDropdownEntry] {
+        let mode = keepAwakeService.mode
+        let isTimedMinutes: (Int) -> Bool = { target in
+            if case .timed(let minutes, _) = mode { return minutes == target }
+            return false
+        }
+        return [
+            .item(PurahDropdownItem(
+                id: "keepawake-off",
+                title: "vitals.power.keepAwake.off".localized,
+                systemImage: "moon.zzz",
+                isSelected: mode == .off,
+                action: {
+                    keepAwakeService.turnOff()
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .separator("keepawake-presets"),
+            .item(PurahDropdownItem(
+                id: "keepawake-15m",
+                title: "vitals.power.keepAwake.15m".localized,
+                systemImage: "timer",
+                isSelected: isTimedMinutes(15),
+                action: {
+                    keepAwakeService.setPreset(minutes: 15)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "keepawake-1h",
+                title: "vitals.power.keepAwake.1h".localized,
+                systemImage: "timer",
+                isSelected: isTimedMinutes(60),
+                action: {
+                    keepAwakeService.setPreset(minutes: 60)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "keepawake-3h",
+                title: "vitals.power.keepAwake.3h".localized,
+                systemImage: "timer",
+                isSelected: isTimedMinutes(180),
+                action: {
+                    keepAwakeService.setPreset(minutes: 180)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "keepawake-indefinite",
+                title: "vitals.power.keepAwake.indefinite".localized,
+                systemImage: "infinity",
+                isSelected: mode == .indefinite,
+                action: {
+                    keepAwakeService.setPreset(minutes: nil)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            ))
+        ]
+    }
+
+    private var chargeAlertTriggerLabel: String {
+        let cfg = state.batteryAlertConfig
+        switch (cfg.isLowerEnabled, cfg.isUpperEnabled) {
+        case (true, true):
+            return String(format: "vitals.power.chargeAlert.summaryBoth".localized, cfg.lowerPercent, cfg.upperPercent)
+        case (false, true):
+            return String(format: "vitals.power.chargeAlert.summaryUpper".localized, cfg.upperPercent)
+        case (true, false):
+            return String(format: "vitals.power.chargeAlert.summaryLower".localized, cfg.lowerPercent)
+        case (false, false):
+            return "vitals.power.chargeAlert".localized
+        }
+    }
+
+    private var chargeAlertEntries: [PurahDropdownEntry] {
+        let cfg = state.batteryAlertConfig
+        let upperStatus = cfg.isUpperEnabled ? "\(cfg.upperPercent)%" : "vitals.power.chargeAlert.off".localized
+        let lowerStatus = cfg.isLowerEnabled ? "\(cfg.lowerPercent)%" : "vitals.power.chargeAlert.off".localized
+
+        var upperChildren: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "upper-off",
+                title: "vitals.power.chargeAlert.off".localized,
+                isSelected: !cfg.isUpperEnabled,
+                action: {
+                    var updated = state.batteryAlertConfig
+                    updated.isUpperEnabled = false
+                    state.setBatteryAlertConfig(updated)
+                }
+            ))
+        ]
+        for percent in BatteryChargeAlertConfig.upperPresets {
+            upperChildren.append(.item(PurahDropdownItem(
+                id: "upper-\(percent)",
+                title: "\(percent)%",
+                isSelected: cfg.isUpperEnabled && cfg.upperPercent == percent,
+                action: {
+                    var updated = state.batteryAlertConfig
+                    updated.isUpperEnabled = true
+                    updated.upperPercent = percent
+                    state.setBatteryAlertConfig(updated)
+                }
+            )))
+        }
+
+        var lowerChildren: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "lower-off",
+                title: "vitals.power.chargeAlert.off".localized,
+                isSelected: !cfg.isLowerEnabled,
+                action: {
+                    var updated = state.batteryAlertConfig
+                    updated.isLowerEnabled = false
+                    state.setBatteryAlertConfig(updated)
+                }
+            ))
+        ]
+        for percent in BatteryChargeAlertConfig.lowerPresets {
+            lowerChildren.append(.item(PurahDropdownItem(
+                id: "lower-\(percent)",
+                title: "\(percent)%",
+                isSelected: cfg.isLowerEnabled && cfg.lowerPercent == percent,
+                action: {
+                    var updated = state.batteryAlertConfig
+                    updated.isLowerEnabled = true
+                    updated.lowerPercent = percent
+                    state.setBatteryAlertConfig(updated)
+                }
+            )))
+        }
+
+        return [
+            .item(PurahDropdownItem(
+                id: "charge-alert-upper",
+                title: "\("vitals.power.chargeAlert.upper".localized): \(upperStatus)",
+                systemImage: "battery.75",
+                isSelected: cfg.isUpperEnabled,
+                showsCheckmark: false,
+                children: upperChildren
+            )),
+            .item(PurahDropdownItem(
+                id: "charge-alert-lower",
+                title: "\("vitals.power.chargeAlert.lower".localized): \(lowerStatus)",
+                systemImage: "battery.25",
+                isSelected: cfg.isLowerEnabled,
+                showsCheckmark: false,
+                children: lowerChildren
+            ))
+        ]
+    }
 
     func batteryBand(
         metrics: HardwareVitalsInfo,
@@ -377,22 +660,30 @@ extension HardwareVitalsDrawerView {
         metrics: HardwareVitalsInfo,
         powerColor: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            vitalsBandHeader(
-                title: "BATTERY",
-                detail: "vitals.power.noBattery".localized,
-                tint: powerColor
-            )
-            Text(String(
-                format: "vitals.power.noBatteryDetail".localized,
-                metrics.thermalStateLabel
-            ))
-            .font(.system(size: 7.5, design: .monospaced))
-            .foregroundColor(tokens.hudSecondaryInk)
-            .lineLimit(2)
+        VStack(alignment: .leading, spacing: Self.vitalsTileGap) {
+            vitalsTile(tint: nil, clipsContent: false) {
+                vitalsPowerControlRow(hasBattery: false, powerColor: powerColor)
+                    .frame(height: Self.powerControlRowHeight)
+            }
+            .zIndex(10)
+
+            VStack(alignment: .leading, spacing: 6) {
+                vitalsBandHeader(
+                    title: "BATTERY",
+                    detail: "vitals.power.noBattery".localized,
+                    tint: powerColor
+                )
+                Text(String(
+                    format: "vitals.power.noBatteryDetail".localized,
+                    metrics.thermalStateLabel
+                ))
+                .font(.system(size: 7.5, design: .monospaced))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .lineLimit(2)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 

@@ -1,8 +1,11 @@
 // Tests/PurahCoreTests/VitalsPhase1InteractiveTests.swift
+import AppKit
 import Foundation
 import os
+import SwiftUI
 import Testing
 @testable import PurahCore
+@testable import PurahUI
 
 @Suite("Vitals Phase 1 Core Interactive Services")
 @MainActor
@@ -97,11 +100,12 @@ struct VitalsPhase1CoreTests {
         #expect(tracker.acquired.count == 1)
         #expect(tracker.released.isEmpty)
 
-        // Yield in small increments so heavy parallel MainActor test suites
-        // never race the expiryTask's MainActor hop.
-        let deadline = Date().addingTimeInterval(2.0)
-        while service.isActive && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+        // Yield across bounded iterations rather than a wall-clock deadline so
+        // synchronous MainActor bitmap render tests running in parallel never
+        // expire the budget before `expiryTask` gets its MainActor turn.
+        for _ in 0..<50 {
+            if !service.isActive { break }
+            try await Task.sleep(for: .milliseconds(25))
         }
         #expect(service.mode == .off)
         #expect(!service.isActive)
@@ -331,5 +335,311 @@ struct VitalsPhase1CoreTests {
         #expect(ejectedPaths.withLock { $0 } == ["/Volumes/AlphaSSD"])
         #expect(service.volumes.map(\.name) == ["ZebraUSB"])
         #expect(service.ejectingIDs.isEmpty)
+    }
+}
+
+@Suite("Vitals Phase 1 UI & Drawer Render", .serialized)
+@MainActor
+struct VitalsPhase1UITests {
+
+    // MARK: - 5. Process Search, Context Menu, Persistence & Drawer Renders
+
+    @Test("Process search filters by fuzzy name and PID, and SIGKILL removes frozen process")
+    func testProcessSearchFilteringAndFrozenRemoval() {
+        let suite = TestDefaults.uniqueName("vitals_phase1_proc_search")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let storage = ScopedPluginStorage(pluginId: "vitals-phase1-procs", defaults: defaults)
+        let state = VitalsPluginState(storage: storage)
+
+        let sample = [
+            ProcessInfoItem(id: 1, name: "launchd", cpuPercent: 0.4, memoryPercent: 0.2, memoryMB: 45),
+            ProcessInfoItem(id: 4210, name: "Xcode", cpuPercent: 64.0, memoryPercent: 8.5, memoryMB: 4_200),
+            ProcessInfoItem(id: 5192, name: "WindowServer", cpuPercent: 18.0, memoryPercent: 2.1, memoryMB: 980),
+            ProcessInfoItem(id: 8831, name: "Safari", cpuPercent: 5.5, memoryPercent: 3.0, memoryMB: 1_400)
+        ]
+
+        // Empty query returns all processes unchanged.
+        #expect(state.filteredProcesses(live: sample).map(\.id) == [1, 4210, 5192, 8831])
+
+        // Name fuzzy search.
+        state.processSearchText = "xcd"
+        #expect(state.filteredProcesses(live: sample).map(\.id) == [4210])
+
+        // PID search.
+        state.processSearchText = "8831"
+        #expect(state.filteredProcesses(live: sample).map(\.id) == [8831])
+
+        // Pause + frozen removal on force kill.
+        state.clearProcessSearch()
+        state.toggleProcessListPause(currentProcesses: sample)
+        state.removeFrozenProcess(pid: 4210)
+        #expect(state.displayedProcesses(live: []).map(\.id) == [1, 5192, 8831])
+
+        // Context menu omits signals for PID 1 and exposes Copy, Reveal, SIGTERM, and destructive SIGKILL for PID > 1.
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let drawer = HardwareVitalsDrawerView(state: state, store: store)
+
+        let pid1Entries = drawer.processRowContextMenuEntries(for: sample[0])
+        let pid1Items = pid1Entries.compactMap { entry -> PurahDropdownItem? in
+            if case .item(let item) = entry { return item }
+            return nil
+        }
+        #expect(pid1Items.count == 2)
+        #expect(pid1Items.allSatisfy { !$0.isDestructive })
+
+        let xcodeEntries = drawer.processRowContextMenuEntries(for: sample[1])
+        let xcodeItems = xcodeEntries.compactMap { entry -> PurahDropdownItem? in
+            if case .item(let item) = entry { return item }
+            return nil
+        }
+        #expect(xcodeItems.count == 4)
+        #expect(xcodeItems.last?.isDestructive == true)
+    }
+
+    @Test("VitalsPluginState persists battery alert config, ping target, sanitized custom host, and fetches public IP on demand")
+    func testStatePersistenceAndOnDemandPublicIP() async {
+        let suite = TestDefaults.uniqueName("vitals_phase1_state_persist")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let storage = ScopedPluginStorage(pluginId: "vitals-phase1-state", defaults: defaults)
+        let state = VitalsPluginState(storage: storage)
+
+        let alertConfig = BatteryChargeAlertConfig(
+            isUpperEnabled: true,
+            upperPercent: 85,
+            isLowerEnabled: true,
+            lowerPercent: 15
+        )
+        state.setBatteryAlertConfig(alertConfig)
+        #expect(!state.setCustomPingHost("-f; whoami"))
+        #expect(state.customPingHost.isEmpty)
+        #expect(state.setCustomPingHost("dns.google"))
+        state.setPingTarget(.custom("dns.google"))
+
+        let reloaded = VitalsPluginState(storage: storage)
+        #expect(reloaded.batteryAlertConfig == alertConfig)
+        #expect(reloaded.customPingHost == "dns.google")
+        #expect(reloaded.pingTarget == .custom("dns.google"))
+
+        // Public IP starts idle and only loads on explicit fetch.
+        #expect(state.publicIPState == .idle)
+        let mockFetcher = VitalsPublicIPFetcher { _ in "198.51.100.77" }
+        await state.fetchPublicIP(using: mockFetcher)
+        #expect(state.publicIPState == .loaded("198.51.100.77"))
+
+        // Reset shared Wi-Fi target back to default after test.
+        VitalsWiFiService.shared.setPingTarget(.cloudflare)
+    }
+
+    @Test("HardwareVitalsDrawerView renders Procs search, Power controls (battery & desktop), and Net/Disk actions cleanly")
+    func testPhase1DrawerRenderMatrix() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-vitals-phase1-render-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = TestDefaults.uniqueName("vitals_phase1_render")
+        let defaults = TestDefaults.make(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let storage = ScopedPluginStorage(pluginId: "vitals-phase1-render", defaults: defaults)
+        let state = VitalsPluginState(storage: storage)
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+
+        let makeService: (Bool) -> HardwareVitalsService = { hasBattery in
+            let svc = HardwareVitalsService(
+                storageDirectory: directory,
+                processNetworkSampler: ProcessNetworkSampler(runner: { nil }),
+                diskIOProbe: { (0, 0, 0, 0) },
+                batteryProbe: {
+                    (
+                        level: 82,
+                        isCharging: true,
+                        source: "AC Power",
+                        healthPercent: 94,
+                        cycleCount: 112,
+                        temperatureCelsius: 30,
+                        isPresent: hasBattery,
+                        voltageVolts: 12.4,
+                        chargeWatts: 22,
+                        timeRemainingMinutes: 45,
+                        condition: "Normal",
+                        systemWatts: 18,
+                        systemVolts: 20,
+                        systemAmps: 0.9,
+                        adapterWatts: 96,
+                        maxCapacityMAh: 5_100,
+                        designCapacityMAh: 5_500
+                    )
+                }
+            )
+            svc.isDrawerVisible = true
+            svc.refreshMetrics(includeProcesses: false)
+            return svc
+        }
+
+        let laptopService = makeService(true)
+        let desktopService = makeService(false)
+        defer {
+            laptopService.stopMonitoring()
+            desktopService.stopMonitoring()
+        }
+
+        let mockKeepAwake = VitalsKeepAwakeService(
+            driver: .init(acquire: { _ in 42 }, release: { _ in })
+        )
+        defer { mockKeepAwake.shutdown() }
+        mockKeepAwake.setPreset(minutes: 60)
+
+        let mockVolumes = ExternalVolumeService(
+            volumeProvider: {
+                [
+                    ExternalVolumeItem(
+                        id: "/Volumes/WorkSSD",
+                        url: URL(fileURLWithPath: "/Volumes/WorkSSD"),
+                        name: "WorkSSD",
+                        availableBytes: 420_000_000_000,
+                        totalBytes: 1_000_000_000_000
+                    )
+                ]
+            },
+            ejectAction: { _ in },
+            notificationCenter: NotificationCenter()
+        )
+        mockVolumes.refresh()
+
+        let processes = [
+            ProcessInfoItem(id: 101, name: "Xcode", cpuPercent: 52.0, memoryPercent: 4.5, memoryMB: 2_048),
+            ProcessInfoItem(id: 202, name: "Safari", cpuPercent: 11.2, memoryPercent: 2.0, memoryMB: 960),
+            ProcessInfoItem(id: 303, name: "Terminal", cpuPercent: 3.1, memoryPercent: 0.4, memoryMB: 180)
+        ]
+
+        // 1. Procs tab: resting vs search expanded + filtered.
+        state.dashboardTab = .processes
+        state.clearProcessSearch()
+        let procsResting = try render(HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: laptopService,
+            historyOverride: [:],
+            processesOverride: processes,
+            keepAwakeService: mockKeepAwake
+        ))
+        state.isProcessSearchPresented = true
+        state.processSearchText = "Xcode"
+        let procsSearching = try render(HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: laptopService,
+            historyOverride: [:],
+            processesOverride: processes,
+            keepAwakeService: mockKeepAwake
+        ))
+        #expect(inkPixelCount(procsSearching) > 500)
+        #expect(differingPixelCount(procsResting, procsSearching) > 100)
+        state.clearProcessSearch()
+
+        // 2. Power tab: laptop (Keep Awake + Charge Alert) & desktop (Keep Awake).
+        state.dashboardTab = .power
+        state.setBatteryAlertConfig(BatteryChargeAlertConfig(isUpperEnabled: true, upperPercent: 80, isLowerEnabled: true, lowerPercent: 20))
+        let powerLaptop = try render(HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: laptopService,
+            historyOverride: [:],
+            keepAwakeService: mockKeepAwake
+        ))
+        #expect(inkPixelCount(powerLaptop) > 500)
+
+        let powerDesktop = try render(HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: desktopService,
+            historyOverride: [:],
+            keepAwakeService: mockKeepAwake
+        ))
+        #expect(inkPixelCount(powerDesktop) > 400)
+
+        // 3. Net/Disk tab: resting height is preserved at 378pt, and external volume strip + public IP render cleanly.
+        #expect(HardwareVitalsDrawerView.ioContentNaturalHeight == 378)
+        state.dashboardTab = .io
+        state.publicIPState = .loaded("203.0.113.9")
+        let ioWithVolumes = try render(HardwareVitalsDrawerView(
+            state: state,
+            store: store,
+            service: laptopService,
+            historyOverride: [:],
+            keepAwakeService: mockKeepAwake,
+            externalVolumeService: mockVolumes
+        ), size: CGSize(width: 400, height: 430))
+        #expect(inkPixelCount(ioWithVolumes) > 500)
+    }
+
+    private func render(
+        _ view: some View,
+        size: CGSize = CGSize(width: 400, height: 340)
+    ) throws -> NSBitmapImageRep {
+        let root = view
+            .frame(width: size.width, height: size.height)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+
+        let hosting = NSHostingView(rootView: root)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+
+        let scale: CGFloat = 2
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int((size.width * scale).rounded()),
+                pixelsHigh: Int((size.height * scale).rounded()),
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        bitmap.size = size
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        return bitmap
+    }
+
+    private func inkPixelCount(_ bitmap: NSBitmapImageRep) -> Int {
+        var count = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let brightness = Double(color.redComponent) + Double(color.greenComponent) + Double(color.blueComponent)
+                if Double(color.alphaComponent) > 0.1, brightness > 0.12 {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
+    private func differingPixelCount(_ first: NSBitmapImageRep, _ second: NSBitmapImageRep) -> Int {
+        guard first.pixelsWide == second.pixelsWide, first.pixelsHigh == second.pixelsHigh else { return 0 }
+        var count = 0
+        for y in 0..<first.pixelsHigh {
+            for x in 0..<first.pixelsWide {
+                guard let a = first.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      let b = second.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let delta = abs(a.redComponent - b.redComponent)
+                    + abs(a.greenComponent - b.greenComponent)
+                    + abs(a.blueComponent - b.blueComponent)
+                if delta > 0.05 { count += 1 }
+            }
+        }
+        return count
     }
 }

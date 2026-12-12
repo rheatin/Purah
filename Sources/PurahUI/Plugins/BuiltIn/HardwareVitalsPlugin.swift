@@ -395,6 +395,8 @@ public struct VitalsPluginSettingsView: View {
     public let state: VitalsPluginState
     public let store: PurahWorkspaceStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var customPingHostDraft: String
+    @State private var customPingHostError: Bool = false
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
@@ -404,6 +406,7 @@ public struct VitalsPluginSettingsView: View {
     public init(state: VitalsPluginState, store: PurahWorkspaceStore = PurahWorkspaceStore()) {
         self.state = state
         self.store = store
+        self._customPingHostDraft = State(initialValue: state.customPingHost)
     }
 
     public init(store: PurahWorkspaceStore) {
@@ -592,6 +595,177 @@ public struct VitalsPluginSettingsView: View {
                         .accessibilityLabel(
                             String(format: "vitals.sampling.seconds".localized, seconds)
                         )
+                    }
+                }
+            }
+
+            // Card: Power & Network Interactive Controls (Battery Charge Alerts & Custom Ping Host)
+            PurahPluginSettingsCard(
+                title: "vitals.settings.controls.title".localized,
+                subtitle: "vitals.settings.controls.subtitle".localized,
+                icon: "bolt.shield",
+                iconColor: tokens.successAccent
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Upper Charge Limit Alert
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("vitals.power.chargeAlert.upper".localized)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            Spacer()
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { state.batteryAlertConfig.isUpperEnabled },
+                                    set: { enabled in
+                                        var updated = state.batteryAlertConfig
+                                        updated.isUpperEnabled = enabled
+                                        state.setBatteryAlertConfig(updated)
+                                        store._vitalsBatteryAlertConfig = updated
+                                    }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .accessibilityLabel("vitals.power.chargeAlert.upper".localized)
+                        }
+
+                        HStack(spacing: 6) {
+                            ForEach(BatteryChargeAlertConfig.upperPresets, id: \.self) { percent in
+                                let selected = state.batteryAlertConfig.isUpperEnabled
+                                    && state.batteryAlertConfig.upperPercent == percent
+                                Button {
+                                    var updated = state.batteryAlertConfig
+                                    updated.isUpperEnabled = true
+                                    updated.upperPercent = percent
+                                    state.setBatteryAlertConfig(updated)
+                                    store._vitalsBatteryAlertConfig = updated
+                                } label: {
+                                    Text("\(percent)%")
+                                        .font(.system(size: 10, weight: selected ? .bold : .medium, design: .monospaced))
+                                        .foregroundColor(selected ? palette.primaryAccent : .secondary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .fill(selected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .stroke(selected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: selected ? 1.2 : 0.8)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    // Low Battery Alert
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("vitals.power.chargeAlert.lower".localized)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            Spacer()
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { state.batteryAlertConfig.isLowerEnabled },
+                                    set: { enabled in
+                                        var updated = state.batteryAlertConfig
+                                        updated.isLowerEnabled = enabled
+                                        state.setBatteryAlertConfig(updated)
+                                        store._vitalsBatteryAlertConfig = updated
+                                    }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .accessibilityLabel("vitals.power.chargeAlert.lower".localized)
+                        }
+
+                        HStack(spacing: 6) {
+                            ForEach(BatteryChargeAlertConfig.lowerPresets, id: \.self) { percent in
+                                let selected = state.batteryAlertConfig.isLowerEnabled
+                                    && state.batteryAlertConfig.lowerPercent == percent
+                                Button {
+                                    var updated = state.batteryAlertConfig
+                                    updated.isLowerEnabled = true
+                                    updated.lowerPercent = percent
+                                    state.setBatteryAlertConfig(updated)
+                                    store._vitalsBatteryAlertConfig = updated
+                                } label: {
+                                    Text("\(percent)%")
+                                        .font(.system(size: 10, weight: selected ? .bold : .medium, design: .monospaced))
+                                        .foregroundColor(selected ? palette.primaryAccent : .secondary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .fill(selected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .stroke(selected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: selected ? 1.2 : 0.8)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    // Custom Ping Host
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("vitals.settings.ping.customHost".localized)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+
+                        HStack(spacing: 6) {
+                            TextField("vitals.settings.ping.placeholder".localized, text: $customPingHostDraft)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .fill(tokens.hudPrimaryInk.opacity(0.04))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .stroke(
+                                            customPingHostError ? palette.dangerAccent : palette.borderColor.opacity(0.25),
+                                            lineWidth: 0.8
+                                        )
+                                )
+                                .onSubmit {
+                                    applyCustomPingHost()
+                                }
+
+                            Button {
+                                applyCustomPingHost()
+                            } label: {
+                                Text("vitals.settings.ping.apply".localized)
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .foregroundColor(palette.primaryAccent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .fill(palette.primaryAccent.opacity(0.12))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .stroke(palette.primaryAccent.opacity(0.35), lineWidth: 0.8)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if customPingHostError {
+                            Text("vitals.settings.ping.invalidHost".localized)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundColor(palette.dangerAccent)
+                        }
                     }
                 }
             }
@@ -864,6 +1038,17 @@ public struct VitalsPluginSettingsView: View {
                     .foregroundColor(tokens.hudSecondaryInk)
                     .padding(.top, 4)
                 }
+            }
+        }
+    }
+
+    private func applyCustomPingHost() {
+        let accepted = state.setCustomPingHost(customPingHostDraft)
+        customPingHostError = !accepted
+        if accepted {
+            customPingHostDraft = state.customPingHost
+            if !state.customPingHost.isEmpty {
+                state.setPingTarget(.custom(state.customPingHost))
             }
         }
     }
