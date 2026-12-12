@@ -43,12 +43,15 @@ public final class PermissionManager {
     public private(set) var remindersStatus: AccessStatus = .notDetermined
     public private(set) var musicStatus: AccessStatus = .standardCapability
     public private(set) var microphoneStatus: AccessStatus = .notDetermined
+    public private(set) var hardwareControlStatus: AccessStatus = .notDetermined
 
     private var eventStore = EKEventStore()
     private let notificationCenter: NotificationCenter
     @ObservationIgnored private nonisolated(unsafe) var observerTokens: [NSObjectProtocol] = []
     private let calendarAuthorizationReader: @MainActor () -> EKAuthorizationStatus
     private let remindersAuthorizationReader: @MainActor () -> EKAuthorizationStatus
+    private let hardwareControlStatusReader: @MainActor () -> AccessStatus
+    private let hardwareControlRequester: @MainActor () async -> Bool
 
     public init(
         notificationCenter: NotificationCenter = .default,
@@ -57,11 +60,19 @@ public final class PermissionManager {
         },
         remindersAuthorizationReader: @escaping @MainActor () -> EKAuthorizationStatus = {
             EKEventStore.authorizationStatus(for: .reminder)
+        },
+        hardwareControlStatusReader: @escaping @MainActor () -> AccessStatus = {
+            HardwareControlService.shared.refreshRegistrationStatus()
+        },
+        hardwareControlRequester: @escaping @MainActor () async -> Bool = {
+            await HardwareControlService.shared.requestEnableHelper() == .authorized
         }
     ) {
         self.notificationCenter = notificationCenter
         self.calendarAuthorizationReader = calendarAuthorizationReader
         self.remindersAuthorizationReader = remindersAuthorizationReader
+        self.hardwareControlStatusReader = hardwareControlStatusReader
+        self.hardwareControlRequester = hardwareControlRequester
         refreshStatuses()
         registerAuthorizationObservers()
     }
@@ -108,6 +119,8 @@ public final class PermissionManager {
 
         self.microphoneStatus = Self.status(fromCaptureAuthorization:
             AVCaptureDevice.authorizationStatus(for: .audio))
+
+        self.hardwareControlStatus = hardwareControlStatusReader()
     }
 
     public func status(for permission: PluginPermission) -> AccessStatus {
@@ -115,6 +128,7 @@ public final class PermissionManager {
         case .calendar: return calendarStatus
         case .reminders: return remindersStatus
         case .microphone: return microphoneStatus
+        case .hardwareControl: return hardwareControlStatus
         case .appleMusic, .pasteboard, .machTelemetry, .shellExecution, .fileSystem:
             return .standardCapability
         }
@@ -129,6 +143,7 @@ public final class PermissionManager {
         case .calendar: return await requestCalendarAccess()
         case .reminders: return await requestRemindersAccess()
         case .microphone: return await requestMicrophoneAccess()
+        case .hardwareControl: return await requestHardwareControlAccess()
         case .appleMusic, .pasteboard, .machTelemetry, .shellExecution, .fileSystem:
             return true
         }
@@ -202,7 +217,21 @@ public final class PermissionManager {
         return granted
     }
 
-    public func openSystemSettings(for service: String = "Privacy_Calendars") {        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(service)") {
+    /// Explicit opt-in only: never called during onboarding or `guaranteeAllAccess()`.
+    public func requestHardwareControlAccess() async -> Bool {
+        let granted = await hardwareControlRequester()
+        refreshStatuses()
+        return granted
+    }
+
+    public func openSystemSettings(for service: String = "Privacy_Calendars") {
+        let urlString: String
+        if service == "LoginItems" {
+            urlString = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
+        } else {
+            urlString = "x-apple.systempreferences:com.apple.preference.security?\(service)"
+        }
+        if let url = URL(string: urlString) {
             NSWorkspace.shared.open(url)
         }
     }

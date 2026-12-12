@@ -30,6 +30,7 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
     case appleMusic = "Apple Music"
     case shellExecution = "Shell Execution"
     case machTelemetry = "Mach Telemetry"
+    case hardwareControl = "Hardware Control"
     case fileSystem = "File System"
     case pasteboard = "Clipboard"
 
@@ -41,6 +42,7 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
         case .appleMusic: return "music.note"
         case .shellExecution: return "terminal.fill"
         case .machTelemetry: return "waveform.path.ecg"
+        case .hardwareControl: return "fanblades.fill"
         case .fileSystem: return "folder.fill"
         case .pasteboard: return "doc.on.clipboard.fill"
         }
@@ -60,6 +62,8 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
             return "Spawns subprocesses and executes shell commands with user privileges."
         case .machTelemetry:
             return "Queries Mach kernel APIs for processor and memory telemetry."
+        case .hardwareControl:
+            return "Registers a privileged AppleSMC helper daemon to control battery charge limits and fan speeds."
         case .fileSystem:
             return "Reads or writes files on your local drive."
         case .pasteboard:
@@ -82,6 +86,8 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
             return "If denied, one-tap runway maintenance scripts and the persistent terminal shell cannot run."
         case .machTelemetry:
             return "If denied, hardware vitals cannot read real-time CPU, GPU, memory, and battery metrics from Darwin kernel APIs."
+        case .hardwareControl:
+            return "If denied, hardware battery charge limits, force discharge, and manual fan speed controls stay disabled while read-only telemetry continues working."
         case .fileSystem:
             return "If denied, drag-and-drop shelf files cannot be accessed, and clipboard image disk caches cannot be written."
         case .pasteboard:
@@ -91,7 +97,7 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
 
     public var isTCCRestricted: Bool {
         switch self {
-        case .calendar, .reminders, .microphone, .fileSystem:
+        case .calendar, .reminders, .microphone, .hardwareControl, .fileSystem:
             return true
         case .appleMusic, .shellExecution, .machTelemetry, .pasteboard:
             return false
@@ -103,6 +109,7 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
         case .calendar: return "Privacy_Calendars"
         case .reminders: return "Privacy_Reminders"
         case .microphone: return "Privacy_Microphone"
+        case .hardwareControl: return "LoginItems"
         case .fileSystem: return "Privacy_FilesAndFolders"
         default: return nil
         }
@@ -377,7 +384,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
             defaultColorHex: "#00E5A3",
             defaultDrawerWidth: 260.0,
             category: .heavyGPU,
-            permissions: [.machTelemetry],
+            permissions: [.machTelemetry, .hardwareControl],
             tags: ["vitals", "cpu", "memory", "battery", "telemetry"],
             supportsAlerts: true,
             alertStyle: .breathingBeacon

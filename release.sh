@@ -358,6 +358,11 @@ if [ -n "$SIGN_IDENTITY" ]; then
                 --sign "$SIGN_IDENTITY" "$nested" 2>/dev/null || true
         done
 
+    if [ -f "$APP_PATH/Contents/Library/HelperTools/PurahSMCHelper" ]; then
+        codesign --force "$TIMESTAMP_FLAG" --options runtime \
+            --sign "$SIGN_IDENTITY" "$APP_PATH/Contents/Library/HelperTools/PurahSMCHelper"
+    fi
+
     codesign --force "$TIMESTAMP_FLAG" --options runtime \
         "${ENTITLEMENTS_ARGS[@]}" \
         --sign "$SIGN_IDENTITY" \

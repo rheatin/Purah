@@ -237,9 +237,21 @@ public struct SystemAccessSettingsView: View {
                     .background(tokens.hudSecondaryInk.opacity(0.12))
                     .cornerRadius(4)
                 } else if status == .authorized {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(tokens.successAccent)
-                        .font(.title3)
+                    HStack(spacing: 8) {
+                        if permission == .hardwareControl {
+                            Button("permissions.hardwareControl.uninstall".localized) {
+                                Task {
+                                    _ = await HardwareControlService.shared.uninstallHelper()
+                                    permissions.refreshStatuses()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .font(.caption)
+                        }
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(tokens.successAccent)
+                            .font(.title3)
+                    }
                 } else if status == .denied {
                     if let anchor = permission.privacySettingsAnchor {
                         Button("Settings") {

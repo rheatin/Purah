@@ -274,3 +274,25 @@ public struct PurahABIShowContextMenuRequest: Codable, Sendable, Equatable {
         self.y = y
     }
 }
+
+/// JSON payload for the `"setHardwareControl"` host bridge action (gated by `.hardwareControl`).
+public struct PurahABIHardwareControlRequest: Codable, Sendable, Equatable {
+    public var chargeMode: SMCChargeControlMode?
+    public var fanMode: SMCFanControlMode?
+    public var restoreAllDefaults: Bool?
+
+    public init(
+        chargeMode: SMCChargeControlMode? = nil,
+        fanMode: SMCFanControlMode? = nil,
+        restoreAllDefaults: Bool? = nil
+    ) {
+        self.chargeMode = chargeMode
+        self.fanMode = fanMode
+        self.restoreAllDefaults = restoreAllDefaults
+    }
+
+    public static func decode(_ raw: String?) -> PurahABIHardwareControlRequest? {
+        guard let raw, !raw.isEmpty, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(PurahABIHardwareControlRequest.self, from: data)
+    }
+}

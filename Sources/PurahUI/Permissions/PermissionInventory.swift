@@ -58,7 +58,8 @@ public enum PermissionInventory {
     public static func promptable() -> [PermissionGroup] {
         let permissions = PermissionManager.shared
         return groups().filter {
-            $0.permission.privacySettingsAnchor != nil
+            $0.permission != .hardwareControl
+                && $0.permission.privacySettingsAnchor != nil
                 && permissions.status(for: $0.permission) != .standardCapability
         }
     }

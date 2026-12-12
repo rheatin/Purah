@@ -424,6 +424,7 @@ struct VitalsMetricColumnBand: View {
     let onCycle: () -> Void
     var collapsesWhenEmpty = false
     var showsFooter = true
+    var headerAccessory: AnyView? = nil
     /// Render/test seam: opens the readout on one bucket without a mouse.
     var previewHoveredIndex: Int? = nil
 
@@ -485,6 +486,11 @@ struct VitalsMetricColumnBand: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 2)
+                if let headerAccessory {
+                    headerAccessory
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+                }
                 Text(hoveredBucket.map { valueFormatter($0.mean) } ?? liveValue)
                     .font(.system(size: 14, weight: .bold, design: .monospaced))
                     .foregroundColor(tint)

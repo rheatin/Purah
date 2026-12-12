@@ -116,15 +116,20 @@ BUILD_FLAGS=(
     --disable-sandbox
 )
 
-echo -e "${CYAN}📦 Compiling Swift modules (PurahCore, PurahUI, PurahApp)...${RESET}"
+echo -e "${CYAN}📦 Compiling Swift modules (PurahCore, PurahUI, PurahApp, PurahSMCHelper)...${RESET}"
 swift build "${BUILD_FLAGS[@]}"
 
 # 2. Locate built binary directory
 BIN_DIR=$(swift build -c "$CONFIGURATION" --disable-sandbox --show-bin-path)
 EXECUTABLE_PATH="${BIN_DIR}/Purah"
+HELPER_PATH="${BIN_DIR}/PurahSMCHelper"
 
 if [ ! -f "$EXECUTABLE_PATH" ]; then
     echo -e "${RED}Error: Executable not found at $EXECUTABLE_PATH${RESET}" >&2
+    exit 1
+fi
+if [ ! -f "$HELPER_PATH" ]; then
+    echo -e "${RED}Error: Helper executable not found at $HELPER_PATH${RESET}" >&2
     exit 1
 fi
 
@@ -133,14 +138,27 @@ APP_BUNDLE="build/Purah.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+HELPER_TOOLS_DIR="${CONTENTS_DIR}/Library/HelperTools"
+LAUNCH_DAEMONS_DIR="${CONTENTS_DIR}/Library/LaunchDaemons"
 
 echo -e "${CYAN}📁 Assembling ${APP_BUNDLE}...${RESET}"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR"
 mkdir -p "$RESOURCES_DIR"
+mkdir -p "$HELPER_TOOLS_DIR"
+mkdir -p "$LAUNCH_DAEMONS_DIR"
 
-# Copy main binary
+# Copy main binary and privileged SMC helper daemon
 cp -p "$EXECUTABLE_PATH" "${MACOS_DIR}/Purah"
+cp -p "$HELPER_PATH" "${HELPER_TOOLS_DIR}/PurahSMCHelper"
+
+HELPER_PLIST="Sources/PurahApp/Resources/com.rheatin.purah.smc-helper.plist"
+if [ -f "$HELPER_PLIST" ]; then
+    cp -p "$HELPER_PLIST" "${LAUNCH_DAEMONS_DIR}/com.rheatin.purah.smc-helper.plist"
+else
+    echo -e "${RED}Error: $HELPER_PLIST missing!${RESET}" >&2
+    exit 1
+fi
 
 # Strip symbols from the copied binary only — never from the SwiftPM build
 # product, which is shared with the debugger and the test run.
@@ -158,6 +176,7 @@ if [ "$CONFIGURATION" = "release" ]; then
     else
         echo -e "${YELLOW}⚠️  strip failed; shipping an unstripped binary${RESET}"
     fi
+    strip -x "${HELPER_TOOLS_DIR}/PurahSMCHelper" 2>/dev/null || true
 fi
 
 # Copy Info.plist
@@ -243,12 +262,17 @@ fi
 
 echo -e "${CYAN}🔏 Signing application bundle (Identity: ${SIGNING_IDENTITY})...${RESET}"
 
-# Sign nested resource bundles first: re-signing a bundle that contains an
-# already-signed nested bundle invalidates the outer seal.
+# Sign nested resource bundles and embedded helper tools first: re-signing a
+# bundle that contains an already-signed nested executable invalidates the outer seal.
 # `${arr[@]+"${arr[@]}"}` is the Bash 3.2-safe way to expand a possibly-empty
 # array under `set -u`; plain `"${arr[@]}"` is an unbound-variable error there.
 find "${RESOURCES_DIR}" -name "*.bundle" -type d -exec \
     codesign --force ${HARDENED_ARGS[@]+"${HARDENED_ARGS[@]}"} --sign "$SIGNING_IDENTITY" {} +
+
+if [ -f "${HELPER_TOOLS_DIR}/PurahSMCHelper" ]; then
+    codesign --force ${HARDENED_ARGS[@]+"${HARDENED_ARGS[@]}"} \
+        --sign "$SIGNING_IDENTITY" "${HELPER_TOOLS_DIR}/PurahSMCHelper"
+fi
 
 # Sign the overall .app bundle. `--deep` is avoided here on purpose: it re-signs
 # nested code with the outer options and is explicitly discouraged by Apple for

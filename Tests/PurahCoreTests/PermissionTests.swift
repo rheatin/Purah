@@ -70,6 +70,17 @@ struct PermissionTests {
         #expect(PluginPermission.microphone.privacySettingsAnchor == "Privacy_Microphone")
     }
 
+    @Test("Hardware Control is privileged, anchored to LoginItems, and never treated as ambient")
+    func testHardwareControlPermissionContract() {
+        let manager = PermissionManager(
+            hardwareControlStatusReader: { .notDetermined },
+            hardwareControlRequester: { false }
+        )
+        #expect(manager.status(for: .hardwareControl) == .notDetermined)
+        #expect(PluginPermission.hardwareControl.isTCCRestricted)
+        #expect(PluginPermission.hardwareControl.privacySettingsAnchor == "LoginItems")
+    }
+
     /// A plugin built against a newer Purah may name a capability this build
     /// has never seen. Decoding strictly failed the whole manifest, so the
     /// plugin vanished on install with no explanation.

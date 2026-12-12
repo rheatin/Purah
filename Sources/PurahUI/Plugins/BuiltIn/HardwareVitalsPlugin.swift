@@ -16,7 +16,7 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         ergonomicWeight: 35.0,
         minLengthRatio: 0.22,
         defaultColorHex: "#00E5A3",
-        permissions: [.machTelemetry],
+        permissions: [.machTelemetry, .hardwareControl],
         supportsAlerts: true,
         alertStyle: .breathingBeacon
     )
@@ -592,6 +592,131 @@ public struct VitalsPluginSettingsView: View {
                         .accessibilityLabel(
                             String(format: "vitals.sampling.seconds".localized, seconds)
                         )
+                    }
+                }
+            }
+
+            PurahPluginSettingsCard(
+                title: "vitals.settings.hardwareControl.title".localized,
+                subtitle: "vitals.settings.hardwareControl.subtitle".localized,
+                icon: "fanblades.fill",
+                iconColor: tokens.primaryAccent
+            ) {
+                let hwAuthorized = PermissionManager.shared.status(for: .hardwareControl) == .authorized
+                let hwService = HardwareControlService.shared
+                VStack(alignment: .leading, spacing: 10) {
+                    if !hwAuthorized {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.shield")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(tokens.warningAccent)
+                            Text("vitals.settings.hardwareControl.requiresPermission".localized)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 6)
+                            Button {
+                                store.openPermissionsSettings()
+                            } label: {
+                                Text("vitals.settings.hardwareControl.openPermissions".localized)
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .foregroundColor(palette.primaryAccent)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .fill(palette.primaryAccent.opacity(0.12))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .stroke(palette.primaryAccent.opacity(0.35), lineWidth: 0.8)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(8)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .fill(tokens.warningAccent.opacity(0.08))
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("vitals.settings.hardwareControl.chargeLimit".localized)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        HStack(spacing: 6) {
+                            let chargeOptions: [(String, SMCChargeControlMode)] = [
+                                ("100%", .systemDefault),
+                                ("70%", .chargeLimit(percent: 70)),
+                                ("80%", .chargeLimit(percent: 80)),
+                                ("90%", .chargeLimit(percent: 90)),
+                                ("vitals.power.discharge.short80".localized, .forceDischarge(targetPercent: 80))
+                            ]
+                            ForEach(chargeOptions, id: \.0) { label, mode in
+                                let selected = hwAuthorized && hwService.status.chargeMode == mode
+                                Button {
+                                    Task { @MainActor in
+                                        _ = await hwService.setChargeMode(mode)
+                                    }
+                                } label: {
+                                    Text(label)
+                                        .font(.system(size: 10, weight: selected ? .bold : .medium, design: .monospaced))
+                                        .foregroundColor(selected ? palette.primaryAccent : .secondary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .fill(selected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .stroke(selected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: selected ? 1.2 : 0.8)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!hwAuthorized)
+                                .opacity(hwAuthorized ? 1.0 : 0.5)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("vitals.settings.hardwareControl.fanSpeed".localized)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        HStack(spacing: 6) {
+                            let fanOptions: [(String, SMCFanControlMode)] = [
+                                ("vitals.fan.auto".localized, .auto),
+                                ("vitals.fan.silent".localized, .presetSilent),
+                                ("50%", .manual(ratio: 0.5)),
+                                ("vitals.fan.cool".localized, .presetCool),
+                                ("vitals.fan.max".localized, .presetMax)
+                            ]
+                            ForEach(fanOptions, id: \.0) { label, mode in
+                                let selected = hwAuthorized && hwService.status.fanMode == mode
+                                Button {
+                                    Task { @MainActor in
+                                        _ = await hwService.setFanMode(mode)
+                                    }
+                                } label: {
+                                    Text(label)
+                                        .font(.system(size: 10, weight: selected ? .bold : .medium, design: .monospaced))
+                                        .foregroundColor(selected ? palette.primaryAccent : .secondary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .fill(selected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .stroke(selected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: selected ? 1.2 : 0.8)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!hwAuthorized)
+                                .opacity(hwAuthorized ? 1.0 : 0.5)
+                            }
+                        }
                     }
                 }
             }
