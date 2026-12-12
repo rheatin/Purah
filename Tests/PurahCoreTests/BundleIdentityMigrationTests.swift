@@ -27,7 +27,7 @@ struct BundleIdentityMigrationTests {
         defer { Self.cleanUp([oldId, newId]) }
 
         let legacy = TestDefaults.make(oldId)
-        legacy.set("adaptive", forKey: "purah.drawerWidthMode")
+        legacy.set(["notes": 440.0], forKey: "purah.customPodWidths")
         legacy.set(8.0, forKey: "purah.railBarWidth")
         legacy.set(Data([1, 2, 3]), forKey: "purah.pods")
         // Not ours: must not be carried over.
@@ -39,7 +39,7 @@ struct BundleIdentityMigrationTests {
         )
 
         #expect(migrated == [oldId])
-        #expect(target.string(forKey: "purah.drawerWidthMode") == "adaptive")
+        #expect((target.dictionary(forKey: "purah.customPodWidths")?["notes"] as? NSNumber)?.doubleValue == 440.0)
         #expect(target.double(forKey: "purah.railBarWidth") == 8.0)
         #expect(target.data(forKey: "purah.pods") == Data([1, 2, 3]))
         #expect(target.object(forKey: "somethingElse") == nil,

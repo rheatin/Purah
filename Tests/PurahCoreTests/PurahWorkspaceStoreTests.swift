@@ -45,23 +45,127 @@ struct PurahWorkspaceStoreTests {
                 "the rail kept the sculptor's 72pt top strip while rehearsing")
     }
 
-    @Test("A fresh install starts on adaptive drawer widths")
+    @Test("A fresh install has no custom pod widths and persists per-pod overrides")
     func testFreshInstallDefaultsToAdaptiveWidth() {
-        let isolated = TestDefaults.make("test_fresh_adaptive")
+        let isolated = TestDefaults.make(TestDefaults.uniqueName("test_fresh_adaptive"))
         let store = PurahWorkspaceStore(userDefaults: isolated)
 
-        // A new user has expressed no width preference, so the plugins' own
-        // declarations should decide — a fixed 290pt default would silently
-        // override all of them.
-        #expect(store.drawerWidthMode == .adaptive)
+        #expect(store.customPodWidths.isEmpty)
+        #expect(store.effectiveDrawerWidth(podId: "notes") == 400.0)
 
-        // And a stored preference still wins on the next launch.
-        store.drawerWidthMode = .fixed
-        store.fixedDrawerWidth = 310.0
-        store.savePersistentState()
+        store.setCustomPodWidth(460.0, forPodId: "notes")
         let relaunched = PurahWorkspaceStore(userDefaults: isolated)
-        #expect(relaunched.drawerWidthMode == .fixed)
-        #expect(relaunched.fixedDrawerWidth == 310.0)
+        #expect(relaunched.customPodWidths["notes"] == 460.0)
+        #expect(relaunched.effectiveDrawerWidth(podId: "notes") == 460.0)
+
+        relaunched.resetCustomPodWidth(forPodId: "notes")
+        let afterReset = PurahWorkspaceStore(userDefaults: isolated)
+        #expect(afterReset.customPodWidths["notes"] == nil)
+        #expect(afterReset.effectiveDrawerWidth(podId: "notes") == 400.0)
+    }
+
+    @Test("Narrow plugin declaring bounds below 260pt is honored down to structural minimum and matches hit-box width")
+    func testNarrowPluginDeclaredBoundsBelow260() {
+        @MainActor
+        struct NarrowCustomPluginProvider: PurahPodCapabilityProvider {
+            let podId: String = "com.test.narrow-ticker"
+            func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 200.0 }
+            func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+                PurahDrawerWidthBounds.resolve(
+                    declaredMinimum: 160.0,
+                    declaredMaximum: 250.0,
+                    defaultWidth: 200.0
+                )
+            }
+        }
+
+        let isolated = TestDefaults.make(TestDefaults.uniqueName("test_narrow_plugin_bounds"))
+        let store = PurahWorkspaceStore(userDefaults: isolated)
+        store.overriddenScreenHeight = 1000.0
+
+        let narrowPod = SlotPod(
+            id: "com.test.narrow-ticker",
+            name: "Ticker",
+            systemIcon: "chart.line.uptrend.xyaxis",
+            edge: .left,
+            range: .init(start: 0.1, length: 0.2),
+            ambientStyle: .ghostDot,
+            preferredZone: .glance,
+            ergonomicWeight: 20,
+            minLength: 0.12,
+            isEnabled: true,
+            drawerWidth: 200.0,
+            defaultColorHex: "#00E5A3"
+        )
+        store.pods = [narrowPod]
+        store.registerCapabilityProvider(NarrowCustomPluginProvider())
+
+        let bounds = store.drawerWidthBounds(forPodId: narrowPod.id, baseWidth: narrowPod.drawerWidth)
+        #expect(bounds.minimum == 160.0)
+        #expect(bounds.maximum == 250.0)
+        #expect(store.effectiveDrawerWidth(baseWidth: narrowPod.drawerWidth, podId: narrowPod.id) == 200.0)
+
+        store.setCustomPodWidth(175.0, forPodId: narrowPod.id)
+        #expect(store.effectiveDrawerWidth(baseWidth: narrowPod.drawerWidth, podId: narrowPod.id) == 175.0)
+
+        // Clamping respects plugin's declared 160...250 envelope rather than inflating to 260.
+        store.setCustomPodWidth(100.0, forPodId: narrowPod.id)
+        #expect(store.effectiveDrawerWidth(baseWidth: narrowPod.drawerWidth, podId: narrowPod.id) == 160.0)
+        store.setCustomPodWidth(300.0, forPodId: narrowPod.id)
+        #expect(store.effectiveDrawerWidth(baseWidth: narrowPod.drawerWidth, podId: narrowPod.id) == 250.0)
+
+        // Active drawer hit-box width matches the custom 175pt width + corridor.
+        store.setCustomPodWidth(175.0, forPodId: narrowPod.id)
+        store.activeDrawerPodId = narrowPod.id
+        store.activeDrawerItemId = narrowPod.id
+        let frames = store.activeDrawerCardFrames(for: .left, totalHeight: 1000.0, windowWidth: 580.0)
+        #expect(frames.count == 1)
+        let expectedWidth = 175.0 + store.activeCatchCorridor
+        #expect(abs(frames[0].width - expectedWidth) < 0.01)
+    }
+
+    @Test("Plugin omitting width bounds receives Base fallback window and canvas ceiling clamping")
+    func testOmittedBoundsFallbackWindow() {
+        @MainActor
+        struct UnboundedCustomPluginProvider: PurahPodCapabilityProvider {
+            let podId: String = "com.test.unbounded"
+            func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 320.0 }
+        }
+
+        let isolated = TestDefaults.make(TestDefaults.uniqueName("test_omitted_bounds_fallback"))
+        let store = PurahWorkspaceStore(userDefaults: isolated)
+        store.registerCapabilityProvider(UnboundedCustomPluginProvider())
+
+        let bounds = store.drawerWidthBounds(forPodId: "com.test.unbounded", baseWidth: 320.0)
+        #expect(bounds.minimum == 260.0)
+        #expect(bounds.maximum == 460.0)
+
+        store.setCustomPodWidth(100.0, forPodId: "com.test.unbounded")
+        #expect(store.effectiveDrawerWidth(podId: "com.test.unbounded") == 260.0)
+
+        store.setCustomPodWidth(900.0, forPodId: "com.test.unbounded")
+        #expect(store.effectiveDrawerWidth(podId: "com.test.unbounded") == 460.0)
+        #expect(store.effectiveDrawerWidth(podId: "com.test.unbounded") <= PurahDrawerWidthBounds.canvasMaximum)
+    }
+
+    @Test("Built-in pod bounds clamp Terminal >= 420 and Vitals 360...520 and Reset restores default")
+    func testBuiltInPodWidthBoundsAndReset() {
+        let isolated = TestDefaults.make(TestDefaults.uniqueName("test_builtin_bounds"))
+        let store = PurahWorkspaceStore(userDefaults: isolated)
+
+        store.setCustomPodWidth(300.0, forPodId: "terminal")
+        #expect(store.effectiveDrawerWidth(podId: "terminal") == 420.0)
+        store.setCustomPodWidth(700.0, forPodId: "terminal")
+        #expect(store.effectiveDrawerWidth(podId: "terminal") == 560.0)
+        store.resetCustomPodWidth(forPodId: "terminal")
+        #expect(store.effectiveDrawerWidth(podId: "terminal") == 520.0)
+
+        store.setCustomPodWidth(200.0, forPodId: "vitals")
+        #expect(store.effectiveDrawerWidth(podId: "vitals") == 360.0)
+        store.setCustomPodWidth(600.0, forPodId: "vitals")
+        #expect(store.effectiveDrawerWidth(podId: "vitals") == 520.0)
+        store.resetCustomPodWidth(forPodId: "vitals")
+        #expect(store.effectiveDrawerWidth(podId: "vitals") == 400.0)
     }
 
     @Test("Auto-layout keeps the default pods on one page inside the safe rail band")
@@ -195,8 +299,7 @@ struct PurahWorkspaceStoreTests {
         let isolated = TestDefaults.make("test_store_persistence")
         let store = PurahWorkspaceStore(userDefaults: isolated)
         store.setPodColorHex(podId: "notes", hex: "#123456")
-        store.fixedDrawerWidth = 310.0
-        store.drawerWidthMode = .adaptive
+        store.setCustomPodWidth(450.0, forPodId: "notes")
         store.railBarWidth = 12.0
         store.edgeTriggerMode = .pushForce
         store.savePersistentState()
@@ -205,8 +308,8 @@ struct PurahWorkspaceStoreTests {
         freshStore.loadPersistentState()
 
         #expect(freshStore.customPodColors["notes"] == "#123456")
-        #expect(freshStore.fixedDrawerWidth == 310.0)
-        #expect(freshStore.drawerWidthMode == .adaptive)
+        #expect(freshStore.customPodWidths["notes"] == 450.0)
+        #expect(freshStore.effectiveDrawerWidth(podId: "notes") == 450.0)
         #expect(freshStore.railBarWidth == 12.0)
         #expect(freshStore.edgeTriggerMode == .pushForce)
     }

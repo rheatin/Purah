@@ -75,6 +75,10 @@ public struct TodoPlugin: PurahPodPlugin {
         340.0
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 280.0, maximum: 460.0)
+    }
+
     public var supportedDrawerModes: Set<PurahDrawerMode> { [.stepped] }
 
     public var decomposedPolicy: PurahDecomposedPolicy {

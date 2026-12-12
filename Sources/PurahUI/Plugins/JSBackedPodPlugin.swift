@@ -479,6 +479,14 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         CGFloat(manifest.defaultDrawerWidth)
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds.resolve(
+            declaredMinimum: manifest.minimumDrawerWidth.map { CGFloat($0) },
+            declaredMaximum: manifest.maximumDrawerWidth.map { CGFloat($0) },
+            defaultWidth: CGFloat(manifest.defaultDrawerWidth)
+        )
+    }
+
     public func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat {
         guard !isDecomposed(store: store) else {
             return decomposedPolicy(store: store)

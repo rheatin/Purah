@@ -373,7 +373,7 @@ public enum PurahHandoffRouter {
         } else {
             accent = plugin.dynamicAccentColor(store: store) ?? Color(hex: plugin.manifest.defaultColorHex)
         }
-        let drawerWidth = plugin.adaptiveDrawerWidth(store: store) ?? CGFloat(plugin.manifest.defaultDrawerWidth)
+        let drawerWidth = store.effectiveDrawerWidth(baseWidth: plugin.manifest.defaultDrawerWidth, podId: podId)
         return PurahPluginContext(
             pod: pod,
             edge: pod.edge,

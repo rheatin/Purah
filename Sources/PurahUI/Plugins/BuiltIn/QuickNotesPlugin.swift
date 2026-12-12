@@ -59,6 +59,9 @@ public struct QuickNotesPlugin: PurahPodPlugin {
 
     public func minimumDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 130.0 }
     public func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 400.0 }
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 300.0, maximum: 560.0)
+    }
     public func preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 280.0 }
 
     public var handoffTargets: [PurahHandoffTarget] {

@@ -125,6 +125,9 @@ public struct ClipboardPlugin: PurahPodPlugin {
     }
     public func preferredDrawerHeight(store: PurahWorkspaceStore) -> CGFloat { 280.0 }
     public func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 380.0 }
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 320.0, maximum: 520.0)
+    }
     /// A clipboard chip is a drawer-sized card, but it is drawn at 290 so the
     /// hover preview can sit beside it instead of on top of it.
     public func steppedDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { 290.0 }

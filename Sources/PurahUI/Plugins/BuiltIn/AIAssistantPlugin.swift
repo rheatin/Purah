@@ -331,6 +331,10 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         isDecomposed(store: store) ? 390.0 : 420.0
     }
 
+    public func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? {
+        PurahDrawerWidthBounds(minimum: 340.0, maximum: 560.0)
+    }
+
     public var isDecomposed: Bool {
         state.isDecomposed
     }

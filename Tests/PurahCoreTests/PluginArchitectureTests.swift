@@ -557,7 +557,6 @@ struct PluginArchitectureTests {
         #expect(store.minimumDrawerHeight(for: "com.test.dynamic-pod") == 210.0)
 
         // Verify adaptive width dynamically delegates to plugin (Open-Closed Principle)
-        store.drawerWidthMode = .adaptive
         #expect(store.effectiveDrawerWidth(podId: "com.test.dynamic-pod") == 410.0)
     }
 
@@ -565,7 +564,6 @@ struct PluginArchitectureTests {
     @MainActor
     func testAutonomousAdaptiveDrawerWidth() {
         let store = PurahWorkspaceStore()
-        store.drawerWidthMode = .adaptive
 
         let music = MusicPlugin()
         let shelf = DropShelfPlugin()
@@ -594,6 +592,54 @@ struct PluginArchitectureTests {
         // 3. Fallback for unprovided plugin uses clean text estimation
         let fallbackWidth = store.effectiveDrawerWidth(for: "Short", baseWidth: 280.0, podId: "unknown-plugin")
         #expect(fallbackWidth >= 230.0 && fallbackWidth <= 330.0)
+
+        // 4. Built-in plugins declare explicit width bounds matching default capability providers
+        #expect(music.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0))
+        #expect(shelf.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0))
+        #expect(notes.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 300.0, maximum: 560.0))
+        #expect(clipboard.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 320.0, maximum: 520.0))
+        #expect(terminal.drawerWidthBounds(store: store) == PurahDrawerWidthBounds(minimum: 420.0, maximum: 560.0))
+    }
+
+    @Test("PurahPluginManifest decodes optional minimumDrawerWidth and maximumDrawerWidth with backward compatibility")
+    func testManifestDrawerWidthBoundsCodable() throws {
+        let narrow = PurahPluginManifest(
+            id: "com.test.narrow",
+            displayName: "Narrow",
+            systemIcon: "sparkle",
+            description: "Compact ticker",
+            defaultEdge: .right,
+            preferredZone: .glance,
+            defaultColorHex: "#00E5A3",
+            defaultDrawerWidth: 200.0,
+            minimumDrawerWidth: 160.0,
+            maximumDrawerWidth: 250.0
+        )
+        let data = try JSONEncoder().encode(narrow)
+        let decoded = try JSONDecoder().decode(PurahPluginManifest.self, from: data)
+        #expect(decoded.minimumDrawerWidth == 160.0)
+        #expect(decoded.maximumDrawerWidth == 250.0)
+
+        let resolved = PurahDrawerWidthBounds.resolve(
+            declaredMinimum: decoded.minimumDrawerWidth.map { CGFloat($0) },
+            declaredMaximum: decoded.maximumDrawerWidth.map { CGFloat($0) },
+            defaultWidth: CGFloat(decoded.defaultDrawerWidth)
+        )
+        #expect(resolved == PurahDrawerWidthBounds(minimum: 160.0, maximum: 250.0))
+
+        let legacy = PurahPluginManifest(
+            id: "com.test.legacy",
+            displayName: "Legacy",
+            systemIcon: "sparkle",
+            description: "No bounds",
+            defaultEdge: .right,
+            preferredZone: .glance,
+            defaultColorHex: "#00E5A3",
+            defaultDrawerWidth: 320.0
+        )
+        let legacyDecoded = try JSONDecoder().decode(PurahPluginManifest.self, from: JSONEncoder().encode(legacy))
+        #expect(legacyDecoded.minimumDrawerWidth == nil)
+        #expect(legacyDecoded.maximumDrawerWidth == nil)
     }
 
     @Test("ScopedPluginStorage isolates keys per plugin ID")
