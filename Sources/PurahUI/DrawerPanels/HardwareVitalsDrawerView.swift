@@ -241,6 +241,7 @@ public struct HardwareVitalsDrawerView: View {
     let keepAwakeService: VitalsKeepAwakeService
     let externalVolumeService: ExternalVolumeService
     let publicIPFetcher: VitalsPublicIPFetcher
+    let hardwareControlService: HardwareControlService
     @State private var overviewHover: VitalsOverviewHover?
     @State var hoveredBatteryCell: Int?
     @State var hoveredProcessID: Int32?
@@ -276,6 +277,7 @@ public struct HardwareVitalsDrawerView: View {
         self.keepAwakeService = .shared
         self.externalVolumeService = .shared
         self.publicIPFetcher = .live
+        self.hardwareControlService = .shared
     }
 
     /// Test seam: a drawer reads one service instance, so a probe-injected
@@ -287,7 +289,8 @@ public struct HardwareVitalsDrawerView: View {
         service: HardwareVitalsService,
         keepAwakeService: VitalsKeepAwakeService? = nil,
         externalVolumeService: ExternalVolumeService? = nil,
-        publicIPFetcher: VitalsPublicIPFetcher = .live
+        publicIPFetcher: VitalsPublicIPFetcher = .live,
+        hardwareControlService: HardwareControlService? = nil
     ) {
         self.state = state
         self.store = store
@@ -307,6 +310,14 @@ public struct HardwareVitalsDrawerView: View {
             notificationCenter: NotificationCenter()
         )
         self.publicIPFetcher = publicIPFetcher
+        self.hardwareControlService = hardwareControlService ?? HardwareControlService(
+            daemonController: SMCDaemonController(
+                status: { .notRegistered },
+                register: {},
+                unregister: {}
+            ),
+            transport: SMCHelperXPCTransport(send: { _ in nil })
+        )
     }
 
     /// Test seam for render harnesses that need a fixed curve (for example a
@@ -324,7 +335,8 @@ public struct HardwareVitalsDrawerView: View {
         processesOverride: [ProcessInfoItem]? = nil,
         keepAwakeService: VitalsKeepAwakeService? = nil,
         externalVolumeService: ExternalVolumeService? = nil,
-        publicIPFetcher: VitalsPublicIPFetcher = .live
+        publicIPFetcher: VitalsPublicIPFetcher = .live,
+        hardwareControlService: HardwareControlService? = nil
     ) {
         self.state = state
         self.store = store
@@ -344,6 +356,14 @@ public struct HardwareVitalsDrawerView: View {
             notificationCenter: NotificationCenter()
         )
         self.publicIPFetcher = publicIPFetcher
+        self.hardwareControlService = hardwareControlService ?? HardwareControlService(
+            daemonController: SMCDaemonController(
+                status: { .notRegistered },
+                register: {},
+                unregister: {}
+            ),
+            transport: SMCHelperXPCTransport(send: { _ in nil })
+        )
     }
 
     private func columnBuckets(
@@ -1473,7 +1493,7 @@ public struct HardwareVitalsDrawerView: View {
                 tint: VitalsColorResolver.cpuIdentity.adaptiveInk(for: colorScheme)
             )
 
-            vitalsTile(tint: cpuColor) {
+            vitalsTile(tint: cpuColor, clipsContent: false) {
                 VitalsMetricColumnBand(
                     metric: .cpu,
                     title: "CPU",
@@ -1524,6 +1544,9 @@ public struct HardwareVitalsDrawerView: View {
                     onCycle: { cycleScope(for: .compute) },
                     collapsesWhenEmpty: true,
                     showsFooter: false,
+                    headerAccessory: metrics.fanCount > 0
+                        ? AnyView(fanControlDropdownPill(metrics: metrics, cpuColor: cpuColor))
+                        : nil,
                     previewHoveredIndex: columnHoverPreviews[.cpu]
                 )
                 .padding(.horizontal, 10)
@@ -1531,6 +1554,7 @@ public struct HardwareVitalsDrawerView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.cpuBandNaturalHeight, alignment: .topLeading)
             }
+            .zIndex(10)
 
             vitalsTile(tint: gpuColor) {
                 VitalsMetricColumnBand(
@@ -2401,12 +2425,11 @@ public struct HardwareVitalsDrawerView: View {
         case .gateway: return "vitals.wifi.pingTarget.gateway".localized
         case .alidns: return "223.5.5.5"
         case .cloudflare: return "1.1.1.1"
-        case .custom(let host): return host
         }
     }
 
     private var pingTargetEntries: [PurahDropdownEntry] {
-        var entries: [PurahDropdownEntry] = [
+        [
             .item(PurahDropdownItem(
                 id: "ping-gateway",
                 title: "vitals.wifi.pingTarget.gateway".localized,
@@ -2438,20 +2461,131 @@ public struct HardwareVitalsDrawerView: View {
                 }
             ))
         ]
-        if let custom = VitalsPingHostValidator.sanitize(state.customPingHost) {
-            entries.append(.separator("ping-custom"))
-            entries.append(.item(PurahDropdownItem(
-                id: "ping-custom-\(custom)",
-                title: custom,
-                systemImage: "server.rack",
-                isSelected: state.pingTarget == .custom(custom),
-                action: {
-                    state.setPingTarget(.custom(custom))
-                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                }
-            )))
+    }
+
+    private func fanControlDropdownPill(
+        metrics: HardwareVitalsInfo,
+        cpuColor: Color
+    ) -> some View {
+        let mode = hardwareControlService.status.fanMode
+        let isManual = mode.isManualActive
+        let isFuseTripped = hardwareControlService.status.thermalFuseTripped
+        let accent = isFuseTripped ? palette.dangerAccent : (isManual ? cpuColor : tokens.hudSecondaryInk)
+        let label: String = {
+            if let rpm = metrics.fanRPM, rpm > 0 {
+                return "\(rpm) RPM"
+            }
+            switch mode {
+            case .auto: return "vitals.fan.auto".localized
+            case .presetSilent: return "vitals.fan.silent".localized
+            case .presetCool: return "vitals.fan.cool".localized
+            case .presetMax: return "vitals.fan.max".localized
+            case .manual(let ratio): return "\(Int((ratio * 100).rounded()))%"
+            }
+        }()
+
+        return PurahDropdown(
+            entries: fanControlEntries,
+            presentation: .inline(expandsUpward: false, alignTrailing: true),
+            panelWidth: 164,
+            panelMaxHeight: 188,
+            triggerHeight: 16
+        ) {
+            HStack(spacing: 3) {
+                Image(systemName: isManual ? "fanblades.fill" : "fanblades")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundColor(accent)
+                Text(label)
+                    .font(.system(size: 7.5, weight: isManual ? .bold : .medium, design: .monospaced))
+                    .foregroundColor(isManual ? accent : tokens.hudPrimaryInk.opacity(0.85))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 5.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
+            }
+            .padding(.horizontal, 5)
+            .frame(height: 16)
+            .background(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .fill(
+                    isManual
+                        ? accent.opacity(PurahHeaderMetrics.selectedFill)
+                        : tokens.hudPrimaryInk.opacity(0.055)
+                )
+            )
+            .overlay(
+                RoundedRectangle(
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    style: .continuous
+                )
+                .stroke(
+                    isManual ? accent.opacity(0.45) : tokens.cardBorder.opacity(0.45),
+                    lineWidth: 0.5
+                )
+            )
         }
-        return entries
+        .help("vitals.fan.control.help".localized)
+        .accessibilityLabel("vitals.fan.control.help".localized)
+    }
+
+    private var fanControlEntries: [PurahDropdownEntry] {
+        let mode = hardwareControlService.status.fanMode
+        return [
+            .item(PurahDropdownItem(
+                id: "fan-auto",
+                title: "vitals.fan.auto".localized,
+                systemImage: "fanblades",
+                isSelected: mode == .auto,
+                action: { selectHardwareFanMode(.auto) }
+            )),
+            .separator("fan-presets"),
+            .item(PurahDropdownItem(
+                id: "fan-silent",
+                title: "vitals.fan.silent".localized,
+                systemImage: "speaker.wave.1",
+                isSelected: mode == .presetSilent,
+                action: { selectHardwareFanMode(.presetSilent) }
+            )),
+            .item(PurahDropdownItem(
+                id: "fan-manual-50",
+                title: "vitals.fan.manual50".localized,
+                systemImage: "gauge.medium",
+                isSelected: mode == .manual(ratio: 0.5),
+                action: { selectHardwareFanMode(.manual(ratio: 0.5)) }
+            )),
+            .item(PurahDropdownItem(
+                id: "fan-cool",
+                title: "vitals.fan.cool".localized,
+                systemImage: "snowflake",
+                isSelected: mode == .presetCool,
+                action: { selectHardwareFanMode(.presetCool) }
+            )),
+            .item(PurahDropdownItem(
+                id: "fan-max",
+                title: "vitals.fan.max".localized,
+                systemImage: "wind",
+                isSelected: mode == .presetMax,
+                action: { selectHardwareFanMode(.presetMax) }
+            ))
+        ]
+    }
+
+    private func selectHardwareFanMode(_ mode: SMCFanControlMode) {
+        Task { @MainActor in
+            let permissions = PermissionManager.shared
+            if permissions.status(for: .hardwareControl) != .authorized {
+                let granted = await permissions.requestAccess(for: .hardwareControl)
+                if !granted {
+                    store.onToast?("vitals.power.hardwareControl.approvalHint".localized, "lock.shield")
+                    return
+                }
+            }
+            _ = await hardwareControlService.setFanMode(mode)
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        }
     }
 
     private func wifiStat(label: String, value: String) -> some View {

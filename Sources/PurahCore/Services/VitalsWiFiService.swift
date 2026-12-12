@@ -6,14 +6,12 @@ public enum VitalsPingTarget: Codable, Sendable, Equatable, Hashable {
     case gateway
     case cloudflare
     case alidns
-    case custom(String)
 
     public var fixedHost: String? {
         switch self {
         case .gateway: return nil
         case .cloudflare: return "1.1.1.1"
         case .alidns: return "223.5.5.5"
-        case .custom(let host): return VitalsPingHostValidator.sanitize(host)
         }
     }
 }
@@ -203,8 +201,6 @@ public final class VitalsWiFiService {
             return "1.1.1.1"
         case .alidns:
             return "223.5.5.5"
-        case .custom(let raw):
-            return VitalsPingHostValidator.sanitize(raw)
         }
     }
 

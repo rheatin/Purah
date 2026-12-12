@@ -229,6 +229,11 @@ public struct PreferencesView: View {
         .background(tokens.surface0.ignoresSafeArea(.all, edges: .top))
         .fontDesign(tokens.fontDesign)
         .tint(tokens.primaryAccent)
+        .onAppear {
+            store.onRequestOpenPermissionsSettings = {
+                focusTarget(.permissions, podId: nil)
+            }
+        }
         .onDisappear {
             focusClearTask?.cancel()
             focusClearTask = nil

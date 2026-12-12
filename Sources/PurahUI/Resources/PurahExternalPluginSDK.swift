@@ -789,6 +789,16 @@ public final class PurahHostBridge {
         invoke(pluginId: pluginId, action: "handoff_send", payload: json)
     }
 
+    /// Requests a privileged AppleSMC charge or fan control change.
+    /// Requires `"Hardware Control"` in `manifest.permissions` and an authorized
+    /// `PurahSMCHelper` daemon; otherwise rejected by the host capability gate.
+    public func setHardwareControl(
+        pluginId: String,
+        payloadJSON: String
+    ) {
+        invoke(pluginId: pluginId, action: "setHardwareControl", payload: payloadJSON)
+    }
+
     private func invoke(pluginId: String, action: String, payload: String?) {
         guard let callback else { return }
         pluginId.withCString { pId in

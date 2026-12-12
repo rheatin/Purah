@@ -236,14 +236,30 @@ struct VitalsPhase1CoreTests {
         #expect(VitalsPingHostValidator.sanitize(String(repeating: "a", count: 129)) == nil)
     }
 
-    @Test("VitalsWiFiService.resolveHost resolves presets, gateway seam, and sanitized custom host")
+    @Test("VitalsWiFiService.resolveHost resolves built-in presets and gateway seam")
     func testPingTargetHostResolution() {
         #expect(VitalsWiFiService.resolveHost(for: .cloudflare) == "1.1.1.1")
         #expect(VitalsWiFiService.resolveHost(for: .alidns) == "223.5.5.5")
         #expect(VitalsWiFiService.resolveHost(for: .gateway, gatewayResolver: { "192.168.1.1" }) == "192.168.1.1")
         #expect(VitalsWiFiService.resolveHost(for: .gateway, gatewayResolver: { "-bad" }) == nil)
-        #expect(VitalsWiFiService.resolveHost(for: .custom("8.8.8.8")) == "8.8.8.8")
-        #expect(VitalsWiFiService.resolveHost(for: .custom("-f")) == nil)
+    }
+
+    @Test("HardwareSMCReader dynamically discovers live GPU thermal sensors and fans on Apple Silicon")
+    func testLiveSMCDynamicSensorDiscovery() {
+        let readings = HardwareSMCReader.thermalReadings()
+        if let cpu = readings.cpu {
+            #expect(cpu > 1 && cpu < 150)
+        }
+        #expect(readings.gpu != nil, "Dynamic SMC discovery must report a real GPU temperature on Apple Silicon")
+        if let gpu = readings.gpu {
+            #expect(gpu > 1 && gpu < 150)
+        }
+        #expect(readings.fanCount >= 0)
+        if readings.fanCount > 0 {
+            #expect(readings.fanMinRPM != nil)
+            #expect(readings.fanMaxRPM != nil)
+        }
+        #expect(HardwareSMCReader.selectRepresentativeKeys((0..<42).map { "Tg\(String(format: "%02d", $0))" }, limit: 24).count == 24)
     }
 
     @Test("VitalsVPNDetector filters idle link-local utun addresses and detects active VPN tunnels")
@@ -387,7 +403,7 @@ struct VitalsPhase1UITests {
         #expect(xcodeItems.last?.isDestructive == true)
     }
 
-    @Test("VitalsPluginState persists battery alert config, ping target, sanitized custom host, and fetches public IP on demand")
+    @Test("VitalsPluginState persists battery alert config, ping target, and fetches public IP on demand")
     func testStatePersistenceAndOnDemandPublicIP() async {
         let suite = TestDefaults.uniqueName("vitals_phase1_state_persist")
         let defaults = TestDefaults.make(suite)
@@ -403,15 +419,11 @@ struct VitalsPhase1UITests {
             lowerPercent: 15
         )
         state.setBatteryAlertConfig(alertConfig)
-        #expect(!state.setCustomPingHost("-f; whoami"))
-        #expect(state.customPingHost.isEmpty)
-        #expect(state.setCustomPingHost("dns.google"))
-        state.setPingTarget(.custom("dns.google"))
+        state.setPingTarget(.alidns)
 
         let reloaded = VitalsPluginState(storage: storage)
         #expect(reloaded.batteryAlertConfig == alertConfig)
-        #expect(reloaded.customPingHost == "dns.google")
-        #expect(reloaded.pingTarget == .custom("dns.google"))
+        #expect(reloaded.pingTarget == .alidns)
 
         #expect(state.publicIPState == .idle)
         let mockFetcher = VitalsPublicIPFetcher { _ in "198.51.100.77" }

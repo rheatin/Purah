@@ -1006,8 +1006,15 @@ public final class PurahWorkspaceStore {
     @ObservationIgnored
     public var onRequestOpenPluginSettings: (@MainActor (String) -> Void)?
 
+    @ObservationIgnored
+    public var onRequestOpenPermissionsSettings: (@MainActor () -> Void)?
+
     public func openPluginSettings(id: String) {
         onRequestOpenPluginSettings?(id)
+    }
+
+    public func openPermissionsSettings() {
+        onRequestOpenPermissionsSettings?()
     }
 
     @ObservationIgnored
