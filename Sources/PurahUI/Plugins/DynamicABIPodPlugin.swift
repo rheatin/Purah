@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 import Foundation
+import Observation
 import PurahCore
 
 @MainActor
@@ -552,6 +553,9 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     /// the host is the only party that may raise the prompt.
     public let grantedPermissions: [String]
     public let theme: PurahABIThemeTokens?
+    /// Active stepped sub-item id when building a context-menu payload for a
+    /// chip; `nil` for composite pod calls.
+    public let subItemId: String?
 
     public init(
         pluginId: String,
@@ -572,7 +576,8 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
         primaryAccentHex: String = "#00D1FF",
         borderColorHex: String = "#888888",
         grantedPermissions: [String] = [],
-        theme: PurahABIThemeTokens? = nil
+        theme: PurahABIThemeTokens? = nil,
+        subItemId: String? = nil
     ) {
         self.pluginId = pluginId
         self.hostABIVersion = hostABIVersion
@@ -593,6 +598,7 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
         self.borderColorHex = borderColorHex
         self.grantedPermissions = grantedPermissions
         self.theme = theme
+        self.subItemId = subItemId
     }
 
     /// Pre-encoded form for `updateNSView`, which has no `withCString` scope.
@@ -638,7 +644,10 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
     }
 
     @MainActor
-    public static func from(context: PurahPluginContext) -> PurahABIContextPayload {
+    public static func from(
+        context: PurahPluginContext,
+        subItemId: String? = nil
+    ) -> PurahABIContextPayload {
         let isDark = resolvedIsDark()
         let hex = context.accentColor.toHex() ?? "#00D1FF"
         let storagePath = PurahPluginFileStorage(pluginId: context.pod.id).rootDirectory.path
@@ -659,7 +668,8 @@ public struct PurahABIContextPayload: Codable, Equatable, Sendable {
             primaryAccentHex: context.palette.primaryAccent.toHex() ?? "#00D1FF",
             borderColorHex: context.palette.borderColor.toHex() ?? "#888888",
             grantedPermissions: Self.resolvedGrantedPermissions(pluginId: context.pod.id),
-            theme: PurahABIThemeTokens.resolve(isDark: isDark)
+            theme: PurahABIThemeTokens.resolve(isDark: isDark),
+            subItemId: subItemId
         )
     }
 
@@ -731,17 +741,20 @@ public struct DynamicABIHostBridge: Sendable {
     private let _registerStore: @MainActor @Sendable (PurahWorkspaceStore, String) -> Void
     private let _cacheSteppedItems: @MainActor @Sendable ([PurahPluginSubItem], String) -> Void
     private let _cachedSteppedItems: @MainActor @Sendable (String) -> [PurahPluginSubItem]
+    private let _clearTrackedAlerts: @MainActor @Sendable (String) -> Void
 
     public init(
         handleAction: @escaping @MainActor @Sendable (String, String, String?) -> Void,
         registerStore: @escaping @MainActor @Sendable (PurahWorkspaceStore, String) -> Void,
         cacheSteppedItems: @escaping @MainActor @Sendable ([PurahPluginSubItem], String) -> Void,
-        cachedSteppedItems: @escaping @MainActor @Sendable (String) -> [PurahPluginSubItem]
+        cachedSteppedItems: @escaping @MainActor @Sendable (String) -> [PurahPluginSubItem],
+        clearTrackedAlerts: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self._handleAction = handleAction
         self._registerStore = registerStore
         self._cacheSteppedItems = cacheSteppedItems
         self._cachedSteppedItems = cachedSteppedItems
+        self._clearTrackedAlerts = clearTrackedAlerts
     }
 
     public func handleAction(_ pluginId: String, _ action: String, _ payload: String?) {
@@ -760,6 +773,10 @@ public struct DynamicABIHostBridge: Sendable {
         _cachedSteppedItems(pluginId)
     }
 
+    public func clearTrackedAlerts(for pluginId: String) {
+        _clearTrackedAlerts(pluginId)
+    }
+
     public static func live() -> DynamicABIHostBridge {
         DynamicABIHostBridge(
             handleAction: { pluginId, action, payload in
@@ -773,6 +790,9 @@ public struct DynamicABIHostBridge: Sendable {
             },
             cachedSteppedItems: { pluginId in
                 PluginDynamicLoader.shared.cachedSteppedItems(for: pluginId)
+            },
+            clearTrackedAlerts: { pluginId in
+                PluginDynamicLoader.shared.clearTrackedExternalAlerts(for: pluginId)
             }
         )
     }
@@ -801,58 +821,73 @@ public func purahHostActionBridgeDispatcher(
 
 // MARK: - Dynamic ABI Pod Plugin
 @MainActor
+@Observable
 public final class DynamicABIPodPlugin: PurahPodPlugin {
-    public nonisolated let manifest: PurahPluginManifest
+    @ObservationIgnored public nonisolated let manifest: PurahPluginManifest
 
-    private let railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    /// Bumped by the `"refresh"` host bridge action so SwiftUI re-reads rail
+    /// descriptors, colors, stepped chips, activity, and header slots without
+    /// rebuilding windows.
+    public private(set) var renderRevision: UInt64 = 0
 
-    private let makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
-    private let makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
-    private let onMountFn: (@convention(c) () -> Void)?
-    private let onUnmountFn: (@convention(c) () -> Void)?
+    @ObservationIgnored private let railBarStateFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+
+    @ObservationIgnored private let makeDrawerViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
+    @ObservationIgnored private let makeSettingsViewWithContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer)?
+    @ObservationIgnored private let onMountFn: (@convention(c) () -> Void)?
+    @ObservationIgnored private let onUnmountFn: (@convention(c) () -> Void)?
 
     // Stepped (per-sub-item chips) capability. A plugin that exports no stepped
     // symbols simply has no stepped mode, which is what the host already does
     // for any plugin that reports `[.composite]`.
-    private let steppedItemsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let makeSteppedDrawerViewFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?)?
-    private let makeSteppedRowAccessoryFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?)?
-    private let makeOverviewDrawerContentFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?)?
-    private let decomposedPolicyFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let settingsSchemaJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let onSettingChangedFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
-    private let headerAccessoryJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let headerTrailingItemsJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let onHeaderActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
-    private let dynamicBarColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
-    private let dynamicAccentColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let steppedItemsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let makeSteppedDrawerViewFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?)?
+    @ObservationIgnored private let makeSteppedRowAccessoryFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?)?
+    @ObservationIgnored private let makeOverviewDrawerContentFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?)?
+    @ObservationIgnored private let decomposedPolicyFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let settingsSchemaJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let onSettingChangedFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
+    @ObservationIgnored private let headerAccessoryJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let headerTrailingItemsJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let onHeaderActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
+    @ObservationIgnored private let dynamicBarColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let dynamicAccentColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+
+    /// `purahActivityState() -> "idle" | "working"` — optional activity sweep state.
+    @ObservationIgnored private let activityStateFn: (@convention(c) () -> UnsafePointer<CChar>?)?
+    /// `purahContextMenuItemsJSON(contextJSON) -> JSON` — optional rail/drawer context menu items.
+    @ObservationIgnored private let contextMenuItemsJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    /// `purahOnContextMenuAction(contextJSON, actionId)` — clicked item callback.
+    @ObservationIgnored private let onContextMenuActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
+    /// `purahAcknowledgeAllAlerts()` — notifies the plugin that the user acknowledged its alerts.
+    @ObservationIgnored private let acknowledgeAllAlertsFn: (@convention(c) () -> Void)?
 
     /// `purahUpdateContext(view, contextJSON)` — pushes a new payload into a
     /// view the plugin already created.
-    private let updateViewFn: (@convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void)?
+    @ObservationIgnored private let updateViewFn: (@convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void)?
     /// `purahOnRailBarTapWithContext(contextJSON, subItemId) -> Int32`.
     /// Non-zero means the plugin handled the tap and the host should not
     /// haptic + expand on its behalf.
-    private let onRailTapWithContextFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)?
+    @ObservationIgnored private let onRailTapWithContextFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)?
     /// `purahOnPollingTick(contextJSON)` — the host owns the timer.
-    private let onPollingTickFn: (@convention(c) (UnsafePointer<CChar>) -> Void)?
+    @ObservationIgnored private let onPollingTickFn: (@convention(c) (UnsafePointer<CChar>) -> Void)?
 
     /// `purahHandleAIResponse(requestId, answer, error)` — how an answer to an
     /// `askAI` bridge call gets back into the plugin. Answers are asynchronous,
     /// and the bridge itself is fire-and-forget, so this is the return leg.
-    private let aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
+    @ObservationIgnored private let aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
 
     /// `purahHandoffTargetsJSON(contextJSON) -> JSON` — optional dynamic handoff targets.
-    private let handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
     /// `purahReceiveHandoff(contextJSON, targetId, payloadJSON) -> Int32` — non-zero means handled.
-    private let receiveHandoffFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)?
-    private let declaredHandoffTargets: [PurahHandoffTarget]?
+    @ObservationIgnored private let receiveHandoffFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)?
+    @ObservationIgnored private let declaredHandoffTargets: [PurahHandoffTarget]?
 
     /// Fallback when the plugin declares no stepped policy. Matches the host's
     /// standard composite policy so an ABI plugin without one behaves exactly
     /// like a plugin that never opted into stepped mode.
-    private let declaredDecomposedPolicy: PurahDecomposedPolicy?
-    private let hostBridge: DynamicABIHostBridge
+    @ObservationIgnored private let declaredDecomposedPolicy: PurahDecomposedPolicy?
+    @ObservationIgnored private let hostBridge: DynamicABIHostBridge
 
     public init(
         manifest: PurahPluginManifest,
@@ -873,6 +908,10 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         onHeaderActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)? = nil,
         dynamicBarColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
         dynamicAccentColorFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
+        activityStateFn: (@convention(c) () -> UnsafePointer<CChar>?)? = nil,
+        contextMenuItemsJSONFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
+        onContextMenuActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)? = nil,
+        acknowledgeAllAlertsFn: (@convention(c) () -> Void)? = nil,
         updateViewFn: (@convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void)? = nil,
         onRailTapWithContextFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)? = nil,
         onPollingTickFn: (@convention(c) (UnsafePointer<CChar>) -> Void)? = nil,
@@ -901,6 +940,10 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         self.onHeaderActionFn = onHeaderActionFn
         self.dynamicBarColorFn = dynamicBarColorFn
         self.dynamicAccentColorFn = dynamicAccentColorFn
+        self.activityStateFn = activityStateFn
+        self.contextMenuItemsJSONFn = contextMenuItemsJSONFn
+        self.onContextMenuActionFn = onContextMenuActionFn
+        self.acknowledgeAllAlertsFn = acknowledgeAllAlertsFn
         self.updateViewFn = updateViewFn
         self.onRailTapWithContextFn = onRailTapWithContextFn
         self.onPollingTickFn = onPollingTickFn
@@ -910,6 +953,10 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         self.declaredHandoffTargets = declaredHandoffTargets
         self.declaredDecomposedPolicy = declaredDecomposedPolicy
         self.hostBridge = hostBridge
+    }
+
+    public func bumpRenderRevision() {
+        renderRevision &+= 1
     }
 
     /// Hands one answer back to the plugin that asked. Called on the main
@@ -930,6 +977,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     /// Instead, the host renders the composite rail bar from `purahRailBarStateJSON`
     /// (or defaults to a solid pill in the plugin's dynamic/accent color).
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {
+        _ = renderRevision
         hostBridge.registerStore(context.store, for: manifest.id)
         let defaultColor = dynamicBarColor(context: context) ?? context.accentColor
         guard let railBarStateFn else {
@@ -1041,6 +1089,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     }
 
     public func headerAccessory(context: PurahPluginContext) -> PurahHeaderAccessoryDescriptor? {
+        _ = renderRevision
         guard let headerAccessoryJSONFn else { return nil }
         hostBridge.registerStore(context.store, for: manifest.id)
         let payload = PurahABIContextPayload.from(context: context)
@@ -1052,6 +1101,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     }
 
     public func headerTrailingItems(context: PurahPluginContext) -> [PurahHeaderTrailingItem] {
+        _ = renderRevision
         guard let headerTrailingItemsJSONFn else { return [] }
         hostBridge.registerStore(context.store, for: manifest.id)
         let payload = PurahABIContextPayload.from(context: context)
@@ -1248,6 +1298,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     }
 
     public func steppedItems(context: PurahPluginContext) -> [PurahPluginSubItem] {
+        _ = renderRevision
         guard let steppedItemsFn else { return [] }
         let payload = PurahABIContextPayload.from(context: context)
         guard let json = payload.withJSONCString({ cStr -> String? in
@@ -1352,6 +1403,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     public var usesAdaptiveTelemetryColor: Bool { dynamicBarColorFn != nil }
 
     public func dynamicBarColor(context: PurahPluginContext) -> Color? {
+        _ = renderRevision
         guard let dynamicBarColorFn else { return nil }
         let payload = PurahABIContextPayload.from(context: context)
         let hex = payload.withJSONCString { cStr -> String? in
@@ -1363,6 +1415,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     }
 
     public func dynamicAccentColor(store: PurahWorkspaceStore?) -> Color? {
+        _ = renderRevision
         guard let dynamicAccentColorFn, let store else { return nil }
         let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
         let hex = payload.withJSONCString { cStr -> String? in
@@ -1371,6 +1424,85 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return value.isEmpty ? nil : value
         } ?? nil
         return hex.flatMap { Color(hex: $0) }
+    }
+
+    // MARK: - Activity Sweep (ABI v1.1)
+
+    public func activity(store: PurahWorkspaceStore) -> PurahPodActivity {
+        _ = renderRevision
+        guard let activityStateFn, let out = activityStateFn() else {
+            return .idle
+        }
+        let raw = autoreleasepool { String(cString: out) }
+        return PurahABIActivityState.decode(raw)?.podActivity ?? .idle
+    }
+
+    // MARK: - Alert Acknowledgment (ABI v1.1)
+
+    public func acknowledgeAllAlerts(context: PurahPluginContext) {
+        hostBridge.registerStore(context.store, for: manifest.id)
+        hostBridge.clearTrackedAlerts(for: manifest.id)
+        context.store.setPluginAlert(id: manifest.id, isAlerting: false)
+        context.store.acknowledgeAllAlerts(forPodId: manifest.id)
+        acknowledgeAllAlertsFn?()
+    }
+
+    // MARK: - Custom Context Menu Actions (ABI v1.1)
+
+    public func contextMenuActions(subItemId: String?, context: PurahPluginContext) -> [PurahMenuAction] {
+        hostBridge.registerStore(context.store, for: manifest.id)
+        guard let contextMenuItemsJSONFn else { return [] }
+        let payload = PurahABIContextPayload.from(context: context, subItemId: subItemId)
+        guard let json = payload.withJSONCString({ cStr -> String? in
+            guard let out = contextMenuItemsJSONFn(cStr) else { return nil }
+            return autoreleasepool { String(cString: out) }
+        }) ?? nil else { return [] }
+
+        return PurahABIMenuItem.decodeList(json).compactMap { item in
+            guard item.isSeparator != true, !item.id.isEmpty, !item.title.isEmpty else {
+                return nil
+            }
+            return PurahMenuAction(
+                id: item.id,
+                title: item.title,
+                systemImage: item.systemImage,
+                isDestructive: item.isDestructive ?? false,
+                action: { [weak self] in
+                    self?.invokeContextMenuAction(actionId: item.id, subItemId: subItemId, context: context)
+                }
+            )
+        }
+    }
+
+    public func invokeContextMenuAction(
+        actionId: String,
+        subItemId: String? = nil,
+        context: PurahPluginContext
+    ) {
+        hostBridge.registerStore(context.store, for: manifest.id)
+        guard let onContextMenuActionFn else { return }
+        let payload = PurahABIContextPayload.from(context: context, subItemId: subItemId)
+        payload.withJSONCString { ctxPtr in
+            actionId.withCString { actionPtr in
+                onContextMenuActionFn(ctxPtr, actionPtr)
+            }
+        }
+        bumpRenderRevision()
+    }
+
+    public func invokeContextMenuAction(
+        actionId: String,
+        store: PurahWorkspaceStore
+    ) {
+        hostBridge.registerStore(store, for: manifest.id)
+        guard let onContextMenuActionFn else { return }
+        let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        payload.withJSONCString { ctxPtr in
+            actionId.withCString { actionPtr in
+                onContextMenuActionFn(ctxPtr, actionPtr)
+            }
+        }
+        bumpRenderRevision()
     }
 
     // MARK: - Cross-Pod Handoff
