@@ -402,12 +402,18 @@ struct SecretHandlingTests {
             .subpathsOfDirectory(atPath: coreRoot.path)
             .filter { $0.hasSuffix(".swift") }
 
+        let allowedSecurityImportFiles: Set<String> = [
+            "PurahSMCHelper/main.swift", // SecCode/SecRequirement XPC peer verification only; no Keychain APIs.
+        ]
+
         var violations: [String] = []
         for relativePath in files {
             let text = try String(contentsOf: coreRoot.appendingPathComponent(relativePath), encoding: .utf8)
             for (index, line) in text.components(separatedBy: .newlines).enumerated() {
                 if line.trimmingCharacters(in: .whitespaces).hasPrefix("//") { continue }
-                if line.contains("import Security") || line.contains("SecItem") || line.contains("kSecClass") {
+                let touchesKeychain = line.contains("SecItem") || line.contains("kSecClass")
+                let importsSecurity = line.contains("import Security") && !allowedSecurityImportFiles.contains(relativePath)
+                if touchesKeychain || importsSecurity {
                     violations.append("\(relativePath):\(index + 1)")
                 }
             }
