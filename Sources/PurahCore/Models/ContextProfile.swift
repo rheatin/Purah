@@ -29,10 +29,8 @@ public struct ContextProfile: Identifiable, Codable, Sendable, Equatable {
     /// External plugin composite/stepped choices, keyed by plugin id. `nil` and
     /// `false` mean different things here — see `externalPodDecomposed`.
     public var externalDecomposedStates: [String: Bool]
-
-    /// Drawer geometry that belongs to the layout rather than to the person.
-    public var drawerWidthMode: DrawerWidthMode
-    public var fixedDrawerWidth: Double
+    /// Per-pod drawer width overrides, keyed by pod id.
+    public var customPodWidths: [String: Double]
 
     public init(
         id: UUID = UUID(),
@@ -43,8 +41,7 @@ public struct ContextProfile: Identifiable, Codable, Sendable, Equatable {
         customPodColors: [String: String] = [:],
         pinnedDrawerItemIds: Set<String> = [],
         externalDecomposedStates: [String: Bool] = [:],
-        drawerWidthMode: DrawerWidthMode = .adaptive,
-        fixedDrawerWidth: Double = 290
+        customPodWidths: [String: Double] = [:]
     ) {
         self.id = id
         self.name = name
@@ -54,8 +51,25 @@ public struct ContextProfile: Identifiable, Codable, Sendable, Equatable {
         self.customPodColors = customPodColors
         self.pinnedDrawerItemIds = pinnedDrawerItemIds
         self.externalDecomposedStates = externalDecomposedStates
-        self.drawerWidthMode = drawerWidthMode
-        self.fixedDrawerWidth = fixedDrawerWidth
+        self.customPodWidths = customPodWidths
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, createdAt, updatedAt, pods
+        case customPodColors, pinnedDrawerItemIds, externalDecomposedStates, customPodWidths
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        pods = try container.decode([SlotPod].self, forKey: .pods)
+        customPodColors = try container.decodeIfPresent([String: String].self, forKey: .customPodColors) ?? [:]
+        pinnedDrawerItemIds = try container.decodeIfPresent(Set<String>.self, forKey: .pinnedDrawerItemIds) ?? []
+        externalDecomposedStates = try container.decodeIfPresent([String: Bool].self, forKey: .externalDecomposedStates) ?? [:]
+        customPodWidths = try container.decodeIfPresent([String: Double].self, forKey: .customPodWidths) ?? [:]
     }
 
     /// A one-line summary for the settings row: how many pods, on which rails.

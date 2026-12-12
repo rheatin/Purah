@@ -13,6 +13,61 @@ public enum PurahPodActivity: Sendable, Equatable {
     case working
 }
 
+/// Allowed horizontal extrusion range for a pod's drawer.
+///
+/// Plugins declare their own minimum and maximum when their content needs a
+/// specific envelope (including narrow drawers below `fallbackMinimum`). The
+/// host only enforces `structuralMinimum` (so the host header bar never
+/// collapses) and `canvasMaximum` (strictly inside `PurahRailCanvas.maxWidth`
+/// so shadow and catch-corridor margins stay intact). Base fallback bounds
+/// apply only to dimensions a plugin leaves unspecified.
+public struct PurahDrawerWidthBounds: Codable, Sendable, Equatable {
+    public static let structuralMinimum: CGFloat = 140.0
+    public static let canvasMaximum: CGFloat = 560.0
+    public static let fallbackMinimum: CGFloat = 260.0
+    public static let fallbackMaximum: CGFloat = 560.0
+
+    public let minimum: CGFloat
+    public let maximum: CGFloat
+
+    public init(minimum: CGFloat, maximum: CGFloat) {
+        let safeMin = minimum.isFinite ? min(max(minimum, Self.structuralMinimum), Self.canvasMaximum) : Self.fallbackMinimum
+        let safeMax = maximum.isFinite ? min(max(maximum, safeMin), Self.canvasMaximum) : max(safeMin, Self.fallbackMaximum)
+        self.minimum = safeMin
+        self.maximum = safeMax
+    }
+
+    public func clamped(_ width: CGFloat) -> CGFloat {
+        guard width.isFinite else { return minimum }
+        return min(max(width, minimum), maximum)
+    }
+
+    public static func resolve(
+        declaredMinimum: CGFloat?,
+        declaredMaximum: CGFloat?,
+        defaultWidth: CGFloat
+    ) -> PurahDrawerWidthBounds {
+        let rawDefault = defaultWidth.isFinite ? defaultWidth : fallbackMinimum
+        let safeDefault = min(max(rawDefault, structuralMinimum), canvasMaximum)
+
+        let resolvedMinimum: CGFloat
+        if let declaredMinimum, declaredMinimum.isFinite {
+            resolvedMinimum = min(max(declaredMinimum, structuralMinimum), safeDefault)
+        } else {
+            resolvedMinimum = min(max(fallbackMinimum, safeDefault - 60.0), safeDefault)
+        }
+
+        let resolvedMaximum: CGFloat
+        if let declaredMaximum, declaredMaximum.isFinite {
+            resolvedMaximum = max(min(declaredMaximum, canvasMaximum), safeDefault)
+        } else {
+            resolvedMaximum = max(min(fallbackMaximum, safeDefault + 140.0), safeDefault)
+        }
+
+        return PurahDrawerWidthBounds(minimum: resolvedMinimum, maximum: resolvedMaximum)
+    }
+}
+
 @MainActor
 public protocol PurahPodCapabilityProvider: Sendable {
     var podId: String { get }
@@ -29,9 +84,13 @@ public protocol PurahPodCapabilityProvider: Sendable {
     func hasPinnedChild(store: PurahWorkspaceStore) -> Bool
     func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool
 
-    /// Autonomously declared preferred drawer width when operating in Adaptive mode.
+    /// Autonomously declared preferred drawer width.
     /// Return nil to fall back to the base layout engine's text-length estimation.
     func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat?
+
+    /// Declared allowed drawer width range for user per-pod customization.
+    /// Return nil to let the host derive fallback bounds around the default width.
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds?
 
     /// Width of one stepped chip's card, when it is not the composite width.
     ///
@@ -88,6 +147,7 @@ public extension PurahPodCapabilityProvider {
     func hasPinnedChild(store: PurahWorkspaceStore) -> Bool { false }
     func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool { false }
     func adaptiveDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { nil }
+    func drawerWidthBounds(store: PurahWorkspaceStore) -> PurahDrawerWidthBounds? { nil }
     func steppedDrawerWidth(store: PurahWorkspaceStore) -> CGFloat? { nil }
     func activity(store: PurahWorkspaceStore) -> PurahPodActivity { .idle }
 

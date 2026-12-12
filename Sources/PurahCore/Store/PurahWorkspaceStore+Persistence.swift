@@ -147,14 +147,14 @@ extension PurahWorkspaceStore {
             self.customPodColors = colors
         }
 
-        if let modeStr = defaults.string(forKey: "purah.drawerWidthMode"),
-           let mode = DrawerWidthMode(rawValue: modeStr) {
-            self.drawerWidthMode = mode
-        }
-
-        let savedFixedW = defaults.double(forKey: "purah.fixedDrawerWidth")
-        if savedFixedW >= 220.0 {
-            self.fixedDrawerWidth = savedFixedW
+        if let storedWidths = defaults.dictionary(forKey: "purah.customPodWidths") {
+            var parsedWidths: [String: Double] = [:]
+            for (podId, rawWidth) in storedWidths {
+                if let value = (rawWidth as? NSNumber)?.doubleValue, value.isFinite, value > 0 {
+                    parsedWidths[podId] = value
+                }
+            }
+            self.customPodWidths = parsedWidths
         }
 
         let savedRailW = defaults.double(forKey: "purah.railBarWidth")
@@ -401,8 +401,7 @@ extension PurahWorkspaceStore {
             defaults.set(data, forKey: "purah.pods")
         }
         defaults.set(customPodColors, forKey: "purah.customPodColors")
-        defaults.set(drawerWidthMode.rawValue, forKey: "purah.drawerWidthMode")
-        defaults.set(fixedDrawerWidth, forKey: "purah.fixedDrawerWidth")
+        defaults.set(customPodWidths, forKey: "purah.customPodWidths")
         defaults.set(railBarWidth, forKey: "purah.railBarWidth")
         defaults.set(isDynamicBreathingEnabled, forKey: "purah.isDynamicBreathingEnabled")
         defaults.set(Int(hotKeyShortcut.keyCode), forKey: "purah.hotkey.keyCode")
@@ -479,8 +478,7 @@ extension PurahWorkspaceStore {
     package func applyFreshInstallDefaults() {
         pods = Self.defaultPods()
         customPodColors = [:]
-        drawerWidthMode = .adaptive
-        fixedDrawerWidth = 290.0
+        customPodWidths = [:]
         railBarWidth = 4.0
         isDynamicBreathingEnabled = true
         hotKeyShortcut = .defaultShortcut

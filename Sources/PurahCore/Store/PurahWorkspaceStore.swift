@@ -4,26 +4,6 @@ import AppKit
 import SwiftUI
 import Observation
 
-public enum DrawerWidthMode: String, Codable, CaseIterable, Sendable {
-    case fixed = "fixed"
-    case adaptive = "adaptive"
-    
-    public var displayName: String {
-        switch self {
-        case .fixed: return "Fixed"
-        case .adaptive: return "Adaptive"
-        }
-    }
-
-    @MainActor
-    public var localizedDisplayName: String {
-        switch self {
-        case .fixed: return "drawer.width.fixed".localized
-        case .adaptive: return "drawer.width.adaptive".localized
-        }
-    }
-}
-
 public enum OnboardingGuideStep: Int, CaseIterable, Codable, Sendable, Identifiable {
     case feelTheEdge = 0          // Act 1: 边缘唤醒破冰 (Hover Dwell vs Push Force + Dual Meter)
     case pickOrCustomRig = 1      // Act 2: 预设与位置调整 (Presets + 3-Column Position & Height Workbench)
@@ -2241,14 +2221,58 @@ public final class PurahWorkspaceStore {
         }
     }
 
-    // User-configurable rail width (4px ~ 16px) and drawer extrusion settings
+    // User-configurable rail width (4px ~ 16px) and per-pod drawer overrides
     public var railBarWidth: Double = 4.0
-    /// Adaptive by default: a new user has never expressed a width preference,
-    /// and each plugin already declares the width its content wants. Starting
-    /// on `.fixed` would silently override every one of those with 290pt.
-    public var drawerWidthMode: DrawerWidthMode = .adaptive
-    public var fixedDrawerWidth: Double = 290.0 // Bounds: 220px ~ 330px
     public var customPodColors: [String: String] = [:]
+    public var customPodWidths: [String: Double] = [:]
+
+    public func defaultDrawerWidth(forPodId podId: String, baseWidth: Double = 290.0) -> CGFloat {
+        if !podId.isEmpty,
+           let provider = capabilityProvider(for: podId),
+           let pluginAdaptiveWidth = provider.adaptiveDrawerWidth(store: self) {
+            return min(max(pluginAdaptiveWidth, PurahDrawerWidthBounds.structuralMinimum), PurahDrawerWidthBounds.canvasMaximum)
+        }
+        if !podId.isEmpty,
+           let pod = pods.first(where: { $0.id == podId }),
+           pod.drawerWidth > 0 {
+            return min(max(CGFloat(pod.drawerWidth), PurahDrawerWidthBounds.structuralMinimum), PurahDrawerWidthBounds.canvasMaximum)
+        }
+        return min(max(CGFloat(baseWidth), PurahDrawerWidthBounds.structuralMinimum), PurahDrawerWidthBounds.canvasMaximum)
+    }
+
+    public func drawerWidthBounds(forPodId podId: String, baseWidth: Double = 290.0) -> PurahDrawerWidthBounds {
+        let resolvedDefault = defaultDrawerWidth(forPodId: podId, baseWidth: baseWidth)
+        if !podId.isEmpty,
+           let provider = capabilityProvider(for: podId),
+           let declared = provider.drawerWidthBounds(store: self) {
+            return PurahDrawerWidthBounds.resolve(
+                declaredMinimum: declared.minimum,
+                declaredMaximum: declared.maximum,
+                defaultWidth: resolvedDefault
+            )
+        }
+        return PurahDrawerWidthBounds.resolve(
+            declaredMinimum: nil,
+            declaredMaximum: nil,
+            defaultWidth: resolvedDefault
+        )
+    }
+
+    public func setCustomPodWidth(_ width: Double?, forPodId podId: String) {
+        guard !podId.isEmpty else { return }
+        if let width, width.isFinite {
+            let clamped = Double(drawerWidthBounds(forPodId: podId).clamped(CGFloat(width)))
+            customPodWidths[podId] = clamped
+        } else {
+            customPodWidths.removeValue(forKey: podId)
+        }
+        invalidateLayoutCache()
+        savePersistentState()
+    }
+
+    public func resetCustomPodWidth(forPodId podId: String) {
+        setCustomPodWidth(nil, forPodId: podId)
+    }
 
     public func effectiveDrawerWidth(for text: String = "", baseWidth: Double = 290.0, podId: String = "") -> CGFloat {
         let resolvedPodId: String = {
@@ -2260,30 +2284,25 @@ public final class PurahWorkspaceStore {
             return ""
         }()
 
-        // 1. Autonomous Plugin Adaptive Width Resolution (Open-Closed Principle)
+        // 1. User per-pod custom width override (clamped to resolved bounds)
+        if !resolvedPodId.isEmpty, let custom = customPodWidths[resolvedPodId] {
+            return drawerWidthBounds(forPodId: resolvedPodId, baseWidth: baseWidth).clamped(CGFloat(custom))
+        }
+
+        // 2. Autonomous plugin adaptive width resolution
         if !resolvedPodId.isEmpty,
            let provider = capabilityProvider(for: resolvedPodId),
            let pluginAdaptiveWidth = provider.adaptiveDrawerWidth(store: self) {
-            switch drawerWidthMode {
-            case .fixed:
-                return CGFloat(max(fixedDrawerWidth, Double(pluginAdaptiveWidth)))
-            case .adaptive:
-                return pluginAdaptiveWidth
-            }
+            return drawerWidthBounds(forPodId: resolvedPodId, baseWidth: baseWidth).clamped(pluginAdaptiveWidth)
         }
 
-        // 2. Base Fallback Estimation (Text length and baseline fallback)
-        switch drawerWidthMode {
-        case .fixed:
-            return CGFloat(min(max(fixedDrawerWidth, 220.0), 330.0))
-        case .adaptive:
-            let charCount = text.count
-            let textBonus = Double(charCount) * 5.0
-            let extraOffset = max(baseWidth - 280.0, 0.0)
-            let calculated = 230.0 + textBonus + extraOffset
-            let clamped = min(max(calculated, 230.0 + extraOffset), 330.0)
-            return CGFloat(clamped)
-        }
+        // 3. Base fallback estimation (text length and baseline fallback)
+        let charCount = text.count
+        let textBonus = Double(charCount) * 5.0
+        let extraOffset = max(baseWidth - 280.0, 0.0)
+        let calculated = 230.0 + textBonus + extraOffset
+        let clamped = min(max(calculated, 230.0 + extraOffset), 330.0)
+        return CGFloat(clamped)
     }
 
     public func minimumDrawerHeight(for podId: String) -> CGFloat {
@@ -3751,10 +3770,42 @@ public final class PurahWorkspaceStore {
         registerCapabilityProvider(DefaultVitalsCapabilityProvider())
         registerCapabilityProvider(DefaultScriptsCapabilityProvider())
         registerCapabilityProvider(DefaultAICapabilityProvider())
-        registerCapabilityProvider(DefaultCompositeCapabilityProvider(podId: "music", minHeight: 110.0, adaptiveWidth: 360.0, preferredHeight: 295.0))
-        registerCapabilityProvider(DefaultCompositeCapabilityProvider(podId: "shelf", minHeight: 130.0, adaptiveWidth: 360.0, preferredHeight: 250.0))
-        registerCapabilityProvider(DefaultCompositeCapabilityProvider(podId: "notes", minHeight: 130.0, adaptiveWidth: 320.0, preferredHeight: 280.0))
-        registerCapabilityProvider(DefaultCompositeCapabilityProvider(podId: "terminal", minHeight: 120.0, adaptiveWidth: 520.0, preferredHeight: 280.0))
+        registerCapabilityProvider(
+            DefaultCompositeCapabilityProvider(
+                podId: "music",
+                minHeight: 110.0,
+                adaptiveWidth: 360.0,
+                preferredHeight: 295.0,
+                widthBounds: PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0)
+            )
+        )
+        registerCapabilityProvider(
+            DefaultCompositeCapabilityProvider(
+                podId: "shelf",
+                minHeight: 130.0,
+                adaptiveWidth: 360.0,
+                preferredHeight: 250.0,
+                widthBounds: PurahDrawerWidthBounds(minimum: 300.0, maximum: 480.0)
+            )
+        )
+        registerCapabilityProvider(
+            DefaultCompositeCapabilityProvider(
+                podId: "notes",
+                minHeight: 130.0,
+                adaptiveWidth: 400.0,
+                preferredHeight: 280.0,
+                widthBounds: PurahDrawerWidthBounds(minimum: 300.0, maximum: 560.0)
+            )
+        )
+        registerCapabilityProvider(
+            DefaultCompositeCapabilityProvider(
+                podId: "terminal",
+                minHeight: 120.0,
+                adaptiveWidth: 520.0,
+                preferredHeight: 280.0,
+                widthBounds: PurahDrawerWidthBounds(minimum: 420.0, maximum: 560.0)
+            )
+        )
         registerCapabilityProvider(DefaultClipboardCapabilityProvider())
     }
 
@@ -4172,7 +4223,7 @@ public final class PurahWorkspaceStore {
             SlotPod(id: "vitals", name: "Vitals", systemIcon: "waveform.path.ecg", edge: .left, range: .init(start: 0.02, length: 0.244), ambientStyle: .progressTimeline, preferredZone: .glance, ergonomicWeight: 35, minLength: 0.18, isEnabled: true, defaultColorHex: "#00E5A3"),
             SlotPod(id: "shelf", name: "Shelf", systemIcon: "tray.fill", edge: .left, range: .init(start: 0.273, length: 0.228), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 35, minLength: 0.16, isEnabled: true, defaultColorHex: "#2ED573", majorGroupId: "major_left_default"),
             SlotPod(id: "clipboard", name: "Clipboard", systemIcon: "doc.on.clipboard.fill", edge: .left, range: .init(start: 0.510, length: 0.217), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 20, minLength: 0.08, isEnabled: true, drawerWidth: 380, defaultColorHex: "#FF9F0A", majorGroupId: "major_left_default"),
-            SlotPod(id: "notes", name: "Notes", systemIcon: "note.text", edge: .left, range: .init(start: 0.736, length: 0.224), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 30, minLength: 0.12, isEnabled: true, drawerWidth: 320, defaultColorHex: "#FFD166", majorGroupId: "major_left_default"),
+            SlotPod(id: "notes", name: "Notes", systemIcon: "note.text", edge: .left, range: .init(start: 0.736, length: 0.224), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 30, minLength: 0.12, isEnabled: true, drawerWidth: 400, defaultColorHex: "#FFD166", majorGroupId: "major_left_default"),
 
             // Right Rail (top to bottom): calendar, todo, ai, terminal, music, scripts
             SlotPod(id: "calendar", name: "Calendar", systemIcon: "calendar", edge: .right, range: .init(start: 0.02, length: 0.165), ambientStyle: .progressTimeline, preferredZone: .glance, ergonomicWeight: 40, minLength: 0.15, isEnabled: true, defaultColorHex: "#FF5A60", majorGroupId: "major_right_top"),
