@@ -284,11 +284,30 @@ public final class PurahWorkspaceStore {
     @ObservationIgnored
     public var overriddenScreenHeight: CGFloat?
 
+    private var preSculptPodsSnapshot: [SlotPod]? = nil
+
+    public var canRevertSculptSession: Bool {
+        isLiveRailEditingMode && preSculptPodsSnapshot != nil && preSculptPodsSnapshot != pods
+    }
+
+    public func revertSculptSession() {
+        guard isLiveRailEditingMode, let snapshot = preSculptPodsSnapshot else { return }
+        pods = snapshot
+        _marketManager?.enabledPluginIds = Set(pods.filter(\.isEnabled).map(\.id))
+        _marketManager?.savePersistentState()
+        invalidateLayoutCache()
+        savePersistentState()
+        _ = triggerControlHaptic(.alignment)
+        onWindowsRebuildNeeded?()
+    }
+
     public func setLiveRailEditingMode(_ enabled: Bool) {
         guard isLiveRailEditingMode != enabled else { return }
         if enabled {
+            preSculptPodsSnapshot = pods
             dismissActiveDrawer()
         } else {
+            preSculptPodsSnapshot = nil
             externalDraggedPodId = nil
             externalDragScreenLocation = nil
             externalDragTargetEdge = nil
@@ -321,8 +340,8 @@ public final class PurahWorkspaceStore {
         podId: String,
         screenPoint: CGPoint,
         screenFrame: CGRect,
-        leftStripWidth: CGFloat = 215,
-        rightStripWidth: CGFloat = 215
+        leftStripWidth: CGFloat = RailSpatialEngine.sculptorStripWidth,
+        rightStripWidth: CGFloat = RailSpatialEngine.sculptorStripWidth
     ) {
         externalDraggedPodId = podId
         externalDragScreenLocation = screenPoint
@@ -499,10 +518,10 @@ public final class PurahWorkspaceStore {
     public func normalizePageRanges(for edge: MountEdge) {
         let enabledIndices = pods.indices.filter { pods[$0].edge == edge && pods[$0].isEnabled }
         let groupedByPage = Dictionary(grouping: enabledIndices, by: { max(0, pods[$0].pageIndex) })
-        let pageCount = groupedByPage.count
-        let safeStart = pageCount > 1 ? (48.0 / 900.0) : 0.02
-        let safeTotalSpan = pageCount > 1 ? ((900.0 - 96.0) / 900.0) : 0.94
-        let gap = 8.0 / 900.0
+        let screenH = max(Double(availableScreenHeight(for: edge)), 600.0)
+        let safeStart = 0.02
+        let safeTotalSpan = 0.96
+        let gap = min(8.0 / screenH, 0.015)
         for (_, pagePodIndices) in groupedByPage {
             let sortedIndices = pagePodIndices.sorted { pods[$0].range.start < pods[$1].range.start }
             guard !sortedIndices.isEmpty else { continue }
@@ -676,7 +695,7 @@ public final class PurahWorkspaceStore {
         let subGap = 0.004
         let totalSpan = groupIndices.reduce(0.0) { $0 + pods[$1].range.length }
             + Double(max(groupIndices.count - 1, 0)) * subGap
-        let clampedStart = min(max(newStartRatio, 0.02), max(0.96 - totalSpan, 0.02))
+        let clampedStart = min(max(newStartRatio, 0.015), max(0.985 - totalSpan, 0.015))
 
         var curStart = clampedStart
         for idx in groupIndices {
@@ -686,6 +705,321 @@ public final class PurahWorkspaceStore {
 
         invalidateLayoutCache()
         savePersistentState()
+        onWindowsRebuildNeeded?()
+    }
+
+    /// Moves an entire Major Stack (all pods sharing `majorGroupId`) or standalone pod
+    /// past a neighbor cluster (standalone or Major Stack) in `pods` array order while
+    /// updating normalized `range.start`s monotonically across `[0.018 ... 0.982]`.
+    public func reorderCluster(
+        anchorPodId: String,
+        beforeOrAfterTargetPodId targetPodId: String,
+        placeAfter: Bool
+    ) {
+        guard anchorPodId != targetPodId,
+              let anchorPod = pods.first(where: { $0.id == anchorPodId && $0.isEnabled }),
+              let targetPod = pods.first(where: { $0.id == targetPodId && $0.isEnabled }) else { return }
+        let edge = anchorPod.edge
+        let pageIndex = max(0, anchorPod.pageIndex)
+        guard targetPod.edge == edge, max(0, targetPod.pageIndex) == pageIndex else { return }
+
+        let screenH = max(Double(availableScreenHeight(for: edge)), 600.0)
+        let pages = paginatedPods(for: edge, totalHeight: screenH)
+        let scopePods: [SlotPod] = pages.first(where: { page in
+            page.contains(where: { $0.id == anchorPodId }) && page.contains(where: { $0.id == targetPodId })
+        }) ?? pods.filter { $0.edge == edge && $0.isEnabled && max(0, $0.pageIndex) == pageIndex }
+            .sorted { $0.range.start < $1.range.start }
+
+        var pageClusters = clusterPods(scopePods)
+        guard let srcClusterIdx = pageClusters.firstIndex(where: { cluster in cluster.contains(where: { $0.id == anchorPodId }) }),
+              let rawDstClusterIdx = pageClusters.firstIndex(where: { cluster in cluster.contains(where: { $0.id == targetPodId }) }),
+              srcClusterIdx != rawDstClusterIdx else { return }
+
+        let wasFullFill = shouldAutoFillClusterPage(pageClusters)
+        let originalFirstStart = pageClusters.first?.first?.range.start ?? 0.018
+
+        let movingCluster = pageClusters.remove(at: srcClusterIdx)
+        guard let dstClusterIdx = pageClusters.firstIndex(where: { cluster in cluster.contains(where: { $0.id == targetPodId }) }) else { return }
+        let insertIdx = placeAfter ? (dstClusterIdx + 1) : dstClusterIdx
+        pageClusters.insert(movingCluster, at: insertIdx)
+
+        let minStart = 0.018
+        let maxEnd = 0.982
+        let availableNorm = maxEnd - minStart
+        let subGap = 0.004
+        let clusterGap = min(8.0 / screenH, 0.012)
+
+        let totalSubGaps = pageClusters.reduce(0.0) { acc, cl in
+            acc + Double(max(cl.count - 1, 0)) * subGap
+        }
+        let totalClusterGaps = Double(max(pageClusters.count - 1, 0)) * clusterGap
+        let totalGaps = totalSubGaps + totalClusterGaps
+        let allOrderedPods = pageClusters.flatMap { $0 }
+        let rawLengths = allOrderedPods.map { max($0.range.length, 0.03) }
+        let rawPodSum = rawLengths.reduce(0.0, +)
+        let usablePodSpan = max(availableNorm - totalGaps, Double(allOrderedPods.count) * 0.03)
+
+        let scale: Double
+        if rawPodSum > usablePodSpan || wasFullFill {
+            scale = usablePodSpan / max(rawPodSum, 0.0001)
+        } else {
+            scale = 1.0
+        }
+
+        let totalNewSpan = rawPodSum * scale + totalGaps
+        var curStart: Double
+        if wasFullFill || rawPodSum > usablePodSpan || originalFirstStart <= 0.022 {
+            curStart = minStart
+        } else {
+            curStart = min(max(originalFirstStart, minStart), max(maxEnd - totalNewSpan, minStart))
+        }
+
+        var updatedById: [String: SlotPod] = [:]
+        var orderedRebuiltPods: [SlotPod] = []
+        for (cIdx, cluster) in pageClusters.enumerated() {
+            for (pIdx, var pod) in cluster.enumerated() {
+                let len = max(pod.range.length, 0.03) * scale
+                pod.range = NormalizedRange(start: curStart, length: len)
+                updatedById[pod.id] = pod
+                orderedRebuiltPods.append(pod)
+                if pIdx < cluster.count - 1 {
+                    curStart += len + subGap
+                } else if cIdx < pageClusters.count - 1 {
+                    curStart += len + clusterGap
+                } else {
+                    curStart += len
+                }
+            }
+        }
+
+        let scopeIdSet = Set(orderedRebuiltPods.map(\.id))
+        let slotIndices = pods.indices.filter { scopeIdSet.contains(pods[$0].id) }
+        if slotIndices.count == orderedRebuiltPods.count {
+            for (offset, slotIdx) in slotIndices.enumerated() {
+                pods[slotIdx] = orderedRebuiltPods[offset]
+            }
+        } else {
+            for idx in pods.indices {
+                if let updated = updatedById[pods[idx].id] {
+                    pods[idx] = updated
+                }
+            }
+        }
+
+        invalidateLayoutCache()
+        savePersistentState()
+        onWindowsRebuildNeeded?()
+    }
+
+    /// Resizes a standalone pod or Major Stack in Sculptor Mode against `totalHeight`,
+    /// preserving 1:1 visual responsiveness even on crowded rails (`sumStandard >= netAvailable`)
+    /// by borrowing/restoring slack proportionally across sibling clusters above their `minFloor`.
+    public func sculptResizeCluster(
+        anchorPodId: String,
+        desiredVisualSpan: Double,
+        totalHeight: Double
+    ) {
+        guard let anchorPod = pods.first(where: { $0.id == anchorPodId && $0.isEnabled }) else { return }
+        let edge = anchorPod.edge
+        let safeTotalH = max(totalHeight, 400.0)
+
+        let pages = paginatedPods(for: edge, totalHeight: safeTotalH)
+        guard let pageIdx = pages.firstIndex(where: { page in page.contains(where: { $0.id == anchorPodId }) }) else {
+            return
+        }
+        let pagePods = pages[pageIdx]
+        let clusters = clusterPods(pagePods)
+        guard let targetIdx = clusters.firstIndex(where: { cl in cl.contains(where: { $0.id == anchorPodId }) }) else {
+            return
+        }
+
+        let isSculptingRails = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
+        let safeTop = isSculptingRails ? 72.0 : (pages.count > 1 ? 48.0 : 16.0)
+        let safeBottom = pages.count > 1 ? (safeTotalH - 48.0) : (safeTotalH - 16.0)
+        let availableH = max(safeBottom - safeTop, 160.0)
+        let clusterGap = 8.0
+        let totalClusterGaps = Double(max(clusters.count - 1, 0)) * clusterGap
+        let netAvailable = max(availableH - totalClusterGaps, Double(clusters.count) * 24.0)
+        let subGap = 3.0
+
+        var standardSpans: [Double] = []
+        var minFloors: [Double] = []
+        var maxVisuals: [Double] = []
+        for cluster in clusters {
+            if cluster.count == 1 {
+                let pod = cluster[0]
+                let floor = standaloneMinimumRailHeight(for: pod.id)
+                let maxVis = max(maxVisualHeight(for: pod.id, totalHeight: safeTotalH), floor)
+                let span = min(max(pod.range.length * safeTotalH, floor), maxVis)
+                standardSpans.append(span)
+                minFloors.append(floor)
+                maxVisuals.append(maxVis)
+            } else {
+                let totalSubGaps = Double(cluster.count - 1) * subGap
+                let floor = max(96.0, Double(cluster.count) * 24.0)
+                let sumSubLengths = cluster.reduce(0.0) { $0 + max($1.range.length * safeTotalH, 22.0) } + totalSubGaps
+                let span = max(sumSubLengths, floor)
+                let maxVis = max(cluster.reduce(0.0) { $0 + maxVisualHeight(for: $1.id, totalHeight: safeTotalH) } + totalSubGaps, span)
+                standardSpans.append(span)
+                minFloors.append(floor)
+                maxVisuals.append(maxVis)
+            }
+        }
+
+        let savedPage = currentRailPage(for: edge)
+        let layoutItems: [ResolvedPodLayoutItem]
+        if savedPage == pageIdx {
+            layoutItems = resolvedPhysicalLayout(for: edge, totalHeight: safeTotalH)
+        } else {
+            setRailPage(pageIdx, for: edge)
+            layoutItems = resolvedPhysicalLayout(for: edge, totalHeight: safeTotalH)
+            setRailPage(savedPage, for: edge)
+        }
+        let itemById = Dictionary(layoutItems.map { ($0.pod.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let currentVisualSpans: [Double] = clusters.indices.map { cIdx in
+            let cluster = clusters[cIdx]
+            if let firstItem = itemById[cluster[0].id] {
+                return cluster.count >= 2 ? firstItem.drawerSpanH : firstItem.spanH
+            }
+            return standardSpans[cIdx]
+        }
+
+        let sumFloors = minFloors.reduce(0.0, +)
+        let effectiveMinFloors: [Double]
+        if sumFloors > netAvailable && sumFloors > 0 {
+            let floorScale = netAvailable / sumFloors
+            effectiveMinFloors = clusters.indices.map { i in
+                max(Double(clusters[i].count) * 20.0, minFloors[i] * floorScale)
+            }
+        } else {
+            effectiveMinFloors = minFloors
+        }
+
+        let otherIndices = clusters.indices.filter { $0 != targetIdx }
+        let otherFloorSum = otherIndices.reduce(0.0) { $0 + effectiveMinFloors[$1] }
+        let maxTargetSpan = min(
+            maxVisuals[targetIdx],
+            max(netAvailable - otherFloorSum, effectiveMinFloors[targetIdx])
+        )
+        let clampedDesiredSpan = min(max(desiredVisualSpan, effectiveMinFloors[targetIdx]), maxTargetSpan)
+
+        let sumStandardBefore = standardSpans.reduce(0.0, +)
+        let sumVisualBefore = currentVisualSpans.reduce(0.0, +)
+        let wasCrowded = sumStandardBefore >= (netAvailable - 0.5)
+            || (sumVisualBefore - currentVisualSpans[targetIdx] + clampedDesiredSpan) > (netAvailable + 0.01)
+
+        var newSpans = currentVisualSpans
+        let oldVisualTarget = currentVisualSpans[targetIdx]
+        let delta = clampedDesiredSpan - oldVisualTarget
+        newSpans[targetIdx] = clampedDesiredSpan
+
+        if wasCrowded {
+            let newSum = newSpans.reduce(0.0, +)
+            if newSum > netAvailable + 0.01 {
+                let excess = newSum - netAvailable
+                let totalOtherSlack = otherIndices.reduce(0.0) { $0 + max(newSpans[$1] - effectiveMinFloors[$1], 0.0) }
+                if totalOtherSlack > 0.001 {
+                    let shave = min(excess, totalOtherSlack)
+                    for i in otherIndices {
+                        let slack = max(newSpans[i] - effectiveMinFloors[i], 0.0)
+                        if slack > 0 {
+                            newSpans[i] -= shave * (slack / totalOtherSlack)
+                        }
+                    }
+                }
+            } else if delta < -0.01 {
+                let compressedDeficits = otherIndices.map { i in
+                    max(standardSpans[i] - newSpans[i], 0.0)
+                }
+                let totalDeficit = compressedDeficits.reduce(0.0, +)
+                let freeRoom = max(netAvailable - newSum, 0.0)
+                if totalDeficit > 0.001 && freeRoom > 0.001 {
+                    let restore = min(min(-delta, freeRoom), totalDeficit)
+                    for (offset, i) in otherIndices.enumerated() {
+                        let deficit = compressedDeficits[offset]
+                        if deficit > 0 {
+                            newSpans[i] += restore * (deficit / totalDeficit)
+                        }
+                    }
+                }
+            }
+        }
+
+        let subGapRatio = subGap / safeTotalH
+        let clusterGapRatio = clusterGap / safeTotalH
+
+        func applyClusterSpan(_ cluster: [SlotPod], spanPt: Double, startRatio: Double) -> Double {
+            if cluster.count == 1 {
+                guard let idx = pods.firstIndex(where: { $0.id == cluster[0].id }) else { return startRatio }
+                let lenRatio = max(spanPt / safeTotalH, 0.025)
+                pods[idx].range = NormalizedRange(start: startRatio, length: lenRatio)
+                pods[idx].minLength = min(pods[idx].minLength, 0.05)
+                return startRatio + lenRatio
+            } else {
+                let totalSubGapsPt = Double(cluster.count - 1) * subGap
+                let targetSubSumPt = max(spanPt - totalSubGapsPt, Double(cluster.count) * 22.0)
+                let currentSubPts = cluster.map { max($0.range.length * safeTotalH, 22.0) }
+                let currentSubSumPt = max(currentSubPts.reduce(0.0, +), 1.0)
+                var subPts = currentSubPts.map { max($0 * (targetSubSumPt / currentSubSumPt), 22.0) }
+
+                let clampedSum = subPts.reduce(0.0, +)
+                if clampedSum > targetSubSumPt + 0.01 {
+                    let over = clampedSum - targetSubSumPt
+                    let slackIndices = subPts.indices.filter { subPts[$0] > 22.01 }
+                    let totalSlack = slackIndices.reduce(0.0) { $0 + (subPts[$1] - 22.0) }
+                    if totalSlack > 0.001 {
+                        let cut = min(over, totalSlack)
+                        for sIdx in slackIndices {
+                            subPts[sIdx] -= cut * ((subPts[sIdx] - 22.0) / totalSlack)
+                        }
+                    }
+                }
+
+                var cur = startRatio
+                for (offset, pod) in cluster.enumerated() {
+                    guard let idx = pods.firstIndex(where: { $0.id == pod.id }) else { continue }
+                    let lenRatio = max(subPts[offset] / safeTotalH, 22.0 / safeTotalH)
+                    pods[idx].range = NormalizedRange(start: cur, length: lenRatio)
+                    pods[idx].minLength = min(pods[idx].minLength, 0.04)
+                    cur += lenRatio
+                    if offset < cluster.count - 1 {
+                        cur += subGapRatio
+                    }
+                }
+                return cur
+            }
+        }
+
+        if wasCrowded {
+            let baseStart = min(max(clusters[0][0].range.start, 0.018), 0.02)
+            var curStart = baseStart
+            for cIdx in clusters.indices {
+                let endRatio = applyClusterSpan(clusters[cIdx], spanPt: newSpans[cIdx], startRatio: curStart)
+                curStart = endRatio + clusterGapRatio
+            }
+        } else {
+            var clusterStarts = clusters.map { $0[0].range.start }
+            let targetSpanRatio = newSpans[targetIdx] / safeTotalH
+            let maxAllowedTargetStart = max(0.985 - targetSpanRatio, 0.015)
+            if clusterStarts[targetIdx] > maxAllowedTargetStart {
+                clusterStarts[targetIdx] = maxAllowedTargetStart
+            }
+            _ = applyClusterSpan(clusters[targetIdx], spanPt: newSpans[targetIdx], startRatio: clusterStarts[targetIdx])
+
+            var prevEnd = clusterStarts[targetIdx] + targetSpanRatio
+            for cIdx in (targetIdx + 1)..<clusters.count {
+                let minStart = prevEnd + clusterGapRatio
+                let cSpanRatio = newSpans[cIdx] / safeTotalH
+                if clusterStarts[cIdx] < minStart {
+                    clusterStarts[cIdx] = minStart
+                    _ = applyClusterSpan(clusters[cIdx], spanPt: newSpans[cIdx], startRatio: clusterStarts[cIdx])
+                }
+                prevEnd = clusterStarts[cIdx] + cSpanRatio
+            }
+        }
+
+        invalidateLayoutCache()
+        scheduleSavePersistentState()
         onWindowsRebuildNeeded?()
     }
 
@@ -2389,7 +2723,7 @@ public final class PurahWorkspaceStore {
             }
         }()
         guard let screen = targetScreen else { return 980.0 }
-        return max(screen.visibleFrame.height - 30.0, 400.0)
+        return max(screen.visibleFrame.height, 600.0)
     }
 
     public func capacityRatio(for edge: MountEdge) -> Double {
@@ -2812,6 +3146,30 @@ public final class PurahWorkspaceStore {
     /// decomposed pod with a single chip cannot fill more than one chip, and
     /// stretching it further would leave the chip floating at the top of a
     /// bar-sized pod.
+    /// Returns `true` only when a multi-cluster page is contiguous from top-snap
+    /// (`<= 0.022`) to bottom-snap (`>= 0.978`) with no explicit sculpted inter-cluster
+    /// gap (`> 0.028`). Pages with user-sculpted whitespace preserve their exact
+    /// positions and spans in Normal Mode instead of being stretched to fill.
+    private func shouldAutoFillClusterPage(_ clusters: [[SlotPod]]) -> Bool {
+        guard clusters.count > 1,
+              let firstPod = clusters.first?.first,
+              let lastCluster = clusters.last,
+              let lastPod = lastCluster.last else {
+            return false
+        }
+        guard firstPod.range.start <= 0.022 else { return false }
+        let lastEnd = lastCluster.map(\.range.end).max() ?? lastPod.range.end
+        guard lastEnd >= 0.978 else { return false }
+        for idx in 1..<clusters.count {
+            let prevEnd = clusters[idx - 1].map(\.range.end).max() ?? clusters[idx - 1].last!.range.end
+            let nextStart = clusters[idx][0].range.start
+            if (nextStart - prevEnd) > 0.028 {
+                return false
+            }
+        }
+        return true
+    }
+
     private func growClustersProportionally(
         _ spans: [Double],
         maxVisuals: [Double],
@@ -3202,13 +3560,10 @@ public final class PurahWorkspaceStore {
                     clusterStartYs[cIdx] = curY
                     curY += clusterSpans[cIdx] + clusterGap
                 }
-            } else if clusters.count > 1 && !isSculptingRails {
-                // Room to spare: every stretch the pods do not occupy was dead
-                // rail — a split-up, fragmented edge, whether the gap sat
-                // between two pods or above the first one. Hand all of it to
-                // the pods in proportion to the length each was sculpted at,
-                // so a panel shaped short stays the short one rather than
-                // becoming an equal share.
+            } else if clusters.count > 1 && !isSculptingRails && shouldAutoFillClusterPage(clusters) {
+                // Contiguous auto-laid-out rail (snapped to both top & bottom with no
+                // sculpted gaps): distribute residual slack proportionally so the rail
+                // fills `[safeTop, safeBottom]` edge-to-edge cleanly.
                 clusterSpans = growClustersProportionally(
                     standardSpans,
                     maxVisuals: clusterMaxVisuals,
@@ -3231,10 +3586,32 @@ public final class PurahWorkspaceStore {
             } else {
                 var curY = safeTop
                 for cIdx in 0..<clusters.count {
-                    let desired = clusters[cIdx][0].range.start * totalHeight
+                    let firstPod = clusters[cIdx][0]
+                    let desired = (firstPod.range.start <= 0.022)
+                        ? safeTop
+                        : (firstPod.range.start * totalHeight)
                     let startY = max(desired, curY)
                     clusterStartYs[cIdx] = startY
                     curY = startY + clusterSpans[cIdx] + clusterGap
+                }
+                if let lastCluster = clusters.last {
+                    let lastIdx = clusters.count - 1
+                    let lastEnd = lastCluster.map(\.range.end).max() ?? lastCluster.last!.range.end
+                    if lastEnd >= 0.978 {
+                        if lastIdx == 0 && lastCluster[0].range.start <= 0.022 {
+                            let targetSpan = max(safeBottom - safeTop, clusterSpans[0])
+                            clusterSpans[0] = min(targetSpan, clusterMaxVisuals[0])
+                            clusterStartYs[0] = safeTop
+                        } else {
+                            let minAllowedStart = (lastIdx == 0)
+                                ? safeTop
+                                : (clusterStartYs[lastIdx - 1] + clusterSpans[lastIdx - 1] + clusterGap)
+                            let snappedStart = safeBottom - clusterSpans[lastIdx]
+                            if snappedStart >= minAllowedStart {
+                                clusterStartYs[lastIdx] = snappedStart
+                            }
+                        }
+                    }
                 }
                 if let lastStart = clusterStartYs.last, let lastSpan = clusterSpans.last {
                     let overflow = (lastStart + lastSpan) - safeBottom
@@ -3925,10 +4302,9 @@ public final class PurahWorkspaceStore {
                 groupedByPage.append((page, pagePods))
             }
 
-            let pageCount = groupedByPage.count
-            let safeStart = pageCount > 1 ? (48.0 / screenH) : 0.02
-            let safeTotalSpan = pageCount > 1 ? ((screenH - 96.0) / screenH) : 0.94
-            let gap = 8.0 / screenH
+            let safeStart = 0.02
+            let safeTotalSpan = 0.96
+            let gap = min(8.0 / screenH, 0.015)
 
             for (_, pagePodIndices) in groupedByPage {
                 let totalGaps = Double(max(pagePodIndices.count - 1, 0)) * gap
@@ -4223,18 +4599,18 @@ public final class PurahWorkspaceStore {
     public static func defaultPods() -> [SlotPod] {
         [
             // Left Rail (top to bottom): vitals, shelf, clipboard, notes
-            SlotPod(id: "vitals", name: "Vitals", systemIcon: "waveform.path.ecg", edge: .left, range: .init(start: 0.02, length: 0.244), ambientStyle: .progressTimeline, preferredZone: .glance, ergonomicWeight: 35, minLength: 0.18, isEnabled: true, defaultColorHex: "#00E5A3"),
-            SlotPod(id: "shelf", name: "Shelf", systemIcon: "tray.fill", edge: .left, range: .init(start: 0.273, length: 0.228), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 35, minLength: 0.16, isEnabled: true, defaultColorHex: "#2ED573", majorGroupId: "major_left_default"),
-            SlotPod(id: "clipboard", name: "Clipboard", systemIcon: "doc.on.clipboard.fill", edge: .left, range: .init(start: 0.510, length: 0.217), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 20, minLength: 0.08, isEnabled: true, drawerWidth: 380, defaultColorHex: "#FF9F0A", majorGroupId: "major_left_default"),
-            SlotPod(id: "notes", name: "Notes", systemIcon: "note.text", edge: .left, range: .init(start: 0.736, length: 0.224), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 30, minLength: 0.12, isEnabled: true, drawerWidth: 400, defaultColorHex: "#FFD166", majorGroupId: "major_left_default"),
+            SlotPod(id: "vitals", name: "Vitals", systemIcon: "waveform.path.ecg", edge: .left, range: .init(start: 0.02, length: 0.250), ambientStyle: .progressTimeline, preferredZone: .glance, ergonomicWeight: 35, minLength: 0.18, isEnabled: true, defaultColorHex: "#00E5A3"),
+            SlotPod(id: "shelf", name: "Shelf", systemIcon: "tray.fill", edge: .left, range: .init(start: 0.279, length: 0.233), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 35, minLength: 0.16, isEnabled: true, defaultColorHex: "#2ED573", majorGroupId: "major_left_default"),
+            SlotPod(id: "clipboard", name: "Clipboard", systemIcon: "doc.on.clipboard.fill", edge: .left, range: .init(start: 0.521, length: 0.222), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 20, minLength: 0.08, isEnabled: true, drawerWidth: 380, defaultColorHex: "#FF9F0A", majorGroupId: "major_left_default"),
+            SlotPod(id: "notes", name: "Notes", systemIcon: "note.text", edge: .left, range: .init(start: 0.752, length: 0.228), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 30, minLength: 0.12, isEnabled: true, drawerWidth: 400, defaultColorHex: "#FFD166", majorGroupId: "major_left_default"),
 
             // Right Rail (top to bottom): calendar, todo, ai, terminal, music, scripts
-            SlotPod(id: "calendar", name: "Calendar", systemIcon: "calendar", edge: .right, range: .init(start: 0.02, length: 0.165), ambientStyle: .progressTimeline, preferredZone: .glance, ergonomicWeight: 40, minLength: 0.15, isEnabled: true, defaultColorHex: "#FF5A60", majorGroupId: "major_right_top"),
-            SlotPod(id: "todo", name: "Todos", systemIcon: "checklist", edge: .right, range: .init(start: 0.189, length: 0.187), ambientStyle: .segmentGauge, preferredZone: .glance, ergonomicWeight: 35, minLength: 0.15, isEnabled: true, defaultColorHex: "#FF9E0A", majorGroupId: "major_right_top"),
-            SlotPod(id: "ai", name: "AI", systemIcon: "sparkles", edge: .right, range: .init(start: 0.381, length: 0.192), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 38, minLength: 0.18, isEnabled: true, drawerWidth: 420, defaultColorHex: "#A855F7"),
-            SlotPod(id: "terminal", name: "Terminal", systemIcon: "apple.terminal.fill", edge: .right, range: .init(start: 0.589, length: 0.111), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 25, minLength: 0.11, isEnabled: true, drawerWidth: 520, defaultColorHex: "#00F5D4", majorGroupId: "major_right_bottom"),
-            SlotPod(id: "music", name: "Music", systemIcon: "waveform", edge: .right, range: .init(start: 0.714, length: 0.117), ambientStyle: .waveLevelMeter, preferredZone: .quickFlick, ergonomicWeight: 25, minLength: 0.11, isEnabled: true, drawerWidth: 360, defaultColorHex: "#FF2D55", majorGroupId: "major_right_bottom"),
-            SlotPod(id: "scripts", name: "Scripts", systemIcon: "terminal.fill", edge: .right, range: .init(start: 0.846, length: 0.114), ambientStyle: .ghostDot, preferredZone: .quickFlick, ergonomicWeight: 30, minLength: 0.11, isEnabled: true, defaultColorHex: "#6C5CE7", majorGroupId: "major_right_bottom")
+            SlotPod(id: "calendar", name: "Calendar", systemIcon: "calendar", edge: .right, range: .init(start: 0.02, length: 0.169), ambientStyle: .progressTimeline, preferredZone: .glance, ergonomicWeight: 40, minLength: 0.15, isEnabled: true, defaultColorHex: "#FF5A60", majorGroupId: "major_right_top"),
+            SlotPod(id: "todo", name: "Todos", systemIcon: "checklist", edge: .right, range: .init(start: 0.193, length: 0.191), ambientStyle: .segmentGauge, preferredZone: .glance, ergonomicWeight: 35, minLength: 0.15, isEnabled: true, defaultColorHex: "#FF9E0A", majorGroupId: "major_right_top"),
+            SlotPod(id: "ai", name: "AI", systemIcon: "sparkles", edge: .right, range: .init(start: 0.389, length: 0.196), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 38, minLength: 0.18, isEnabled: true, drawerWidth: 420, defaultColorHex: "#A855F7"),
+            SlotPod(id: "terminal", name: "Terminal", systemIcon: "apple.terminal.fill", edge: .right, range: .init(start: 0.600, length: 0.114), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 25, minLength: 0.11, isEnabled: true, drawerWidth: 520, defaultColorHex: "#00F5D4", majorGroupId: "major_right_bottom"),
+            SlotPod(id: "music", name: "Music", systemIcon: "waveform", edge: .right, range: .init(start: 0.728, length: 0.120), ambientStyle: .waveLevelMeter, preferredZone: .quickFlick, ergonomicWeight: 25, minLength: 0.11, isEnabled: true, drawerWidth: 360, defaultColorHex: "#FF2D55", majorGroupId: "major_right_bottom"),
+            SlotPod(id: "scripts", name: "Scripts", systemIcon: "terminal.fill", edge: .right, range: .init(start: 0.862, length: 0.118), ambientStyle: .ghostDot, preferredZone: .quickFlick, ergonomicWeight: 30, minLength: 0.11, isEnabled: true, defaultColorHex: "#6C5CE7", majorGroupId: "major_right_bottom")
         ]
     }
 }
