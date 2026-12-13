@@ -3,28 +3,59 @@ import SwiftUI
 import AppKit
 import PurahCore
 
+enum SculptorScreenResolver {
+    @MainActor
+    static func activeVisibleFrame() -> CGRect {
+        let loc = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { $0.frame.contains(loc) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+}
+
+private struct SculptorDockContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
 public struct LiveRailSculptorDockView: View {
     public let store: PurahWorkspaceStore
+    private let onContentHeightChange: (@MainActor (CGFloat) -> Void)?
+    @State private var measuredHeight: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { tokens.isDark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
-    private var accentInk: Color { palette.primaryAccent.adaptiveInk(for: colorScheme) }
+    private var accentInk: Color { tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme) }
+    private var controlRadius: CGFloat { CGFloat(tokens.geometry.controlRadius) }
+    private var cardRadius: CGFloat { CGFloat(tokens.geometry.cardRadius) }
 
     public init(
         store: PurahWorkspaceStore,
         onContentHeightChange: (@MainActor (CGFloat) -> Void)? = nil
     ) {
         self.store = store
+        self.onContentHeightChange = onContentHeightChange
+    }
+
+    private func reportMeasuredHeight(_ height: CGFloat) {
+        guard height > 0, abs(height - measuredHeight) > 0.5 else { return }
+        measuredHeight = height
+        onContentHeightChange?(height)
     }
 
     public var body: some View {
         let isOnboarding = store.isOnboardingGuideActive
-        let onboardingShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let r = CGFloat(tokens.geometry.drawerOuterRadius)
         let dockShape = UnevenRoundedRectangle(
             topLeadingRadius: r,
@@ -50,49 +81,112 @@ public struct LiveRailSculptorDockView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(width: isOnboarding ? 760 : 720)
-
-        if isOnboarding {
-            bodyContent
-                .background(
-                    ZStack {
-                        onboardingShape
-                            .fill(tokens.hudStrongFill)
-                            .background(.ultraThinMaterial)
-                            .clipShape(onboardingShape)
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(key: SculptorDockContentHeightKey.self, value: proxy.size.height)
+                    .onAppear {
+                        reportMeasuredHeight(proxy.size.height)
                     }
-                )
-                .overlay(
-                    onboardingShape
-                        .strokeBorder(palette.primaryAccent.opacity(0.65), lineWidth: 1.2)
-                )
-                .shadow(
-                    color: tokens.contactShadow,
-                    radius: 16,
-                    x: 0,
-                    y: 6
-                )
-        } else {
-            bodyContent
-                .liquidDrawerBackground(shape: dockShape, accentColor: tokens.primaryAccent)
+                    .onChange(of: proxy.size.height) { _, newHeight in
+                        reportMeasuredHeight(newHeight)
+                    }
+            }
+        )
+        .onPreferenceChange(SculptorDockContentHeightKey.self) { height in
+            reportMeasuredHeight(height)
         }
+
+        bodyContent
+            .liquidDrawerBackground(shape: dockShape, accentColor: tokens.primaryAccent)
+            .overlay(
+                dockShape
+                    .strokeBorder(
+                        isOnboarding ? tokens.primaryAccent.opacity(0.65) : .clear,
+                        lineWidth: isOnboarding ? 1.2 : 0
+                    )
+            )
+            .fontDesign(tokens.fontDesign)
     }
 
     // MARK: - Dock Header
 
-    /// Row 1: title, dynamic-breathing toggle, magic auto-layout, and Done.
+    /// Row 1: title, live preview, revert, dynamic-breathing toggle, auto-layout, and Done.
     private var dockHeader: some View {
-        HStack(spacing: 8) {
+        let isPreviewing = store.isRehearsingBreathingInSculptor
+        let canRevert = store.canRevertSculptSession
+
+        return HStack(spacing: 6) {
             Image(systemName: "scope")
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 13.5, weight: .bold))
                 .foregroundColor(accentInk)
 
             Text("sculptor.dock.title".localized)
-                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                .font(tokens.displayFont(size: 12, weight: .bold))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .minimumScaleFactor(0.85)
 
             Spacer(minLength: 4)
+
+            // Live Preview Toggle
+            Button {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.isRehearsingBreathingInSculptor.toggle()
+                    store.triggerControlHaptic(.alignment)
+                }
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: isPreviewing ? "eye.fill" : "eye")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("sculptor.dock.preview".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundColor(isPreviewing ? accentInk : tokens.hudSecondaryInk)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(isPreviewing ? accentInk.opacity(isDark ? 0.20 : 0.14) : tokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(isPreviewing ? accentInk.opacity(0.55) : .clear, lineWidth: 0.9)
+                )
+            }
+            .buttonStyle(.tactile)
+            .help("help.sculptorPreview".localized)
+            .accessibilityLabel("help.sculptorPreview".localized)
+
+            // Revert Session Button
+            Button {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.revertSculptSession()
+                }
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("sculptor.dock.revert".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundColor(canRevert ? tokens.warningAccent.adaptiveInk(for: tokens.colorScheme) : tokens.hudSecondaryInk)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(canRevert ? tokens.warningAccent.opacity(isDark ? 0.18 : 0.13) : tokens.controlFill)
+                )
+                .opacity(canRevert ? 1.0 : 0.45)
+            }
+            .buttonStyle(.tactile)
+            .disabled(!canRevert)
+            .help("help.sculptorRevert".localized)
+            .accessibilityLabel("help.sculptorRevert".localized)
 
             // Quick Dynamic Breathing Toggle
             Button {
@@ -101,19 +195,21 @@ public struct LiveRailSculptorDockView: View {
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3.5) {
                     Image(systemName: store.isDynamicBreathingEnabled ? "lungs.fill" : "lungs")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                     Text("overflow.breathing.toggleTitle".localized)
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .foregroundColor(store.isDynamicBreathingEnabled ? accentInk : .secondary)
+                .foregroundColor(store.isDynamicBreathingEnabled ? accentInk : tokens.hudSecondaryInk)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .background(store.isDynamicBreathingEnabled ? accentInk.opacity(isDark ? 0.18 : 0.12) : tokens.controlFill)
-                .cornerRadius(6)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(store.isDynamicBreathingEnabled ? accentInk.opacity(isDark ? 0.18 : 0.12) : tokens.controlFill)
+                )
             }
             .buttonStyle(.tactile)
             .help("overflow.breathing.toggleSubtitle".localized)
@@ -126,45 +222,53 @@ public struct LiveRailSculptorDockView: View {
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3.5) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                     Text("sculptor.dock.autoLayout".localized)
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 10, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundColor(tokens.hudPrimaryInk)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(tokens.controlElevatedFill)
-                .cornerRadius(6)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.controlElevatedFill)
+                )
             }
             .buttonStyle(.tactile)
+            .help("help.sculptorAutoLayout".localized)
+            .accessibilityLabel("help.sculptorAutoLayout".localized)
 
             // Prominent Done (Esc) Button
             Button {
                 store.triggerControlHaptic(.levelChange)
                 store.setLiveRailEditingMode(false)
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3.5) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold))
                     Text("sculptor.dock.done".localized)
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(tokens.displayFont(size: 10.5, weight: .bold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundColor(palette.primaryAccent.highContrastInk)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .background(palette.primaryAccent)
-                .cornerRadius(6)
+                .foregroundColor(tokens.primaryAccent.contrastingSolidInk)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.primaryAccent)
+                )
             }
             .buttonStyle(.tactile)
             .keyboardShortcut(.cancelAction)
+            .help("help.sculptorDone".localized)
+            .accessibilityLabel("help.sculptorDone".localized)
         }
     }
 
@@ -178,9 +282,9 @@ public struct LiveRailSculptorDockView: View {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 11))
-                    .foregroundColor(palette.primaryAccent)
+                    .foregroundColor(accentInk)
                 Text("sculptor.dock.allMounted".localized)
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .font(tokens.bodyFont(size: 10.5, weight: .medium))
                     .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
             }
@@ -204,7 +308,7 @@ public struct LiveRailSculptorDockView: View {
     private var unmountedDockStatusLine: some View {
         HStack(spacing: 6) {
             Text("sculptor.dock.unmounted".localized)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(tokens.bodyFont(size: 10, weight: .semibold))
                 .foregroundColor(tokens.hudSecondaryInk)
 
             Spacer(minLength: 4)
@@ -214,20 +318,21 @@ public struct LiveRailSculptorDockView: View {
                 if let targetPodId = store.externalDragTargetPodId,
                    let targetPod = store.pods.first(where: { $0.id == targetPodId }) {
                     Text(String(format: "sculptor.releaseToStackWith".localized, draggedPod.name, targetPod.name))
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundColor(tokens.warningAccent)
+                        .font(tokens.bodyFont(size: 9.5, weight: .bold))
+                        .foregroundColor(tokens.warningAccent.adaptiveInk(for: tokens.colorScheme))
                 } else if let targetEdge = store.externalDragTargetEdge {
-                    Text("Release to mount \(draggedPod.name) on \(targetEdge == .left ? "Left" : "Right") rail")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundColor(palette.primaryAccent)
+                    let railName = (targetEdge == .left ? "sculptor.rail.left" : "sculptor.rail.right").localized
+                    Text(String(format: "sculptor.releaseToMount".localized, draggedPod.name, railName))
+                        .font(tokens.bodyFont(size: 9.5, weight: .bold))
+                        .foregroundColor(accentInk)
                 } else {
                     Text(String(format: "sculptor.dragToRail".localized, draggedPod.name))
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                 }
             } else {
                 Text("sculptor.dragTip".localized)
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .font(tokens.bodyFont(size: 9, weight: .medium))
                     .foregroundColor(tokens.hudSecondaryInk.opacity(0.8))
             }
         }
@@ -236,7 +341,7 @@ public struct LiveRailSculptorDockView: View {
     /// One unmounted plugin chip: identity, mount buttons, and its drag-to-rail
     /// gesture.
     private func unmountedPodChip(_ pod: SlotPod) -> some View {
-        let podColor = palette.podInkColor(for: pod.id, store: store, colorScheme: colorScheme)
+        let podColor = palette.podInkColor(for: pod.id, store: store, colorScheme: tokens.colorScheme)
         let isBeingDragged = (store.externalDraggedPodId == pod.id)
 
         return HStack(spacing: 5) {
@@ -245,7 +350,7 @@ public struct LiveRailSculptorDockView: View {
                 .foregroundColor(podColor)
 
             Text(pod.name)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .font(tokens.bodyFont(size: 10.5, weight: .semibold))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
 
@@ -256,12 +361,14 @@ public struct LiveRailSculptorDockView: View {
                 }
             } label: {
                 Text("+L")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 9, weight: .bold))
                     .foregroundColor(accentInk)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(accentInk.opacity(isDark ? 0.18 : 0.12))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(accentInk.opacity(isDark ? 0.18 : 0.12))
+                    )
             }
             .buttonStyle(.tactile)
             .help(String(format: "help.mountLeftRail".localized, pod.name))
@@ -274,12 +381,14 @@ public struct LiveRailSculptorDockView: View {
                 }
             } label: {
                 Text("+R")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 9, weight: .bold))
                     .foregroundColor(accentInk)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(accentInk.opacity(isDark ? 0.18 : 0.12))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(accentInk.opacity(isDark ? 0.18 : 0.12))
+                    )
             }
             .buttonStyle(.tactile)
             .help(String(format: "help.mountRightRail".localized, pod.name))
@@ -288,10 +397,10 @@ public struct LiveRailSculptorDockView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                 .fill(isBeingDragged ? podColor.opacity(isDark ? 0.26 : 0.16) : tokens.controlElevatedFill)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                         .stroke(
                             isBeingDragged ? tokens.warningAccent : podColor.opacity(isDark ? 0.45 : 0.35),
                             lineWidth: isBeingDragged ? 1.6 : 1.0
@@ -304,7 +413,7 @@ public struct LiveRailSculptorDockView: View {
             DragGesture(minimumDistance: 3, coordinateSpace: .global)
                 .onChanged { _ in
                     let screenLoc = NSEvent.mouseLocation
-                    let screenFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+                    let screenFrame = SculptorScreenResolver.activeVisibleFrame()
                     store.updateExternalPodDrag(
                         podId: pod.id,
                         screenPoint: screenLoc,
@@ -312,7 +421,7 @@ public struct LiveRailSculptorDockView: View {
                     )
                 }
                 .onEnded { _ in
-                    let screenFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+                    let screenFrame = SculptorScreenResolver.activeVisibleFrame()
                     withAnimation(PurahMotionPolicy.drawerEntrance) {
                         store.commitExternalPodDrag(
                             podId: pod.id,

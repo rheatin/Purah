@@ -9,6 +9,325 @@ public enum OnboardingStackRole: Sendable {
     case source
 }
 
+enum SculptSnapKind: Equatable, Sendable {
+    case topEdge
+    case bottomEdge
+    case neighborKiss(clusterId: String, guideY: Double)
+    case free
+}
+
+struct SculptMagneticSnapResult: Sendable {
+    let snappedTopY: Double
+    let snapGuideY: CGFloat?
+    let kind: SculptSnapKind
+}
+
+enum SculptMagneticSnapEngine {
+    static let edgeSnapThreshold: Double = 14.0
+    static let neighborKissThreshold: Double = 14.0
+    static let clusterGap: Double = 8.0
+
+    static func resolve(
+        proposedTopY: Double,
+        spanH: Double,
+        safeTop: Double,
+        safeBottom: Double,
+        otherClusters: [SculptRailCluster],
+        isStackHovering: Bool
+    ) -> SculptMagneticSnapResult {
+        let clampedFreeTop = min(max(proposedTopY, safeTop), max(safeBottom - spanH, safeTop))
+        guard !isStackHovering else {
+            return SculptMagneticSnapResult(snappedTopY: proposedTopY, snapGuideY: nil, kind: .free)
+        }
+
+        let proposedBottomY = proposedTopY + spanH
+
+        // 1. Top Edge Magnetic Snap
+        if abs(proposedTopY - safeTop) <= edgeSnapThreshold {
+            return SculptMagneticSnapResult(
+                snappedTopY: safeTop,
+                snapGuideY: CGFloat(safeTop),
+                kind: .topEdge
+            )
+        }
+
+        // 2. Bottom Edge Magnetic Snap
+        if abs(proposedBottomY - safeBottom) <= edgeSnapThreshold {
+            return SculptMagneticSnapResult(
+                snappedTopY: max(safeBottom - spanH, safeTop),
+                snapGuideY: CGFloat(safeBottom),
+                kind: .bottomEdge
+            )
+        }
+
+        // 3. Neighbor Kiss Magnetic Snap (within ±14pt of 8pt gap, including up to 6pt overlap)
+        var bestNeighbor: (dist: Double, topY: Double, guideY: Double, clusterId: String)? = nil
+        for other in otherClusters {
+            let otherTop = other.drawerStartY
+            let otherBottom = other.drawerStartY + other.drawerSpanH
+
+            // Snapping immediately below `other`
+            let targetBelowTop = otherBottom + clusterGap
+            let distBelow = abs(proposedTopY - targetBelowTop)
+            if distBelow <= neighborKissThreshold,
+               targetBelowTop >= safeTop - 1.0,
+               targetBelowTop + spanH <= safeBottom + 1.0 {
+                if bestNeighbor == nil || distBelow < bestNeighbor!.dist {
+                    bestNeighbor = (
+                        dist: distBelow,
+                        topY: min(max(targetBelowTop, safeTop), max(safeBottom - spanH, safeTop)),
+                        guideY: otherBottom + (clusterGap * 0.5),
+                        clusterId: other.id
+                    )
+                }
+            }
+
+            // Snapping immediately above `other`
+            let distAbove = abs((proposedBottomY + clusterGap) - otherTop)
+            let targetAboveTop = otherTop - clusterGap - spanH
+            if distAbove <= neighborKissThreshold,
+               targetAboveTop >= safeTop - 1.0,
+               targetAboveTop + spanH <= safeBottom + 1.0 {
+                if bestNeighbor == nil || distAbove < bestNeighbor!.dist {
+                    bestNeighbor = (
+                        dist: distAbove,
+                        topY: min(max(targetAboveTop, safeTop), max(safeBottom - spanH, safeTop)),
+                        guideY: otherTop - (clusterGap * 0.5),
+                        clusterId: other.id
+                    )
+                }
+            }
+        }
+
+        if let match = bestNeighbor {
+            return SculptMagneticSnapResult(
+                snappedTopY: match.topY,
+                snapGuideY: CGFloat(match.guideY),
+                kind: .neighborKiss(clusterId: match.clusterId, guideY: match.guideY)
+            )
+        }
+
+        // 4. Free Placement
+        return SculptMagneticSnapResult(
+            snappedTopY: clampedFreeTop,
+            snapGuideY: nil,
+            kind: .free
+        )
+    }
+
+    /// Converts a resolved visual snap/free placement into a normalized `start`
+    /// that matches `PurahWorkspaceStore.resolvedPhysicalLayout` sentinels and
+    /// `desired = firstPod.range.start * totalHeight` with zero post-drop jump.
+    static func normalizedStart(
+        for snap: SculptMagneticSnapResult,
+        totalNormSpan: Double,
+        safeHeight: Double
+    ) -> Double {
+        let safeH = max(safeHeight, 1.0)
+        switch snap.kind {
+        case .topEdge:
+            return 0.018
+        case .bottomEdge:
+            return max(0.982 - totalNormSpan, 0.018)
+        case .neighborKiss, .free:
+            let raw = snap.snappedTopY / safeH
+            let maxFreeStart = max(0.976 - totalNormSpan, 0.024)
+            return min(max(raw, 0.024), maxFreeStart)
+        }
+    }
+}
+
+@MainActor
+enum SculptorPodContextMenu {
+    static func railDirectionName(for edge: MountEdge) -> String {
+        (edge == .left ? "sculptor.rail.left" : "sculptor.rail.right").localized
+    }
+
+    static func pageEntries(
+        for pod: SlotPod,
+        maxPage: Int,
+        store: PurahWorkspaceStore
+    ) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = (0..<maxPage).map { pageIndex in
+            .item(PurahDropdownItem(
+                id: "page-\(pageIndex)",
+                title: String(format: "sculptor.pageNumber".localized, pageIndex + 1),
+                isSelected: pod.pageIndex == pageIndex,
+                action: {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        store.setPodPage(id: pod.id, pageIndex: pageIndex)
+                        store.triggerControlHaptic(.alignment)
+                    }
+                }
+            ))
+        }
+        entries.append(.separator("page-new"))
+        entries.append(.item(PurahDropdownItem(
+            id: "page-new-\(maxPage)",
+            title: String(format: "sculptor.newPage".localized, maxPage + 1),
+            showsCheckmark: false,
+            action: {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.setPodPage(id: pod.id, pageIndex: maxPage)
+                    store.triggerControlHaptic(.alignment)
+                }
+            }
+        )))
+        return entries
+    }
+
+    static func entries(
+        for pod: SlotPod,
+        edge: MountEdge,
+        pageCount: Int,
+        isStacked: Bool,
+        store: PurahWorkspaceStore
+    ) -> [PurahDropdownEntry] {
+        var items: [PurahDropdownEntry] = []
+
+        if !isStacked && store.hasGapAbove(id: pod.id) {
+            items.append(.item(PurahDropdownItem(
+                id: "sculpt-snap-neighbor",
+                title: "sculptor.contextMenu.snapToNeighbor".localized,
+                systemImage: "arrow.down.to.line",
+                showsCheckmark: false,
+                action: {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        store.snapPod(id: pod.id, to: .predecessor)
+                        store.triggerControlHaptic(.alignment)
+                    }
+                }
+            )))
+        }
+
+        if !isStacked {
+            items.append(.item(PurahDropdownItem(
+                id: "sculpt-fill-space",
+                title: "sculptor.contextMenu.fillSpace".localized,
+                systemImage: "arrow.up.and.down",
+                showsCheckmark: false,
+                action: {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        store.fillRail(podId: pod.id)
+                        store.triggerControlHaptic(.alignment)
+                    }
+                }
+            )))
+        }
+
+        let isDecomposable = PluginRegistry.shared.plugin(for: pod.id)?
+            .supportedDrawerModes.contains(.stepped) ?? false
+        if isDecomposable && !isStacked {
+            let isDecomp = store.isPodDecomposed(pod.id)
+            items.append(.item(PurahDropdownItem(
+                id: "sculpt-toggle-decompose",
+                title: isDecomp
+                    ? "sculptor.contextMenu.switchToBar".localized
+                    : "sculptor.contextMenu.switchToChips".localized,
+                systemImage: isDecomp ? "rectangle.portrait.fill" : "rectangle.grid.1x2.fill",
+                showsCheckmark: false,
+                action: {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        store.togglePodDecomposedInSculptor(podId: pod.id)
+                        store.triggerControlHaptic(.levelChange)
+                    }
+                }
+            )))
+        }
+
+        if isStacked || pod.majorGroupId != nil {
+            items.append(.item(PurahDropdownItem(
+                id: "sculpt-unstack",
+                title: "sculptor.contextMenu.unstack".localized,
+                systemImage: "scissors",
+                showsCheckmark: false,
+                action: {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        store.splitPodFromMajorGroup(id: pod.id)
+                        store.triggerControlHaptic(.alignment)
+                    }
+                }
+            )))
+        } else if store.canMergePodWithNext(id: pod.id) {
+            items.append(.item(PurahDropdownItem(
+                id: "sculpt-stack-below",
+                title: "help.stackWithBelow".localized,
+                systemImage: "square.stack.3d.up",
+                showsCheckmark: false,
+                action: {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        store.mergePodWithNext(id: pod.id)
+                        store.triggerControlHaptic(.alignment)
+                    }
+                }
+            )))
+        }
+
+        if !items.isEmpty {
+            items.append(.separator("sculpt-rail-transfer"))
+        }
+
+        let oppositeEdge: MountEdge = edge == .left ? .right : .left
+        items.append(.item(PurahDropdownItem(
+            id: "sculpt-move-opposite-rail",
+            title: String(
+                format: "help.moveOtherRail".localized,
+                pod.name,
+                railDirectionName(for: oppositeEdge)
+            ),
+            systemImage: "arrow.left.arrow.right",
+            showsCheckmark: false,
+            action: {
+                withAnimation(PurahMotionPolicy.surface) {
+                    if pod.majorGroupId != nil {
+                        store.splitPodFromMajorGroup(id: pod.id)
+                    }
+                    store.movePod(id: pod.id, to: oppositeEdge)
+                    store.triggerControlHaptic(.alignment)
+                }
+            }
+        )))
+
+        let maxPage = max(pageCount, pod.pageIndex + 1)
+        items.append(.item(PurahDropdownItem(
+            id: "sculpt-move-to-page",
+            title: "help.moveToPage".localized,
+            systemImage: "rectangle.stack",
+            showsCheckmark: false,
+            children: pageEntries(for: pod, maxPage: maxPage, store: store)
+        )))
+
+        items.append(.separator("sculpt-settings-unmount"))
+
+        items.append(.item(PurahDropdownItem(
+            id: "sculpt-open-settings",
+            title: String(format: "contextMenu.configure".localized, pod.name),
+            systemImage: "gearshape",
+            showsCheckmark: false,
+            action: {
+                store.setLiveRailEditingMode(false)
+                store.openPluginSettings(id: pod.id)
+            }
+        )))
+
+        items.append(.item(PurahDropdownItem(
+            id: "sculpt-unmount",
+            title: "contextMenu.unmountFromRail".localized,
+            systemImage: "xmark.circle",
+            isDestructive: true,
+            showsCheckmark: false,
+            action: {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.unmountPod(id: pod.id)
+                    store.triggerControlHaptic(.alignment)
+                }
+            }
+        )))
+
+        return items
+    }
+}
+
 public struct SculptRailCluster: Identifiable {
     public let id: String
     public let groupId: String?
@@ -44,9 +363,10 @@ public struct LiveRailSculptorStripView: View {
 
     @State private var hoveredStackTargetPodId: String? = nil
     @State private var draggingPodId: String? = nil
+    @State private var draggingStackGroupId: String? = nil
     @State private var dragInitialCenterY: Double? = nil
-    @State private var hoverMergeTask: Task<Void, Never>? = nil
-    @State private var didAutoMergeDuringDrag: Bool = false
+    @State private var activeSnapGuideY: CGFloat? = nil
+    @State private var lastSnapKind: SculptSnapKind = .free
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
@@ -55,6 +375,9 @@ public struct LiveRailSculptorStripView: View {
 
     private var isDark: Bool { tokens.isDark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
+    private var accentInk: Color { tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme) }
+    private var controlRadius: CGFloat { CGFloat(tokens.geometry.controlRadius) }
+    private var cardRadius: CGFloat { CGFloat(tokens.geometry.cardRadius) }
 
     public init(edge: MountEdge, store: PurahWorkspaceStore, totalHeight: CGFloat) {
         self.edge = edge
@@ -68,6 +391,51 @@ public struct LiveRailSculptorStripView: View {
         }
     }
 
+    private struct RailOccupancy {
+        let sumStandard: Double
+        let netAvailable: Double
+        let occupancyPercent: Int
+        let isFull: Bool
+    }
+
+    private func computeOccupancy(
+        clusters: [SculptRailCluster],
+        safeHeight: Double,
+        safeTop: Double,
+        safeBottom: Double
+    ) -> RailOccupancy {
+        let availableH = max(safeBottom - safeTop, 160.0)
+        let clusterGap = SculptMagneticSnapEngine.clusterGap
+        let totalClusterGaps = Double(max(clusters.count - 1, 0)) * clusterGap
+        let netAvailable = max(availableH - totalClusterGaps, Double(max(clusters.count, 1)) * 24.0)
+        let subGap = 3.0
+
+        var sumStandard = 0.0
+        for cluster in clusters {
+            if cluster.items.count == 1, let pod = cluster.items.first?.pod {
+                let floor = store.standaloneMinimumRailHeight(for: pod.id)
+                let maxVis = max(store.maxVisualHeight(for: pod.id, totalHeight: safeHeight), floor)
+                sumStandard += min(max(pod.range.length * safeHeight, floor), maxVis)
+            } else if cluster.items.count >= 2 {
+                let totalSubGaps = Double(cluster.items.count - 1) * subGap
+                let floor = max(96.0, Double(cluster.items.count) * 24.0)
+                let sumSubLengths = cluster.items.reduce(0.0) { $0 + max($1.pod.range.length * safeHeight, 22.0) } + totalSubGaps
+                sumStandard += max(sumSubLengths, floor)
+            }
+        }
+
+        let isFull = !clusters.isEmpty && sumStandard >= (netAvailable - 0.5)
+        let pct = clusters.isEmpty ? 0 : min(max(Int(((sumStandard / max(netAvailable, 1.0)) * 100.0).rounded()), 0), 100)
+        return RailOccupancy(
+            sumStandard: sumStandard,
+            netAvailable: netAvailable,
+            occupancyPercent: pct,
+            isFull: isFull
+        )
+    }
+
+    /// Inner 48% core stack detection: outer `max(26%, 16pt)` margins never
+    /// accidentally trigger a Stack merge when dragging past or kissing a neighbor.
     private func detectStackTargetPodId(
         draggedItem: ResolvedPodLayoutItem,
         currentCenterY: Double,
@@ -82,7 +450,7 @@ public struct LiveRailSculptorStripView: View {
             let rawTopY = otherItem.drawerStartY
             let rawSpan = otherItem.drawerSpanH
             let rawBottomY = rawTopY + rawSpan
-            let inset = rawSpan * 0.12
+            let inset = max(rawSpan * 0.26, 16.0)
             let topY = rawTopY + inset
             let bottomY = rawBottomY - inset
             if bottomY > topY && currentCenterY >= topY && currentCenterY <= bottomY {
@@ -92,52 +460,46 @@ public struct LiveRailSculptorStripView: View {
         return nil
     }
 
-    private func scheduleHoverMerge(draggedPodId: String, targetPodId: String?) {
-        hoverMergeTask?.cancel()
-        hoverMergeTask = nil
-        hoveredStackTargetPodId = targetPodId
-
-        guard let targetId = targetPodId else { return }
-        store.triggerControlHaptic(.levelChange)
-
-        hoverMergeTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 550_000_000)
-            guard !Task.isCancelled else { return }
-            guard draggingPodId == draggedPodId,
-                  hoveredStackTargetPodId == targetId,
-                  !didAutoMergeDuringDrag else { return }
-            didAutoMergeDuringDrag = true
-            hoveredStackTargetPodId = nil
-            withAnimation(PurahMotionPolicy.drawerEntrance) {
-                store.addPodToMajorGroup(podId: draggedPodId, targetPodId: targetId)
-                store.triggerControlHaptic(.levelChange)
+    private func updateSnapFeedback(_ result: SculptMagneticSnapResult) {
+        activeSnapGuideY = result.snapGuideY
+        if result.kind != lastSnapKind {
+            lastSnapKind = result.kind
+            if result.kind != .free {
+                store.triggerControlHaptic(.alignment)
             }
         }
+    }
+
+    private func clearSnapFeedback() {
+        activeSnapGuideY = nil
+        lastSnapKind = .free
     }
 
     private func handlePodDragChanged(
         item: ResolvedPodLayoutItem,
         translationY: CGFloat,
-        allItems: [ResolvedPodLayoutItem]
-    ) {
+        allItems: [ResolvedPodLayoutItem],
+        clusters: [SculptRailCluster],
+        safeTop: Double,
+        safeBottom: Double,
+        isSubPodInCluster: Bool
+    ) -> CGFloat {
         if draggingPodId != item.pod.id {
             draggingPodId = item.pod.id
             dragInitialCenterY = item.startY + (item.spanH * 0.5)
-            didAutoMergeDuringDrag = false
+            clearSnapFeedback()
         }
-        guard !didAutoMergeDuringDrag else { return }
 
         // Check if cursor crossed across the screen to the opposite rail
         let screenLoc = NSEvent.mouseLocation
-        let screenFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let screenFrame = SculptorScreenResolver.activeVisibleFrame()
         let isOnOppositeRail = (edge == .left && screenLoc.x >= screenFrame.maxX - RailSpatialEngine.sculptorStripWidth)
             || (edge == .right && screenLoc.x <= screenFrame.minX + RailSpatialEngine.sculptorStripWidth)
         if isOnOppositeRail {
-            if hoveredStackTargetPodId != nil {
-                scheduleHoverMerge(draggedPodId: item.pod.id, targetPodId: nil)
-            }
+            hoveredStackTargetPodId = nil
+            clearSnapFeedback()
             store.updateExternalPodDrag(podId: item.pod.id, screenPoint: screenLoc, screenFrame: screenFrame)
-            return
+            return translationY
         } else if store.externalDraggedPodId == item.pod.id {
             store.externalDraggedPodId = nil
             store.externalDragScreenLocation = nil
@@ -153,37 +515,99 @@ public struct LiveRailSculptorStripView: View {
             allItems: allItems
         )
         if matchedTarget != hoveredStackTargetPodId {
-            scheduleHoverMerge(draggedPodId: item.pod.id, targetPodId: matchedTarget)
+            hoveredStackTargetPodId = matchedTarget
+            if matchedTarget != nil {
+                store.triggerControlHaptic(.levelChange)
+            }
         }
+
+        guard !isSubPodInCluster else {
+            clearSnapFeedback()
+            return translationY
+        }
+
+        let otherClusters = clusters.filter { cl in !cl.items.contains(where: { $0.pod.id == item.pod.id }) }
+        let proposedTopY = item.startY + Double(translationY)
+        let snapResult = SculptMagneticSnapEngine.resolve(
+            proposedTopY: proposedTopY,
+            spanH: item.spanH,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            otherClusters: otherClusters,
+            isStackHovering: matchedTarget != nil
+        )
+        updateSnapFeedback(snapResult)
+        if matchedTarget != nil {
+            return translationY
+        }
+        return CGFloat(snapResult.snappedTopY - item.startY)
+    }
+
+    private func reorderClusterIfCrossedMidpoints(
+        draggedClusterId: String,
+        anchorPodId: String,
+        initialCenterY: Double,
+        finalCenterY: Double,
+        clusters: [SculptRailCluster]
+    ) -> Bool {
+        guard let myClusterIdx = clusters.firstIndex(where: { $0.id == draggedClusterId }) else {
+            return false
+        }
+        if finalCenterY < initialCenterY - 12.0 {
+            let aboveClusters = clusters[0..<myClusterIdx]
+            if let firstCrossed = aboveClusters.first(where: { ($0.drawerStartY + $0.drawerSpanH * 0.5) > finalCenterY }),
+               let targetPodId = firstCrossed.items.first?.pod.id {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.reorderCluster(
+                        anchorPodId: anchorPodId,
+                        beforeOrAfterTargetPodId: targetPodId,
+                        placeAfter: false
+                    )
+                    store.triggerControlHaptic(.alignment)
+                }
+                return true
+            }
+        } else if finalCenterY > initialCenterY + 12.0 {
+            let belowClusters = clusters[(myClusterIdx + 1)..<clusters.count]
+            if let lastCrossed = belowClusters.last(where: { ($0.drawerStartY + $0.drawerSpanH * 0.5) < finalCenterY }),
+               let targetPodId = lastCrossed.items.first?.pod.id {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.reorderCluster(
+                        anchorPodId: anchorPodId,
+                        beforeOrAfterTargetPodId: targetPodId,
+                        placeAfter: true
+                    )
+                    store.triggerControlHaptic(.alignment)
+                }
+                return true
+            }
+        }
+        return false
     }
 
     private func handlePodDragEnded(
         item: ResolvedPodLayoutItem,
         translationY: CGFloat,
-        baseStart: Double,
         safeHeight: Double,
-        allItems: [ResolvedPodLayoutItem],
+        safeTop: Double,
+        safeBottom: Double,
+        clusters: [SculptRailCluster],
+        isCrowdedRail: Bool,
         isSubPodInCluster: Bool
     ) {
-        hoverMergeTask?.cancel()
-        hoverMergeTask = nil
-
-        let wasAutoMerged = didAutoMergeDuringDrag
         let currentTargetId = hoveredStackTargetPodId
         let initialCenter = dragInitialCenterY ?? (item.startY + item.spanH * 0.5)
 
         hoveredStackTargetPodId = nil
         draggingPodId = nil
         dragInitialCenterY = nil
-        didAutoMergeDuringDrag = false
-
-        guard !wasAutoMerged else { return }
+        clearSnapFeedback()
 
         // 1. Cross-rail drop onto opposite rail or opposite rail's stack
         if store.externalDraggedPodId == item.pod.id,
            let extEdge = store.externalDragTargetEdge,
            extEdge != edge {
-            let screenFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            let screenFrame = SculptorScreenResolver.activeVisibleFrame()
             withAnimation(PurahMotionPolicy.drawerEntrance) {
                 store.commitExternalPodDrag(podId: item.pod.id, screenFrame: screenFrame)
             }
@@ -205,8 +629,7 @@ public struct LiveRailSculptorStripView: View {
             return
         }
 
-        // 3. Released in empty space or past a neighbor's boundary -> reorder or reposition
-        let finalCenterY = initialCenter + Double(translationY)
+        // 3. Sub-pod internal reorder
         if isSubPodInCluster {
             if translationY < -14 && store.canMovePod(id: item.pod.id, direction: .up) {
                 withAnimation(PurahMotionPolicy.surface) {
@@ -222,32 +645,123 @@ public struct LiveRailSculptorStripView: View {
             return
         }
 
-        if let myIdx = allItems.firstIndex(where: { $0.pod.id == item.pod.id }) {
-            if translationY < -14 {
-                let crossedAbove = allItems[0..<myIdx].filter { ($0.startY + $0.spanH * 0.5) > finalCenterY }.count
-                if crossedAbove > 0 {
-                    for _ in 0..<crossedAbove {
-                        store.movePodInOrder(id: item.pod.id, direction: .up)
-                    }
-                    store.triggerControlHaptic(.alignment)
-                }
-            } else if translationY > 14 {
-                let crossedBelow = allItems[(myIdx + 1)..<allItems.count].filter { ($0.startY + $0.spanH * 0.5) < finalCenterY }.count
-                if crossedBelow > 0 {
-                    for _ in 0..<crossedBelow {
-                        store.movePodInOrder(id: item.pod.id, direction: .down)
-                    }
-                    store.triggerControlHaptic(.alignment)
-                }
-            }
+        // 4. Standalone cluster drag -> reorder across neighbor clusters (including Major Stacks)
+        let otherClusters = clusters.filter { cl in !cl.items.contains(where: { $0.pod.id == item.pod.id }) }
+        let proposedTopY = item.startY + Double(translationY)
+        let snapResult = SculptMagneticSnapEngine.resolve(
+            proposedTopY: proposedTopY,
+            spanH: item.spanH,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            otherClusters: otherClusters,
+            isStackHovering: false
+        )
+        let finalCenterY = initialCenter + Double(translationY)
+        let draggedClusterId = clusters.first(where: { cl in cl.items.contains(where: { $0.pod.id == item.pod.id }) })?.id ?? item.pod.id
+        let didReorder = reorderClusterIfCrossedMidpoints(
+            draggedClusterId: draggedClusterId,
+            anchorPodId: item.pod.id,
+            initialCenterY: initialCenter,
+            finalCenterY: finalCenterY,
+            clusters: clusters
+        )
+
+        // Never overwrite a crowded-rail swap with stale pre-swap ranges
+        if didReorder && isCrowdedRail {
+            return
         }
 
-        let newStart = min(max(baseStart + (Double(translationY) / safeHeight), 0.02), max(0.96 - item.pod.range.length, 0.02))
+        let currentLength = store.pods.first(where: { $0.id == item.pod.id })?.range.length ?? item.pod.range.length
+        let newStart = SculptMagneticSnapEngine.normalizedStart(
+            for: snapResult,
+            totalNormSpan: currentLength,
+            safeHeight: safeHeight
+        )
         withAnimation(PurahMotionPolicy.surface) {
             store.updatePodRange(
                 id: item.pod.id,
-                newRange: NormalizedRange(start: newStart, length: item.pod.range.length)
+                newRange: NormalizedRange(start: newStart, length: currentLength)
             )
+        }
+    }
+
+    private func handleStackDragChanged(
+        cluster: SculptRailCluster,
+        groupId: String,
+        translationY: CGFloat,
+        clusters: [SculptRailCluster],
+        safeTop: Double,
+        safeBottom: Double
+    ) -> CGFloat {
+        if draggingStackGroupId != groupId {
+            draggingStackGroupId = groupId
+            clearSnapFeedback()
+        }
+
+        let otherClusters = clusters.filter { $0.id != cluster.id }
+        let proposedTopY = cluster.drawerStartY + Double(translationY)
+        let snapResult = SculptMagneticSnapEngine.resolve(
+            proposedTopY: proposedTopY,
+            spanH: cluster.drawerSpanH,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            otherClusters: otherClusters,
+            isStackHovering: false
+        )
+        updateSnapFeedback(snapResult)
+        return CGFloat(snapResult.snappedTopY - cluster.drawerStartY)
+    }
+
+    private func handleStackDragEnded(
+        cluster: SculptRailCluster,
+        groupId: String,
+        translationY: CGFloat,
+        clusters: [SculptRailCluster],
+        safeHeight: Double,
+        safeTop: Double,
+        safeBottom: Double,
+        isCrowdedRail: Bool
+    ) {
+        draggingStackGroupId = nil
+        clearSnapFeedback()
+
+        guard let anchorPodId = cluster.items.first?.pod.id else { return }
+        let otherClusters = clusters.filter { $0.id != cluster.id }
+        let proposedTopY = cluster.drawerStartY + Double(translationY)
+        let snapResult = SculptMagneticSnapEngine.resolve(
+            proposedTopY: proposedTopY,
+            spanH: cluster.drawerSpanH,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            otherClusters: otherClusters,
+            isStackHovering: false
+        )
+
+        let initialCenterY = cluster.drawerStartY + (cluster.drawerSpanH * 0.5)
+        let finalCenterY = initialCenterY + Double(translationY)
+        let didReorder = reorderClusterIfCrossedMidpoints(
+            draggedClusterId: cluster.id,
+            anchorPodId: anchorPodId,
+            initialCenterY: initialCenterY,
+            finalCenterY: finalCenterY,
+            clusters: clusters
+        )
+
+        if didReorder && isCrowdedRail {
+            return
+        }
+
+        let groupPods = store.pods.filter { $0.isEnabled && $0.edge == edge && $0.majorGroupId == groupId }
+        let subGap = 0.004
+        let stackTotalNormSpan = groupPods.reduce(0.0) { $0 + $1.range.length }
+            + Double(max(groupPods.count - 1, 0)) * subGap
+        let newStartRatio = SculptMagneticSnapEngine.normalizedStart(
+            for: snapResult,
+            totalNormSpan: stackTotalNormSpan,
+            safeHeight: safeHeight
+        )
+        withAnimation(PurahMotionPolicy.surface) {
+            store.moveMajorGroup(groupId: groupId, on: edge, newStartRatio: newStartRatio)
         }
     }
 
@@ -259,6 +773,15 @@ public struct LiveRailSculptorStripView: View {
         let pageCount = max(pages.count, 1)
         let currentPage = min(max(store.currentRailPage(for: edge), 0), pageCount - 1)
         let isExternalDropEdge = (store.externalDragTargetEdge == edge)
+        let safeTop = 72.0
+        let safeBottom = pageCount > 1 ? (safeHeight - 48.0) : (safeHeight - 16.0)
+        let occupancy = computeOccupancy(
+            clusters: clusters,
+            safeHeight: safeHeight,
+            safeTop: safeTop,
+            safeBottom: safeBottom
+        )
+        let isOnboardingPage = (store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "pages")
 
         ZStack(alignment: .top) {
             // Theme-unified sculpting strip background
@@ -274,9 +797,24 @@ public struct LiveRailSculptorStripView: View {
                         )
                 )
 
-            // Section A: Prominent Multi-Page Deck Header
-            let deckHeaderH: CGFloat = (store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "pages") ? 78 : 58
-            pageDeckHeader(pages: pages, currentPage: currentPage)
+            // Subtle top & bottom track boundary hairline ticks
+            railTrackBoundTicks(safeTop: safeTop, safeBottom: safeBottom)
+                .zIndex(5)
+
+            // Active magnetic snap laser guide
+            if let snapY = activeSnapGuideY {
+                Rectangle()
+                    .fill(tokens.primaryAccent)
+                    .frame(width: 196, height: 1.5)
+                    .shadow(color: tokens.primaryAccent.opacity(0.75), radius: 4, x: 0, y: 0)
+                    .offset(y: snapY - 0.75)
+                    .allowsHitTesting(false)
+                    .zIndex(350)
+            }
+
+            // Section A: Compact Multi-Page Deck Header (always <= 68pt bottom so safeTop = 72pt is collision-free)
+            let deckHeaderH: CGFloat = isOnboardingPage ? 60 : 54
+            pageDeckHeader(pages: pages, currentPage: currentPage, occupancy: occupancy)
                 .frame(width: 200, height: deckHeaderH)
                 .offset(y: 8)
                 .zIndex(250)
@@ -293,43 +831,71 @@ public struct LiveRailSculptorStripView: View {
                             $0.pod.id == hoveredStackTargetPodId || $0.pod.id == store.externalDragTargetPodId
                         }
                         let isDraggingMember = cluster.items.contains { $0.pod.id == draggingPodId }
+                        let isDraggingStack = (draggingStackGroupId == groupId)
                         LiveSculptMajorClusterBoxView(
                             cluster: cluster,
                             groupId: groupId,
                             edge: edge,
+                            pageCount: pageCount,
                             totalHeight: totalHeight,
                             store: store,
                             isStackTargetHighlighted: isClusterHighlighted,
                             hasActiveStackMergeTarget: hoveredStackTargetPodId != nil || store.externalDraggedPodId != nil,
                             onCancelParentDragState: {
-                                hoverMergeTask?.cancel()
-                                hoverMergeTask = nil
                                 hoveredStackTargetPodId = nil
                                 draggingPodId = nil
                                 dragInitialCenterY = nil
-                                didAutoMergeDuringDrag = false
+                                clearSnapFeedback()
                             },
                             onSubPodDragChanged: { subItem, translationY in
-                                handlePodDragChanged(
+                                _ = handlePodDragChanged(
                                     item: subItem,
                                     translationY: translationY,
-                                    allItems: layoutItems
+                                    allItems: layoutItems,
+                                    clusters: clusters,
+                                    safeTop: safeTop,
+                                    safeBottom: safeBottom,
+                                    isSubPodInCluster: true
                                 )
                             },
                             onSubPodDragEnded: { subItem, translationY in
                                 handlePodDragEnded(
                                     item: subItem,
                                     translationY: translationY,
-                                    baseStart: subItem.pod.range.start,
                                     safeHeight: safeHeight,
-                                    allItems: layoutItems,
+                                    safeTop: safeTop,
+                                    safeBottom: safeBottom,
+                                    clusters: clusters,
+                                    isCrowdedRail: occupancy.isFull,
                                     isSubPodInCluster: true
+                                )
+                            },
+                            onStackDragChanged: { draggedCluster, translationY in
+                                handleStackDragChanged(
+                                    cluster: draggedCluster,
+                                    groupId: groupId,
+                                    translationY: translationY,
+                                    clusters: clusters,
+                                    safeTop: safeTop,
+                                    safeBottom: safeBottom
+                                )
+                            },
+                            onStackDragEnded: { draggedCluster, translationY in
+                                handleStackDragEnded(
+                                    cluster: draggedCluster,
+                                    groupId: groupId,
+                                    translationY: translationY,
+                                    clusters: clusters,
+                                    safeHeight: safeHeight,
+                                    safeTop: safeTop,
+                                    safeBottom: safeBottom,
+                                    isCrowdedRail: occupancy.isFull
                                 )
                             }
                         )
                         .frame(width: 202, height: max(CGFloat(cluster.drawerSpanH), 84))
                         .offset(y: CGFloat(cluster.drawerStartY))
-                        .zIndex(isDraggingMember ? 200 : (isClusterHighlighted ? 120 : 10))
+                        .zIndex(isDraggingStack ? 320 : (isDraggingMember ? 200 : (isClusterHighlighted ? 120 : 10)))
                     } else if let item = cluster.items.first {
                         let isHighlighted = (hoveredStackTargetPodId == item.pod.id || store.externalDragTargetPodId == item.pod.id)
                         let isDraggingThis = (draggingPodId == item.pod.id)
@@ -350,20 +916,26 @@ public struct LiveRailSculptorStripView: View {
                             isStackTargetHighlighted: isHighlighted,
                             isDraggingThis: isDraggingThis,
                             onboardingStackRole: stackRole,
-                            onDragMoveChanged: { translationY, _ in
+                            onDragMoveChanged: { translationY in
                                 handlePodDragChanged(
                                     item: item,
                                     translationY: translationY,
-                                    allItems: layoutItems
+                                    allItems: layoutItems,
+                                    clusters: clusters,
+                                    safeTop: safeTop,
+                                    safeBottom: safeBottom,
+                                    isSubPodInCluster: false
                                 )
                             },
-                            onDragMoveEnded: { translationY, baseStart in
+                            onDragMoveEnded: { translationY in
                                 handlePodDragEnded(
                                     item: item,
                                     translationY: translationY,
-                                    baseStart: baseStart,
                                     safeHeight: safeHeight,
-                                    allItems: layoutItems,
+                                    safeTop: safeTop,
+                                    safeBottom: safeBottom,
+                                    clusters: clusters,
+                                    isCrowdedRail: occupancy.isFull,
                                     isSubPodInCluster: false
                                 )
                             }
@@ -377,21 +949,67 @@ public struct LiveRailSculptorStripView: View {
         }
         .frame(width: 210, height: totalHeight, alignment: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .left ? .topLeading : .topTrailing)
+        .fontDesign(tokens.fontDesign)
     }
 
     @ViewBuilder
-    private func pageDeckHeader(pages: [[SlotPod]], currentPage: Int) -> some View {
+    private func railTrackBoundTicks(safeTop: Double, safeBottom: Double) -> some View {
+        ZStack(alignment: .top) {
+            trackTickHairline
+                .offset(y: CGFloat(safeTop))
+            trackTickHairline
+                .offset(y: CGFloat(safeBottom))
+        }
+        .frame(width: 196, height: totalHeight, alignment: .top)
+        .allowsHitTesting(false)
+    }
+
+    private var trackTickHairline: some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(tokens.hairlineBorder.opacity(0.7))
+                .frame(width: 5, height: 1)
+            Rectangle()
+                .fill(tokens.hairlineBorder.opacity(0.32))
+                .frame(height: 0.75)
+            Rectangle()
+                .fill(tokens.hairlineBorder.opacity(0.7))
+                .frame(width: 5, height: 1)
+        }
+        .frame(width: 196, height: 1)
+    }
+
+    @ViewBuilder
+    private func pageDeckHeader(pages: [[SlotPod]], currentPage: Int, occupancy: RailOccupancy) -> some View {
         let totalPages = max(pages.count, 1)
         let canSplitNewPage = currentPage < pages.count && pages[currentPage].count > 1
         let isOnboardingPage = (store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "pages")
 
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: isOnboardingPage ? 2 : 4) {
             HStack(spacing: 4) {
                 Text(String(format: "sculptor.pagedSpaces".localized, pages.count))
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.primaryAccent)
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .foregroundColor(accentInk)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+
+                Spacer(minLength: 2)
+
+                // Rail occupancy badge (% or FULL)
+                Text(occupancy.isFull ? "sculptor.capacity.full".localized : "\(occupancy.occupancyPercent)%")
+                    .font(tokens.monoFont(size: 8, weight: .bold))
+                    .foregroundColor(
+                        occupancy.isFull
+                            ? tokens.warningAccent.contrastingSolidInk
+                            : tokens.hudSecondaryInk
+                    )
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule()
+                            .fill(occupancy.isFull ? tokens.warningAccent : tokens.controlFill)
+                    )
+                    .help("help.sculptorCapacity".localized)
+                    .accessibilityLabel("help.sculptorCapacity".localized)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -408,32 +1026,34 @@ public struct LiveRailSculptorStripView: View {
                         } label: {
                             HStack(spacing: 3.5) {
                                 Text("P\(pIdx + 1) (\(pagePods.count))")
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .foregroundColor(isSelected ? palette.primaryAccent.highContrastInk : tokens.hudPrimaryInk)
+                                    .font(tokens.monoFont(size: 9, weight: .bold))
+                                    .foregroundColor(isSelected ? tokens.primaryAccent.contrastingSolidInk : tokens.hudPrimaryInk)
 
                                 HStack(spacing: 2) {
                                     ForEach(pagePods.prefix(4)) { p in
                                         Circle()
-                                            .fill(isSelected ? palette.primaryAccent.highContrastInk.opacity(0.75) : palette.podInkColor(for: p.id, store: store, colorScheme: colorScheme))
+                                            .fill(isSelected ? tokens.primaryAccent.contrastingSolidInk.opacity(0.75) : palette.podInkColor(for: p.id, store: store, colorScheme: tokens.colorScheme))
                                             .frame(width: 4, height: 4)
                                     }
                                 }
                             }
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 3.5)
+                            .padding(.vertical, isOnboardingPage ? 2.5 : 3.5)
                             .background(
                                 Capsule()
-                                    .fill(isSelected ? palette.primaryAccent : (isPagePillHighlighted ? tokens.warningAccent.opacity(0.3) : tokens.controlFill))
+                                    .fill(isSelected ? tokens.primaryAccent : (isPagePillHighlighted ? tokens.warningAccent.opacity(0.3) : tokens.controlFill))
                             )
                             .overlay(
                                 Capsule()
                                     .stroke(
-                                        isPagePillHighlighted ? tokens.warningAccent : palette.primaryAccent.opacity(isSelected ? 1.0 : 0.35),
+                                        isPagePillHighlighted ? tokens.warningAccent : tokens.primaryAccent.opacity(isSelected ? 1.0 : 0.35),
                                         lineWidth: isPagePillHighlighted ? 1.8 : 0.8
                                     )
                             )
                         }
                         .buttonStyle(.tactile)
+                        .help(String(format: "sculptor.pageNumber".localized, pIdx + 1))
+                        .accessibilityLabel(String(format: "sculptor.pageNumber".localized, pIdx + 1))
                     }
 
                     let isCreatePageHighlighted = isOnboardingPage && !store.onboardingDidCreatePage
@@ -447,17 +1067,21 @@ public struct LiveRailSculptorStripView: View {
                         }
                     } label: {
                         Text("sculptor.addPage".localized)
-                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                            .foregroundColor((canSplitNewPage || isCreatePageHighlighted) ? (isCreatePageHighlighted ? .black : palette.primaryAccent) : .secondary)
+                            .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                            .foregroundColor(
+                                (canSplitNewPage || isCreatePageHighlighted)
+                                    ? (isCreatePageHighlighted ? tokens.warningAccent.contrastingSolidInk : accentInk)
+                                    : tokens.hudSecondaryInk
+                            )
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 3.5)
+                            .padding(.vertical, isOnboardingPage ? 2.5 : 3.5)
                             .background(
                                 Capsule()
-                                    .fill(isCreatePageHighlighted ? tokens.warningAccent : palette.primaryAccent.opacity(canSplitNewPage ? 0.16 : 0.06))
+                                    .fill(isCreatePageHighlighted ? tokens.warningAccent : tokens.primaryAccent.opacity(canSplitNewPage ? 0.16 : 0.06))
                             )
                             .overlay(
                                 Capsule()
-                                    .stroke(isCreatePageHighlighted ? tokens.warningAccent : palette.primaryAccent.opacity(canSplitNewPage ? 0.55 : 0.2), lineWidth: isCreatePageHighlighted ? 1.8 : 0.8)
+                                    .stroke(isCreatePageHighlighted ? tokens.warningAccent : tokens.primaryAccent.opacity(canSplitNewPage ? 0.55 : 0.2), lineWidth: isCreatePageHighlighted ? 1.8 : 0.8)
                             )
                     }
                     .buttonStyle(.tactile)
@@ -470,29 +1094,31 @@ public struct LiveRailSculptorStripView: View {
             if isOnboardingPage {
                 if !store.onboardingDidCreatePage {
                     Text("onboarding.step4.createPageHint".localized)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(tokens.warningAccent.highContrastInk)
+                        .font(tokens.bodyFont(size: 7.5, weight: .bold))
+                        .foregroundColor(tokens.warningAccent.contrastingSolidInk)
+                        .lineLimit(1)
                         .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 1.5)
                         .background(Capsule().fill(tokens.warningAccent))
                 } else if !store.onboardingDidSwitchPage {
                     Text("onboarding.step4.switchPageHint".localized)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                        .font(tokens.bodyFont(size: 7.5, weight: .bold))
+                        .foregroundColor(tokens.primaryAccent.contrastingSolidInk)
+                        .lineLimit(1)
                         .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(palette.primaryAccent))
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(tokens.primaryAccent))
                 }
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.vertical, isOnboardingPage ? 3 : 5)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                 .fill(tokens.hudStrongFill)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(isDark ? palette.primaryAccent.opacity(0.65) : tokens.cardBorder, lineWidth: 1.0)
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                        .stroke(isDark ? tokens.primaryAccent.opacity(0.65) : tokens.cardBorder, lineWidth: 1.0)
                 )
         )
     }
@@ -502,20 +1128,20 @@ public struct LiveRailSculptorStripView: View {
         return VStack(spacing: 8) {
             Image(systemName: isOnboardingMount ? "target" : "plus.rectangle.on.folder")
                 .font(.system(size: isOnboardingMount ? 24 : 20, weight: .semibold))
-                .foregroundColor(palette.primaryAccent)
+                .foregroundColor(accentInk)
 
             if isOnboardingMount {
                 Text("onboarding.step1.railHint".localized)
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.primaryAccent)
+                    .font(tokens.displayFont(size: 10.5, weight: .bold))
+                    .foregroundColor(accentInk)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(palette.primaryAccent.opacity(0.18))
+                    .background(tokens.primaryAccent.opacity(0.18))
                     .clipShape(Capsule())
             } else {
-                Text("Empty \(edge == .left ? "Left" : "Right") Rail · Click +L / +R in the top dock to mount plugins")
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                Text(String(format: "sculptor.emptyRail".localized, SculptorPodContextMenu.railDirectionName(for: edge)))
+                    .font(tokens.bodyFont(size: 10.5, weight: .medium))
                     .foregroundColor(tokens.hudSecondaryInk)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 10)
@@ -523,12 +1149,12 @@ public struct LiveRailSculptorStripView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isOnboardingMount ? palette.primaryAccent.opacity(0.12) : tokens.cardFill)
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(isOnboardingMount ? tokens.primaryAccent.opacity(0.12) : tokens.cardFill)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                         .strokeBorder(style: StrokeStyle(lineWidth: isOnboardingMount ? 2.0 : 1.2, dash: isOnboardingMount ? [6, 3] : [5, 4]))
-                        .foregroundColor(palette.primaryAccent.opacity(isOnboardingMount ? 0.95 : 0.45))
+                        .foregroundColor(tokens.primaryAccent.opacity(isOnboardingMount ? 0.95 : 0.45))
                 )
         )
     }
@@ -538,6 +1164,7 @@ public struct LiveSculptMajorClusterBoxView: View {
     public let cluster: SculptRailCluster
     public let groupId: String
     public let edge: MountEdge
+    public let pageCount: Int
     public let totalHeight: CGFloat
     public let store: PurahWorkspaceStore
     public let isStackTargetHighlighted: Bool
@@ -545,8 +1172,10 @@ public struct LiveSculptMajorClusterBoxView: View {
     public let onCancelParentDragState: () -> Void
     public let onSubPodDragChanged: (ResolvedPodLayoutItem, CGFloat) -> Void
     public let onSubPodDragEnded: (ResolvedPodLayoutItem, CGFloat) -> Void
+    public let onStackDragChanged: (SculptRailCluster, CGFloat) -> CGFloat
+    public let onStackDragEnded: (SculptRailCluster, CGFloat) -> Void
 
-    @State private var resizeInitialRatio: Double? = nil
+    @State private var resizeInitialVisualSpan: Double? = nil
     @State private var lastResizeHapticStep: Int = 0
     @State private var isResizeHovered: Bool = false
     @State private var activeDraggingSubId: String? = nil
@@ -554,8 +1183,10 @@ public struct LiveSculptMajorClusterBoxView: View {
     @State private var isSubPodPulledOutside: Bool = false
     @State private var detachHoverTask: Task<Void, Never>? = nil
     @State private var didAutoDetachDuringDrag: Bool = false
-    @State private var stackMoveInitialStart: Double? = nil
-    @State private var lastStackMoveHapticStep: Int = 0
+    @State private var stackDragOffsetY: CGFloat = 0
+    @State private var isDraggingStackHeader: Bool = false
+    @State private var isStackHeaderHovered: Bool = false
+    @State private var hoveredSubBodyId: String? = nil
     @State private var activeResizingSubId: String? = nil
     @State private var subResizeInitialLength: Double? = nil
     @State private var lastSubResizeHapticStep: Int = 0
@@ -570,22 +1201,29 @@ public struct LiveSculptMajorClusterBoxView: View {
 
     private var isDark: Bool { tokens.isDark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
+    private var controlRadius: CGFloat { CGFloat(tokens.geometry.controlRadius) }
+    private var cardRadius: CGFloat { CGFloat(tokens.geometry.cardRadius) }
+    private var warningInk: Color { tokens.warningAccent.adaptiveInk(for: tokens.colorScheme) }
 
     public init(
         cluster: SculptRailCluster,
         groupId: String,
         edge: MountEdge,
+        pageCount: Int = 1,
         totalHeight: CGFloat,
         store: PurahWorkspaceStore,
         isStackTargetHighlighted: Bool = false,
         hasActiveStackMergeTarget: Bool = false,
         onCancelParentDragState: @escaping () -> Void = {},
         onSubPodDragChanged: @escaping (ResolvedPodLayoutItem, CGFloat) -> Void = { _, _ in },
-        onSubPodDragEnded: @escaping (ResolvedPodLayoutItem, CGFloat) -> Void = { _, _ in }
+        onSubPodDragEnded: @escaping (ResolvedPodLayoutItem, CGFloat) -> Void = { _, _ in },
+        onStackDragChanged: @escaping (SculptRailCluster, CGFloat) -> CGFloat = { _, translationY in translationY },
+        onStackDragEnded: @escaping (SculptRailCluster, CGFloat) -> Void = { _, _ in }
     ) {
         self.cluster = cluster
         self.groupId = groupId
         self.edge = edge
+        self.pageCount = pageCount
         self.totalHeight = totalHeight
         self.store = store
         self.isStackTargetHighlighted = isStackTargetHighlighted
@@ -593,6 +1231,8 @@ public struct LiveSculptMajorClusterBoxView: View {
         self.onCancelParentDragState = onCancelParentDragState
         self.onSubPodDragChanged = onSubPodDragChanged
         self.onSubPodDragEnded = onSubPodDragEnded
+        self.onStackDragChanged = onStackDragChanged
+        self.onStackDragEnded = onStackDragEnded
     }
 
     private func computeDetachTargetY(
@@ -662,14 +1302,17 @@ public struct LiveSculptMajorClusterBoxView: View {
 
             if isStackTargetHighlighted {
                 Text("sculptor.stackHint".localized)
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(tokens.warningAccent.highContrastInk)
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .foregroundColor(tokens.warningAccent.contrastingSolidInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(tokens.warningAccent))
                     .shadow(color: tokens.contactShadow, radius: 5)
             }
         }
+        .scaleEffect(isDraggingStackHeader ? 1.02 : 1.0)
+        .offset(y: isDraggingStackHeader ? stackDragOffsetY : 0)
+        .fontDesign(tokens.fontDesign)
         .onChange(of: isStackTargetHighlighted) { _, highlighted in
             guard PurahMotionPolicy.allowsAmbientAnimation(reduceMotion: reduceMotion) else {
                 isPulseOn = highlighted
@@ -683,6 +1326,9 @@ public struct LiveSculptMajorClusterBoxView: View {
                 isPulseOn = false
             }
         }
+        .onDisappear {
+            NSCursor.arrow.set()
+        }
     }
 
     private func clusterBox(_ m: ClusterMetrics) -> some View {
@@ -692,8 +1338,8 @@ public struct LiveSculptMajorClusterBoxView: View {
             if store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "stack" && store.onboardingDidCreateStack {
                 HStack(spacing: 3) {
                     Text("onboarding.step3.successBadge".localized)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(tokens.successAccent.highContrastInk)
+                        .font(tokens.displayFont(size: 8, weight: .bold))
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(Capsule().fill(tokens.successAccent))
@@ -709,39 +1355,26 @@ public struct LiveSculptMajorClusterBoxView: View {
             bottomResizeGrip(m)
         }
         .frame(width: 202, height: m.boxH, alignment: .topLeading)
-        .background {
-            let boxShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-            ZStack {
-                boxShape.fill(tokens.surface1)
-                boxShape.fill(tokens.cardFill)
-                PurahMaterialGrainOverlay(
-                    texture: tokens.surfaceSpec.texture,
-                    themeId: tokens.themeId,
-                    isDark: tokens.isDark,
-                    intensityScale: 0.50
-                )
-                .clipShape(boxShape)
-            }
-        }
+        .liquidCardBackground(cornerRadius: cardRadius, strokeColor: tokens.warningAccent)
         .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                 .stroke(
-                    tokens.warningAccent.opacity(isStackTargetHighlighted ? (isPulseOn ? 1.0 : 0.65) : 1.0),
-                    lineWidth: isStackTargetHighlighted ? (isPulseOn ? 3.2 : 2.4) : 2.0
+                    tokens.warningAccent.opacity(isStackTargetHighlighted ? (isPulseOn ? 1.0 : 0.65) : 0.92),
+                    lineWidth: isStackTargetHighlighted ? (isPulseOn ? 3.2 : 2.4) : 1.8
                 )
         )
         .shadow(
-            color: isStackTargetHighlighted ? tokens.warningAccent.opacity(isPulseOn ? 0.85 : 0.45) : tokens.warningAccent.opacity(0.25),
+            color: isStackTargetHighlighted ? tokens.warningAccent.opacity(isPulseOn ? 0.85 : 0.45) : tokens.warningAccent.opacity(0.22),
             radius: isStackTargetHighlighted ? 11 : 4
         )
     }
 
-    /// Top header bar: shared stack summary (draggable vertically) + [Unstack All].
+    /// Top header bar: shared stack summary (draggable vertically at 60-120fps) + [Unstack All].
     private func stackHeader(_ m: ClusterMetrics) -> some View {
         HStack(spacing: 4) {
             Text(String(format: "sculptor.stackSummary".localized, cluster.pods.count, Int(cluster.drawerSpanH)))
-                .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundColor(tokens.warningAccent)
+                .font(tokens.displayFont(size: 9, weight: .bold))
+                .foregroundColor(warningInk)
                 .lineLimit(1)
 
             Spacer(minLength: 2)
@@ -753,12 +1386,14 @@ public struct LiveSculptMajorClusterBoxView: View {
                 }
             } label: {
                 Text("sculptor.unstackAll".localized)
-                    .font(.system(size: 8, weight: .bold, design: .rounded))
-                    .foregroundColor(tokens.warningAccent)
+                    .font(tokens.bodyFont(size: 8, weight: .bold))
+                    .foregroundColor(warningInk)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(tokens.warningAccent.opacity(0.20))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.warningAccent.opacity(0.20))
+                    )
             }
             .buttonStyle(.tactile)
             .help("help.unstackAllPods".localized)
@@ -768,26 +1403,28 @@ public struct LiveSculptMajorClusterBoxView: View {
         .frame(height: m.headerH)
         .background(tokens.warningAccent.opacity(0.14))
         .contentShape(Rectangle())
+        .onHover { hovering in
+            isStackHeaderHovered = hovering
+            if hovering {
+                (isDraggingStackHeader ? NSCursor.closedHand : NSCursor.openHand).set()
+            } else if !isDraggingStackHeader {
+                NSCursor.arrow.set()
+            }
+        }
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .global)
                 .onChanged { value in
-                    if stackMoveInitialStart == nil {
-                        stackMoveInitialStart = cluster.drawerStartY / m.safeTotalH
-                        lastStackMoveHapticStep = 0
+                    if !isDraggingStackHeader {
+                        isDraggingStackHeader = true
+                        NSCursor.closedHand.set()
                     }
-                    let deltaY = Double(value.translation.height)
-                    let step = Int(deltaY / 24.0)
-                    if step != lastStackMoveHapticStep {
-                        lastStackMoveHapticStep = step
-                        store.triggerControlHaptic(.alignment)
-                    }
-                    let baseStart = stackMoveInitialStart ?? (cluster.drawerStartY / m.safeTotalH)
-                    let newStartRatio = baseStart + (deltaY / m.safeTotalH)
-                    store.moveMajorGroup(groupId: groupId, on: edge, newStartRatio: newStartRatio)
+                    stackDragOffsetY = onStackDragChanged(cluster, value.translation.height)
                 }
-                .onEnded { _ in
-                    stackMoveInitialStart = nil
-                    lastStackMoveHapticStep = 0
+                .onEnded { value in
+                    isDraggingStackHeader = false
+                    stackDragOffsetY = 0
+                    (isStackHeaderHovered ? NSCursor.openHand : NSCursor.arrow).set()
+                    onStackDragEnded(cluster, value.translation.height)
                 }
         )
         .help("help.dragMoveStack".localized)
@@ -805,7 +1442,7 @@ public struct LiveSculptMajorClusterBoxView: View {
 
     private func subPodSlice(_ subItem: ResolvedPodLayoutItem, m: ClusterMetrics) -> some View {
         let pod = subItem.pod
-        let podColor = palette.podInkColor(for: pod.id, store: store, colorScheme: colorScheme)
+        let podColor = palette.podInkColor(for: pod.id, store: store, colorScheme: tokens.colorScheme)
         let sliceRatio = CGFloat(max(subItem.spanH, 18.0) / m.totalSubSpan)
         let sliceH = max(m.netSliceBudget * sliceRatio, 20.0)
         let isDraggingSub = (activeDraggingSubId == pod.id)
@@ -815,30 +1452,39 @@ public struct LiveSculptMajorClusterBoxView: View {
             VStack(alignment: .leading, spacing: 0) {
                 subPodBody(subItem, pod: pod, podColor: podColor, sliceH: sliceH, m: m)
 
-                // Sub-Pod Resize Handle (`── ══ ──`, 8pt tall)
+                // Sub-Pod Resize Handle (`── ══ ──`, 11pt hit target)
                 subResizeHandle(pod: pod, podColor: podColor, isSubResizeHovered: isSubResizeHovered, m: m)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .frame(height: sliceH, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(podColor.opacity(isDraggingSub && isSubPodPulledOutside ? 0.36 : 0.18))
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(podColor.opacity(isDraggingSub && isSubPodPulledOutside ? 0.36 : (isDark ? 0.18 : 0.13)))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                     .stroke(
-                        isDraggingSub && isSubPodPulledOutside ? palette.primaryAccent : podColor.opacity(0.55),
+                        isDraggingSub && isSubPodPulledOutside ? tokens.primaryAccent : podColor.opacity(0.55),
                         lineWidth: isDraggingSub && isSubPodPulledOutside ? 1.8 : 0.9
                     )
             )
+            .purahContextMenu(store: store) {
+                SculptorPodContextMenu.entries(
+                    for: pod,
+                    edge: edge,
+                    pageCount: pageCount,
+                    isStacked: true,
+                    store: store
+                )
+            }
 
             if isDraggingSub && isSubPodPulledOutside {
                 Text("sculptor.detachHint".localized)
-                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                    .foregroundColor(palette.primaryAccent.highContrastInk)
+                    .font(tokens.displayFont(size: 8.5, weight: .bold))
+                    .foregroundColor(tokens.primaryAccent.contrastingSolidInk)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(palette.primaryAccent))
+                    .background(Capsule().fill(tokens.primaryAccent))
                     .shadow(color: tokens.contactShadow, radius: 4)
             }
         }
@@ -862,8 +1508,8 @@ public struct LiveSculptMajorClusterBoxView: View {
         VStack(alignment: .leading, spacing: 3) {
             subPodHeaderRow(subItem, pod: pod, podColor: podColor)
 
-            // Row 2: Action Toolbar Row — shown when sliceH >= 46
-            if sliceH >= 46 {
+            // Row 2: Action Toolbar Row — shown when sliceH >= 48
+            if sliceH >= 48 {
                 subPodToolbar(pod: pod)
             }
 
@@ -873,6 +1519,17 @@ public struct LiveSculptMajorClusterBoxView: View {
         .padding(.top, sliceH >= 48 ? 5 : 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredSubBodyId = pod.id
+                (activeDraggingSubId == pod.id ? NSCursor.closedHand : NSCursor.openHand).set()
+            } else if hoveredSubBodyId == pod.id {
+                hoveredSubBodyId = nil
+                if activeDraggingSubId != pod.id {
+                    NSCursor.arrow.set()
+                }
+            }
+        }
         .gesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .global)
                 .onChanged { value in
@@ -880,6 +1537,7 @@ public struct LiveSculptMajorClusterBoxView: View {
                         activeDraggingSubId = pod.id
                         didAutoDetachDuringDrag = false
                         isSubPodPulledOutside = false
+                        NSCursor.closedHand.set()
                     }
                     guard !didAutoDetachDuringDrag else { return }
 
@@ -913,6 +1571,7 @@ public struct LiveSculptMajorClusterBoxView: View {
                             isSubPodPulledOutside = false
                             activeDraggingSubId = nil
                             activeSubDragOffset = .zero
+                            NSCursor.arrow.set()
                             onCancelParentDragState()
                             withAnimation(PurahMotionPolicy.chipLift) {
                                 store.detachPodFromMajorGroup(
@@ -940,6 +1599,7 @@ public struct LiveSculptMajorClusterBoxView: View {
                     activeSubDragOffset = .zero
                     isSubPodPulledOutside = false
                     didAutoDetachDuringDrag = false
+                    (hoveredSubBodyId == pod.id ? NSCursor.openHand : NSCursor.arrow).set()
 
                     guard !wasAutoDetached else { return }
 
@@ -987,14 +1647,14 @@ public struct LiveSculptMajorClusterBoxView: View {
                 .foregroundColor(podColor)
 
             Text(pod.name)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(tokens.displayFont(size: 11, weight: .bold))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: 2)
 
             Text(String(format: "sculptor.spanHeight".localized, Int(subItem.spanH)))
-                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .font(tokens.monoFont(size: 8.5, weight: .semibold))
                 .foregroundColor(podColor)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1.5)
@@ -1003,8 +1663,7 @@ public struct LiveSculptMajorClusterBoxView: View {
             // Unmount button [✕]
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
-                    store.splitPodFromMajorGroup(id: pod.id)
-                    store.togglePodEnabled(id: pod.id)
+                    store.unmountPod(id: pod.id)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
@@ -1020,7 +1679,14 @@ public struct LiveSculptMajorClusterBoxView: View {
 
     /// Row 2 of a slice: reorder / split / throw-to-other-rail controls.
     private func subPodToolbar(pod: SlotPod) -> some View {
-        HStack(spacing: 4) {
+        let oppositeEdge: MountEdge = edge == .left ? .right : .left
+        let moveOtherLabel = String(
+            format: "help.moveOtherRail".localized,
+            pod.name,
+            SculptorPodContextMenu.railDirectionName(for: oppositeEdge)
+        )
+
+        return HStack(spacing: 4) {
             // Move Up [↑]
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
@@ -1029,11 +1695,13 @@ public struct LiveSculptMajorClusterBoxView: View {
                 }
             } label: {
                 Text("↑")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 9, weight: .bold))
                     .foregroundColor(tokens.hudPrimaryInk)
                     .frame(width: 18, height: 17)
-                    .background(tokens.controlElevatedFill)
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlElevatedFill)
+                    )
             }
             .buttonStyle(.tactile)
             .disabled(!store.canMovePod(id: pod.id, direction: .up))
@@ -1048,18 +1716,20 @@ public struct LiveSculptMajorClusterBoxView: View {
                 }
             } label: {
                 Text("↓")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 9, weight: .bold))
                     .foregroundColor(tokens.hudPrimaryInk)
                     .frame(width: 18, height: 17)
-                    .background(tokens.controlElevatedFill)
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlElevatedFill)
+                    )
             }
             .buttonStyle(.tactile)
             .disabled(!store.canMovePod(id: pod.id, direction: .down))
             .help("help.moveDownInStack".localized)
             .accessibilityLabel("help.moveDownInStack".localized)
 
-            // Pop Out / Split from Stack [✂️ Split]
+            // Pop Out / Split from Stack [Split]
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
                     store.splitPodFromMajorGroup(id: pod.id)
@@ -1070,13 +1740,15 @@ public struct LiveSculptMajorClusterBoxView: View {
                     Image(systemName: "scissors")
                         .font(.system(size: 8, weight: .bold))
                     Text("sculptor.split".localized)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .font(tokens.bodyFont(size: 8, weight: .bold))
                 }
-                .foregroundColor(tokens.warningAccent)
+                .foregroundColor(warningInk)
                 .padding(.horizontal, 5)
                 .frame(height: 17)
-                .background(tokens.warningAccent.opacity(0.22))
-                .cornerRadius(4)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.warningAccent.opacity(0.22))
+                )
             }
             .buttonStyle(.tactile)
             .help(String(format: "help.popOutOfStack".localized, pod.name))
@@ -1088,20 +1760,22 @@ public struct LiveSculptMajorClusterBoxView: View {
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
                     store.splitPodFromMajorGroup(id: pod.id)
-                    store.movePod(id: pod.id, to: edge == .left ? .right : .left)
+                    store.movePod(id: pod.id, to: oppositeEdge)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
                 Text("⇄")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(palette.warningAccent)
+                    .font(tokens.bodyFont(size: 9, weight: .bold))
+                    .foregroundColor(warningInk)
                     .frame(width: 19, height: 17)
-                    .background(palette.warningAccent.opacity(0.18))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.warningAccent.opacity(0.18))
+                    )
             }
             .buttonStyle(.tactile)
-            .help(edge == .left ? "Throw to Right Rail" : "Throw to Left Rail")
-            .accessibilityLabel(edge == .left ? "Throw to Right Rail" : "Throw to Left Rail")
+            .help(moveOtherLabel)
+            .accessibilityLabel(moveOtherLabel)
         }
     }
 
@@ -1114,21 +1788,26 @@ public struct LiveSculptMajorClusterBoxView: View {
         ZStack {
             Rectangle()
                 .fill(Color.clear)
-                .frame(height: 8)
+                .frame(height: 11)
 
             Text("── ══ ──")
-                .font(.system(size: 6.5, weight: .bold, design: .monospaced))
-                .foregroundColor(isSubResizeHovered ? .white : podColor.opacity(0.85))
+                .font(tokens.monoFont(size: 6.5, weight: .bold))
+                .foregroundColor(isSubResizeHovered ? tokens.hudPrimaryInk : podColor.opacity(0.85))
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 8)
+        .frame(height: 11)
         .contentShape(Rectangle())
         .onHover { hovering in
             if hovering {
                 hoveredSubResizeId = pod.id
+                NSCursor.resizeUpDown.set()
             } else if hoveredSubResizeId == pod.id {
                 hoveredSubResizeId = nil
+                NSCursor.arrow.set()
             }
+        }
+        .onDisappear {
+            NSCursor.arrow.set()
         }
         .highPriorityGesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -1165,7 +1844,7 @@ public struct LiveSculptMajorClusterBoxView: View {
         .accessibilityLabel(String(format: "help.dragResizeInStack".localized, pod.name))
     }
 
-    /// Unified bottom resize grip bar (`══════`).
+    /// Unified bottom resize grip bar (`══════`) wired to `sculptResizeCluster`.
     private func bottomResizeGrip(_ m: ClusterMetrics) -> some View {
         ZStack {
             Rectangle()
@@ -1173,19 +1852,28 @@ public struct LiveSculptMajorClusterBoxView: View {
                 .frame(height: m.gripH)
 
             Text("══════")
-                .font(.system(size: 7.5, weight: .black, design: .monospaced))
-                .foregroundColor(isResizeHovered ? .white : .orange)
+                .font(tokens.monoFont(size: 7.5, weight: .black))
+                .foregroundColor(isResizeHovered ? tokens.hudPrimaryInk : warningInk)
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onHover { hovering in
             isResizeHovered = hovering
+            if hovering {
+                NSCursor.resizeUpDown.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
+        .onDisappear {
+            NSCursor.arrow.set()
         }
         .highPriorityGesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
-                    if resizeInitialRatio == nil {
-                        resizeInitialRatio = Double(cluster.drawerSpanH) / m.safeTotalH
+                    guard let anchorPodId = cluster.items.first?.pod.id else { return }
+                    if resizeInitialVisualSpan == nil {
+                        resizeInitialVisualSpan = cluster.drawerSpanH
                         lastResizeHapticStep = 0
                     }
                     let deltaY = Double(value.translation.height)
@@ -1194,16 +1882,15 @@ public struct LiveSculptMajorClusterBoxView: View {
                         lastResizeHapticStep = step
                         store.triggerControlHaptic(.alignment)
                     }
-                    let baseRatio = resizeInitialRatio ?? (Double(cluster.drawerSpanH) / m.safeTotalH)
-                    let newTotalRatio = baseRatio + (deltaY / m.safeTotalH)
-                    store.resizeMajorGroup(
-                        groupId: groupId,
-                        on: edge,
-                        newTotalSpanRatio: newTotalRatio
+                    let baseSpan = resizeInitialVisualSpan ?? cluster.drawerSpanH
+                    store.sculptResizeCluster(
+                        anchorPodId: anchorPodId,
+                        desiredVisualSpan: baseSpan + deltaY,
+                        totalHeight: m.safeTotalH
                     )
                 }
                 .onEnded { _ in
-                    resizeInitialRatio = nil
+                    resizeInitialVisualSpan = nil
                     lastResizeHapticStep = 0
                 }
         )
@@ -1221,14 +1908,13 @@ public struct LiveSculptPodCapsuleView: View {
     public let isStackTargetHighlighted: Bool
     public let isDraggingThis: Bool
     public let onboardingStackRole: OnboardingStackRole
-    public let onDragMoveChanged: (CGFloat, Double) -> Void
-    public let onDragMoveEnded: (CGFloat, Double) -> Void
+    public let onDragMoveChanged: (CGFloat) -> CGFloat
+    public let onDragMoveEnded: (CGFloat) -> Void
 
-    @State private var moveInitialStart: Double? = nil
-    @State private var lastMoveHapticStep: Int = 0
+    @State private var isMovingPod: Bool = false
+    @State private var isBodyHovered: Bool = false
     @State private var dragVisualOffsetY: CGFloat = 0.0
-    @State private var resizeInitialLength: Double? = nil
-    @State private var resizeInitialStart: Double? = nil
+    @State private var resizeInitialVisualSpan: Double? = nil
     @State private var lastResizeHapticStep: Int = 0
     @State private var isResizeHovered: Bool = false
     @State private var isPulseOn: Bool = false
@@ -1246,9 +1932,13 @@ public struct LiveSculptPodCapsuleView: View {
 
     private var isDark: Bool { tokens.isDark }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
+    private var accentInk: Color { tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme) }
+    private var warningInk: Color { tokens.warningAccent.adaptiveInk(for: tokens.colorScheme) }
+    private var controlRadius: CGFloat { CGFloat(tokens.geometry.controlRadius) }
+    private var cardRadius: CGFloat { CGFloat(tokens.geometry.cardRadius) }
 
     private var podColor: Color {
-        palette.podInkColor(for: pod.id, store: store, colorScheme: colorScheme)
+        palette.podInkColor(for: pod.id, store: store, colorScheme: tokens.colorScheme)
     }
 
     public init(
@@ -1260,8 +1950,8 @@ public struct LiveSculptPodCapsuleView: View {
         isStackTargetHighlighted: Bool = false,
         isDraggingThis: Bool = false,
         onboardingStackRole: OnboardingStackRole = .none,
-        onDragMoveChanged: @escaping (CGFloat, Double) -> Void = { _, _ in },
-        onDragMoveEnded: @escaping (CGFloat, Double) -> Void = { _, _ in }
+        onDragMoveChanged: @escaping (CGFloat) -> CGFloat = { $0 },
+        onDragMoveEnded: @escaping (CGFloat) -> Void = { _ in }
     ) {
         self.item = item
         self.edge = edge
@@ -1278,7 +1968,7 @@ public struct LiveSculptPodCapsuleView: View {
     public var body: some View {
         let spanH = max(CGFloat(item.spanH), 22.0)
         let safeTotalH = max(Double(totalHeight), 400.0)
-        let activelyDragging = isDraggingThis || moveInitialStart != nil
+        let activelyDragging = isDraggingThis || isMovingPod
 
         ZStack {
             capsuleCard(spanH: spanH, safeTotalH: safeTotalH)
@@ -1286,6 +1976,7 @@ public struct LiveSculptPodCapsuleView: View {
         }
         .scaleEffect(activelyDragging ? 1.03 : 1.0)
         .offset(y: activelyDragging ? dragVisualOffsetY : 0)
+        .fontDesign(tokens.fontDesign)
         .onAppear {
             let shouldPulse = isStackTargetHighlighted || onboardingStackRole == .target
             guard PurahMotionPolicy.allowsAmbientAnimation(reduceMotion: reduceMotion) else {
@@ -1316,6 +2007,9 @@ public struct LiveSculptPodCapsuleView: View {
                 isPulseOn = false
             }
         }
+        .onDisappear {
+            NSCursor.arrow.set()
+        }
     }
 
     private var isSharedStacked: Bool {
@@ -1324,6 +2018,7 @@ public struct LiveSculptPodCapsuleView: View {
 
     private func capsuleCard(spanH: CGFloat, safeTotalH: Double) -> some View {
         let isTargetPulsing = isStackTargetHighlighted || onboardingStackRole == .target
+        let strokeTint = isTargetPulsing ? tokens.warningAccent : (isSharedStacked ? tokens.warningAccent : podColor)
 
         return VStack(alignment: .leading, spacing: 0) {
             // Entire upper body is draggable for moving & stacking (excludes bottom 12pt resize grip bar)
@@ -1346,40 +2041,46 @@ public struct LiveSculptPodCapsuleView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
-            .gesture(podMoveGesture(safeTotalH: safeTotalH))
+            .onHover { hovering in
+                isBodyHovered = hovering
+                if hovering {
+                    (isMovingPod ? NSCursor.closedHand : NSCursor.openHand).set()
+                } else if !isMovingPod {
+                    NSCursor.arrow.set()
+                }
+            }
+            .gesture(podMoveGesture())
 
             podResizeGrip(safeTotalH: safeTotalH)
         }
         .frame(width: 198, height: spanH, alignment: .topLeading)
-        .background {
-            let cardShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-            ZStack {
-                cardShape.fill(tokens.surface1)
-                cardShape.fill(tokens.cardFill)
-                cardShape.fill(podColor.opacity(tokens.isDark ? 0.16 : 0.09))
-                PurahMaterialGrainOverlay(
-                    texture: tokens.surfaceSpec.texture,
-                    themeId: tokens.themeId,
-                    isDark: tokens.isDark,
-                    intensityScale: 0.45
-                )
-                .clipShape(cardShape)
-            }
-        }
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(podColor.opacity(isDark ? 0.14 : 0.08))
+        )
+        .liquidCardBackground(cornerRadius: cardRadius, strokeColor: strokeTint)
         .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                 .stroke(
                     isTargetPulsing
                         ? tokens.warningAccent.opacity(isPulseOn ? 1.0 : 0.65)
                         : (isSharedStacked ? tokens.warningAccent.opacity(0.9) : podColor.opacity(0.85)),
-                    lineWidth: isTargetPulsing ? (isPulseOn ? 3.0 : 2.3) : 1.5
+                    lineWidth: isTargetPulsing ? (isPulseOn ? 3.0 : 2.3) : 1.4
                 )
         )
         .shadow(
             color: isTargetPulsing ? tokens.warningAccent.opacity(isPulseOn ? 0.85 : 0.45) : .clear,
             radius: isTargetPulsing ? 10 : 0
         )
-        .clipped()
+        .purahContextMenu(store: store) {
+            SculptorPodContextMenu.entries(
+                for: pod,
+                edge: edge,
+                pageCount: pageCount,
+                isStacked: isSharedStacked,
+                store: store
+            )
+        }
     }
 
     /// Row 1: plugin identity and the unmount button.
@@ -1390,14 +2091,14 @@ public struct LiveSculptPodCapsuleView: View {
                 .foregroundColor(podColor)
 
             Text(pod.name)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(tokens.displayFont(size: 11, weight: .bold))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: 2)
 
             Text(String(format: "sculptor.spanHeight".localized, Int(item.spanH)))
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                .font(tokens.monoFont(size: 9, weight: .semibold))
                 .foregroundColor(podColor)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1.5)
@@ -1408,7 +2109,7 @@ public struct LiveSculptPodCapsuleView: View {
 
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
-                    store.togglePodEnabled(id: pod.id)
+                    store.unmountPod(id: pod.id)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
@@ -1428,7 +2129,14 @@ public struct LiveSculptPodCapsuleView: View {
     /// Row 2: reorder, magnetic snap, fill-rail, page assignment, throw to the
     /// opposite rail.
     private var podActionRow: some View {
-        HStack(spacing: 4) {
+        let oppositeEdge: MountEdge = edge == .left ? .right : .left
+        let moveOtherLabel = String(
+            format: "help.moveOtherRail".localized,
+            pod.name,
+            SculptorPodContextMenu.railDirectionName(for: oppositeEdge)
+        )
+
+        return HStack(spacing: 4) {
             // Move Up
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
@@ -1437,11 +2145,13 @@ public struct LiveSculptPodCapsuleView: View {
                 }
             } label: {
                 Text("↑")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 9, weight: .bold))
                     .foregroundColor(tokens.hudPrimaryInk)
                     .frame(width: 18, height: 17)
-                    .background(tokens.controlElevatedFill)
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlElevatedFill)
+                    )
             }
             .buttonStyle(.tactile)
             .disabled(!store.canMovePod(id: pod.id, direction: .up))
@@ -1456,11 +2166,13 @@ public struct LiveSculptPodCapsuleView: View {
                 }
             } label: {
                 Text("↓")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 9, weight: .bold))
                     .foregroundColor(tokens.hudPrimaryInk)
                     .frame(width: 18, height: 17)
-                    .background(tokens.controlElevatedFill)
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlElevatedFill)
+                    )
             }
             .buttonStyle(.tactile)
             .disabled(!store.canMovePod(id: pod.id, direction: .down))
@@ -1476,10 +2188,13 @@ public struct LiveSculptPodCapsuleView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.down.to.line")
-                        .font(.system(size: 8.5))
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(accentInk)
                         .frame(width: 19, height: 17)
-                        .background(palette.primaryAccent.opacity(0.22))
-                        .cornerRadius(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.primaryAccent.opacity(0.22))
+                        )
                 }
                 .buttonStyle(.tactile)
                 .help("help.snapToPodAbove".localized)
@@ -1494,31 +2209,35 @@ public struct LiveSculptPodCapsuleView: View {
                 }
             } label: {
                 Text("↕")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(tokens.bodyFont(size: 9, weight: .bold))
                     .foregroundColor(podColor)
                     .frame(width: 18, height: 17)
-                    .background(podColor.opacity(0.18))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(podColor.opacity(0.18))
+                    )
             }
             .buttonStyle(.tactile)
             .help("help.expandRailSpace".localized)
             .accessibilityLabel("help.expandRailSpace".localized)
 
-            // Page Assignment Menu
+            // Page Assignment Menu (popover so it is never clipped by capsuleCard)
             let maxPage = max(pageCount, pod.pageIndex + 1)
             PurahDropdown(
-                entries: pageEntries(maxPage: maxPage),
-                presentation: .inline(expandsUpward: true),
+                entries: SculptorPodContextMenu.pageEntries(for: pod, maxPage: maxPage, store: store),
+                presentation: .popover(arrowEdge: edge == .left ? .trailing : .leading),
                 panelWidth: 150,
                 panelMaxHeight: 260
             ) {
                 Text("P\(pod.pageIndex + 1) ▾")
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(palette.primaryAccent)
+                    .font(tokens.monoFont(size: 8.5, weight: .bold))
+                    .foregroundColor(accentInk)
                     .padding(.horizontal, 4)
                     .frame(height: 17)
-                    .background(palette.primaryAccent.opacity(0.18))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.primaryAccent.opacity(0.18))
+                    )
             }
             .fixedSize()
             .help("help.moveToPage".localized)
@@ -1529,20 +2248,22 @@ public struct LiveSculptPodCapsuleView: View {
             // Throw to Opposite Rail
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
-                    store.movePod(id: pod.id, to: edge == .left ? .right : .left)
+                    store.movePod(id: pod.id, to: oppositeEdge)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
                 Text("⇄")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(palette.warningAccent)
+                    .font(tokens.bodyFont(size: 9, weight: .bold))
+                    .foregroundColor(warningInk)
                     .frame(width: 19, height: 17)
-                    .background(palette.warningAccent.opacity(0.18))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.warningAccent.opacity(0.18))
+                    )
             }
             .buttonStyle(.tactile)
-            .help(edge == .left ? "Throw to Right Rail" : "Throw to Left Rail")
-            .accessibilityLabel(edge == .left ? "Throw to Right Rail" : "Throw to Left Rail")
+            .help(moveOtherLabel)
+            .accessibilityLabel(moveOtherLabel)
         }
         .padding(.horizontal, 8)
         .padding(.top, 2)
@@ -1561,12 +2282,14 @@ public struct LiveSculptPodCapsuleView: View {
                     }
                 } label: {
                     Text("sculptor.splitEmoji".localized)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(tokens.warningAccent)
+                        .font(tokens.bodyFont(size: 8, weight: .bold))
+                        .foregroundColor(warningInk)
                         .padding(.horizontal, 4)
                         .frame(height: 17)
-                        .background(tokens.warningAccent.opacity(0.20))
-                        .cornerRadius(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.warningAccent.opacity(0.20))
+                        )
                 }
                 .buttonStyle(.tactile)
                 .fixedSize()
@@ -1582,12 +2305,14 @@ public struct LiveSculptPodCapsuleView: View {
                     }
                 } label: {
                     Text("sculptor.stackEmoji".localized)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(palette.primaryAccent)
+                        .font(tokens.bodyFont(size: 8, weight: .bold))
+                        .foregroundColor(accentInk)
                         .padding(.horizontal, 4)
                         .frame(height: 17)
-                        .background(palette.primaryAccent.opacity(0.18))
-                        .cornerRadius(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.primaryAccent.opacity(0.18))
+                        )
                 }
                 .buttonStyle(.tactile)
                 .fixedSize()
@@ -1609,12 +2334,14 @@ public struct LiveSculptPodCapsuleView: View {
                     }
                 } label: {
                     Text(isDecomp ? "onboarding.step2.capsuleButton.bar".localized : "onboarding.step2.capsuleButton.chips".localized)
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(isDecomp ? palette.primaryAccent : .secondary)
+                        .font(tokens.bodyFont(size: 8, weight: .bold))
+                        .foregroundColor(isDecomp ? accentInk : tokens.hudSecondaryInk)
                         .padding(.horizontal, 5)
                         .frame(height: 17)
-                        .background(isDecomp ? palette.primaryAccent.opacity(isDark ? 0.20 : 0.14) : tokens.controlFill)
-                        .cornerRadius(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(isDecomp ? tokens.primaryAccent.opacity(isDark ? 0.20 : 0.14) : tokens.controlFill)
+                        )
                 }
                 .buttonStyle(.tactile)
                 .fixedSize()
@@ -1642,38 +2369,11 @@ public struct LiveSculptPodCapsuleView: View {
         }
     }
 
-    private func pageEntries(maxPage: Int) -> [PurahDropdownEntry] {
-        var entries: [PurahDropdownEntry] = (0..<maxPage).map { pageIndex in
-            .item(PurahDropdownItem(
-                id: "page-\(pageIndex)",
-                title: "Page \(pageIndex + 1)",
-                isSelected: pod.pageIndex == pageIndex,
-                action: {
-                    withAnimation(PurahMotionPolicy.surface) {
-                        store.setPodPage(id: pod.id, pageIndex: pageIndex)
-                        store.triggerControlHaptic(.alignment)
-                    }
-                }
-            ))
-        }
-        entries.append(.separator("page-new"))
-        entries.append(.item(PurahDropdownItem(
-            id: "page-new-\(maxPage)",
-            title: "+ New Page (P\(maxPage + 1))",
-            showsCheckmark: false,
-            action: {
-                withAnimation(PurahMotionPolicy.surface) {
-                    store.setPodPage(id: pod.id, pageIndex: maxPage)
-                    store.triggerControlHaptic(.alignment)
-                }
-            }
-        )))
-        return entries
-    }
-
     @ViewBuilder
     private var onboardingDecomposeCallout: some View {
         let isDecomp = store.isPodDecomposed(pod.id)
+        let arrowFill = isDecomp ? palette.secondaryAccent : tokens.warningAccent
+        let heroFill = isDecomp ? tokens.successAccent : tokens.warningAccent
 
         VStack(spacing: 5) {
             // Animated Bouncing Arrow Badge Callout
@@ -1681,23 +2381,23 @@ public struct LiveSculptPodCapsuleView: View {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: 9.5, weight: .bold))
                 Text("onboarding.step2.arrowPrompt".localized)
-                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                    .font(tokens.displayFont(size: 9, weight: .heavy))
                     .lineLimit(1)
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: 9.5, weight: .bold))
             }
-            .foregroundColor(Color.slateInk)
+            .foregroundColor(arrowFill.contrastingSolidInk)
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
             .background(
                 Capsule()
-                    .fill(isDecomp ? palette.secondaryAccent : tokens.warningAccent)
+                    .fill(arrowFill)
             )
             .overlay(
                 Capsule()
                     .stroke(tokens.innerSpecularBorder, lineWidth: arrowBounce ? 1.8 : 0.8)
             )
-            .shadow(color: (isDecomp ? palette.secondaryAccent : tokens.warningAccent).opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 8 : 3)
+            .shadow(color: arrowFill.opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 8 : 3)
             .offset(y: arrowBounce ? 3 : -3)
             .padding(.top, 4)
 
@@ -1712,24 +2412,26 @@ public struct LiveSculptPodCapsuleView: View {
                     Image(systemName: isDecomp ? "rectangle.grid.1x2.fill" : "rectangle.portrait.fill")
                         .font(.system(size: 11, weight: .bold))
                     Text(isDecomp ? "onboarding.step2.heroButton.toBar".localized : "onboarding.step2.heroButton.toChips".localized)
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .font(tokens.displayFont(size: 10, weight: .heavy))
                         .lineLimit(1)
                 }
-                .foregroundColor(Color.slateInk)
+                .foregroundColor(heroFill.contrastingSolidInk)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isDecomp ? tokens.successAccent : tokens.warningAccent)
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(heroFill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                         .stroke(tokens.innerSpecularBorder, lineWidth: arrowBounce ? 2.2 : 1.0)
                 )
-                .shadow(color: (isDecomp ? tokens.successAccent : tokens.warningAccent).opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 10 : 4)
+                .shadow(color: heroFill.opacity(arrowBounce ? 0.9 : 0.4), radius: arrowBounce ? 10 : 4)
                 .scaleEffect(arrowBounce ? 1.04 : 0.98)
             }
             .buttonStyle(.tactile)
+            .help("help.toggleDecomposition".localized)
+            .accessibilityLabel("help.toggleDecomposition".localized)
             .padding(.horizontal, 10)
 
             if isDecomp {
@@ -1743,7 +2445,7 @@ public struct LiveSculptPodCapsuleView: View {
     private var onboardingSampleChips: some View {
         let subChips: [(String, String)] = {
             if pod.id == "vitals" {
-                return [("CPU", "24%"), ("RAM", "62%"), ("NET", "1.2 MB/s"), ("PWR", "98%")]
+                return [("cpu", "CPU 24%"), ("memorychip", "RAM 62%"), ("network", "1.2 MB/s"), ("battery.100", "PWR 98%")]
             } else if pod.id == "scripts" {
                 return [("bolt.fill", "Flush DNS"), ("trash", "Empty Trash"), ("moon", "Dark Mode"), ("arrow.clockwise", "Restart Dock")]
             } else if pod.id == "clipboard" {
@@ -1759,13 +2461,13 @@ public struct LiveSculptPodCapsuleView: View {
             ForEach(subChips, id: \.1) { chip in
                 HStack(spacing: 4) {
                     Image(systemName: chip.0)
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .font(.system(size: 8, weight: .bold))
                         .foregroundColor(podColor)
                     Text("·")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(tokens.bodyFont(size: 8, weight: .bold))
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.4))
                     Text(chip.1)
-                        .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                        .font(tokens.monoFont(size: 8, weight: .semibold))
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.9))
                     Spacer()
                     Image(systemName: "checkmark.circle.fill")
@@ -1775,10 +2477,10 @@ public struct LiveSculptPodCapsuleView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                         .fill(tokens.hudPrimaryInk.opacity(0.08))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                 .stroke(podColor.opacity(0.35), lineWidth: 0.5)
                         )
                 )
@@ -1788,26 +2490,55 @@ public struct LiveSculptPodCapsuleView: View {
         .padding(.top, 4)
     }
 
+    private func livePreviewChipTitles() -> [String] {
+        if let plugin = PluginRegistry.shared.plugin(for: pod.id) {
+            let previewContext = PurahPluginContext(
+                pod: pod,
+                edge: edge,
+                railWidth: CGFloat(store.railBarWidth),
+                slotHeight: max(CGFloat(item.spanH), 36.0),
+                drawerWidth: store.effectiveDrawerWidth(baseWidth: pod.drawerWidth, podId: pod.id),
+                isExpanded: false,
+                isPinned: false,
+                accentColor: podColor,
+                palette: palette,
+                store: store,
+                requestExpand: {},
+                requestDismiss: {},
+                togglePin: {},
+                alertStyle: .subtleGlow
+            )
+            let titles = plugin.steppedItems(context: previewContext)
+                .filter { !PurahPluginSubItem.isMoreItemsID($0.id) }
+                .map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !titles.isEmpty {
+                return Array(titles.prefix(3))
+            }
+        }
+        if pod.id == "vitals" { return ["CPU", "RAM", "PWR"] }
+        if pod.id == "scripts" { return ["RUN", "KILL", "CLEAN"] }
+        if pod.id == "clipboard" { return ["CLIP 1", "CLIP 2"] }
+        if pod.id == "ai" { return ["CHAT", "AGENT"] }
+        return [pod.name]
+    }
+
     private var decomposedChipPreview: some View {
-        let chips: [String] = {
-            if pod.id == "vitals" { return ["CPU", "RAM", "PWR", "DISK"] }
-            if pod.id == "scripts" { return ["RUN", "KILL", "CLEAN"] }
-            if pod.id == "clipboard" { return ["CLIP 1", "CLIP 2"] }
-            if pod.id == "ai" { return ["CHAT", "AGENT"] }
-            return ["CHIP 1", "CHIP 2"]
-        }()
+        let chips = livePreviewChipTitles()
         return HStack(spacing: 3) {
-            ForEach(chips, id: \.self) { chip in
+            ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
                 Text(chip)
-                    .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 7.5, weight: .bold))
                     .foregroundColor(podColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1.5)
                     .background(
-                        RoundedRectangle(cornerRadius: 3)
+                        RoundedRectangle(cornerRadius: min(controlRadius, 3.5), style: .continuous)
                             .fill(podColor.opacity(0.20))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 3)
+                                RoundedRectangle(cornerRadius: min(controlRadius, 3.5), style: .continuous)
                                     .stroke(podColor.opacity(0.5), lineWidth: 0.5)
                             )
                     )
@@ -1817,34 +2548,24 @@ public struct LiveSculptPodCapsuleView: View {
         .padding(.top, 2)
     }
 
-    private func podMoveGesture(safeTotalH: Double) -> some Gesture {
+    private func podMoveGesture() -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { value in
-                if moveInitialStart == nil {
-                    moveInitialStart = item.startY / safeTotalH
-                    lastMoveHapticStep = 0
+                if !isMovingPod {
+                    isMovingPod = true
+                    NSCursor.closedHand.set()
                 }
-                dragVisualOffsetY = value.translation.height
-                let deltaY = Double(value.translation.height)
-                let step = Int(deltaY / 24.0)
-                if step != lastMoveHapticStep {
-                    lastMoveHapticStep = step
-                    store.triggerControlHaptic(.alignment)
-                }
-                let baseStart = moveInitialStart ?? (item.startY / safeTotalH)
-                onDragMoveChanged(value.translation.height, baseStart)
+                dragVisualOffsetY = onDragMoveChanged(value.translation.height)
             }
             .onEnded { value in
-                let baseStart = moveInitialStart ?? (item.startY / safeTotalH)
+                isMovingPod = false
                 dragVisualOffsetY = 0.0
-                moveInitialStart = nil
-                lastMoveHapticStep = 0
-                onDragMoveEnded(value.translation.height, baseStart)
+                (isBodyHovered ? NSCursor.openHand : NSCursor.arrow).set()
+                onDragMoveEnded(value.translation.height)
             }
     }
 
-    /// Bottom Resize Grip Bar (12pt tall, global coordinate space to prevent
-    /// local feedback loop).
+    /// Bottom Resize Grip Bar (12pt tall, wired to `sculptResizeCluster`).
     private func podResizeGrip(safeTotalH: Double) -> some View {
         ZStack {
             Rectangle()
@@ -1860,13 +2581,20 @@ public struct LiveSculptPodCapsuleView: View {
         .contentShape(Rectangle())
         .onHover { hovering in
             isResizeHovered = hovering
+            if hovering {
+                NSCursor.resizeUpDown.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
+        .onDisappear {
+            NSCursor.arrow.set()
         }
         .highPriorityGesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
-                    if resizeInitialLength == nil {
-                        resizeInitialLength = Double(item.spanH) / safeTotalH
-                        resizeInitialStart = item.startY / safeTotalH
+                    if resizeInitialVisualSpan == nil {
+                        resizeInitialVisualSpan = item.spanH
                         lastResizeHapticStep = 0
                     }
                     let deltaY = Double(value.translation.height)
@@ -1875,20 +2603,15 @@ public struct LiveSculptPodCapsuleView: View {
                         lastResizeHapticStep = step
                         store.triggerControlHaptic(.alignment)
                     }
-                    let baseLength = resizeInitialLength ?? (Double(item.spanH) / safeTotalH)
-                    let baseStart = resizeInitialStart ?? pod.range.start
-                    let minAllowedRatio = max(48.0 / safeTotalH, 0.05)
-                    let rawLength = baseLength + (deltaY / safeTotalH)
-                    let maxLegalLength = max(0.98 - baseStart, minAllowedRatio)
-                    let clampedLength = min(max(rawLength, minAllowedRatio), maxLegalLength)
-                    store.updatePodRange(
-                        id: pod.id,
-                        newRange: NormalizedRange(start: baseStart, length: clampedLength)
+                    let baseSpan = resizeInitialVisualSpan ?? item.spanH
+                    store.sculptResizeCluster(
+                        anchorPodId: pod.id,
+                        desiredVisualSpan: baseSpan + deltaY,
+                        totalHeight: safeTotalH
                     )
                 }
                 .onEnded { _ in
-                    resizeInitialLength = nil
-                    resizeInitialStart = nil
+                    resizeInitialVisualSpan = nil
                     lastResizeHapticStep = 0
                 }
         )
@@ -1901,35 +2624,35 @@ public struct LiveSculptPodCapsuleView: View {
     private var statusBadge: some View {
         if isStackTargetHighlighted {
             Text("sculptor.stackHint".localized)
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundColor(tokens.warningAccent.highContrastInk)
+                .font(tokens.displayFont(size: 9.5, weight: .bold))
+                .foregroundColor(tokens.warningAccent.contrastingSolidInk)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
                 .background(Capsule().fill(tokens.warningAccent))
                 .shadow(color: tokens.contactShadow, radius: 5)
         } else if onboardingStackRole == .target {
             Text("onboarding.step3.targetBadge".localized)
-                .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                .foregroundColor(tokens.warningAccent.highContrastInk)
+                .font(tokens.displayFont(size: 8.5, weight: .bold))
+                .foregroundColor(tokens.warningAccent.contrastingSolidInk)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(tokens.warningAccent))
                 .shadow(color: tokens.contactShadow, radius: 5)
         } else if onboardingStackRole == .source {
             Text("onboarding.step3.sourceBadge".localized)
-                .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                .font(tokens.displayFont(size: 8.5, weight: .bold))
+                .foregroundColor(tokens.primaryAccent.contrastingSolidInk)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(palette.primaryAccent))
+                .background(Capsule().fill(tokens.primaryAccent))
                 .shadow(color: tokens.contactShadow, radius: 5)
         } else if store.isOnboardingGuideActive && store.onboardingStep == .coreGrammar && store.onboardingActiveGrammarSubstep == "decompose" && (pod.id == "vitals" || pod.id == "scripts") {
             Text("onboarding.step2.capsuleCallout".localized)
-                .font(.system(size: 8, weight: .bold, design: .rounded))
-                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                .font(tokens.displayFont(size: 8, weight: .bold))
+                .foregroundColor(tokens.primaryAccent.contrastingSolidInk)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
-                .background(Capsule().fill(palette.primaryAccent))
+                .background(Capsule().fill(tokens.primaryAccent))
                 .shadow(color: tokens.contactShadow, radius: 4)
         }
     }

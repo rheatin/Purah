@@ -197,7 +197,8 @@ struct LocalizationTests {
             // +2: vitals.power.chargeAlert.pill and vitals.settings.hardwareControl.subtitle.fanOnly for Macs with read-only SMC charge-limit keys.
             // +12: Quick Notes Markdown table micro-toolbar & context menu actions (row/column insert, delete, alignment, new column header).
             // +2: pinned hover preview MD/RAW toggle tooltips (clipboard.preview.showMarkdown, clipboard.preview.showRaw).
-            .traditionalChinese: 1284
+            // +19: Live Rail Sculptor dock preview/revert/tooltips, rail occupancy badge, localized page/rail labels, and pod context menu actions.
+            .traditionalChinese: 1303
         ]
 
         for (language, expected) in pinnedCoverage {
