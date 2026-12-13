@@ -28,7 +28,7 @@ public enum SteppedSlotHitResolution: Equatable, Sendable {
 /// Single spatial seam for rail geometry, stepped-chip slicing, sculptor
 /// clusters, page portals, and hit-testing across `PurahCore`, `PurahUI`, and `PurahApp`.
 public enum RailSpatialEngine {
-    public static let sculptorStripWidth: CGFloat = 215.0
+    public static let sculptorStripWidth: CGFloat = 210.0
 
     public static func isPointInsideSculptorStrip(
         _ point: CGPoint,

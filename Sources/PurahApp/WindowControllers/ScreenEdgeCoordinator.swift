@@ -43,6 +43,7 @@ public final class ScreenEdgeCoordinator {
     private var rightRailWindow: AmbientRailWindow?
     private var sculptorDockWindow: NSPanel?
     private var sculptorDockMeasuredHeight: CGFloat = 0
+    private var sculptorDockWasOnboarding: Bool = false
     public private(set) var activeScreen: NSScreen?
     public private(set) var isFrozen: Bool = false
     private var isDismissingEdge: [MountEdge: Bool] = [:]
@@ -109,6 +110,12 @@ public final class ScreenEdgeCoordinator {
         self.activeScreen = screen
         leftRailWindow?.relocate(to: screen)
         rightRailWindow?.relocate(to: screen)
+        if let panel = sculptorDockWindow, store.isLiveRailEditingMode {
+            let targetHeight = sculptorDockMeasuredHeight > 0
+                ? clampedSculptorDockHeight(sculptorDockMeasuredHeight, visibleRect: screen.visibleFrame)
+                : panel.frame.height
+            panel.setFrame(sculptorDockFrame(for: screen, height: targetHeight), display: true)
+        }
     }
 
     public func rebuildWindows() {
@@ -171,13 +178,15 @@ public final class ScreenEdgeCoordinator {
 
         if isLiveEditing {
             let visibleRect = screen.visibleFrame
-            let dockWidth: CGFloat = store.isOnboardingGuideActive ? 760 : 720
-            let dockHeight: CGFloat = store.isOnboardingGuideActive ? 430 : 96
-            let dockX = visibleRect.midX - (dockWidth * 0.5)
-            let dockY = store.isOnboardingGuideActive
-                ? max(visibleRect.midY - (dockHeight * 0.5), visibleRect.minY + 20)
-                : visibleRect.maxY - dockHeight - 14
-            let dockFrame = NSRect(x: dockX, y: dockY, width: dockWidth, height: dockHeight)
+            if sculptorDockWasOnboarding != store.isOnboardingGuideActive {
+                sculptorDockMeasuredHeight = 0
+                sculptorDockWasOnboarding = store.isOnboardingGuideActive
+            }
+            let defaultDockHeight: CGFloat = store.isOnboardingGuideActive ? 430 : 96
+            let dockHeight: CGFloat = sculptorDockMeasuredHeight > 0
+                ? clampedSculptorDockHeight(sculptorDockMeasuredHeight, visibleRect: visibleRect)
+                : defaultDockHeight
+            let dockFrame = sculptorDockFrame(for: screen, height: dockHeight)
 
             if let existingDock = sculptorDockWindow {
                 existingDock.setFrame(dockFrame, display: true)
@@ -192,6 +201,8 @@ public final class ScreenEdgeCoordinator {
         } else {
             sculptorDockWindow?.orderOut(nil)
             sculptorDockWindow = nil
+            sculptorDockMeasuredHeight = 0
+            sculptorDockWasOnboarding = false
         }
 
         if isFrozen {
@@ -202,9 +213,24 @@ public final class ScreenEdgeCoordinator {
         }
     }
 
-    /// The guide dock is content-sized. The SwiftUI view measures its own
-    /// ideal height (it is vertically `fixedSize` while the guide is active)
-    /// and this keeps the AppKit panel — and its top edge — in step with it.
+    private func clampedSculptorDockHeight(_ contentHeight: CGFloat, visibleRect: NSRect) -> CGFloat {
+        if store.isOnboardingGuideActive {
+            return max(min(contentHeight, visibleRect.height - 60), 140)
+        }
+        return max(min(contentHeight, min(visibleRect.height - 60, 180)), 56)
+    }
+
+    private func sculptorDockFrame(for screen: NSScreen, height: CGFloat) -> NSRect {
+        let visibleRect = screen.visibleFrame
+        let dockWidth: CGFloat = store.isOnboardingGuideActive ? 760 : 720
+        let dockX = visibleRect.midX - (dockWidth * 0.5)
+        let dockY = visibleRect.maxY - height - 14
+        return NSRect(x: dockX, y: dockY, width: dockWidth, height: height)
+    }
+
+    /// Both the onboarding guide dock and the normal Sculptor dock are
+    /// content-sized. The SwiftUI view measures its own ideal height and this
+    /// keeps the AppKit panel — and its top edge — in step with it.
     ///
     /// The measurement is the truth: compare it against the panel's actual
     /// frame rather than a memo of the last value. The memo used to stand in
@@ -212,22 +238,18 @@ public final class ScreenEdgeCoordinator {
     /// a stale memo (or arrived while `rebuildWindows` was mid-flight) never
     /// reached the window.
     private func applySculptorDockContentHeight(_ contentHeight: CGFloat) {
-        guard store.isLiveRailEditingMode, store.isOnboardingGuideActive else { return }
+        guard store.isLiveRailEditingMode else { return }
         guard let screen = activeScreen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let visibleRect = screen.visibleFrame
-        let clampedHeight = max(min(contentHeight, visibleRect.height - 60), 140)
+        let clampedHeight = clampedSculptorDockHeight(contentHeight, visibleRect: visibleRect)
         sculptorDockMeasuredHeight = clampedHeight
         guard let panel = sculptorDockWindow else { return }
-        let dockWidth: CGFloat = 760
-        let dockX = visibleRect.midX - (dockWidth * 0.5)
-        let dockY = visibleRect.maxY - clampedHeight - 14
-        guard abs(panel.frame.height - clampedHeight) > 0.01
-            || abs(panel.frame.origin.y - dockY) > 0.01
-            || abs(panel.frame.origin.x - dockX) > 0.01 else { return }
-        panel.setFrame(
-            NSRect(x: dockX, y: dockY, width: dockWidth, height: clampedHeight),
-            display: true
-        )
+        let targetFrame = sculptorDockFrame(for: screen, height: clampedHeight)
+        guard abs(panel.frame.height - targetFrame.height) > 0.01
+            || abs(panel.frame.origin.y - targetFrame.origin.y) > 0.01
+            || abs(panel.frame.origin.x - targetFrame.origin.x) > 0.01
+            || abs(panel.frame.width - targetFrame.width) > 0.01 else { return }
+        panel.setFrame(targetFrame, display: true)
     }
 
     public func setFrozen(_ isFrozen: Bool) {

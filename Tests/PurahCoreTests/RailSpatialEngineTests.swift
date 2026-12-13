@@ -7,13 +7,14 @@ import CoreGraphics
 @Suite("Rail Spatial Engine Tests")
 struct RailSpatialEngineTests {
 
-    @Test("Sculptor strip hit zone stays flush to each screen edge")
+    @Test("Sculptor strip hit zone stays flush to each screen edge at exact 210pt width")
     func testSculptorStripBounds() {
+        #expect(RailSpatialEngine.sculptorStripWidth == 210.0)
         let bounds = CGRect(x: 0, y: 0, width: 580, height: 900)
-        #expect(RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 100, y: 400), bounds: bounds, edge: .left))
-        #expect(!RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 260, y: 400), bounds: bounds, edge: .left))
-        #expect(RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 500, y: 400), bounds: bounds, edge: .right))
-        #expect(!RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 300, y: 400), bounds: bounds, edge: .right))
+        #expect(RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 210, y: 400), bounds: bounds, edge: .left))
+        #expect(!RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 211, y: 400), bounds: bounds, edge: .left))
+        #expect(RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 370, y: 400), bounds: bounds, edge: .right))
+        #expect(!RailSpatialEngine.isPointInsideSculptorStrip(CGPoint(x: 369, y: 400), bounds: bounds, edge: .right))
     }
 
     @Test("Page portal hit zone activates only when multiple pages exist and within top/bottom portal bands")

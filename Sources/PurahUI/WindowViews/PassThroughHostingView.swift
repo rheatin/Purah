@@ -276,8 +276,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         }
         let winPoint = event.locationInWindow
         if isSculptStripMode {
-            let isInsideSculptStrip = RailSpatialEngine.isPointInsideSculptorStrip(winPoint, bounds: bounds, edge: edge)
-            if isInsideSculptStrip {
+            if isPointInSculptInteractiveRegion(winPoint) {
                 setPanelIgnoresMouseEvents(false, at: winPoint)
                 super.scrollWheel(with: event)
             } else {
@@ -301,6 +300,15 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             return
         }
         let winPoint = event.locationInWindow
+        if isSculptStripMode {
+            if isPointInSculptInteractiveRegion(winPoint) {
+                setPanelIgnoresMouseEvents(false, at: winPoint)
+                super.rightMouseDown(with: event)
+            } else {
+                setPanelIgnoresMouseEvents(true)
+            }
+            return
+        }
         if isPointInInteractiveDrawer(winPoint) {
             super.rightMouseDown(with: event)
         } else {
@@ -325,6 +333,19 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             && !store.isOnboardingGuideShowingAmbientRail
     }
 
+    private func isPointInSculptInteractiveRegion(_ point: NSPoint) -> Bool {
+        if RailSpatialEngine.isPointInsideSculptorStrip(point, bounds: bounds, edge: edge) {
+            return true
+        }
+        if store.activeDropdownScreenFrame != nil {
+            updateCacheIfNeeded()
+            if cache.cachedDropdownWindowFrame?.contains(point) == true {
+                return true
+            }
+        }
+        return false
+    }
+
     public override func mouseMoved(with event: NSEvent) {
         if !isHostHoverPrimed {
             primeHoverTrackingIfNeeded(at: event.locationInWindow)
@@ -344,9 +365,9 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
 
         let winPoint = event.locationInWindow
         if isSculptStripMode {
-            let isInsideSculptStrip = RailSpatialEngine.isPointInsideSculptorStrip(winPoint, bounds: bounds, edge: edge)
-            setPanelIgnoresMouseEvents(!isInsideSculptStrip, at: winPoint)
-            if isInsideSculptStrip, !isHostHoverPrimed {
+            let isInsideInteractive = isPointInSculptInteractiveRegion(winPoint)
+            setPanelIgnoresMouseEvents(!isInsideInteractive, at: winPoint)
+            if isInsideInteractive, !isHostHoverPrimed {
                 primeHoverTrackingIfNeeded(at: winPoint)
             }
             return
@@ -378,7 +399,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         if let win = self.window, win.frame.contains(mouseLoc) {
             let winPoint = win.convertPoint(fromScreen: mouseLoc)
             if isSculptStripMode {
-                if RailSpatialEngine.isPointInsideSculptorStrip(winPoint, bounds: bounds, edge: edge) {
+                if isPointInSculptInteractiveRegion(winPoint) {
                     return
                 }
             } else {
@@ -401,7 +422,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         guard !store.isRailsFrozen else { return nil }
         let bounds = self.bounds
         if isSculptStripMode {
-            if RailSpatialEngine.isPointInsideSculptorStrip(point, bounds: bounds, edge: edge) {
+            if isPointInSculptInteractiveRegion(point) {
                 setPanelIgnoresMouseEvents(false)
                 return super.hitTest(point)
             }

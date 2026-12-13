@@ -923,4 +923,78 @@ struct EdgeTriggerIntentTests {
         monitor.processDragLocation(edgePoint, now: reentry.addingTimeInterval(0.250))
         #expect(store.activeDrawerPodId == "shelf")
     }
+
+    @Test("Global Esc dismisses context menu first, then exits Sculptor Mode reliably")
+    @MainActor
+    func testEscapeDismissesContextMenuBeforeExitingSculptorMode() {
+        let suiteName = TestDefaults.uniqueName("EdgeEscSculptor")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let monitor = EdgeMouseMonitor(store: store)
+
+        store.setLiveRailEditingMode(true)
+        #expect(store.isLiveRailEditingMode)
+
+        var dismissedMenu = false
+        store.activeContextMenuScreenFrame = CGRect(x: 100, y: 200, width: 180, height: 140)
+        store.onDismissContextMenu = {
+            dismissedMenu = true
+            store.activeContextMenuScreenFrame = nil
+        }
+
+        // First Esc dismisses context menu without leaving Sculptor Mode
+        #expect(monitor.handleEscapeKey() == true)
+        #expect(dismissedMenu == true)
+        #expect(store.isLiveRailEditingMode == true)
+
+        // Second Esc exits Sculptor Mode
+        #expect(monitor.handleEscapeKey() == true)
+        #expect(store.isLiveRailEditingMode == false)
+    }
+
+    @Test("Sculptor click-through restores interactivity when re-entering 210pt strip or dropdown/menu")
+    @MainActor
+    func testSculptorClickThroughRecoversOnReentry() {
+        let suiteName = TestDefaults.uniqueName("EdgeSculptorClickThrough")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+
+        let coordinator = ScreenEdgeCoordinator(store: store)
+        let monitor = EdgeMouseMonitor(store: store, coordinator: coordinator)
+        let visibleRect = coordinator.activeScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        monitor.customTargetVisibleRect = visibleRect
+
+        store.setLiveRailEditingMode(true)
+        coordinator.rebuildWindows()
+        defer {
+            store.setLiveRailEditingMode(false)
+            coordinator.rebuildWindows()
+        }
+
+        let midY = visibleRect.midY
+
+        // 1. Cursor in transparent 210..580pt region -> both rails click-through (not interactive)
+        monitor.processMouse(point: NSPoint(x: visibleRect.minX + 300, y: midY))
+        #expect(!coordinator.isCanvasInteractive(for: .left))
+        #expect(!coordinator.isCanvasInteractive(for: .right))
+        #expect(store.activeDrawerPodId == nil)
+
+        // 2. Re-enter left 210pt strip -> left immediately becomes interactive, right stays click-through
+        monitor.processMouse(point: NSPoint(x: visibleRect.minX + 120, y: midY))
+        #expect(coordinator.isCanvasInteractive(for: .left))
+        #expect(!coordinator.isCanvasInteractive(for: .right))
+        #expect(store.activeDrawerPodId == nil)
+
+        // 3. Move back to transparent overhang at 211pt -> immediately click-through again
+        monitor.processMouse(point: NSPoint(x: visibleRect.minX + 211, y: midY))
+        #expect(!coordinator.isCanvasInteractive(for: .left))
+
+        // 4. Open inline dropdown protruding past 210pt -> stays interactive inside dropdown frame
+        store.activeDropdownScreenFrame = CGRect(x: visibleRect.minX + 205, y: midY - 20, width: 140, height: 80)
+        monitor.processMouse(point: NSPoint(x: visibleRect.minX + 250, y: midY))
+        #expect(coordinator.isCanvasInteractive(for: .left))
+        store.activeDropdownScreenFrame = nil
+    }
 }

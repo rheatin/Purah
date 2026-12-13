@@ -245,39 +245,48 @@ public final class EdgeMouseMonitor {
         }
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
-            let hasActiveOrPendingDrawer = self.store.activeDrawerPodId != nil
-                || self.store.activeDrawerItemId != nil
-                || self.store.isPendingDrawerActivation(on: .left)
-                || self.store.isPendingDrawerActivation(on: .right)
-            if event.keyCode == 53 && hasActiveOrPendingDrawer {
-                let responderType = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
-                if !responderType.contains("Terminal") {
-                    withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
-                        self.store.dismissActiveDrawer()
-                    }
-                    return nil
-                }
+            if event.keyCode == 53, self.handleEscapeKey() {
+                return nil
             }
             return event
         }
         globalKeyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return }
-            let hasActiveOrPendingDrawer = self.store.activeDrawerPodId != nil
-                || self.store.activeDrawerItemId != nil
-                || self.store.isPendingDrawerActivation(on: .left)
-                || self.store.isPendingDrawerActivation(on: .right)
-            if event.keyCode == 53 && hasActiveOrPendingDrawer {
-                let responderType = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
-                if !responderType.contains("Terminal") {
-                    Task { @MainActor [weak self] in
-                        withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
-                            self?.store.dismissActiveDrawer()
-                        }
-                    }
+            if event.keyCode == 53 {
+                Task { @MainActor [weak self] in
+                    _ = self?.handleEscapeKey()
                 }
             }
         }
         updateEventTapState()
+    }
+
+    /// Handles Escape (`keyCode == 53`) across both local and global key monitors.
+    /// Priority: open context menu -> Live Rail Sculptor Mode -> active/pending drawer.
+    @discardableResult
+    public func handleEscapeKey() -> Bool {
+        if store.activeContextMenuScreenFrame != nil {
+            store.onDismissContextMenu?()
+            return true
+        }
+        if store.isLiveRailEditingMode {
+            store.setLiveRailEditingMode(false)
+            return true
+        }
+        let hasActiveOrPendingDrawer = store.activeDrawerPodId != nil
+            || store.activeDrawerItemId != nil
+            || store.isPendingDrawerActivation(on: .left)
+            || store.isPendingDrawerActivation(on: .right)
+        if hasActiveOrPendingDrawer {
+            let responderType = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
+            if !responderType.contains("Terminal") {
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
+                    store.dismissActiveDrawer()
+                }
+                return true
+            }
+        }
+        return false
     }
 
     /// Keeps the rail awake while a drag session passes over it.
@@ -832,9 +841,34 @@ public final class EdgeMouseMonitor {
         now: Date = Date(),
         customVelocity: CGPoint? = nil
     ) {
-        guard !isFrozen, !store.isRailsFrozen,
-              (!store.isLiveRailEditingMode || store.isRehearsingBreathingInSculptor || store.isOnboardingGuideShowingAmbientRail) else { return }
+        guard !isFrozen, !store.isRailsFrozen else { return }
         guard !isMenuTracking else { return }
+
+        let isSculptingRails = store.isLiveRailEditingMode
+            && !store.isRehearsingBreathingInSculptor
+            && !store.isOnboardingGuideShowingAmbientRail
+        if isSculptingRails {
+            // Keep the 210..580pt transparent area click-through while guaranteeing
+            // re-entering either 210pt sculptor strip (or an open dropdown/context menu)
+            // immediately restores interactivity, without triggering hover drawers.
+            coordinator?.updateActiveScreenIfNeeded(for: point)
+            let screen = coordinator?.targetScreen(for: point) ?? NSScreen.main ?? NSScreen.screens.first
+            let visibleRect = customTargetVisibleRect ?? screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let isInVerticalBounds = point.y >= visibleRect.minY && point.y <= visibleRect.maxY
+            let maxCanvasW = AmbientRailWindow.maxCanvasWidth
+            let inDropdown = store.activeDropdownScreenFrame?.contains(point) == true
+            let inContextMenu = store.activeContextMenuScreenFrame?.contains(point) == true
+            for edge in [MountEdge.left, .right] {
+                let windowMinX = (edge == .right) ? (visibleRect.maxX - maxCanvasW) : visibleRect.minX
+                let windowBounds = CGRect(x: 0, y: 0, width: maxCanvasW, height: visibleRect.height)
+                let winPoint = CGPoint(x: point.x - windowMinX, y: point.y - visibleRect.minY)
+                let inStrip = isInVerticalBounds
+                    && winPoint.x >= 0 && winPoint.x <= maxCanvasW
+                    && RailSpatialEngine.isPointInsideSculptorStrip(winPoint, bounds: windowBounds, edge: edge)
+                coordinator?.setInteractive(inStrip || inDropdown || inContextMenu, for: edge)
+            }
+            return
+        }
 
         // A drag that ends outside this app's sight leaves `isDraggingFromDrawer` set, and the
         // guard below then refuses to open a drawer for the rest of the session — both rails
