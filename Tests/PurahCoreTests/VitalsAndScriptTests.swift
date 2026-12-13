@@ -1021,6 +1021,7 @@ struct VitalsAndScriptTests {
             if store.pods[idx].id != "scripts" { store.pods[idx].isEnabled = false }
         }
         store.mountPod(id: "scripts", to: .left)
+        store.updatePodRange(id: "scripts", newRange: NormalizedRange(start: 0.30, length: 0.35))
         store._isScriptsDecomposed = true
         let actions = store.scriptsEnabledActions
         guard actions.count >= 2 else { return }
