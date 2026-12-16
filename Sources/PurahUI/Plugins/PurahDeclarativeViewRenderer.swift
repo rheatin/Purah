@@ -1,5 +1,6 @@
 // Sources/PurahUI/Plugins/PurahDeclarativeViewRenderer.swift
 import SwiftUI
+import AppKit
 import PurahCore
 
 /// Renders a typed `PurahDeclarativeNode` tree into theme-adapted native
@@ -13,7 +14,11 @@ public struct PurahDeclarativeViewRenderer: View {
     /// Optional accent override (e.g. user-selected custom pod color or live telemetry tint).
     /// When `nil`, the renderer resolves `tokens.primaryAccent` live on every theme switch.
     public let accentColor: Color?
+    public let pluginDirectoryURL: URL?
+    public let allowedURLSchemes: [String]
     public let onAction: (String) -> Void
+    public let onValueAction: ((String, String) -> Void)?
+    public let onOpenURL: ((URL) -> Void)?
     public let onRetry: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -22,13 +27,21 @@ public struct PurahDeclarativeViewRenderer: View {
         node: PurahDeclarativeNode?,
         runtimeState: PurahJSPluginRuntimeState = .ready,
         accentColor: Color? = nil,
+        pluginDirectoryURL: URL? = nil,
+        allowedURLSchemes: [String] = [],
         onAction: @escaping (String) -> Void = { _ in },
+        onValueAction: ((String, String) -> Void)? = nil,
+        onOpenURL: ((URL) -> Void)? = nil,
         onRetry: (() -> Void)? = nil
     ) {
         self.node = node
         self.runtimeState = runtimeState
         self.accentColor = accentColor
+        self.pluginDirectoryURL = pluginDirectoryURL
+        self.allowedURLSchemes = allowedURLSchemes
         self.onAction = onAction
+        self.onValueAction = onValueAction
+        self.onOpenURL = onOpenURL
         self.onRetry = onRetry
     }
 
@@ -51,7 +64,11 @@ public struct PurahDeclarativeViewRenderer: View {
                 PurahDeclarativeNodeView(
                     node: node,
                     accentColor: liveAccent,
-                    onAction: onAction
+                    pluginDirectoryURL: pluginDirectoryURL,
+                    allowedURLSchemes: allowedURLSchemes,
+                    onAction: onAction,
+                    onValueAction: onValueAction ?? { id, _ in onAction(id) },
+                    onOpenURL: onOpenURL
                 )
             } else {
                 emptyStateCard(tokens: currentTokens)
@@ -119,7 +136,11 @@ public struct PurahDeclarativeViewRenderer: View {
 private struct PurahDeclarativeNodeView: View {
     let node: PurahDeclarativeNode
     let accentColor: Color
+    let pluginDirectoryURL: URL?
+    let allowedURLSchemes: [String]
     let onAction: (String) -> Void
+    let onValueAction: (String, String) -> Void
+    let onOpenURL: ((URL) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -129,19 +150,31 @@ private struct PurahDeclarativeNodeView: View {
         return ThemeManager.shared.surfaceTokens(for: colorScheme)
     }
 
+    private func childView(for child: PurahDeclarativeNode) -> PurahDeclarativeNodeView {
+        PurahDeclarativeNodeView(
+            node: child,
+            accentColor: accentColor,
+            pluginDirectoryURL: pluginDirectoryURL,
+            allowedURLSchemes: allowedURLSchemes,
+            onAction: onAction,
+            onValueAction: onValueAction,
+            onOpenURL: onOpenURL
+        )
+    }
+
     var body: some View {
         switch node {
         case .vstack(let spacing, let alignment, let children):
             VStack(alignment: resolveHorizontalAlignment(alignment), spacing: CGFloat(spacing ?? 8)) {
                 ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-                    PurahDeclarativeNodeView(node: child, accentColor: accentColor, onAction: onAction)
+                    childView(for: child)
                 }
             }
 
         case .hstack(let spacing, let alignment, let children):
             HStack(alignment: resolveVerticalAlignment(alignment), spacing: CGFloat(spacing ?? 8)) {
                 ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-                    PurahDeclarativeNodeView(node: child, accentColor: accentColor, onAction: onAction)
+                    childView(for: child)
                 }
             }
 
@@ -210,6 +243,73 @@ private struct PurahDeclarativeNodeView: View {
                 }
             }
 
+        case .textField(let id, let value, let placeholder, let label, let submitActionId):
+            PurahDeclarativeTextFieldView(
+                id: id,
+                value: value,
+                placeholder: placeholder,
+                label: label,
+                submitActionId: submitActionId,
+                accentColor: accentColor,
+                onValueAction: onValueAction
+            )
+
+        case .toggle(let id, let title, let subtitle, let isOn, let tone, let colorHex):
+            renderToggle(
+                id: id,
+                title: title,
+                subtitle: subtitle,
+                isOn: isOn,
+                tone: tone,
+                colorHex: colorHex
+            )
+
+        case .slider(let id, let title, let value, let minVal, let maxVal, let step, let trailing, let tone, let colorHex):
+            renderRangeControl(
+                id: id,
+                title: title,
+                value: value,
+                minVal: minVal,
+                maxVal: maxVal,
+                step: step,
+                trailing: trailing,
+                tone: tone,
+                colorHex: colorHex
+            )
+
+        case .picker(let id, let title, let selectedId, let options, let help):
+            renderPicker(
+                id: id,
+                title: title,
+                selectedId: selectedId,
+                options: options,
+                help: help
+            )
+
+        case .image(let systemIcon, let assetPath, let width, let height, let tone, let colorHex, let accessibilityLabel):
+            renderImage(
+                systemIcon: systemIcon,
+                assetPath: assetPath,
+                width: width,
+                height: height,
+                tone: tone,
+                colorHex: colorHex,
+                accessibilityLabel: accessibilityLabel
+            )
+
+        case .markdown(let text, let tone, let colorHex, let lineLimit):
+            renderMarkdown(text: text, tone: tone, colorHex: colorHex, lineLimit: lineLimit)
+
+        case .link(let title, let url, let systemIcon, let tone, let colorHex, let help):
+            renderLink(
+                title: title,
+                url: url,
+                systemIcon: systemIcon,
+                tone: tone,
+                colorHex: colorHex,
+                help: help
+            )
+
         case .divider:
             Rectangle()
                 .fill(tokens.hairlineBorder)
@@ -244,7 +344,7 @@ private struct PurahDeclarativeNodeView: View {
             }
 
             ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-                PurahDeclarativeNodeView(node: child, accentColor: accentColor, onAction: onAction)
+                childView(for: child)
             }
         }
         .padding(.horizontal, 10)
@@ -654,6 +754,372 @@ private struct PurahDeclarativeNodeView: View {
         }
     }
 
+    private func renderToggle(
+        id: String,
+        title: String,
+        subtitle: String?,
+        isOn: Bool,
+        tone: PurahDeclarativeNode.Tone?,
+        colorHex: String?
+    ) -> some View {
+        let currentTokens = tokens
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(currentTokens.bodyFont(size: 11, weight: .medium))
+                    .foregroundColor(currentTokens.hudPrimaryInk)
+                    .lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(currentTokens.bodyFont(size: 9.5, weight: .regular))
+                        .foregroundColor(currentTokens.hudSecondaryInk)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 6)
+            Toggle("", isOn: Binding(
+                get: { isOn },
+                set: { newVal in
+                    onValueAction(id, newVal ? "true" : "false")
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .labelsHidden()
+            .tint(tint)
+            .accessibilityLabel(PurahA11y.rowLabel(title, detail: subtitle))
+            .help(subtitle ?? title)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func renderRangeControl(
+        id: String,
+        title: String,
+        value: Double,
+        minVal: Double,
+        maxVal: Double,
+        step: Double?,
+        trailing: String?,
+        tone: PurahDeclarativeNode.Tone?,
+        colorHex: String?
+    ) -> some View {
+        let currentTokens = tokens
+        let safeMin = minVal.isFinite ? minVal : 0.0
+        let safeMax = (maxVal.isFinite && maxVal > safeMin) ? maxVal : (safeMin + 1.0)
+        let clamped = Swift.min(Swift.max(value.isFinite ? value : safeMin, safeMin), safeMax)
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        let badge = trailing ?? String(format: "%.2g", clamped)
+        let binding = Binding<Double>(
+            get: { clamped },
+            set: { newVal in
+                onValueAction(id, String(newVal))
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(currentTokens.bodyFont(size: 10.5, weight: .medium))
+                    .foregroundColor(currentTokens.hudPrimaryInk)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(badge)
+                    .font(currentTokens.monoFont(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundColor(tint.adaptiveInk(for: colorScheme))
+                    .lineLimit(1)
+            }
+            if let step, step.isFinite, step > 0, step <= (safeMax - safeMin) {
+                Slider(value: binding, in: safeMin...safeMax, step: step)
+                    .controlSize(.small)
+                    .tint(tint)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(badge)
+                    .help(title)
+            } else {
+                Slider(value: binding, in: safeMin...safeMax)
+                    .controlSize(.small)
+                    .tint(tint)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(badge)
+                    .help(title)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func renderPicker(
+        id: String,
+        title: String?,
+        selectedId: String,
+        options: [PurahDeclarativeNode.PickerOption],
+        help: String?
+    ) -> some View {
+        let currentTokens = tokens
+        let radius = CGFloat(currentTokens.geometry.controlRadius)
+        let selectedOption = options.first(where: { $0.id == selectedId }) ?? options.first
+        let selectedTitle = selectedOption?.title ?? selectedId
+        let entries: [PurahDropdownEntry] = options.map { option in
+            .item(PurahDropdownItem(
+                id: option.id,
+                title: option.title,
+                systemImage: option.systemIcon,
+                isSelected: option.id == selectedId,
+                action: {
+                    onValueAction(id, option.id)
+                }
+            ))
+        }
+        let resolvedHelp = help ?? title ?? selectedTitle
+
+        return HStack(spacing: 8) {
+            if let title, !title.isEmpty {
+                Text(title)
+                    .font(currentTokens.bodyFont(size: 10.5, weight: .medium))
+                    .foregroundColor(currentTokens.hudPrimaryInk)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+            }
+
+            PurahDropdown(
+                entries: entries,
+                presentation: .inline(expandsUpward: false, alignTrailing: title != nil),
+                panelWidth: 176,
+                triggerHeight: 24,
+                tokensOverride: currentTokens
+            ) {
+                HStack(spacing: 5) {
+                    if let icon = selectedOption?.systemIcon, !icon.isEmpty {
+                        Image(systemName: icon)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(accentColor.adaptiveInk(for: colorScheme))
+                    }
+                    Text(selectedTitle)
+                        .font(currentTokens.bodyFont(size: 10.5, weight: .medium))
+                        .foregroundColor(currentTokens.hudPrimaryInk)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(currentTokens.hudSecondaryInk)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(currentTokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(
+                            currentTokens.cardBorder,
+                            lineWidth: max(0.5, CGFloat(currentTokens.geometry.borderWidth))
+                        )
+                )
+            }
+            .help(resolvedHelp)
+            .accessibilityLabel(title ?? selectedTitle)
+        }
+    }
+
+    @ViewBuilder
+    private func renderImage(
+        systemIcon: String?,
+        assetPath: String?,
+        width: Double?,
+        height: Double?,
+        tone: PurahDeclarativeNode.Tone?,
+        colorHex: String?,
+        accessibilityLabel: String?
+    ) -> some View {
+        let currentTokens = tokens
+        let radius = CGFloat(currentTokens.geometry.controlRadius)
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        let resolvedW = width.map { CGFloat(Swift.min(Swift.max($0, 10), 260)) }
+        let resolvedH = height.map { CGFloat(Swift.min(Swift.max($0, 10), 200)) }
+
+        if let assetPath, !assetPath.isEmpty {
+            if let pluginDirectoryURL,
+               let safeURL = PurahJSCapabilityPolicy.resolveSafePluginAssetURL(
+                   relativePath: assetPath,
+                   in: pluginDirectoryURL
+               ),
+               let nsImage = NSImage(contentsOf: safeURL) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: resolvedW, height: resolvedH ?? 48)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(
+                                currentTokens.hairlineBorder,
+                                lineWidth: max(0.5, CGFloat(currentTokens.geometry.borderWidth) * 0.75)
+                            )
+                    )
+                    .accessibilityLabel(accessibilityLabel ?? safeURL.deletingPathExtension().lastPathComponent)
+            } else if let systemIcon, !systemIcon.isEmpty {
+                Image(systemName: systemIcon)
+                    .font(.system(size: resolvedH ?? 16, weight: .semibold))
+                    .foregroundColor(tint.adaptiveInk(for: colorScheme))
+                    .frame(width: resolvedW, height: resolvedH)
+                    .accessibilityLabel(accessibilityLabel ?? systemIcon)
+            } else {
+                Image(systemName: "photo")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(currentTokens.hudSecondaryInk)
+                    .frame(width: resolvedW ?? 24, height: resolvedH ?? 24)
+                    .accessibilityLabel(accessibilityLabel ?? "Unavailable image")
+            }
+        } else if let systemIcon, !systemIcon.isEmpty {
+            Image(systemName: systemIcon)
+                .font(.system(size: resolvedH ?? 16, weight: .semibold))
+                .foregroundColor(tint.adaptiveInk(for: colorScheme))
+                .frame(width: resolvedW, height: resolvedH)
+                .accessibilityLabel(accessibilityLabel ?? systemIcon)
+        }
+    }
+
+    private func renderMarkdown(
+        text: String,
+        tone: PurahDeclarativeNode.Tone?,
+        colorHex: String?,
+        lineLimit: Int?
+    ) -> some View {
+        let currentTokens = tokens
+        let hasExplicitColor = tone != nil || (colorHex != nil && !(colorHex?.isEmpty ?? true))
+        let ink = hasExplicitColor
+            ? resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens).adaptiveInk(for: colorScheme)
+            : currentTokens.hudPrimaryInk
+        let lines = text.components(separatedBy: .newlines)
+
+        return VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, rawLine in
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    Spacer().frame(height: 2)
+                } else if trimmed.hasPrefix("### ") {
+                    Text(sanitizedInlineMarkdown(String(trimmed.dropFirst(4))))
+                        .font(currentTokens.displayFont(size: 11, weight: .semibold))
+                        .foregroundColor(ink)
+                        .lineLimit(lineLimit)
+                        .fixedSize(horizontal: false, vertical: lineLimit == nil)
+                } else if trimmed.hasPrefix("## ") {
+                    Text(sanitizedInlineMarkdown(String(trimmed.dropFirst(3))))
+                        .font(currentTokens.displayFont(size: 11.5, weight: .semibold))
+                        .foregroundColor(ink)
+                        .lineLimit(lineLimit)
+                        .fixedSize(horizontal: false, vertical: lineLimit == nil)
+                } else if trimmed.hasPrefix("# ") {
+                    Text(sanitizedInlineMarkdown(String(trimmed.dropFirst(2))))
+                        .font(currentTokens.displayFont(size: 12.5, weight: .bold))
+                        .foregroundColor(ink)
+                        .lineLimit(lineLimit)
+                        .fixedSize(horizontal: false, vertical: lineLimit == nil)
+                } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                    HStack(alignment: .top, spacing: 5) {
+                        Text("•")
+                            .font(currentTokens.bodyFont(size: 10.5, weight: .bold))
+                            .foregroundColor(accentColor.adaptiveInk(for: colorScheme))
+                        Text(sanitizedInlineMarkdown(String(trimmed.dropFirst(2))))
+                            .font(currentTokens.bodyFont(size: 10.5, weight: .regular))
+                            .foregroundColor(ink)
+                            .lineLimit(lineLimit)
+                            .fixedSize(horizontal: false, vertical: lineLimit == nil)
+                    }
+                } else {
+                    Text(sanitizedInlineMarkdown(rawLine))
+                        .font(currentTokens.bodyFont(size: 10.5, weight: .regular))
+                        .foregroundColor(ink)
+                        .lineLimit(lineLimit)
+                        .fixedSize(horizontal: false, vertical: lineLimit == nil)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tint(accentColor.adaptiveInk(for: colorScheme))
+    }
+
+    private func sanitizedInlineMarkdown(_ source: String) -> AttributedString {
+        var parsed: AttributedString
+        if let attributed = try? AttributedString(
+            markdown: source,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        ) {
+            parsed = attributed
+        } else {
+            return AttributedString(source)
+        }
+
+        // Strip any link attributes whose scheme violates PurahJSCapabilityPolicy.
+        for run in parsed.runs {
+            if let linkURL = run.link {
+                if case .failure = PurahJSCapabilityPolicy.validateOpenURL(
+                    linkURL.absoluteString,
+                    allowedURLSchemes: allowedURLSchemes
+                ) {
+                    parsed[run.range].link = nil
+                }
+            }
+        }
+        return parsed
+    }
+
+    private func renderLink(
+        title: String,
+        url: String,
+        systemIcon: String?,
+        tone: PurahDeclarativeNode.Tone?,
+        colorHex: String?,
+        help: String?
+    ) -> some View {
+        let currentTokens = tokens
+        let tint = resolvedTint(tone: tone, colorHex: colorHex, tokens: currentTokens)
+        let validation = PurahJSCapabilityPolicy.validateOpenURL(url, allowedURLSchemes: allowedURLSchemes)
+        let validURL: URL?
+        if case .success(let resolved) = validation {
+            validURL = resolved
+        } else {
+            validURL = nil
+        }
+
+        return Button {
+            guard let validURL else { return }
+            if let onOpenURL {
+                onOpenURL(validURL)
+            } else if !PurahWorkspaceStore.isTestingEnvironment {
+                NSWorkspace.shared.open(validURL)
+            }
+        } label: {
+            HStack(spacing: 4.5) {
+                if let systemIcon, !systemIcon.isEmpty {
+                    Image(systemName: systemIcon)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                Text(title)
+                    .font(currentTokens.bodyFont(size: 10.5, weight: .medium))
+                    .underline(validURL != nil)
+                    .lineLimit(1)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .opacity(0.75)
+            }
+            .foregroundColor(
+                validURL != nil
+                    ? tint.adaptiveInk(for: colorScheme)
+                    : currentTokens.hudSecondaryInk.opacity(0.6)
+            )
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(validURL == nil)
+        .help(help ?? (validURL?.absoluteString ?? "Blocked URL"))
+        .accessibilityLabel(title)
+    }
+
     // MARK: - Helpers
 
     private func resolvedTint(
@@ -696,6 +1162,121 @@ private struct PurahDeclarativeNodeView: View {
         case "top": return .top
         case "bottom": return .bottom
         default: return .center
+        }
+    }
+}
+
+@MainActor
+private struct PurahDeclarativeTextFieldView: View {
+    let id: String
+    let value: String
+    let placeholder: String?
+    let label: String?
+    let submitActionId: String?
+    let accentColor: Color
+    let onValueAction: (String, String) -> Void
+
+    @State private var draft: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(
+        id: String,
+        value: String,
+        placeholder: String?,
+        label: String?,
+        submitActionId: String?,
+        accentColor: Color,
+        onValueAction: @escaping (String, String) -> Void
+    ) {
+        self.id = id
+        self.value = value
+        self.placeholder = placeholder
+        self.label = label
+        self.submitActionId = submitActionId
+        self.accentColor = accentColor
+        self.onValueAction = onValueAction
+        _draft = State(initialValue: value)
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        _ = ThemeManager.shared.activeThemePackId
+        _ = ThemeManager.shared.forceMonochromePods
+        return ThemeManager.shared.surfaceTokens(for: colorScheme)
+    }
+
+    var body: some View {
+        let currentTokens = tokens
+        let radius = CGFloat(currentTokens.geometry.controlRadius)
+        let resolvedLabel = label ?? placeholder ?? id
+
+        VStack(alignment: .leading, spacing: 3) {
+            if let label, !label.isEmpty {
+                Text(label)
+                    .font(currentTokens.bodyFont(size: 10, weight: .medium))
+                    .foregroundColor(currentTokens.hudSecondaryInk)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 5) {
+                TextField(placeholder ?? "", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(currentTokens.bodyFont(size: 10.5, weight: .regular))
+                    .foregroundColor(currentTokens.hudPrimaryInk)
+                    .accessibilityLabel(resolvedLabel)
+                    .onSubmit {
+                        onValueAction(submitActionId ?? id, draft)
+                    }
+                    .onChange(of: draft) { _, newValue in
+                        if newValue != value {
+                            onValueAction(id, newValue)
+                        }
+                    }
+
+                if !draft.isEmpty {
+                    Button {
+                        draft = ""
+                        onValueAction(id, "")
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(currentTokens.hudSecondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .help("help.clearSearch".localized)
+                    .accessibilityLabel("help.clearSearch".localized)
+                }
+
+                if let submitActionId, !submitActionId.isEmpty {
+                    Button {
+                        onValueAction(submitActionId, draft)
+                    } label: {
+                        Image(systemName: "arrow.turn.down.left")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(accentColor.adaptiveInk(for: colorScheme))
+                    }
+                    .buttonStyle(.plain)
+                    .help(resolvedLabel)
+                    .accessibilityLabel(resolvedLabel)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(currentTokens.recessedWellFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(
+                        currentTokens.cardBorder,
+                        lineWidth: max(0.5, CGFloat(currentTokens.geometry.borderWidth))
+                    )
+            )
+        }
+        .onChange(of: value) { _, newValue in
+            if draft != newValue {
+                draft = newValue
+            }
         }
     }
 }

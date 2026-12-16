@@ -204,7 +204,8 @@ struct LocalizationTests {
             // +10: Phase 6.1 AI Bridge & Personal Assistant named HTTP profiles, CLI model override, plugin action approval cards, and external plugin context toggles.
             // +30: Phase 6.3 Scripts run history/cwd/handoff (11), Terminal search/scrollback/completion/busy-cd (10), 10-pod Handoff badges/targets/AI copy (8), and dynamic Music player launcher (1).
             // +21: Phase 7.2 multi-track scaffold template picker (5) and per-plugin developer console (16).
-            .traditionalChinese: 1590
+            // +3: Phase 7.1 plugin secretField show/hide tooltips and saved badge (plugin.settings.secret.*).
+            .traditionalChinese: 1593
         ]
 
         for (language, expected) in pinnedCoverage {

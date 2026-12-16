@@ -1612,5 +1612,8 @@ extension LocalizationTables {
         "pluginConsole.searchPlaceholder": "按來源或訊息篩選…",
         "pluginConsole.subtitle": "按外掛檢視 ABI、宿主橋接與隔離執行階段診斷日誌",
         "pluginConsole.title": "外掛開發者主控台",
+        "plugin.settings.secret.show": "顯示密鑰",
+        "plugin.settings.secret.hide": "隱藏密鑰",
+        "plugin.settings.secret.saved": "已儲存",
     ]
 }

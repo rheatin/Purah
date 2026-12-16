@@ -18,7 +18,7 @@ public struct PurahPluginSettingItem: Identifiable, Codable, Sendable, Equatable
     public var id: String
     public var title: String
     public var subtitle: String?
-    public var type: String // "toggle", "segmented", "pills", "slider", "stepper", "button", "info"
+    public var type: String // "toggle", "segmented", "pills", "slider", "stepper", "button", "info", "textField", "secretField"
     public var boolValue: Bool?
     public var stringValue: String?
     public var doubleValue: Double?
@@ -30,6 +30,7 @@ public struct PurahPluginSettingItem: Identifiable, Codable, Sendable, Equatable
     public var buttonTitle: String?
     public var systemIcon: String?
     public var role: String? // "default", "accent", "destructive"
+    public var placeholder: String?
 
     public init(
         id: String,
@@ -46,7 +47,8 @@ public struct PurahPluginSettingItem: Identifiable, Codable, Sendable, Equatable
         options: [PurahPluginSettingOption]? = nil,
         buttonTitle: String? = nil,
         systemIcon: String? = nil,
-        role: String? = nil
+        role: String? = nil,
+        placeholder: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -63,6 +65,7 @@ public struct PurahPluginSettingItem: Identifiable, Codable, Sendable, Equatable
         self.buttonTitle = buttonTitle
         self.systemIcon = systemIcon
         self.role = role
+        self.placeholder = placeholder
     }
 
     // MARK: - Convenience Static Constructors
@@ -196,6 +199,40 @@ public struct PurahPluginSettingItem: Identifiable, Codable, Sendable, Equatable
             systemIcon: systemIcon
         )
     }
+
+    public static func textField(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        value: String = "",
+        placeholder: String? = nil
+    ) -> PurahPluginSettingItem {
+        PurahPluginSettingItem(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            type: "textField",
+            stringValue: value,
+            placeholder: placeholder
+        )
+    }
+
+    public static func secretField(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        placeholder: String? = nil,
+        isConfigured: Bool = false
+    ) -> PurahPluginSettingItem {
+        PurahPluginSettingItem(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            type: "secretField",
+            boolValue: isConfigured,
+            placeholder: placeholder
+        )
+    }
 }
 
 // MARK: - Declarative Setting Section
@@ -246,8 +283,11 @@ public struct PurahPluginSettingSection: Identifiable, Codable, Sendable, Equata
 // MARK: - Standardized Declarative Settings View
 public struct PurahDeclarativeSettingsView: View {
     public let store: PurahWorkspaceStore
+    public let pluginId: String?
+    public let secretStore: (any SecretStore)?
     public let sectionsProvider: () -> [PurahPluginSettingSection]
     public let onSettingChanged: (String, String) -> Void
+    public let onSecretChanged: ((String, Bool) -> Void)?
 
     @State private var revision: Int = 0
     @Environment(\.colorScheme) private var colorScheme
@@ -262,12 +302,18 @@ public struct PurahDeclarativeSettingsView: View {
 
     public init(
         store: PurahWorkspaceStore,
+        pluginId: String? = nil,
+        secretStore: (any SecretStore)? = nil,
         sectionsProvider: @escaping () -> [PurahPluginSettingSection],
-        onSettingChanged: @escaping (String, String) -> Void
+        onSettingChanged: @escaping (String, String) -> Void,
+        onSecretChanged: ((String, Bool) -> Void)? = nil
     ) {
         self.store = store
+        self.pluginId = pluginId
+        self.secretStore = secretStore
         self.sectionsProvider = sectionsProvider
         self.onSettingChanged = onSettingChanged
+        self.onSecretChanged = onSecretChanged
     }
 
     public var body: some View {
@@ -425,8 +471,312 @@ public struct PurahDeclarativeSettingsView: View {
                 systemIcon: item.systemIcon
             )
 
+        case "textField":
+            PurahSettingTextFieldRow(
+                title: item.title,
+                subtitle: item.subtitle,
+                value: item.stringValue ?? "",
+                placeholder: item.placeholder ?? ""
+            ) { newValue in
+                onSettingChanged(item.id, newValue)
+                revision += 1
+            }
+
+        case "secretField":
+            let activeSecretStore: any SecretStore = secretStore ?? FileSecretStore()
+            let scopedKey = JSPluginSandbox.secretStorageKey(
+                pluginId: pluginId ?? "external",
+                key: item.id
+            )
+            PurahSettingSecretFieldRow(
+                title: item.title,
+                subtitle: item.subtitle,
+                placeholder: item.placeholder ?? "ai.settings.apiKey".localized,
+                secretKey: scopedKey,
+                secretStore: activeSecretStore
+            ) { isConfigured in
+                onSecretChanged?(item.id, isConfigured)
+                revision += 1
+            }
+
         default:
             EmptyView()
         }
+    }
+}
+
+// MARK: - Themed Text Field Setting Row
+
+@MainActor
+public struct PurahSettingTextFieldRow: View {
+    public let title: String
+    public var subtitle: String?
+    public let value: String
+    public var placeholder: String
+    public let onCommit: (String) -> Void
+
+    @State private var draft: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    public init(
+        title: String,
+        subtitle: String? = nil,
+        value: String,
+        placeholder: String = "",
+        onCommit: @escaping (String) -> Void
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.value = value
+        self.placeholder = placeholder
+        self.onCommit = onCommit
+        _draft = State(initialValue: value)
+    }
+
+    public var body: some View {
+        let currentTokens = tokens
+        let radius = CGFloat(currentTokens.geometry.controlRadius)
+
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(currentTokens.bodyFont(size: 11.5, weight: .medium))
+                    .foregroundColor(currentTokens.hudPrimaryInk)
+
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundColor(currentTokens.hudSecondaryInk)
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField(placeholder, text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(currentTokens.bodyFont(size: 11, weight: .regular))
+                    .foregroundColor(currentTokens.hudPrimaryInk)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(currentTokens.controlFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .stroke(currentTokens.cardBorder, lineWidth: currentTokens.geometry.borderWidth)
+                    )
+                    .accessibilityLabel(PurahA11y.rowLabel(title, detail: subtitle))
+                    .onSubmit {
+                        onCommit(draft)
+                    }
+
+                Button {
+                    onCommit(draft)
+                } label: {
+                    Text("ai.draft.save".localized)
+                        .font(currentTokens.bodyFont(size: 10.5, weight: .semibold))
+                        .foregroundColor(currentTokens.primaryAccent.adaptiveInk(for: colorScheme))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(TactileKeycapButtonStyle(
+                    cornerRadius: radius,
+                    fillColor: currentTokens.primaryAccent.opacity(0.14),
+                    borderColor: currentTokens.primaryAccent.opacity(0.40)
+                ))
+                .disabled(draft == value)
+                .help("ai.draft.save".localized)
+            }
+        }
+        .onChange(of: value) { _, newValue in
+            if draft != newValue {
+                draft = newValue
+            }
+        }
+    }
+}
+
+// MARK: - Themed Secret Field Setting Row (Strictly Routed Through SecretStore)
+
+@MainActor
+public struct PurahSettingSecretFieldRow: View {
+    public let title: String
+    public var subtitle: String?
+    public var placeholder: String
+    public let secretKey: String
+    public let secretStore: any SecretStore
+    public let onSecretChanged: (Bool) -> Void
+
+    @State private var draft: String
+    @State private var isRevealed: Bool = false
+    @State private var isStored: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    public init(
+        title: String,
+        subtitle: String? = nil,
+        placeholder: String = "",
+        secretKey: String,
+        secretStore: any SecretStore,
+        onSecretChanged: @escaping (Bool) -> Void
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.placeholder = placeholder
+        self.secretKey = secretKey
+        self.secretStore = secretStore
+        self.onSecretChanged = onSecretChanged
+        let existing = secretStore.secret(forKey: secretKey)
+        _draft = State(initialValue: existing ?? "")
+        _isStored = State(initialValue: existing != nil)
+    }
+
+    public var body: some View {
+        let currentTokens = tokens
+        let radius = CGFloat(currentTokens.geometry.controlRadius)
+        let isEnvProvided = secretStore.isEnvironmentProvided(forKey: secretKey)
+        let envName = FileSecretStore.environmentName(forKey: secretKey)
+        let storePath = FileSecretStore.defaultFileURL().path
+            .replacingOccurrences(of: NSHomeDirectory(), with: "~")
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(currentTokens.bodyFont(size: 11.5, weight: .medium))
+                        .foregroundColor(currentTokens.hudPrimaryInk)
+
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundColor(currentTokens.hudSecondaryInk)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                if isStored {
+                    Text("plugin.settings.secret.saved".localized)
+                        .font(currentTokens.monoFont(size: 9.5, weight: .semibold))
+                        .foregroundColor(currentTokens.successAccent.adaptiveInk(for: colorScheme))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(currentTokens.successAccent.opacity(0.14))
+                        )
+                }
+            }
+
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    if isRevealed {
+                        TextField(placeholder, text: $draft)
+                            .textFieldStyle(.plain)
+                            .font(currentTokens.monoFont(size: 10.5, weight: .regular))
+                            .foregroundColor(currentTokens.hudPrimaryInk)
+                            .accessibilityLabel(PurahA11y.rowLabel(title, detail: subtitle))
+                            .onSubmit { saveSecret() }
+                    } else {
+                        SecureField(placeholder, text: $draft)
+                            .textFieldStyle(.plain)
+                            .font(currentTokens.monoFont(size: 10.5, weight: .regular))
+                            .foregroundColor(currentTokens.hudPrimaryInk)
+                            .accessibilityLabel(PurahA11y.rowLabel(title, detail: subtitle))
+                            .onSubmit { saveSecret() }
+                    }
+
+                    Button {
+                        isRevealed.toggle()
+                    } label: {
+                        Image(systemName: isRevealed ? "eye.slash" : "eye")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(currentTokens.hudSecondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .help((isRevealed ? "plugin.settings.secret.hide" : "plugin.settings.secret.show").localized)
+                    .accessibilityLabel((isRevealed ? "plugin.settings.secret.hide" : "plugin.settings.secret.show").localized)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(currentTokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .stroke(currentTokens.cardBorder, lineWidth: currentTokens.geometry.borderWidth)
+                )
+
+                Button {
+                    saveSecret()
+                } label: {
+                    Text("ai.draft.save".localized)
+                        .font(currentTokens.bodyFont(size: 10.5, weight: .semibold))
+                        .foregroundColor(currentTokens.primaryAccent.adaptiveInk(for: colorScheme))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(TactileKeycapButtonStyle(
+                    cornerRadius: radius,
+                    fillColor: currentTokens.primaryAccent.opacity(0.14),
+                    borderColor: currentTokens.primaryAccent.opacity(0.40)
+                ))
+                .help("ai.draft.save".localized)
+
+                if isStored {
+                    Button {
+                        clearSecret()
+                    } label: {
+                        Text("ai.action.clear".localized)
+                            .font(currentTokens.bodyFont(size: 10.5, weight: .medium))
+                            .foregroundColor(currentTokens.dangerAccent.adaptiveInk(for: colorScheme))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                    }
+                    .buttonStyle(TactileKeycapButtonStyle(
+                        cornerRadius: radius,
+                        fillColor: currentTokens.dangerAccent.opacity(0.12),
+                        borderColor: currentTokens.dangerAccent.opacity(0.35)
+                    ))
+                    .help("ai.action.clear".localized)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(String(format: "ai.settings.secretStoredIn".localized, storePath))
+                Text(String(
+                    format: (isEnvProvided ? "ai.settings.secretOverridden" : "ai.settings.secretOverrideAvailable").localized,
+                    envName
+                ))
+                .textSelection(.enabled)
+            }
+            .font(.system(size: 9.5))
+            .foregroundColor(currentTokens.hudSecondaryInk)
+        }
+    }
+
+    private func saveSecret() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        secretStore.setSecret(trimmed.isEmpty ? nil : trimmed, forKey: secretKey)
+        let storedNow = secretStore.secret(forKey: secretKey) != nil
+        isStored = storedNow
+        onSecretChanged(storedNow)
+    }
+
+    private func clearSecret() {
+        draft = ""
+        secretStore.setSecret(nil, forKey: secretKey)
+        let storedNow = secretStore.secret(forKey: secretKey) != nil
+        isStored = storedNow
+        onSecretChanged(storedNow)
     }
 }

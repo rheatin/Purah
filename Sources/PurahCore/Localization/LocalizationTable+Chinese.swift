@@ -1654,5 +1654,8 @@ extension LocalizationTables {
         "pluginConsole.searchPlaceholder": "按来源或消息筛选…",
         "pluginConsole.subtitle": "按插件查看 ABI、宿主桥接与隔离运行时诊断日志",
         "pluginConsole.title": "插件开发者控制台",
+        "plugin.settings.secret.show": "显示密钥",
+        "plugin.settings.secret.hide": "隐藏密钥",
+        "plugin.settings.secret.saved": "已保存",
     ]
 }

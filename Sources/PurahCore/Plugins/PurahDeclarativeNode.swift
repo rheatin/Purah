@@ -110,6 +110,18 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         }
     }
 
+    public struct PickerOption: Identifiable, Codable, Equatable, Sendable {
+        public var id: String
+        public var title: String
+        public var systemIcon: String?
+
+        public init(id: String, title: String, systemIcon: String? = nil) {
+            self.id = id
+            self.title = title
+            self.systemIcon = systemIcon
+        }
+    }
+
     case vstack(spacing: Double? = nil, alignment: String? = nil, children: [PurahDeclarativeNode])
     case hstack(spacing: Double? = nil, alignment: String? = nil, children: [PurahDeclarativeNode])
     case card(title: String? = nil, subtitle: String? = nil, children: [PurahDeclarativeNode])
@@ -146,6 +158,62 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         help: String? = nil
     )
     case buttonRow(items: [ButtonItem])
+    case textField(
+        id: String,
+        value: String = "",
+        placeholder: String? = nil,
+        label: String? = nil,
+        submitActionId: String? = nil
+    )
+    case toggle(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        isOn: Bool,
+        tone: Tone? = nil,
+        colorHex: String? = nil
+    )
+    case slider(
+        id: String,
+        title: String,
+        value: Double,
+        min: Double = 0.0,
+        max: Double = 1.0,
+        step: Double? = nil,
+        trailing: String? = nil,
+        tone: Tone? = nil,
+        colorHex: String? = nil
+    )
+    case picker(
+        id: String,
+        title: String? = nil,
+        selectedId: String,
+        options: [PickerOption],
+        help: String? = nil
+    )
+    case image(
+        systemIcon: String? = nil,
+        assetPath: String? = nil,
+        width: Double? = nil,
+        height: Double? = nil,
+        tone: Tone? = nil,
+        colorHex: String? = nil,
+        accessibilityLabel: String? = nil
+    )
+    case markdown(
+        text: String,
+        tone: Tone? = nil,
+        colorHex: String? = nil,
+        lineLimit: Int? = nil
+    )
+    case link(
+        title: String,
+        url: String,
+        systemIcon: String? = nil,
+        tone: Tone? = nil,
+        colorHex: String? = nil,
+        help: String? = nil
+    )
     case divider
     case spacer(minLength: Double? = nil)
 
@@ -162,6 +230,13 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         case progressRow
         case button
         case buttonRow
+        case textField
+        case toggle
+        case slider
+        case picker
+        case image
+        case markdown
+        case link
         case divider
         case spacer
     }
@@ -192,6 +267,19 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         case help
         case items
         case minLength
+        case placeholder
+        case label
+        case submitActionId
+        case isOn
+        case min
+        case max
+        case step
+        case selectedId
+        case options
+        case assetPath
+        case width
+        case accessibilityLabel
+        case url
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,6 +393,122 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
             let items = try container.decode([ButtonItem].self, forKey: .items)
             self = .buttonRow(items: items)
 
+        case .textField:
+            let id = try container.decode(String.self, forKey: .id)
+            let value = try container.decodeIfPresent(String.self, forKey: .value) ?? ""
+            let placeholder = try container.decodeIfPresent(String.self, forKey: .placeholder)
+            let label = try container.decodeIfPresent(String.self, forKey: .label)
+            let submitActionId = try container.decodeIfPresent(String.self, forKey: .submitActionId)
+            self = .textField(
+                id: id,
+                value: value,
+                placeholder: placeholder,
+                label: label,
+                submitActionId: submitActionId
+            )
+
+        case .toggle:
+            let id = try container.decode(String.self, forKey: .id)
+            let title = try container.decode(String.self, forKey: .title)
+            let subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+            let isOn = try container.decode(Bool.self, forKey: .isOn)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
+            let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+            self = .toggle(
+                id: id,
+                title: title,
+                subtitle: subtitle,
+                isOn: isOn,
+                tone: tone,
+                colorHex: colorHex
+            )
+
+        case .slider:
+            let id = try container.decode(String.self, forKey: .id)
+            let title = try container.decode(String.self, forKey: .title)
+            let value = try container.decode(Double.self, forKey: .value)
+            let minVal = try container.decodeIfPresent(Double.self, forKey: .min) ?? 0.0
+            let maxVal = try container.decodeIfPresent(Double.self, forKey: .max) ?? 1.0
+            let step = try container.decodeIfPresent(Double.self, forKey: .step)
+            let trailing = try container.decodeIfPresent(String.self, forKey: .trailing)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
+            let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+            self = .slider(
+                id: id,
+                title: title,
+                value: value,
+                min: minVal,
+                max: maxVal,
+                step: step,
+                trailing: trailing,
+                tone: tone,
+                colorHex: colorHex
+            )
+
+        case .picker:
+            let id = try container.decode(String.self, forKey: .id)
+            let title = try container.decodeIfPresent(String.self, forKey: .title)
+            let selectedId = try container.decode(String.self, forKey: .selectedId)
+            let options = try container.decode([PickerOption].self, forKey: .options)
+            let help = try container.decodeIfPresent(String.self, forKey: .help)
+            self = .picker(
+                id: id,
+                title: title,
+                selectedId: selectedId,
+                options: options,
+                help: help
+            )
+
+        case .image:
+            let systemIcon = try container.decodeIfPresent(String.self, forKey: .systemIcon)
+            let assetPath = try container.decodeIfPresent(String.self, forKey: .assetPath)
+            let hasIcon = systemIcon.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+            let hasAsset = assetPath.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+            guard hasIcon || hasAsset else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .type,
+                    in: container,
+                    debugDescription: "PurahDeclarativeNode.image requires either 'systemIcon' or 'assetPath'."
+                )
+            }
+            let width = try container.decodeIfPresent(Double.self, forKey: .width)
+            let height = try container.decodeIfPresent(Double.self, forKey: .height)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
+            let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+            let accessibilityLabel = try container.decodeIfPresent(String.self, forKey: .accessibilityLabel)
+            self = .image(
+                systemIcon: systemIcon,
+                assetPath: assetPath,
+                width: width,
+                height: height,
+                tone: tone,
+                colorHex: colorHex,
+                accessibilityLabel: accessibilityLabel
+            )
+
+        case .markdown:
+            let text = try container.decode(String.self, forKey: .text)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
+            let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+            let lineLimit = try container.decodeIfPresent(Int.self, forKey: .lineLimit)
+            self = .markdown(text: text, tone: tone, colorHex: colorHex, lineLimit: lineLimit)
+
+        case .link:
+            let title = try container.decode(String.self, forKey: .title)
+            let url = try container.decode(String.self, forKey: .url)
+            let systemIcon = try container.decodeIfPresent(String.self, forKey: .systemIcon)
+            let tone = try container.decodeIfPresent(Tone.self, forKey: .tone)
+            let colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+            let help = try container.decodeIfPresent(String.self, forKey: .help)
+            self = .link(
+                title: title,
+                url: url,
+                systemIcon: systemIcon,
+                tone: tone,
+                colorHex: colorHex,
+                help: help
+            )
+
         case .divider:
             self = .divider
 
@@ -389,6 +593,69 @@ public indirect enum PurahDeclarativeNode: Codable, Equatable, Sendable {
         case .buttonRow(let items):
             try container.encode(NodeType.buttonRow.rawValue, forKey: .type)
             try container.encode(items, forKey: .items)
+
+        case .textField(let id, let value, let placeholder, let label, let submitActionId):
+            try container.encode(NodeType.textField.rawValue, forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(value, forKey: .value)
+            try container.encodeIfPresent(placeholder, forKey: .placeholder)
+            try container.encodeIfPresent(label, forKey: .label)
+            try container.encodeIfPresent(submitActionId, forKey: .submitActionId)
+
+        case .toggle(let id, let title, let subtitle, let isOn, let tone, let colorHex):
+            try container.encode(NodeType.toggle.rawValue, forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(title, forKey: .title)
+            try container.encodeIfPresent(subtitle, forKey: .subtitle)
+            try container.encode(isOn, forKey: .isOn)
+            try container.encodeIfPresent(tone, forKey: .tone)
+            try container.encodeIfPresent(colorHex, forKey: .colorHex)
+
+        case .slider(let id, let title, let value, let minVal, let maxVal, let step, let trailing, let tone, let colorHex):
+            try container.encode(NodeType.slider.rawValue, forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(title, forKey: .title)
+            try container.encode(value, forKey: .value)
+            try container.encode(minVal, forKey: .min)
+            try container.encode(maxVal, forKey: .max)
+            try container.encodeIfPresent(step, forKey: .step)
+            try container.encodeIfPresent(trailing, forKey: .trailing)
+            try container.encodeIfPresent(tone, forKey: .tone)
+            try container.encodeIfPresent(colorHex, forKey: .colorHex)
+
+        case .picker(let id, let title, let selectedId, let options, let help):
+            try container.encode(NodeType.picker.rawValue, forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encodeIfPresent(title, forKey: .title)
+            try container.encode(selectedId, forKey: .selectedId)
+            try container.encode(options, forKey: .options)
+            try container.encodeIfPresent(help, forKey: .help)
+
+        case .image(let systemIcon, let assetPath, let width, let height, let tone, let colorHex, let accessibilityLabel):
+            try container.encode(NodeType.image.rawValue, forKey: .type)
+            try container.encodeIfPresent(systemIcon, forKey: .systemIcon)
+            try container.encodeIfPresent(assetPath, forKey: .assetPath)
+            try container.encodeIfPresent(width, forKey: .width)
+            try container.encodeIfPresent(height, forKey: .height)
+            try container.encodeIfPresent(tone, forKey: .tone)
+            try container.encodeIfPresent(colorHex, forKey: .colorHex)
+            try container.encodeIfPresent(accessibilityLabel, forKey: .accessibilityLabel)
+
+        case .markdown(let text, let tone, let colorHex, let lineLimit):
+            try container.encode(NodeType.markdown.rawValue, forKey: .type)
+            try container.encode(text, forKey: .text)
+            try container.encodeIfPresent(tone, forKey: .tone)
+            try container.encodeIfPresent(colorHex, forKey: .colorHex)
+            try container.encodeIfPresent(lineLimit, forKey: .lineLimit)
+
+        case .link(let title, let url, let systemIcon, let tone, let colorHex, let help):
+            try container.encode(NodeType.link.rawValue, forKey: .type)
+            try container.encode(title, forKey: .title)
+            try container.encode(url, forKey: .url)
+            try container.encodeIfPresent(systemIcon, forKey: .systemIcon)
+            try container.encodeIfPresent(tone, forKey: .tone)
+            try container.encodeIfPresent(colorHex, forKey: .colorHex)
+            try container.encodeIfPresent(help, forKey: .help)
 
         case .divider:
             try container.encode(NodeType.divider.rawValue, forKey: .type)

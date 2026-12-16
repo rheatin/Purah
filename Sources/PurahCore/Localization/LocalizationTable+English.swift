@@ -1654,5 +1654,8 @@ extension LocalizationTables {
         "pluginConsole.searchPlaceholder": "Filter by source or message…",
         "pluginConsole.subtitle": "Per-plugin ABI, host bridge, and isolated runtime diagnostics",
         "pluginConsole.title": "Plugin Developer Console",
+        "plugin.settings.secret.show": "Show secret",
+        "plugin.settings.secret.hide": "Hide secret",
+        "plugin.settings.secret.saved": "Saved",
     ]
 }
