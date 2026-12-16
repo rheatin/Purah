@@ -92,6 +92,166 @@ public enum AIContextBudget {
             .map(\.element)
     }
 
+    public struct BudgetedConversation: Equatable, Sendable {
+        public let keptMessages: [AIChatMessage]
+        public let droppedMessages: [AIChatMessage]
+        public let updatedRollingSummary: String?
+        public let consolidatedMessageCount: Int
+        public let effectiveSystemPrompt: String?
+
+        public init(
+            keptMessages: [AIChatMessage],
+            droppedMessages: [AIChatMessage],
+            updatedRollingSummary: String?,
+            consolidatedMessageCount: Int,
+            effectiveSystemPrompt: String?
+        ) {
+            self.keptMessages = keptMessages
+            self.droppedMessages = droppedMessages
+            self.updatedRollingSummary = updatedRollingSummary
+            self.consolidatedMessageCount = consolidatedMessageCount
+            self.effectiveSystemPrompt = effectiveSystemPrompt
+        }
+    }
+
+    public static func fittingWithRollingSummary(
+        _ messages: [AIChatMessage],
+        existingSummary: String? = nil,
+        previouslyConsolidatedCount: Int = 0,
+        systemPrompt: String?,
+        provider: AIProviderKind = .httpOpenAI,
+        maxSummaryChars: Int = 1_600
+    ) -> BudgetedConversation {
+        fittingWithRollingSummary(
+            messages,
+            existingSummary: existingSummary,
+            previouslyConsolidatedCount: previouslyConsolidatedCount,
+            systemPrompt: systemPrompt,
+            tokenBudget: tokenBudget(for: provider),
+            maxSummaryChars: maxSummaryChars
+        )
+    }
+
+    public static func fittingWithRollingSummary(
+        _ messages: [AIChatMessage],
+        existingSummary: String? = nil,
+        previouslyConsolidatedCount: Int = 0,
+        systemPrompt: String?,
+        tokenBudget: Int,
+        maxSummaryChars: Int = 1_600
+    ) -> BudgetedConversation {
+        guard !messages.isEmpty else {
+            let effectivePrompt = injectRollingSummary(existingSummary, into: systemPrompt)
+            return BudgetedConversation(
+                keptMessages: [],
+                droppedMessages: [],
+                updatedRollingSummary: existingSummary,
+                consolidatedMessageCount: previouslyConsolidatedCount,
+                effectiveSystemPrompt: effectivePrompt
+            )
+        }
+
+        let summaryReserveTokens = min(max(32, tokenBudget / 4), max(40, maxSummaryChars / charactersPerToken))
+        let initialFit = fitting(messages, systemPrompt: systemPrompt, tokenBudget: tokenBudget)
+        let droppedCountInitial = messages.count - initialFit.count
+
+        if droppedCountInitial == 0, (existingSummary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            return BudgetedConversation(
+                keptMessages: initialFit,
+                droppedMessages: [],
+                updatedRollingSummary: nil,
+                consolidatedMessageCount: 0,
+                effectiveSystemPrompt: systemPrompt
+            )
+        }
+
+        let adjustedBudget = max(64, tokenBudget - summaryReserveTokens)
+        let kept = droppedCountInitial > 0
+            ? fitting(messages, systemPrompt: systemPrompt, tokenBudget: adjustedBudget)
+            : initialFit
+
+        let keptIds = Set(kept.map(\.id))
+        let firstKeptIndex = messages.firstIndex(where: { keptIds.contains($0.id) }) ?? messages.count
+        let allDroppedPrefix = Array(messages.prefix(firstKeptIndex))
+        let clampedPrevCount = min(max(0, previouslyConsolidatedCount), allDroppedPrefix.count)
+        let newlyDropped = Array(allDroppedPrefix.dropFirst(clampedPrevCount))
+
+        let summary = buildRollingSummary(
+            existingSummary: existingSummary,
+            newlyDroppedMessages: newlyDropped,
+            maxSummaryChars: maxSummaryChars
+        )
+        let newConsolidatedCount = allDroppedPrefix.count
+        let effectivePrompt = injectRollingSummary(summary, into: systemPrompt)
+
+        return BudgetedConversation(
+            keptMessages: kept,
+            droppedMessages: allDroppedPrefix,
+            updatedRollingSummary: summary,
+            consolidatedMessageCount: newConsolidatedCount,
+            effectiveSystemPrompt: effectivePrompt
+        )
+    }
+
+    public static func buildRollingSummary(
+        existingSummary: String?,
+        newlyDroppedMessages: [AIChatMessage],
+        maxSummaryChars: Int = 1_600
+    ) -> String? {
+        var lines: [String] = []
+        if let existing = existingSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
+            lines.append(contentsOf: existing.components(separatedBy: .newlines).filter { !$0.isEmpty })
+        }
+
+        for message in newlyDroppedMessages {
+            guard !message.isError else { continue }
+            let clean = message.content
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            guard !clean.isEmpty else { continue }
+            let speaker: String
+            switch message.role {
+            case .user: speaker = "User"
+            case .assistant: speaker = "Assistant"
+            case .system: speaker = "System"
+            }
+            let snippet = clean.count > 180 ? String(clean.prefix(179)) + "…" : clean
+            lines.append("- \(speaker): \(snippet)")
+        }
+
+        guard !lines.isEmpty else { return nil }
+
+        while lines.count > 1 && lines.joined(separator: "\n").count > maxSummaryChars {
+            lines.removeFirst()
+        }
+        let joined = lines.joined(separator: "\n")
+        if joined.count > maxSummaryChars {
+            return String(joined.suffix(maxSummaryChars))
+        }
+        return joined
+    }
+
+    public static func injectRollingSummary(_ summary: String?, into systemPrompt: String?) -> String? {
+        guard let trimmed = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return systemPrompt
+        }
+        let block = """
+        <session_rolling_summary>
+        Earlier turns in this conversation (condensed for context continuity):
+        \(trimmed)
+        </session_rolling_summary>
+        """
+        if let base = systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty {
+            if base.contains("<session_rolling_summary>") {
+                return base
+            }
+            return base + "\n\n" + block
+        }
+        return block
+    }
+
     static func messageText(_ message: AIChatMessage) -> String {
         let attachmentChars = message.attachments.reduce(0) { partial, attachment in
             partial + (attachment.textPreview?.count ?? 0)

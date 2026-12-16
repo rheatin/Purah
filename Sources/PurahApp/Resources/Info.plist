@@ -45,5 +45,7 @@
 	<string>Purah needs full reminders access to synchronize your tasks with ambient edge gauges.</string>
 	<key>NSRemindersUsageDescription</key>
 	<string>Purah needs reminders access to synchronize your tasks with ambient edge gauges.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Purah captures a one-shot screenshot of the active window only when you explicitly request visual capture in the AI Assistant.</string>
 </dict>
 </plist>

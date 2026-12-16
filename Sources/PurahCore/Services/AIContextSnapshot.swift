@@ -230,7 +230,7 @@ public enum AIContextInjection {
         role: AIRolePreset?,
         action: AIQuickActionType?
     ) -> Bool {
-        !(role?.isTransform ?? action?.isTransform ?? false)
+        AIRoleCapabilityPolicy.resolve(for: role, action: action).attachesWorkspaceContext
     }
 }
 

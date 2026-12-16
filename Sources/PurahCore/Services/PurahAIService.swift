@@ -21,8 +21,9 @@ public enum PurahAIService {
     /// a server, and the request is refused rather than silently downgraded
     /// when the configured provider cannot honour that.
     public enum Privacy: Sendable {
-        /// Must be answered on this Mac. Only the on-device model qualifies:
-        /// a CLI agent and an HTTP endpoint both leave the machine.
+        /// Must be answered on this Mac. Only on-device Apple Intelligence or a
+        /// loopback Ollama server qualifies; remote HTTP endpoints and CLI agents
+        /// can leave the machine.
         case localOnly
         /// May use whatever the person configured, including a remote endpoint.
         case remoteAllowed
@@ -44,8 +45,8 @@ public enum PurahAIService {
             case .localModelRequired(let provider):
                 return """
                     This request must stay on this Mac, but the AI Assistant is set to \
-                    \(provider.displayName). Switch it to Apple Intelligence, or run it \
-                    somewhere that allows a remote model.
+                    \(provider.displayName). Switch it to Apple Intelligence or a local \
+                    loopback Ollama endpoint, or run it somewhere that allows a remote model.
                     """
             case .emptyAnswer:
                 return "The assistant returned an empty answer."
@@ -84,7 +85,15 @@ public enum PurahAIService {
         // Checked before availability: "this text must not leave the Mac" is a
         // harder constraint than "the endpoint is not configured yet", and the
         // caller can only act on the first one.
-        if privacy == .localOnly, settings.provider != .appleIntelligence {
+        let capabilities = AIProviderCapabilities.resolve(
+            provider: settings.provider,
+            cliExecutable: settings.cli,
+            model: settings.model ?? "",
+            baseURL: settings.endpoint
+        )
+        let isLocalAllowed = settings.provider == .appleIntelligence
+            || (settings.provider == .httpOllama && capabilities.isLocalPrivacySafe)
+        if privacy == .localOnly, !isLocalAllowed {
             throw Failure.localModelRequired(provider: settings.provider)
         }
 

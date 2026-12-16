@@ -537,6 +537,12 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
     /// sent back to the provider as conversation context.
     public var isError: Bool
 
+    /// Ordered trace of workspace/MCP tool calls executed while producing an assistant turn.
+    public var toolSteps: [AIToolInvocationStep]
+
+    /// Quiet receipt recorded when background or explicit memory consolidation mutated `PersonalMemoryStore`.
+    public var memoryReceipt: MemoryTurnReceipt?
+
     public init(
         id: UUID = UUID(),
         role: Role,
@@ -553,7 +559,9 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         skillInvocation: String? = nil,
         resolvedModel: String? = nil,
         providerKind: AIProviderKind? = nil,
-        isError: Bool = false
+        isError: Bool = false,
+        toolSteps: [AIToolInvocationStep] = [],
+        memoryReceipt: MemoryTurnReceipt? = nil
     ) {
         self.id = id
         self.role = role
@@ -571,12 +579,14 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.resolvedModel = resolvedModel
         self.providerKind = providerKind
         self.isError = isError
+        self.toolSteps = toolSteps
+        self.memoryReceipt = memoryReceipt
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, role, content, reasoningContent, choices, attachments
         case timestamp, quickAction, originalSelection, systemPromptOverride
-        case roleTitle, roleId, skillInvocation, resolvedModel, providerKind, isError
+        case roleTitle, roleId, skillInvocation, resolvedModel, providerKind, isError, toolSteps, memoryReceipt
     }
 
     /// Tolerant decode so sessions written before skills existed still load.
@@ -601,6 +611,8 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.resolvedModel = try container.decodeIfPresent(String.self, forKey: .resolvedModel)
         self.providerKind = try container.decodeIfPresent(AIProviderKind.self, forKey: .providerKind)
         self.isError = try container.decodeIfPresent(Bool.self, forKey: .isError) ?? false
+        self.toolSteps = try container.decodeIfPresent([AIToolInvocationStep].self, forKey: .toolSteps) ?? []
+        self.memoryReceipt = try container.decodeIfPresent(MemoryTurnReceipt.self, forKey: .memoryReceipt)
     }
 }
 
@@ -613,21 +625,21 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
     public var isFavorite: Bool
     public var providerKind: AIProviderKind
     public var estimatedByteSize: Int64
-    /// The conversation a CLI agent is keeping for this session.
-    ///
-    /// Purah's own transcript is what the drawer shows; a CLI has a second,
-    /// richer record of the same turns (tool calls, files read, its own
-    /// compaction). Storing its id is what lets the next turn continue that
-    /// record instead of replaying a lossy text copy of it. Absent for HTTP
-    /// providers, which keep nothing, and for sessions that never ran a CLI.
     public var cliSessionId: String?
-
-    /// Which CLI executable owns `cliSessionId` (e.g. `"claude"`, `"codex"`,
-    /// `"pi"`, or `"custom:/path/to/bin"`). Prevents switching CLIs from ever
-    /// passing a foreign session ID to a different CLI agent.
     public var cliSessionExecutableId: String?
+    public var rollingSummary: String?
+    public var lastConsolidatedMessageCount: Int
+    public var messageCount: Int
+    public var cachedAnsweredModels: [String]
+    public var cachedAssetPaths: [String]
 
-    public var timestamp: Date { createdAt }
+    /// Retention tracks active use (`updatedAt`), never initial creation (`createdAt`),
+    /// so active multi-day conversations survive cleanup.
+    public var timestamp: Date { updatedAt }
+
+    public var effectiveMessageCount: Int {
+        messages.isEmpty ? messageCount : messages.count
+    }
 
     /// Returns `cliSessionId` only when it is non-empty AND stamped with the
     /// exact same `executableId`. Legacy untagged or foreign sessions return
@@ -645,6 +657,9 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
     /// Files stored in Purah's AI storage sandbox attached to messages in this session.
     /// Excludes external user files so that session removal never unlinks user documents.
     public var assetPaths: [String] {
+        if messages.isEmpty, !cachedAssetPaths.isEmpty {
+            return cachedAssetPaths
+        }
         let aiStorageRoot = PurahPluginFileStorage(pluginId: "ai").rootDirectory.standardized.path
         var paths: [String] = []
         for message in messages {
@@ -661,11 +676,10 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
     }
 
     /// Every model that answered in this session, newest turn first.
-    ///
-    /// Reads the per-message attribution, so it survives a session outliving a
-    /// model switch. Messages written before models were recorded contribute
-    /// nothing rather than a guess.
     public var answeredModels: [String] {
+        if messages.isEmpty, !cachedAnsweredModels.isEmpty {
+            return cachedAnsweredModels
+        }
         var seen = Set<String>()
         var ordered: [String] = []
         for message in messages.reversed() where message.role == .assistant {
@@ -674,6 +688,15 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
             if seen.insert(model).inserted { ordered.append(model) }
         }
         return ordered
+    }
+
+    public func dehydratedMetadataCopy() -> AIChatSession {
+        var copy = self
+        copy.messageCount = effectiveMessageCount
+        copy.cachedAnsweredModels = answeredModels
+        copy.cachedAssetPaths = assetPaths
+        copy.messages = []
+        return copy
     }
 
     public init(
@@ -686,7 +709,12 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         providerKind: AIProviderKind = .appleIntelligence,
         estimatedByteSize: Int64 = 0,
         cliSessionId: String? = nil,
-        cliSessionExecutableId: String? = nil
+        cliSessionExecutableId: String? = nil,
+        rollingSummary: String? = nil,
+        lastConsolidatedMessageCount: Int = 0,
+        messageCount: Int? = nil,
+        cachedAnsweredModels: [String] = [],
+        cachedAssetPaths: [String] = []
     ) {
         self.id = id
         self.title = title
@@ -698,18 +726,26 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         self.estimatedByteSize = estimatedByteSize
         self.cliSessionId = cliSessionId
         self.cliSessionExecutableId = cliSessionExecutableId
+        self.rollingSummary = rollingSummary
+        self.lastConsolidatedMessageCount = max(0, lastConsolidatedMessageCount)
+        self.messageCount = messageCount ?? messages.count
+        self.cachedAnsweredModels = cachedAnsweredModels
+        self.cachedAssetPaths = cachedAssetPaths
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, messages, createdAt, updatedAt, isFavorite, providerKind
         case estimatedByteSize, cliSessionId, cliSessionExecutableId
+        case rollingSummary, lastConsolidatedMessageCount, messageCount
+        case cachedAnsweredModels, cachedAssetPaths
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
         self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? "New Chat"
-        self.messages = try container.decodeIfPresent([AIChatMessage].self, forKey: .messages) ?? []
+        let decodedMessages = try container.decodeIfPresent([AIChatMessage].self, forKey: .messages) ?? []
+        self.messages = decodedMessages
         self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? self.createdAt
         self.isFavorite = try container.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
@@ -717,6 +753,14 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         self.estimatedByteSize = try container.decodeIfPresent(Int64.self, forKey: .estimatedByteSize) ?? 0
         self.cliSessionId = try container.decodeIfPresent(String.self, forKey: .cliSessionId)
         self.cliSessionExecutableId = try container.decodeIfPresent(String.self, forKey: .cliSessionExecutableId)
+        self.rollingSummary = try container.decodeIfPresent(String.self, forKey: .rollingSummary)
+        self.lastConsolidatedMessageCount = max(
+            0,
+            try container.decodeIfPresent(Int.self, forKey: .lastConsolidatedMessageCount) ?? 0
+        )
+        self.messageCount = try container.decodeIfPresent(Int.self, forKey: .messageCount) ?? decodedMessages.count
+        self.cachedAnsweredModels = try container.decodeIfPresent([String].self, forKey: .cachedAnsweredModels) ?? []
+        self.cachedAssetPaths = try container.decodeIfPresent([String].self, forKey: .cachedAssetPaths) ?? []
     }
 }
 

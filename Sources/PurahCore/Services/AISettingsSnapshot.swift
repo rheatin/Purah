@@ -304,6 +304,7 @@ public struct AIExecutionRequest: Sendable {
     public let skillDirectories: [String]
     public let mcpConfigPath: String?
     public let resumeCLISessionId: String?
+    public let toolSession: AIToolExecutionSession?
 
     public init(
         messages: [AIChatMessage],
@@ -312,7 +313,8 @@ public struct AIExecutionRequest: Sendable {
         systemPromptOverride: String? = nil,
         skillDirectories: [String] = [],
         mcpConfigPath: String? = nil,
-        resumeCLISessionId: String? = nil
+        resumeCLISessionId: String? = nil,
+        toolSession: AIToolExecutionSession? = nil
     ) {
         self.messages = messages
         self.settings = settings
@@ -321,5 +323,6 @@ public struct AIExecutionRequest: Sendable {
         self.skillDirectories = skillDirectories
         self.mcpConfigPath = mcpConfigPath
         self.resumeCLISessionId = resumeCLISessionId
+        self.toolSession = toolSession
     }
 }

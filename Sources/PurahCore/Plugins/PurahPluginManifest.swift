@@ -33,6 +33,8 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
     case hardwareControl = "Hardware Control"
     case fileSystem = "File System"
     case pasteboard = "Clipboard"
+    case accessibility = "Accessibility"
+    case screenRecording = "Screen Recording"
 
     public var icon: String {
         switch self {
@@ -45,6 +47,8 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
         case .hardwareControl: return "fanblades.fill"
         case .fileSystem: return "folder.fill"
         case .pasteboard: return "doc.on.clipboard.fill"
+        case .accessibility: return "accessibility"
+        case .screenRecording: return "camera.viewfinder"
         }
     }
 
@@ -68,6 +72,10 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
             return "Reads or writes files on your local drive."
         case .pasteboard:
             return "Observes system copy events to capture snippets, colors, and images."
+        case .accessibility:
+            return "Reads the active window title, browser URL, and selected text from the frontmost app when you open AI."
+        case .screenRecording:
+            return "Captures a one-shot screenshot of the active window only when you explicitly click Capture Window."
         }
     }
 
@@ -92,12 +100,16 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
             return "If denied, drag-and-drop shelf files cannot be accessed, and clipboard image disk caches cannot be written."
         case .pasteboard:
             return "If denied, the clipboard sidecar cannot detect copied items, disabling history recording, color conversion, and image clipping."
+        case .accessibility:
+            return "If denied, AI ambient perception still detects the active app name but cannot read window titles, browser URLs, or selected text."
+        case .screenRecording:
+            return "If denied, one-shot window visual capture and on-screen OCR in the AI drawer will remain unavailable."
         }
     }
 
     public var isTCCRestricted: Bool {
         switch self {
-        case .calendar, .reminders, .microphone, .hardwareControl, .fileSystem:
+        case .calendar, .reminders, .microphone, .hardwareControl, .fileSystem, .accessibility, .screenRecording:
             return true
         case .appleMusic, .shellExecution, .machTelemetry, .pasteboard:
             return false
@@ -115,6 +127,8 @@ public enum PluginPermission: String, Codable, Sendable, CaseIterable {
         case .microphone: return "Privacy_Microphone"
         case .hardwareControl: return "LoginItems"
         case .fileSystem: return "Privacy_FilesAndFolders"
+        case .accessibility: return "Privacy_Accessibility"
+        case .screenRecording: return "Privacy_ScreenCapture"
         default: return nil
         }
     }
@@ -591,7 +605,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
             defaultColorHex: "#A855F7",
             defaultDrawerWidth: 420.0,
             category: .systemService,
-            permissions: [.pasteboard, .fileSystem],
+            permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording],
             tags: ["ai", "assistant", "chat", "translate", "rewrite"],
             supportsAlerts: true,
             alertStyle: .subtleGlow

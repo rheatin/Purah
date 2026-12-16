@@ -57,7 +57,10 @@ let package = Package(
             resources: [
                 .process("Resources")
             ],
-            swiftSettings: firstPartyStrictness
+            swiftSettings: firstPartyStrictness,
+            linkerSettings: [
+                .linkedLibrary("sqlite3")
+            ]
         ),
         .target(
             name: "PurahUI",

@@ -10,6 +10,8 @@ import Foundation
 @preconcurrency import EventKit
 import AVFoundation
 import AppKit
+import ApplicationServices
+import CoreGraphics
 import Observation
 import ServiceManagement
 
@@ -48,6 +50,8 @@ public final class PermissionManager {
     public private(set) var musicStatus: AccessStatus = .standardCapability
     public private(set) var microphoneStatus: AccessStatus = .notDetermined
     public private(set) var hardwareControlStatus: AccessStatus = .notDetermined
+    public private(set) var accessibilityStatus: AccessStatus = .notDetermined
+    public private(set) var screenRecordingStatus: AccessStatus = .notDetermined
 
     private var eventStore = EKEventStore()
     private let notificationCenter: NotificationCenter
@@ -56,6 +60,10 @@ public final class PermissionManager {
     private let remindersAuthorizationReader: @MainActor () -> EKAuthorizationStatus
     private let hardwareControlStatusReader: @MainActor () -> AccessStatus
     private let hardwareControlRequester: @MainActor () async -> Bool
+    private let accessibilityTrustedReader: @MainActor () -> Bool
+    private let accessibilityRequester: @MainActor () -> Bool
+    private let screenRecordingPreflightReader: @MainActor () -> Bool
+    private let screenRecordingRequester: @MainActor () -> Bool
 
     public init(
         notificationCenter: NotificationCenter = .default,
@@ -70,6 +78,19 @@ public final class PermissionManager {
         },
         hardwareControlRequester: @escaping @MainActor () async -> Bool = {
             await HardwareControlService.shared.requestEnableHelper() == .authorized
+        },
+        accessibilityTrustedReader: @escaping @MainActor () -> Bool = {
+            AXIsProcessTrusted()
+        },
+        accessibilityRequester: @escaping @MainActor () -> Bool = {
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            return AXIsProcessTrustedWithOptions(options)
+        },
+        screenRecordingPreflightReader: @escaping @MainActor () -> Bool = {
+            CGPreflightScreenCaptureAccess()
+        },
+        screenRecordingRequester: @escaping @MainActor () -> Bool = {
+            CGRequestScreenCaptureAccess()
         }
     ) {
         self.notificationCenter = notificationCenter
@@ -77,6 +98,10 @@ public final class PermissionManager {
         self.remindersAuthorizationReader = remindersAuthorizationReader
         self.hardwareControlStatusReader = hardwareControlStatusReader
         self.hardwareControlRequester = hardwareControlRequester
+        self.accessibilityTrustedReader = accessibilityTrustedReader
+        self.accessibilityRequester = accessibilityRequester
+        self.screenRecordingPreflightReader = screenRecordingPreflightReader
+        self.screenRecordingRequester = screenRecordingRequester
         refreshStatuses()
         registerAuthorizationObservers()
     }
@@ -125,6 +150,8 @@ public final class PermissionManager {
             AVCaptureDevice.authorizationStatus(for: .audio))
 
         self.hardwareControlStatus = hardwareControlStatusReader()
+        self.accessibilityStatus = accessibilityTrustedReader() ? .authorized : .notDetermined
+        self.screenRecordingStatus = screenRecordingPreflightReader() ? .authorized : .notDetermined
     }
 
     public func status(for permission: PluginPermission) -> AccessStatus {
@@ -133,6 +160,8 @@ public final class PermissionManager {
         case .reminders: return remindersStatus
         case .microphone: return microphoneStatus
         case .hardwareControl: return hardwareControlStatus
+        case .accessibility: return accessibilityStatus
+        case .screenRecording: return screenRecordingStatus
         case .appleMusic, .pasteboard, .machTelemetry, .shellExecution, .fileSystem:
             return .standardCapability
         }
@@ -148,6 +177,8 @@ public final class PermissionManager {
         case .reminders: return await requestRemindersAccess()
         case .microphone: return await requestMicrophoneAccess()
         case .hardwareControl: return await requestHardwareControlAccess()
+        case .accessibility: return requestAccessibilityAccess()
+        case .screenRecording: return requestScreenRecordingAccess()
         case .appleMusic, .pasteboard, .machTelemetry, .shellExecution, .fileSystem:
             return true
         }
@@ -224,6 +255,22 @@ public final class PermissionManager {
     /// Explicit opt-in only: never called during onboarding or `guaranteeAllAccess()`.
     public func requestHardwareControlAccess() async -> Bool {
         let granted = await hardwareControlRequester()
+        refreshStatuses()
+        return granted
+    }
+
+    /// Prompts macOS Accessibility permission via `AXIsProcessTrustedWithOptions`.
+    @discardableResult
+    public func requestAccessibilityAccess() -> Bool {
+        let granted = accessibilityRequester()
+        refreshStatuses()
+        return granted
+    }
+
+    /// Prompts macOS Screen Recording permission via `CGRequestScreenCaptureAccess`.
+    @discardableResult
+    public func requestScreenRecordingAccess() -> Bool {
+        let granted = screenRecordingRequester()
         refreshStatuses()
         return granted
     }

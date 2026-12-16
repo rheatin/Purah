@@ -68,13 +68,19 @@ public final class AIAssistantService {
         _ onServedModel: (@Sendable (String) -> Void)?,
         _ onChunk: (@Sendable (String) -> Void)?
     ) async throws -> String
+    public typealias HTTPDataTransport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
     private var lastFocusedAXElement: AXUIElement? = nil
     private let transport: StreamTransport?
+    private let httpDataTransport: HTTPDataTransport?
 
-    public init(transport: StreamTransport? = nil) {
+    public init(
+        transport: StreamTransport? = nil,
+        httpDataTransport: HTTPDataTransport? = nil
+    ) {
         self.transport = transport
-        self.availableCLIs = transport == nil ? detectAvailableCLIs() : []
+        self.httpDataTransport = httpDataTransport
+        self.availableCLIs = (transport == nil && httpDataTransport == nil) ? detectAvailableCLIs() : []
     }
 
     // MARK: - Apple Intelligence Availability
@@ -503,6 +509,7 @@ public final class AIAssistantService {
             skillDirectories: request.skillDirectories,
             mcpConfigPath: request.mcpConfigPath,
             resumeCLISessionId: request.resumeCLISessionId,
+            toolSession: request.toolSession,
             onCLISessionId: onCLISessionId,
             onServedModel: onServedModel,
             onChunk: onChunk
@@ -526,6 +533,7 @@ public final class AIAssistantService {
         skillDirectories: [String] = [],
         mcpConfigPath: String? = nil,
         resumeCLISessionId: String? = nil,
+        toolSession: AIToolExecutionSession? = nil,
         onCLISessionId: (@Sendable (String) -> Void)? = nil,
         onServedModel: (@Sendable (String) -> Void)? = nil,
         onChunk: (@Sendable (String) -> Void)? = nil
@@ -549,7 +557,8 @@ public final class AIAssistantService {
                 systemPromptOverride: systemPromptOverride,
                 skillDirectories: skillDirectories,
                 mcpConfigPath: mcpConfigPath,
-                resumeCLISessionId: resumeCLISessionId
+                resumeCLISessionId: resumeCLISessionId,
+                toolSession: toolSession
             )
             isStreaming = true
             defer { isStreaming = false }
@@ -617,7 +626,7 @@ public final class AIAssistantService {
 
             case .httpOpenAI, .httpOllama:
                 let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-                if provider == .httpOpenAI && (key == nil || key?.isEmpty == true) {
+                if provider == .httpOpenAI && (key == nil || key?.isEmpty == true) && httpDataTransport == nil {
                     if PurahWorkspaceStore.isTestingEnvironment {
                         result = try await streamSimulatedAppleIntelligence(
                             messages: messages,
@@ -638,6 +647,7 @@ public final class AIAssistantService {
                         maxTokens: maxTokens,
                         targetLanguage: targetLanguage,
                         systemPromptOverride: systemPromptOverride,
+                        toolSession: toolSession,
                         onServedModel: onServedModel,
                         onChunk: onChunk
                     )
@@ -645,7 +655,7 @@ public final class AIAssistantService {
 
             case .httpAnthropic:
                 let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-                if key == nil || key?.isEmpty == true {
+                if (key == nil || key?.isEmpty == true) && httpDataTransport == nil {
                     if PurahWorkspaceStore.isTestingEnvironment {
                         result = try await streamSimulatedAppleIntelligence(
                             messages: messages,
@@ -665,6 +675,7 @@ public final class AIAssistantService {
                         maxTokens: maxTokens,
                         targetLanguage: targetLanguage,
                         systemPromptOverride: systemPromptOverride,
+                        toolSession: toolSession,
                         onServedModel: onServedModel,
                         onChunk: onChunk
                     )
@@ -709,7 +720,63 @@ public final class AIAssistantService {
         }
     }
 
-    // MARK: - OpenAI / Ollama SSE Stream
+    private struct OpenAIToolCallAccumulator: Sendable {
+        var index: Int
+        var id: String = ""
+        var name: String = ""
+        var arguments: String = ""
+    }
+
+    /// True when an OpenAI-compatible server returns HTTP 400 indicating `tools` / function-calling
+    /// is unsupported by the model or gateway, as opposed to an auth or context-window failure.
+    public nonisolated static func isToolsUnsupportedErrorBody(_ body: String) -> Bool {
+        let lower = body.lowercased()
+        guard !lower.isEmpty else { return false }
+        if lower.contains("invalid_api_key") || lower.contains("context_length") || lower.contains("maximum context") {
+            return false
+        }
+        let mentionsTools = lower.contains("tool") || lower.contains("function")
+        let mentionsUnsupported = lower.contains("not support")
+            || lower.contains("unsupported")
+            || lower.contains("does not support")
+            || lower.contains("unknown field")
+            || lower.contains("unrecognized")
+            || lower.contains("not implemented")
+            || lower.contains("not allowed")
+        return mentionsTools && mentionsUnsupported
+    }
+
+    private nonisolated static func mergeOpenAIToolCalls(
+        from rawToolCalls: [[String: Any]],
+        into table: inout [Int: OpenAIToolCallAccumulator]
+    ) {
+        for (pos, rawTC) in rawToolCalls.enumerated() {
+            let idx = (rawTC["index"] as? Int) ?? pos
+            var acc = table[idx] ?? OpenAIToolCallAccumulator(index: idx)
+            if let callId = rawTC["id"] as? String, !callId.isEmpty {
+                acc.id = callId
+            }
+            if let fn = rawTC["function"] as? [String: Any] {
+                if let namePart = fn["name"] as? String, !namePart.isEmpty {
+                    if acc.name.isEmpty {
+                        acc.name = namePart
+                    } else if acc.name != namePart {
+                        acc.name.append(namePart)
+                    }
+                }
+                if let argPart = fn["arguments"] as? String {
+                    acc.arguments.append(argPart)
+                } else if let argDict = fn["arguments"] as? [String: Any],
+                          JSONSerialization.isValidJSONObject(argDict),
+                          let data = try? JSONSerialization.data(withJSONObject: argDict),
+                          let serialized = String(data: data, encoding: .utf8) {
+                    acc.arguments = serialized
+                }
+            }
+            table[idx] = acc
+        }
+    }
+
     private func streamOpenAICompatible(
         messages: [AIChatMessage],
         provider: AIProviderKind,
@@ -719,18 +786,12 @@ public final class AIAssistantService {
         maxTokens: Int? = nil,
         targetLanguage: String,
         systemPromptOverride: String? = nil,
+        toolSession: AIToolExecutionSession? = nil,
         onServedModel: (@Sendable (String) -> Void)? = nil,
         onChunk: (@Sendable (String) -> Void)?
     ) async throws -> String {
         guard let url = Self.resolveOpenAIChatCompletionsURL(baseURL: endpoint, provider: provider) else {
             throw AIAssistantError.invalidEndpoint
-        }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey = apiKey, !apiKey.isEmpty {
-            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
 
         var selectedModel = model?.isEmpty == false ? model! : (provider == .httpOllama ? "llama3.2" : "gpt-4o-mini")
@@ -775,116 +836,232 @@ public final class AIAssistantService {
             }
         }
 
-        var bodyPayload: [String: Any] = [
-            "model": selectedModel,
-            "messages": formattedMessages,
-            "stream": true
-        ]
-        if let maxTokens, maxTokens > 0 {
-            bodyPayload["max_tokens"] = maxTokens
-        }
-
-        request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
-
-        var (bytes, response) = try await bytesWithRetry(request, allow404: true)
-        // Only a model that the server does not know is healed, which OpenAI
-        // reports as 404. A 400 covers a bad key and a malformed body too, and
-        // retrying those with whatever model the server lists first made them
-        // look fixed while quietly replacing the model the person chose.
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 404 {
-            let discoveredModels = try? await fetchAvailableModels(provider: provider, baseURL: endpoint ?? "", apiKey: apiKey ?? "")
-            if let fallbackModel = discoveredModels?.first, fallbackModel != selectedModel {
-                DiagnosticLogger.shared.info("AI", "Auto-healing model error 404 from '\(selectedModel)' to '\(fallbackModel)'")
-                selectedModel = fallbackModel
-                bodyPayload["model"] = fallbackModel
-                request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
-                let retryResult = try await bytesWithRetry(request)
-                bytes = retryResult.0
-                response = retryResult.1
-            }
-        }
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode >= 400 {
-            throw AIAssistantError.invalidResponse(statusCode: httpResponse.statusCode)
-        }
+        let maxToolRounds = toolSession?.maxRounds ?? AIToolExecutionSession.defaultMaxRounds
+        var toolsEnabled = (toolSession?.tools.isEmpty == false)
+        let serializedTools: [[String: Any]] = toolSession?.tools.map { $0.toOpenAIToolObject() } ?? []
 
         var fullAccumulated = ""
-        var rawJSONFallbackBuffer = ""
-        // What the server says it is running, which is not always what we asked
-        // for: a proxy or router is free to answer with a different model. Read
-        // from the first frame that carries it rather than assumed from the
-        // request.
         var servedModel: String?
 
-        for try await line in bytes.lines {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasPrefix("data:") else {
-                if !trimmed.isEmpty {
-                    rawJSONFallbackBuffer.append(line + "\n")
+        for round in 0...maxToolRounds {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let apiKey = apiKey, !apiKey.isEmpty {
+                request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            }
+
+            var bodyPayload: [String: Any] = [
+                "model": selectedModel,
+                "messages": formattedMessages,
+                "stream": true
+            ]
+            if let maxTokens, maxTokens > 0 {
+                bodyPayload["max_tokens"] = maxTokens
+            }
+            let sendingToolsThisRound = toolsEnabled && round < maxToolRounds && !serializedTools.isEmpty
+            if sendingToolsThisRound {
+                bodyPayload["tools"] = serializedTools
+            }
+
+            request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
+
+            var streamOutcome = try await openHTTPStream(
+                request,
+                allow404: round == 0,
+                allow400BodyCapture: sendingToolsThisRound && round == 0
+            )
+
+            // Only a model that the server does not know is healed, which OpenAI reports as 404.
+            if streamOutcome.statusCode == 404 && round == 0 {
+                let discoveredModels = try? await fetchAvailableModels(provider: provider, baseURL: endpoint ?? "", apiKey: apiKey ?? "")
+                if let fallbackModel = discoveredModels?.first, fallbackModel != selectedModel {
+                    DiagnosticLogger.shared.info("AI", "Auto-healing model error 404 from '\(selectedModel)' to '\(fallbackModel)'")
+                    selectedModel = fallbackModel
+                    bodyPayload["model"] = fallbackModel
+                    request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
+                    streamOutcome = try await openHTTPStream(
+                        request,
+                        allow404: false,
+                        allow400BodyCapture: sendingToolsThisRound
+                    )
                 }
-                continue
-            }
-            let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
-            if payload == "[DONE]" { break }
-
-            guard let data = payload.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                continue
-            }
-            if servedModel == nil,
-               let reported = Self.servedModelName(in: json) {
-                servedModel = reported
-            }
-            guard let choices = json["choices"] as? [[String: Any]],
-                  let firstChoice = choices.first else {
-                continue
             }
 
-            let delta = (firstChoice["delta"] as? [String: Any]) ?? (firstChoice["message"] as? [String: Any]) ?? [:]
-
-            var chunkText = ""
-            let reasoning = (delta["reasoning_content"] as? String) ?? (delta["reasoning"] as? String)
-            if let reasoning = reasoning, !reasoning.isEmpty {
-                chunkText.append("<think>\(reasoning)</think>")
+            if streamOutcome.statusCode == 400 && sendingToolsThisRound && round == 0 {
+                if Self.isToolsUnsupportedErrorBody(streamOutcome.errorBody ?? "") {
+                    DiagnosticLogger.shared.info("AI", "Endpoint rejected 'tools' with HTTP 400; falling back without tools")
+                    toolsEnabled = false
+                    bodyPayload.removeValue(forKey: "tools")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
+                    streamOutcome = try await openHTTPStream(
+                        request,
+                        allow404: false,
+                        allow400BodyCapture: false
+                    )
+                } else {
+                    throw AIAssistantError.invalidResponse(statusCode: 400)
+                }
             }
-            if let content = delta["content"] as? String, !content.isEmpty {
-                chunkText.append(content)
+
+            if streamOutcome.statusCode >= 400 {
+                throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
+            }
+            guard let lineStream = streamOutcome.lines else {
+                throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
             }
 
-            if !chunkText.isEmpty {
+            var roundVisibleContent = ""
+            var roundEmittedAnyText = false
+            var rawJSONFallbackBuffer = ""
+            var toolCallsByIndex: [Int: OpenAIToolCallAccumulator] = [:]
+
+            func emitRoundChunk(_ chunkText: String) {
+                guard !chunkText.isEmpty else { return }
+                if !roundEmittedAnyText,
+                   !fullAccumulated.isEmpty,
+                   !fullAccumulated.hasSuffix("\n"),
+                   !chunkText.hasPrefix("\n") {
+                    fullAccumulated.append("\n\n")
+                    onChunk?("\n\n")
+                }
+                roundEmittedAnyText = true
                 fullAccumulated.append(chunkText)
                 onChunk?(chunkText)
             }
-        }
 
-        // Fallback for non-SSE JSON responses (e.g. servers returning standard choices array instead of event stream)
-        if fullAccumulated.isEmpty, !rawJSONFallbackBuffer.isEmpty {
-            if let data = rawJSONFallbackBuffer.data(using: .utf8),
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for try await line in lineStream {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.hasPrefix("data:") else {
+                    if !trimmed.isEmpty {
+                        rawJSONFallbackBuffer.append(line + "\n")
+                    }
+                    continue
+                }
+                let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+                if payload == "[DONE]" { break }
+
+                guard let data = payload.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    continue
+                }
                 if servedModel == nil,
                    let reported = Self.servedModelName(in: json) {
                     servedModel = reported
                 }
-                if let choices = json["choices"] as? [[String: Any]],
-                   let firstChoice = choices.first {
-                    var fallbackText = ""
-                    if let message = firstChoice["message"] as? [String: Any] {
-                        let reasoning = (message["reasoning_content"] as? String) ?? (message["reasoning"] as? String)
-                        if let reasoning = reasoning, !reasoning.isEmpty {
-                            fallbackText.append("<think>\(reasoning)</think>")
-                        }
-                        if let content = message["content"] as? String, !content.isEmpty {
-                            fallbackText.append(content)
-                        }
-                    } else if let text = firstChoice["text"] as? String, !text.isEmpty {
-                        fallbackText.append(text)
-                    }
+                guard let choices = json["choices"] as? [[String: Any]],
+                      let firstChoice = choices.first else {
+                    continue
+                }
 
-                    if !fallbackText.isEmpty {
-                        fullAccumulated = fallbackText
-                        onChunk?(fallbackText)
+                let delta = (firstChoice["delta"] as? [String: Any]) ?? (firstChoice["message"] as? [String: Any]) ?? [:]
+
+                if let rawToolCalls = delta["tool_calls"] as? [[String: Any]] {
+                    Self.mergeOpenAIToolCalls(from: rawToolCalls, into: &toolCallsByIndex)
+                }
+
+                var chunkText = ""
+                let reasoning = (delta["reasoning_content"] as? String) ?? (delta["reasoning"] as? String)
+                if let reasoning = reasoning, !reasoning.isEmpty {
+                    chunkText.append("<think>\(reasoning)</think>")
+                }
+                if let content = delta["content"] as? String, !content.isEmpty {
+                    roundVisibleContent.append(content)
+                    chunkText.append(content)
+                }
+
+                emitRoundChunk(chunkText)
+            }
+
+            // Fallback for non-SSE JSON responses (e.g. servers returning standard choices array instead of event stream)
+            if !roundEmittedAnyText && toolCallsByIndex.isEmpty, !rawJSONFallbackBuffer.isEmpty {
+                if let data = rawJSONFallbackBuffer.data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if servedModel == nil,
+                       let reported = Self.servedModelName(in: json) {
+                        servedModel = reported
+                    }
+                    if let choices = json["choices"] as? [[String: Any]],
+                       let firstChoice = choices.first {
+                        var fallbackText = ""
+                        if let message = firstChoice["message"] as? [String: Any] {
+                            if let rawToolCalls = message["tool_calls"] as? [[String: Any]] {
+                                Self.mergeOpenAIToolCalls(from: rawToolCalls, into: &toolCallsByIndex)
+                            }
+                            let reasoning = (message["reasoning_content"] as? String) ?? (message["reasoning"] as? String)
+                            if let reasoning = reasoning, !reasoning.isEmpty {
+                                fallbackText.append("<think>\(reasoning)</think>")
+                            }
+                            if let content = message["content"] as? String, !content.isEmpty {
+                                roundVisibleContent.append(content)
+                                fallbackText.append(content)
+                            }
+                        } else if let text = firstChoice["text"] as? String, !text.isEmpty {
+                            roundVisibleContent.append(text)
+                            fallbackText.append(text)
+                        }
+
+                        emitRoundChunk(fallbackText)
                     }
                 }
             }
+
+            let resolvedToolCalls: [OpenAIToolCallAccumulator] = toolCallsByIndex.values
+                .sorted { $0.index < $1.index }
+                .compactMap { tc in
+                    let cleanName = tc.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleanName.isEmpty else { return nil }
+                    var copy = tc
+                    copy.name = cleanName
+                    if copy.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        copy.id = "call_\(round)_\(copy.index)"
+                    }
+                    return copy
+                }
+
+            if !resolvedToolCalls.isEmpty,
+               round < maxToolRounds,
+               toolsEnabled,
+               let toolSession {
+                var assistantTurn: [String: Any] = [
+                    "role": "assistant",
+                    "tool_calls": resolvedToolCalls.map { tc in
+                        [
+                            "id": tc.id,
+                            "type": "function",
+                            "function": [
+                                "name": tc.name,
+                                "arguments": tc.arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : tc.arguments
+                            ] as [String: Any]
+                        ] as [String: Any]
+                    }
+                ]
+                if roundVisibleContent.isEmpty {
+                    assistantTurn["content"] = provider == .httpOllama ? "" : NSNull()
+                } else {
+                    assistantTurn["content"] = roundVisibleContent
+                }
+                formattedMessages.append(assistantTurn)
+
+                for tc in resolvedToolCalls {
+                    let argsJSON = tc.arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : tc.arguments
+                    let outcome = await toolSession.execute(
+                        AIToolCallRequest(
+                            callId: tc.id,
+                            qualifiedName: tc.name,
+                            argumentsJSON: argsJSON
+                        )
+                    )
+                    formattedMessages.append([
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": outcome.content
+                    ])
+                }
+                continue
+            }
+
+            break
         }
 
         // A server that reports nothing gets the string that was requested —
@@ -894,7 +1071,13 @@ public final class AIAssistantService {
         return fullAccumulated
     }
 
-    // MARK: - Anthropic SSE Stream
+    private struct AnthropicToolBlockAccumulator: Sendable {
+        var index: Int
+        var id: String
+        var name: String
+        var initialInputJSON: String?
+        var partialJSON: String = ""
+    }
 
     /// Extracts one streamable text or thinking delta from a parsed Anthropic SSE JSON event.
     /// Extended thinking deltas (`thinking_delta`) are wrapped in `<think>…</think>` so
@@ -924,18 +1107,13 @@ public final class AIAssistantService {
         maxTokens: Int? = nil,
         targetLanguage: String,
         systemPromptOverride: String? = nil,
+        toolSession: AIToolExecutionSession? = nil,
         onServedModel: (@Sendable (String) -> Void)? = nil,
         onChunk: (@Sendable (String) -> Void)?
     ) async throws -> String {
         guard let url = Self.resolveAnthropicMessagesURL(baseURL: endpoint) else {
             throw AIAssistantError.invalidEndpoint
         }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
         let selectedModel = model?.isEmpty == false ? model! : "claude-3-5-sonnet-20241022"
 
@@ -974,45 +1152,179 @@ public final class AIAssistantService {
         let resolvedMaxTokens = (maxTokens ?? AIHTTPProviderProfile.defaultMaxTokens) > 0
             ? (maxTokens ?? AIHTTPProviderProfile.defaultMaxTokens)
             : AIHTTPProviderProfile.defaultMaxTokens
-        var bodyPayload: [String: Any] = [
-            "model": selectedModel,
-            "max_tokens": resolvedMaxTokens,
-            "stream": true,
-            "messages": formattedMessages
-        ]
-        if let systemPrompt = systemPrompt {
-            bodyPayload["system"] = systemPrompt
-        }
-
-        request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
-
-        let (bytes, response) = try await bytesWithRetry(request)
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode >= 400 {
-            throw AIAssistantError.invalidResponse(statusCode: httpResponse.statusCode)
-        }
+        let maxToolRounds = toolSession?.maxRounds ?? AIToolExecutionSession.defaultMaxRounds
+        let anthropicTools: [[String: Any]] = toolSession?.tools.map { $0.toAnthropicToolObject() } ?? []
 
         var fullAccumulated = ""
         var servedModel: String?
-        for try await line in bytes.lines {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasPrefix("data:") else { continue }
-            let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
 
-            guard let data = payload.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        for round in 0...maxToolRounds {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+
+            var bodyPayload: [String: Any] = [
+                "model": selectedModel,
+                "max_tokens": resolvedMaxTokens,
+                "stream": true,
+                "messages": formattedMessages
+            ]
+            if let systemPrompt = systemPrompt {
+                bodyPayload["system"] = systemPrompt
+            }
+            if !anthropicTools.isEmpty {
+                bodyPayload["tools"] = anthropicTools
+            }
+
+            request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
+
+            let streamOutcome = try await openHTTPStream(request, allow404: false, allow400BodyCapture: false)
+            if streamOutcome.statusCode >= 400 {
+                throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
+            }
+            guard let lineStream = streamOutcome.lines else {
+                throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
+            }
+
+            var roundVisibleText = ""
+            var roundEmittedAnyText = false
+            var stopReason: String? = nil
+            var toolBlocksByIndex: [Int: AnthropicToolBlockAccumulator] = [:]
+
+            for try await line in lineStream {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.hasPrefix("data:") else { continue }
+                let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+
+                guard let data = payload.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    continue
+                }
+
+                // Anthropic reports the model once, in `message_start`.
+                if servedModel == nil,
+                   let reported = Self.servedModelName(in: json) {
+                    servedModel = reported
+                }
+
+                let eventType = json["type"] as? String
+                if eventType == "content_block_start",
+                   let idx = json["index"] as? Int,
+                   let block = json["content_block"] as? [String: Any] {
+                    if (block["type"] as? String) == "tool_use" {
+                        let id = (block["id"] as? String) ?? "toolu_\(round)_\(idx)"
+                        let name = (block["name"] as? String) ?? ""
+                        var initialJSON: String? = nil
+                        if let inputDict = block["input"] as? [String: Any],
+                           !inputDict.isEmpty,
+                           JSONSerialization.isValidJSONObject(inputDict),
+                           let d = try? JSONSerialization.data(withJSONObject: inputDict),
+                           let s = String(data: d, encoding: .utf8) {
+                            initialJSON = s
+                        }
+                        toolBlocksByIndex[idx] = AnthropicToolBlockAccumulator(
+                            index: idx,
+                            id: id,
+                            name: name,
+                            initialInputJSON: initialJSON
+                        )
+                    }
+                } else if eventType == "content_block_delta",
+                          let delta = json["delta"] as? [String: Any],
+                          (delta["type"] as? String) == "input_json_delta",
+                          let idx = json["index"] as? Int,
+                          let partial = delta["partial_json"] as? String {
+                    toolBlocksByIndex[idx]?.partialJSON.append(partial)
+                } else if eventType == "message_delta",
+                          let delta = json["delta"] as? [String: Any],
+                          let sr = delta["stop_reason"] as? String {
+                    stopReason = sr
+                }
+
+                if let chunk = Self.parseAnthropicSSEEvent(json) {
+                    if let delta = json["delta"] as? [String: Any],
+                       (delta["type"] as? String) != "thinking_delta",
+                       let rawText = delta["text"] as? String {
+                        roundVisibleText.append(rawText)
+                    }
+                    if !roundEmittedAnyText,
+                       !fullAccumulated.isEmpty,
+                       !fullAccumulated.hasSuffix("\n"),
+                       !chunk.hasPrefix("\n") {
+                        fullAccumulated.append("\n\n")
+                        onChunk?("\n\n")
+                    }
+                    roundEmittedAnyText = true
+                    fullAccumulated.append(chunk)
+                    onChunk?(chunk)
+                }
+            }
+
+            let resolvedToolUses = toolBlocksByIndex.values
+                .sorted { $0.index < $1.index }
+                .filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+            if !resolvedToolUses.isEmpty,
+               (stopReason == nil || stopReason == "tool_use"),
+               round < maxToolRounds,
+               let toolSession {
+                var assistantBlocks: [[String: Any]] = []
+                if !roundVisibleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    assistantBlocks.append([
+                        "type": "text",
+                        "text": roundVisibleText
+                    ])
+                }
+                for tb in resolvedToolUses {
+                    let rawArgs = !tb.partialJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? tb.partialJSON
+                        : (tb.initialInputJSON ?? "{}")
+                    let parsedInput = (rawArgs.data(using: .utf8)
+                        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+                    assistantBlocks.append([
+                        "type": "tool_use",
+                        "id": tb.id,
+                        "name": tb.name,
+                        "input": parsedInput
+                    ])
+                }
+                formattedMessages.append([
+                    "role": "assistant",
+                    "content": assistantBlocks
+                ])
+
+                var userResultBlocks: [[String: Any]] = []
+                for tb in resolvedToolUses {
+                    let rawArgs = !tb.partialJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? tb.partialJSON
+                        : (tb.initialInputJSON ?? "{}")
+                    let outcome = await toolSession.execute(
+                        AIToolCallRequest(
+                            callId: tb.id,
+                            qualifiedName: tb.name,
+                            argumentsJSON: rawArgs
+                        )
+                    )
+                    var resultBlock: [String: Any] = [
+                        "type": "tool_result",
+                        "tool_use_id": tb.id,
+                        "content": outcome.content
+                    ]
+                    if outcome.isError {
+                        resultBlock["is_error"] = true
+                    }
+                    userResultBlocks.append(resultBlock)
+                }
+                formattedMessages.append([
+                    "role": "user",
+                    "content": userResultBlocks
+                ])
                 continue
             }
 
-            // Anthropic reports the model once, in `message_start`.
-            if servedModel == nil,
-               let reported = Self.servedModelName(in: json) {
-                servedModel = reported
-            }
-
-            if let chunk = Self.parseAnthropicSSEEvent(json) {
-                fullAccumulated.append(chunk)
-                onChunk?(chunk)
-            }
+            break
         }
 
         onServedModel?(servedModel ?? selectedModel)
@@ -1020,34 +1332,104 @@ public final class AIAssistantService {
         return fullAccumulated
     }
 
-    /// Sends a request and repeats it when the failure is transient.
-    ///
-    /// 429 and 5xx mean "later", not "never". Retrying them with backoff turns
-    /// a rate limit into a pause instead of a failed turn. Everything else is
-    /// the server's final answer, and repeating it would only delay the error.
-    private func bytesWithRetry(
+    private struct HTTPStreamOutcome {
+        let statusCode: Int
+        let lines: AsyncThrowingStream<String, Error>?
+        let errorBody: String?
+    }
+
+    private func openHTTPStream(
         _ request: URLRequest,
-        allow404: Bool = false
-    ) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        allow404: Bool = false,
+        allow400BodyCapture: Bool = false
+    ) async throws -> HTTPStreamOutcome {
         var attempt = 0
         while true {
             attempt += 1
+            if let httpDataTransport {
+                let (data, http) = try await httpDataTransport(request)
+                if http.statusCode >= 400 {
+                    if allow404 && http.statusCode == 404 {
+                        return HTTPStreamOutcome(statusCode: 404, lines: nil, errorBody: nil)
+                    }
+                    if allow400BodyCapture && http.statusCode == 400 {
+                        let body = String(data: data.prefix(4_096), encoding: .utf8) ?? ""
+                        return HTTPStreamOutcome(statusCode: 400, lines: nil, errorBody: body)
+                    }
+                    guard AIRetryPolicy.shouldRetry(statusCode: http.statusCode, attempt: attempt) else {
+                        throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
+                    }
+                    let delay = AIRetryPolicy.delay(
+                        attempt: attempt,
+                        retryAfter: http.value(forHTTPHeaderField: "Retry-After")
+                    )
+                    DiagnosticLogger.shared.warn("AI", "Retrying HTTP \(http.statusCode) in \(delay)s")
+                    try await Task.sleep(for: .seconds(delay))
+                    continue
+                }
+
+                let rawText = String(data: data, encoding: .utf8) ?? ""
+                let splitLines = rawText.components(separatedBy: "\n")
+                let stream = AsyncThrowingStream<String, Error> { continuation in
+                    for line in splitLines {
+                        continuation.yield(line)
+                    }
+                    continuation.finish()
+                }
+                return HTTPStreamOutcome(statusCode: http.statusCode, lines: stream, errorBody: nil)
+            }
+
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode >= 400 else {
-                return (bytes, response)
+            guard let http = response as? HTTPURLResponse else {
+                let stream = Self.wrapAsyncBytesLines(bytes)
+                return HTTPStreamOutcome(statusCode: 200, lines: stream, errorBody: nil)
             }
-            if allow404 && http.statusCode == 404 {
-                return (bytes, response)
+            if http.statusCode >= 400 {
+                if allow404 && http.statusCode == 404 {
+                    return HTTPStreamOutcome(statusCode: 404, lines: nil, errorBody: nil)
+                }
+                if allow400BodyCapture && http.statusCode == 400 {
+                    var errorBytes = Data()
+                    for try await b in bytes {
+                        errorBytes.append(b)
+                        if errorBytes.count >= 4_096 { break }
+                    }
+                    let body = String(data: errorBytes, encoding: .utf8) ?? ""
+                    return HTTPStreamOutcome(statusCode: 400, lines: nil, errorBody: body)
+                }
+                guard AIRetryPolicy.shouldRetry(statusCode: http.statusCode, attempt: attempt) else {
+                    throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
+                }
+                let delay = AIRetryPolicy.delay(
+                    attempt: attempt,
+                    retryAfter: http.value(forHTTPHeaderField: "Retry-After")
+                )
+                DiagnosticLogger.shared.warn("AI", "Retrying HTTP \(http.statusCode) in \(delay)s")
+                try await Task.sleep(for: .seconds(delay))
+                continue
             }
-            guard AIRetryPolicy.shouldRetry(statusCode: http.statusCode, attempt: attempt) else {
-                throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
+
+            let stream = Self.wrapAsyncBytesLines(bytes)
+            return HTTPStreamOutcome(statusCode: http.statusCode, lines: stream, errorBody: nil)
+        }
+    }
+
+    private nonisolated static func wrapAsyncBytesLines(_ bytes: URLSession.AsyncBytes) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await line in bytes.lines {
+                        if Task.isCancelled { break }
+                        continuation.yield(line)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
             }
-            let delay = AIRetryPolicy.delay(
-                attempt: attempt,
-                retryAfter: http.value(forHTTPHeaderField: "Retry-After")
-            )
-            DiagnosticLogger.shared.warn("AI", "Retrying HTTP \(http.statusCode) in \(delay)s")
-            try await Task.sleep(for: .seconds(delay))
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
         }
     }
 
