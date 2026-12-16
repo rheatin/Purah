@@ -652,6 +652,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         terminationSignalSource = nil
         AppUpdaterManager.shared.stopPeriodicChecks()
         JSPluginLoader.shared.stopAllWatchers()
+        PluginDynamicLoader.shared.shutdownAllOutOfProcessHosts()
         alertDeliveryMonitor?.stop()
         SystemAudioLiveMonitor.shared.stop()
         VitalsKeepAwakeService.shared.shutdown()

@@ -133,6 +133,10 @@ public enum PurahPluginABISymbols {
     public static let handoffTargets = "purahHandoffTargetsJSON"
     public static let receiveHandoff = "purahReceiveHandoff"
 
+    public static let renderDeclarativeTreeJSON = "purahRenderDeclarativeTreeJSON"
+    public static let renderDrawerJSON = "purahRenderDrawerJSON"
+    public static let onDeclarativeAction = "purahOnDeclarativeAction"
+
     public static let all: [Descriptor] = [
         .init(name: manifest, requirement: .required, exampleExports: true),
         .init(name: version, requirement: .required, exampleExports: true),
@@ -166,9 +170,33 @@ public enum PurahPluginABISymbols {
         .init(name: getAIActions, requirement: .optional, exampleExports: false),
         .init(name: executeAIAction, requirement: .optional, exampleExports: false),
         .init(name: handoffTargets, requirement: .optional, exampleExports: true),
-        .init(name: receiveHandoff, requirement: .optional, exampleExports: true)
+        .init(name: receiveHandoff, requirement: .optional, exampleExports: true),
+        .init(name: renderDeclarativeTreeJSON, requirement: .optional, exampleExports: false),
+        .init(name: renderDrawerJSON, requirement: .optional, exampleExports: false),
+        .init(name: onDeclarativeAction, requirement: .optional, exampleExports: false)
     ]
 }
+
+// MARK: - Out-of-Process Declarative C-ABI Function Signatures
+
+/// `(contextJSON, surface, subItemId?) -> declarativeTreeJSON?`
+public typealias PurahABIRenderDeclarativeTreeFn = @convention(c) (
+    UnsafePointer<CChar>,
+    UnsafePointer<CChar>,
+    UnsafePointer<CChar>?
+) -> UnsafePointer<CChar>?
+
+/// `(contextJSON) -> declarativeDrawerJSON?`
+public typealias PurahABIRenderDrawerJSONFn = @convention(c) (
+    UnsafePointer<CChar>
+) -> UnsafePointer<CChar>?
+
+/// `(contextJSON, actionId, payloadJSON) -> Void`
+public typealias PurahABIOnDeclarativeActionFn = @convention(c) (
+    UnsafePointer<CChar>,
+    UnsafePointer<CChar>,
+    UnsafePointer<CChar>
+) -> Void
 
 /// Wire representation of a pod's live activity state (`purahActivityState`).
 public enum PurahABIActivityState: String, Codable, Sendable, Equatable {

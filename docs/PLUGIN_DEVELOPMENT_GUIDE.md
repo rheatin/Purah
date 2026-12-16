@@ -809,6 +809,9 @@ SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 | `purahExecuteAIAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | `(contextJSON, actionId, parametersJSON)` — 执行用户确认后的插件 AI 动作并返回 `PurahExternalAIActionExecutionResult` JSON（JS 插件对应导出 `executeAIAction(actionId, params, ctx)`） |
 | `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalHandoffTarget]` JSON，声明本插件可接收的跨模块联动目标（自动接入右键「发送到…」与边缘轨条拖放） |
 | `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | 可选 | `(contextJSON, targetId, payloadJSON)` — 接收跨模块联动载荷；返回非零 (`1`) 表示已处理 |
+| `purahRenderDeclarativeTreeJSON` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>?) -> UnsafePointer<CChar>?` | 可选 | `(contextJSON, surface, subItemId?)` — 进程外托管 (`PurahPluginHost`) 声明式视图树入口，返回 `PurahExternalDeclarativeNode` JSON |
+| `purahRenderDrawerJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | `(contextJSON)` — 进程外托管简化抽屉声明式视图入口，返回 `PurahExternalDeclarativeNode` JSON |
+| `purahOnDeclarativeAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void` | 可选 | `(contextJSON, actionId, payloadJSON)` — 接收进程外声明式交互节点（按钮、开关、滑块、文本输入等）触发的动作 |
 
 > **宿主独占外壳规则**：轨条、顶栏配件与顶栏工具均由宿主统一绘制，插件只返回 JSON 描述（`purahRailBarStateJSON`、`purahHeaderAccessoryJSON`、`purahHeaderTrailingItemsJSON`），不要尝试导出自定义轨条或顶栏视图工厂。
 

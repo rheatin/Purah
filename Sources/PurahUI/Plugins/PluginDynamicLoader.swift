@@ -3,7 +3,275 @@ import SwiftUI
 import AppKit
 import Foundation
 import CryptoKit
+import MachO
 import PurahCore
+import PurahPluginHostProtocol
+
+/// Polymorphic host controller seam shared by both in-process `DynamicABIPodPlugin`
+/// and out-of-process `OutOfProcessPodPluginProxy` instances.
+@MainActor
+protocol ExternalLoadedPluginControllable: AnyObject {
+    nonisolated var manifest: PurahPluginManifest { get }
+    func bumpRenderRevision()
+    func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool
+    func deliverAIResponse(requestId: String, answer: String?, error: String?)
+    func contextMenuItems(contextPayload: PurahABIContextPayload) -> [PurahABIMenuItem]
+    func invokeContextMenuAction(actionId: String, store: PurahWorkspaceStore)
+}
+
+/// Pure-Swift, strictly bounds-checked Mach-O / Fat binary symbol inspector.
+///
+/// Inspects a staged `.dylib` on disk (without `dlopen`) to determine whether
+/// it exports Track 2 out-of-process declarative rendering entry points
+/// (`_purahRenderDeclarativeTreeJSON` or `_purahRenderDrawerJSON`).
+enum MachODeclarativeABIInspector: Sendable {
+    private static let declarativeSymbolNames: Set<String> = [
+        "_\(PurahPluginABISymbols.renderDeclarativeTreeJSON)",
+        "_\(PurahPluginABISymbols.renderDrawerJSON)"
+    ]
+
+    #if arch(arm64)
+    private static let hostCPUType: cpu_type_t = CPU_TYPE_ARM64
+    #elseif arch(x86_64)
+    private static let hostCPUType: cpu_type_t = CPU_TYPE_X86_64
+    #else
+    private static let hostCPUType: cpu_type_t = CPU_TYPE_ANY
+    #endif
+
+    static func exportsDeclarativeSymbols(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
+            return false
+        }
+        return exportsDeclarativeSymbols(in: data)
+    }
+
+    static func exportsDeclarativeSymbols(in data: Data) -> Bool {
+        data.withUnsafeBytes { raw in
+            guard raw.count >= MemoryLayout<UInt32>.size else { return false }
+            guard let magicBE = readUInt32BE(from: raw, at: 0) else { return false }
+
+            if magicBE == FAT_MAGIC {
+                return inspectFat32(raw: raw)
+            }
+            if magicBE == FAT_MAGIC_64 {
+                return inspectFat64(raw: raw)
+            }
+            return inspectMachO64Slice(raw: raw, sliceOffset: 0, sliceSize: raw.count)
+        }
+    }
+
+    private static func inspectFat32(raw: UnsafeRawBufferPointer) -> Bool {
+        guard let header = readBytes(into: fat_header(), from: raw, at: 0) else { return false }
+        let archCount = Int(UInt32(bigEndian: header.nfat_arch))
+        guard archCount > 0, archCount <= 64 else { return false }
+
+        let archSize = MemoryLayout<fat_arch>.size
+        let baseOffset = MemoryLayout<fat_header>.size
+        for index in 0..<archCount {
+            let (entryDelta, deltaOverflow) = index.multipliedReportingOverflow(by: archSize)
+            guard !deltaOverflow else { return false }
+            let (entryOffset, offsetOverflow) = baseOffset.addingReportingOverflow(entryDelta)
+            guard !offsetOverflow,
+                  let arch = readBytes(into: fat_arch(), from: raw, at: entryOffset) else {
+                return false
+            }
+            let cpuType = cpu_type_t(bigEndian: arch.cputype)
+            if hostCPUType != CPU_TYPE_ANY && cpuType != hostCPUType {
+                continue
+            }
+            let sliceOffset = Int(UInt32(bigEndian: arch.offset))
+            let sliceSize = Int(UInt32(bigEndian: arch.size))
+            guard sliceOffset >= 0, sliceSize >= 0,
+                  sliceOffset <= raw.count, sliceSize <= raw.count - sliceOffset else {
+                return false
+            }
+            if inspectMachO64Slice(raw: raw, sliceOffset: sliceOffset, sliceSize: sliceSize) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func inspectFat64(raw: UnsafeRawBufferPointer) -> Bool {
+        guard let header = readBytes(into: fat_header(), from: raw, at: 0) else { return false }
+        let archCount = Int(UInt32(bigEndian: header.nfat_arch))
+        guard archCount > 0, archCount <= 64 else { return false }
+
+        let archSize = MemoryLayout<fat_arch_64>.size
+        let baseOffset = MemoryLayout<fat_header>.size
+        for index in 0..<archCount {
+            let (entryDelta, deltaOverflow) = index.multipliedReportingOverflow(by: archSize)
+            guard !deltaOverflow else { return false }
+            let (entryOffset, offsetOverflow) = baseOffset.addingReportingOverflow(entryDelta)
+            guard !offsetOverflow,
+                  let arch = readBytes(into: fat_arch_64(), from: raw, at: entryOffset) else {
+                return false
+            }
+            let cpuType = cpu_type_t(bigEndian: arch.cputype)
+            if hostCPUType != CPU_TYPE_ANY && cpuType != hostCPUType {
+                continue
+            }
+            let rawSliceOffset = UInt64(bigEndian: arch.offset)
+            let rawSliceSize = UInt64(bigEndian: arch.size)
+            guard rawSliceOffset <= UInt64(Int.max), rawSliceSize <= UInt64(Int.max) else {
+                return false
+            }
+            let sliceOffset = Int(rawSliceOffset)
+            let sliceSize = Int(rawSliceSize)
+            guard sliceOffset >= 0, sliceSize >= 0,
+                  sliceOffset <= raw.count, sliceSize <= raw.count - sliceOffset else {
+                return false
+            }
+            if inspectMachO64Slice(raw: raw, sliceOffset: sliceOffset, sliceSize: sliceSize) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func inspectMachO64Slice(
+        raw: UnsafeRawBufferPointer,
+        sliceOffset: Int,
+        sliceSize: Int
+    ) -> Bool {
+        let headerSize = MemoryLayout<mach_header_64>.size
+        guard sliceSize >= headerSize,
+              sliceOffset >= 0, sliceOffset <= raw.count, sliceSize <= raw.count - sliceOffset,
+              let header = readBytes(into: mach_header_64(), from: raw, at: sliceOffset) else {
+            return false
+        }
+        guard header.magic == MH_MAGIC_64 else { return false }
+        if hostCPUType != CPU_TYPE_ANY && header.cputype != hostCPUType {
+            return false
+        }
+
+        let sizeofcmds = Int(header.sizeofcmds)
+        guard sizeofcmds >= 0, sizeofcmds <= sliceSize - headerSize else { return false }
+        let cmdsStart = sliceOffset + headerSize
+        let cmdsEnd = cmdsStart + sizeofcmds
+
+        var cursor = cmdsStart
+        let loadCmdHeaderSize = MemoryLayout<load_command>.size
+        let ncmds = Int(header.ncmds)
+
+        for _ in 0..<ncmds {
+            guard cursor <= cmdsEnd, loadCmdHeaderSize <= cmdsEnd - cursor,
+                  let cmd = readBytes(into: load_command(), from: raw, at: cursor) else {
+                return false
+            }
+            let cmdSize = Int(cmd.cmdsize)
+            guard cmdSize >= loadCmdHeaderSize, cmdSize <= cmdsEnd - cursor else {
+                return false
+            }
+
+            if cmd.cmd == UInt32(LC_SYMTAB) {
+                guard cmdSize >= MemoryLayout<symtab_command>.size,
+                      let symtab = readBytes(into: symtab_command(), from: raw, at: cursor) else {
+                    return false
+                }
+                if symtabContainsDeclarativeSymbol(
+                    symtab,
+                    raw: raw,
+                    sliceOffset: sliceOffset,
+                    sliceSize: sliceSize
+                ) {
+                    return true
+                }
+            }
+
+            cursor += cmdSize
+        }
+
+        return false
+    }
+
+    private static func symtabContainsDeclarativeSymbol(
+        _ symtab: symtab_command,
+        raw: UnsafeRawBufferPointer,
+        sliceOffset: Int,
+        sliceSize: Int
+    ) -> Bool {
+        let nsyms = Int(symtab.nsyms)
+        let symoff = Int(symtab.symoff)
+        let stroff = Int(symtab.stroff)
+        let strsize = Int(symtab.strsize)
+
+        guard nsyms > 0, symoff >= 0, stroff >= 0, strsize > 0 else { return false }
+        let nlistSize = MemoryLayout<nlist_64>.size
+        let (symsByteCount, symsOverflow) = nsyms.multipliedReportingOverflow(by: nlistSize)
+        guard !symsOverflow,
+              symoff <= sliceSize, symsByteCount <= sliceSize - symoff,
+              stroff <= sliceSize, strsize <= sliceSize - stroff else {
+            return false
+        }
+
+        let symTableBase = sliceOffset + symoff
+        let strTableBase = sliceOffset + stroff
+        let strTableEnd = strTableBase + strsize
+        guard let rawBase = raw.baseAddress else { return false }
+
+        for index in 0..<nsyms {
+            let entryOffset = symTableBase + index * nlistSize
+            guard let entry = readBytes(into: nlist_64(), from: raw, at: entryOffset) else {
+                return false
+            }
+
+            let nType = entry.n_type
+            // Must be a non-STAB external defined symbol (`N_EXT` + `N_SECT`/`N_INDR`).
+            guard (nType & UInt8(N_STAB)) == 0,
+                  (nType & UInt8(N_EXT)) != 0 else {
+                continue
+            }
+            let symKind = nType & UInt8(N_TYPE)
+            guard symKind == UInt8(N_SECT) || symKind == UInt8(N_INDR) else {
+                continue
+            }
+
+            let strIndex = Int(entry.n_un.n_strx)
+            guard strIndex > 0, strIndex < strsize else { continue }
+
+            let strStart = strTableBase + strIndex
+            var strCursor = strStart
+            while strCursor < strTableEnd && raw[strCursor] != 0 {
+                strCursor += 1
+            }
+            let byteLen = strCursor - strStart
+            guard byteLen > 0, byteLen <= 128 else { continue }
+
+            let slicePtr = UnsafeBufferPointer(
+                start: rawBase.advanced(by: strStart).assumingMemoryBound(to: UInt8.self),
+                count: byteLen
+            )
+            if let name = String(bytes: slicePtr, encoding: .utf8),
+               declarativeSymbolNames.contains(name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func readUInt32BE(from buffer: UnsafeRawBufferPointer, at offset: Int) -> UInt32? {
+        guard let rawVal = readBytes(into: UInt32(0), from: buffer, at: offset) else { return nil }
+        return UInt32(bigEndian: rawVal)
+    }
+
+    private static func readBytes<T>(
+        into initial: T,
+        from buffer: UnsafeRawBufferPointer,
+        at offset: Int
+    ) -> T? {
+        let size = MemoryLayout<T>.size
+        guard offset >= 0, offset <= buffer.count, size <= buffer.count - offset,
+              let base = buffer.baseAddress else {
+            return nil
+        }
+        var value = initial
+        withUnsafeMutableBytes(of: &value) { dest in
+            dest.copyBytes(from: UnsafeRawBufferPointer(start: base.advanced(by: offset), count: size))
+        }
+        return value
+    }
+}
 
 public enum PluginDynamicLoadError: LocalizedError, Sendable {
     case fileNotFound(String)
@@ -84,19 +352,22 @@ public final class PluginDynamicLoader {
         weak var value: PurahWorkspaceStore?
     }
 
-    private struct WeakDynamicPlugin {
-        weak var value: DynamicABIPodPlugin?
+    private struct WeakExternalPluginController {
+        weak var value: (any ExternalLoadedPluginControllable)?
     }
 
     private var loadedHandles: [String: UnsafeMutableRawPointer] = [:]
+    private var outOfProcessClients: [String: OutOfProcessPluginHostClient] = [:]
     private var loadedDylibPaths: [String: String] = [:]
     private var stagedDylibPaths: [String: String] = [:]
     private var stagedDylibSHAs: [String: String] = [:]
-    private var loadedPlugins: [String: WeakDynamicPlugin] = [:]
+    private var loadedControllers: [String: WeakExternalPluginController] = [:]
     private var activeExternalAlertIds: [String: Set<String>] = [:]
     /// `unloadPlugin` deliberately keeps images mapped. Track their canonical
     /// paths so a second `dlopen` cannot silently return that cached image.
     private var residentDylibPaths: Set<String> = []
+    /// Optional test/override URL for `PurahPluginHost` helper executable.
+    internal var hostExecutableURLOverride: URL?
 
     /// Persisted `pluginId → dylib path` for plugins loaded through
     /// `Dev: Load Package...`. Without this the plugin existed only for the
@@ -110,6 +381,7 @@ public final class PluginDynamicLoader {
     private let pendingLoadKey = "purah.pendingDynamicPluginLoad"
     private let userDefaults: UserDefaults
     private let stagingDirectory: URL?
+    private let diagnosticConsole: PluginDiagnosticConsole
     var hardwareControlPermissionManager: PermissionManager = .shared
     var hardwareControlHandler: (@MainActor (PurahABIHardwareControlRequest) async -> Void)?
     var capabilityRequestHandler: (@MainActor (String, PluginPermission) async -> Bool)?
@@ -120,11 +392,16 @@ public final class PluginDynamicLoader {
     private var steppedItemCache: [String: [PurahPluginSubItem]] = [:]
 
     /// Production uses `shared` and standard defaults. Tests inject an
-    /// isolated domain (and optional staging directory) so persistence and
-    /// staged binaries stay strictly isolated.
-    public init(userDefaults: UserDefaults = .standard, stagingDirectory: URL? = nil) {
+    /// isolated domain (and optional staging directory / diagnostic console) so
+    /// persistence, staged binaries, and diagnostics stay strictly isolated.
+    public init(
+        userDefaults: UserDefaults = .standard,
+        stagingDirectory: URL? = nil,
+        diagnosticConsole: PluginDiagnosticConsole = .shared
+    ) {
         self.userDefaults = userDefaults
         self.stagingDirectory = stagingDirectory
+        self.diagnosticConsole = diagnosticConsole
         installedDylibPaths = userDefaults.dictionary(forKey: installedPathsKey) as? [String: String] ?? [:]
         installedPackagePaths = userDefaults.dictionary(forKey: installedPackagePathsKey) as? [String: String] ?? [:]
     }
@@ -244,7 +521,7 @@ public final class PluginDynamicLoader {
                 // not silently uninstall the developer's plugin. The pod is
                 // pruned this launch and comes back when the build is fixed.
                 DiagnosticLogger.shared.warn("Plugin", "External plugin failed to restore: \(pluginId) — \(error.localizedDescription)")
-                PluginDiagnosticConsole.shared.record(
+                diagnosticConsole.record(
                     pluginId: pluginId,
                     level: .error,
                     source: "loader",
@@ -316,14 +593,14 @@ public final class PluginDynamicLoader {
         activeExternalAlertIds.removeValue(forKey: pluginId)
     }
 
-    private func resolvedDynamicPlugin(for pluginId: String) -> DynamicABIPodPlugin? {
-        (PluginRegistry.shared.plugin(for: pluginId) as? DynamicABIPodPlugin)
-            ?? loadedPlugins[pluginId]?.value
+    private func resolvedController(for pluginId: String) -> (any ExternalLoadedPluginControllable)? {
+        (PluginRegistry.shared.plugin(for: pluginId) as? any ExternalLoadedPluginControllable)
+            ?? loadedControllers[pluginId]?.value
     }
 
     private func resolvedManifest(for pluginId: String) -> PurahPluginManifest? {
         PluginRegistry.shared.manifest(for: pluginId)
-            ?? loadedPlugins[pluginId]?.value?.manifest
+            ?? loadedControllers[pluginId]?.value?.manifest
     }
 
     /// Whether this id belongs to a plugin this process actually loaded.
@@ -333,7 +610,9 @@ public final class PluginDynamicLoader {
     /// from inventing a pod, and from reaching a built-in that has no dylib
     /// behind it.
     public func isLoadedPlugin(_ pluginId: String) -> Bool {
-        if loadedHandles[pluginId] != nil { return true }
+        if loadedHandles[pluginId] != nil || outOfProcessClients[pluginId] != nil {
+            return true
+        }
         #if DEBUG
         return testingLoadedIds.contains(pluginId)
         #else
@@ -357,7 +636,7 @@ public final class PluginDynamicLoader {
     func unmarkLoadedForTesting(id: String) {
         testingLoadedIds.remove(id)
         activeExternalAlertIds.removeValue(forKey: id)
-        loadedPlugins.removeValue(forKey: id)
+        loadedControllers.removeValue(forKey: id)
     }
     #endif
 
@@ -367,7 +646,7 @@ public final class PluginDynamicLoader {
         if steppedItemCache[pluginId]?.contains(where: { $0.id == itemId }) == true {
             return true
         }
-        if resolvedDynamicPlugin(for: pluginId)?.ownsSubItemId(itemId, store: store) == true {
+        if resolvedController(for: pluginId)?.ownsSubItemId(itemId, store: store) == true {
             return true
         }
         if itemId.hasPrefix("\(pluginId)-"),
@@ -383,7 +662,7 @@ public final class PluginDynamicLoader {
                 "Plugin",
                 "Rejected host action '\(action)' for unloaded plugin id '\(pluginId)'."
             )
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .warning,
                 source: "hostBridge",
@@ -397,7 +676,7 @@ public final class PluginDynamicLoader {
             let targetItemId = payload?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let targetItemId, !targetItemId.isEmpty {
                 guard ownsSubItem(targetItemId, for: pluginId, store: store) else {
-                    PluginDiagnosticConsole.shared.record(
+                    diagnosticConsole.record(
                         pluginId: pluginId,
                         level: .warning,
                         source: "hostBridge",
@@ -413,7 +692,7 @@ public final class PluginDynamicLoader {
             let targetItemId = payload?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let targetItemId, !targetItemId.isEmpty {
                 guard ownsSubItem(targetItemId, for: pluginId, store: store) else {
-                    PluginDiagnosticConsole.shared.record(
+                    diagnosticConsole.record(
                         pluginId: pluginId,
                         level: .warning,
                         source: "hostBridge",
@@ -463,7 +742,7 @@ public final class PluginDynamicLoader {
             let targetItemId = payload?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let targetItemId, !targetItemId.isEmpty {
                 guard ownsSubItem(targetItemId, for: pluginId, store: store) else {
-                    PluginDiagnosticConsole.shared.record(
+                    diagnosticConsole.record(
                         pluginId: pluginId,
                         level: .warning,
                         source: "hostBridge",
@@ -491,7 +770,15 @@ public final class PluginDynamicLoader {
         case "requestLayoutRecalculation":
             store.recalculateLayout()
         case "refresh":
-            resolvedDynamicPlugin(for: pluginId)?.bumpRenderRevision()
+            if let proxy = resolvedController(for: pluginId) as? OutOfProcessPodPluginProxy {
+                proxy.bumpRenderRevision()
+                Task { @MainActor in
+                    await proxy.refreshStateSnapshot(store: store)
+                    await proxy.refreshDrawerTree(store: store)
+                }
+            } else {
+                resolvedController(for: pluginId)?.bumpRenderRevision()
+            }
         case "setAlert":
             handleSetAlert(pluginId: pluginId, payload: payload, store: store)
         case "clearAlert":
@@ -509,7 +796,7 @@ public final class PluginDynamicLoader {
             guard let payload,
                   let data = payload.data(using: .utf8),
                   let envelope = try? JSONDecoder().decode(PurahHandoffSendEnvelope.self, from: data) else {
-                PluginDiagnosticConsole.shared.record(
+                diagnosticConsole.record(
                     pluginId: pluginId,
                     level: .error,
                     source: "hostBridge",
@@ -528,7 +815,7 @@ public final class PluginDynamicLoader {
         case "setHardwareControl":
             handleSetHardwareControl(pluginId: pluginId, payload: payload)
         default:
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .warning,
                 source: "hostBridge",
@@ -547,7 +834,7 @@ public final class PluginDynamicLoader {
         }) {
             targetSound = matched
         } else {
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .warning,
                 source: "hostBridge",
@@ -607,7 +894,7 @@ public final class PluginDynamicLoader {
                 "Plugin",
                 "Rejected requestCapability for '\(pluginId)': unrecognized permission '\(desc)'."
             )
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .warning,
                 source: "hostBridge",
@@ -622,7 +909,7 @@ public final class PluginDynamicLoader {
                 "Plugin",
                 "Rejected requestCapability '\(permission.rawValue)' for '\(pluginId)': not declared in manifest.permissions."
             )
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .warning,
                 source: "hostBridge",
@@ -633,6 +920,7 @@ public final class PluginDynamicLoader {
 
         let customHandler = capabilityRequestHandler
         let permissionManager = hardwareControlPermissionManager
+        let console = diagnosticConsole
         Task { @MainActor [weak self] in
             let granted: Bool
             if let customHandler {
@@ -640,13 +928,13 @@ public final class PluginDynamicLoader {
             } else {
                 granted = await permissionManager.requestAccess(for: permission)
             }
-            PluginDiagnosticConsole.shared.record(
+            console.record(
                 pluginId: pluginId,
                 level: granted ? .info : .warning,
                 source: "hostBridge",
                 message: "Capability request '\(permission.rawValue)' completed (granted=\(granted))."
             )
-            self?.resolvedDynamicPlugin(for: pluginId)?.bumpRenderRevision()
+            self?.resolvedController(for: pluginId)?.bumpRenderRevision()
         }
     }
 
@@ -663,7 +951,7 @@ public final class PluginDynamicLoader {
                 "Plugin",
                 "Rejected setHardwareControl for '\(pluginId)': \(error.localizedDescription)"
             )
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .warning,
                 source: "hostBridge",
@@ -672,7 +960,7 @@ public final class PluginDynamicLoader {
             return
         }
         guard let request = PurahABIHardwareControlRequest.decode(payload) else {
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .error,
                 source: "hostBridge",
@@ -747,7 +1035,7 @@ public final class PluginDynamicLoader {
               let data = payload.data(using: .utf8),
               let request = try? JSONDecoder().decode(PurahABIShowContextMenuRequest.self, from: data),
               !request.items.isEmpty else {
-            PluginDiagnosticConsole.shared.record(
+            diagnosticConsole.record(
                 pluginId: pluginId,
                 level: .error,
                 source: "hostBridge",
@@ -755,7 +1043,7 @@ public final class PluginDynamicLoader {
             )
             return
         }
-        let plugin = resolvedDynamicPlugin(for: pluginId)
+        let plugin = resolvedController(for: pluginId)
         let entries: [PurahDropdownEntry] = request.items.enumerated().compactMap { index, item in
             if item.isSeparator == true {
                 let sepId = item.id.isEmpty ? "sep-\(index)" : item.id
@@ -804,7 +1092,7 @@ public final class PluginDynamicLoader {
               let data = payload.data(using: .utf8),
               let request = try? JSONDecoder().decode(PurahABIAIRequest.self, from: data),
               !request.id.isEmpty,
-              let plugin = PluginRegistry.shared.plugin(for: pluginId) as? DynamicABIPodPlugin
+              let plugin = resolvedController(for: pluginId)
         else { return }
 
         guard plugin.manifest.usesAI else {
@@ -873,16 +1161,30 @@ public final class PluginDynamicLoader {
             .resolvingSymlinksInPath()
             .standardizedFileURL
             .path
+
+        // Stage into an immutable SHA-256-keyed read-only (`0o444`) copy BEFORE
+        // verifying the code signature, inspecting Mach-O symbols, or calling
+        // `dlopen`. Both `verifySignature` and the load step operate strictly on
+        // the staged copy so a concurrent writer modifying `dylibURL` cannot swap
+        // the binary after signature verification.
+        let staged = try stageDylib(at: dylibURL)
+        try verifySignature(of: staged.url)
+
+        // Track 2 declarative `.dylib` plugins run strictly out-of-process inside
+        // an isolated `PurahPluginHost` child process. Zero `dlopen` is ever
+        // called in the main `Purah` process, so crashes are isolated and
+        // hot-reloading rebuilt dylibs succeeds without requiring an app restart.
+        if MachODeclarativeABIInspector.exportsDeclarativeSymbols(at: staged.url) {
+            return try loadOutOfProcessDeclarativePlugin(
+                sourcePath: path,
+                canonicalPath: canonicalPath,
+                staged: staged
+            )
+        }
+
         guard !residentDylibPaths.contains(canonicalPath) else {
             throw PluginDynamicLoadError.restartRequired(canonicalPath)
         }
-
-        // Stage into an immutable SHA-256-keyed read-only (`0o444`) copy BEFORE
-        // verifying the code signature or calling `dlopen`. Both `verifySignature`
-        // and `dlopen` operate strictly on the staged copy so a concurrent writer
-        // modifying `dylibURL` cannot swap the binary after signature verification.
-        let staged = try stageDylib(at: dylibURL)
-        try verifySignature(of: staged.url)
 
         // `RTLD_LOCAL` matches the theme loader. A plugin has no reason to
         // publish symbols into the host's global namespace, and doing so let
@@ -995,7 +1297,7 @@ public final class PluginDynamicLoader {
                     do {
                         return try JSONDecoder().decode([PurahHandoffTarget].self, from: data)
                     } catch {
-                        PluginDiagnosticConsole.shared.record(
+                        diagnosticConsole.record(
                             pluginId: manifest.id,
                             level: .error,
                             source: "loader",
@@ -1014,7 +1316,7 @@ public final class PluginDynamicLoader {
                     guard let out = fn(cStr) else { return nil }
                     let json = String(cString: out)
                     guard let decoded = PurahABIDecomposedPolicy.decode(json) else {
-                        PluginDiagnosticConsole.shared.record(
+                        diagnosticConsole.record(
                             pluginId: manifest.id,
                             level: .error,
                             source: "loader",
@@ -1066,26 +1368,179 @@ public final class PluginDynamicLoader {
         loadedDylibPaths[plugin.manifest.id] = path
         stagedDylibPaths[plugin.manifest.id] = staged.url.path
         stagedDylibSHAs[plugin.manifest.id] = staged.sha256
-        loadedPlugins[plugin.manifest.id] = WeakDynamicPlugin(value: plugin)
+        loadedControllers[plugin.manifest.id] = WeakExternalPluginController(value: plugin)
         return plugin
     }
 
-    /// Unloads a dynamically loaded plugin handle.
+    private func loadOutOfProcessDeclarativePlugin(
+        sourcePath: String,
+        canonicalPath: String,
+        staged: StagedDylib
+    ) throws -> OutOfProcessPodPluginProxy {
+        let hostURL = hostExecutableURLOverride ?? OutOfProcessPluginHostClient.defaultHostExecutableURL()
+        guard FileManager.default.isExecutableFile(atPath: hostURL.path) else {
+            throw PluginDynamicLoadError.dlopenFailed(
+                OutOfProcessHostError.hostBinaryNotFound(hostURL.path).localizedDescription
+            )
+        }
+
+        // Shut down any earlier out-of-process host running from the same source
+        // path before spawning the replacement child process.
+        let existingIdsForPath = loadedDylibPaths.compactMap { id, existingPath -> String? in
+            guard outOfProcessClients[id] != nil else { return nil }
+            let existingCanonical = URL(fileURLWithPath: existingPath)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+            return existingCanonical == canonicalPath ? id : nil
+        }
+        for existingId in existingIdsForPath {
+            outOfProcessClients.removeValue(forKey: existingId)?.shutdown()
+            loadedControllers.removeValue(forKey: existingId)
+            loadedDylibPaths.removeValue(forKey: existingId)
+            stagedDylibPaths.removeValue(forKey: existingId)
+            stagedDylibSHAs.removeValue(forKey: existingId)
+            activeExternalAlertIds.removeValue(forKey: existingId)
+        }
+
+        let provisionalId = staged.url.deletingPathExtension().lastPathComponent
+        let client = OutOfProcessPluginHostClient(
+            pluginId: provisionalId,
+            dylibURL: staged.url,
+            hostExecutableURL: hostURL,
+            diagnosticConsole: diagnosticConsole
+        )
+
+        let bootstrap: (manifestJSON: String, snapshot: PluginHostStateSnapshot?)
+        do {
+            let loadContext = PurahABIContextPayload.forLoadTime(pluginId: provisionalId)
+            bootstrap = try client.startAndLoadDylibSync(contextJSON: loadContext.jsonString)
+        } catch {
+            client.shutdown()
+            throw Self.mapOutOfProcessError(error, path: sourcePath)
+        }
+
+        guard let jsonData = bootstrap.manifestJSON.data(using: .utf8),
+              let manifest = try? JSONDecoder().decode(PurahPluginManifest.self, from: jsonData) else {
+            client.shutdown()
+            throw PluginDynamicLoadError.invalidPluginType
+        }
+        guard PurahPluginFileStorage.isValidPluginId(manifest.id) else {
+            client.shutdown()
+            throw PluginDynamicLoadError.invalidPluginId(manifest.id)
+        }
+        guard !PurahPluginFileStorage.isReservedBuiltInId(manifest.id) else {
+            client.shutdown()
+            throw PluginDynamicLoadError.invalidPluginId(manifest.id)
+        }
+
+        if let existingClient = outOfProcessClients[manifest.id],
+           let existingPath = loadedDylibPaths[manifest.id],
+           URL(fileURLWithPath: existingPath).resolvingSymlinksInPath().standardizedFileURL.path == canonicalPath {
+            existingClient.shutdown()
+            outOfProcessClients.removeValue(forKey: manifest.id)
+        } else {
+            do {
+                try rejectDuplicate(id: manifest.id, path: sourcePath)
+            } catch {
+                client.shutdown()
+                throw error
+            }
+        }
+
+        client.updateResolvedPluginId(manifest.id)
+        let proxy = OutOfProcessPodPluginProxy(
+            manifest: manifest,
+            client: client,
+            initialSnapshot: bootstrap.snapshot,
+            loader: self,
+            diagnosticConsole: diagnosticConsole
+        )
+
+        outOfProcessClients[manifest.id] = client
+        loadedControllers[manifest.id] = WeakExternalPluginController(value: proxy)
+        loadedDylibPaths[manifest.id] = sourcePath
+        stagedDylibPaths[manifest.id] = staged.url.path
+        stagedDylibSHAs[manifest.id] = staged.sha256
+        return proxy
+    }
+
+    private static func mapOutOfProcessError(_ error: Error, path: String) -> PluginDynamicLoadError {
+        if let loadError = error as? PluginDynamicLoadError {
+            return loadError
+        }
+        guard let hostError = error as? OutOfProcessHostError else {
+            return .dlopenFailed(error.localizedDescription)
+        }
+        switch hostError {
+        case .remoteError(let code, let message):
+            switch code {
+            case "unsigned_plugin":
+                return .unsignedPlugin(message)
+            case "file_not_found":
+                return .fileNotFound(path)
+            case "missing_symbol":
+                return .missingEntrySymbol(message)
+            case "null_manifest":
+                return .nullEntryPoint(PurahPluginABI.manifestSymbol)
+            case "invalid_manifest":
+                if message.contains("Plugin id") {
+                    return .invalidPluginId(message)
+                }
+                return .invalidPluginType
+            case "incompatible_abi", "abi_mismatch", "invalid_abi":
+                return .incompatibleABI(found: message, expected: PurahPluginABI.current)
+            case "requires_in_process_nsview", "dlopen_failed", "staging_failed":
+                return .dlopenFailed(message)
+            default:
+                return .dlopenFailed("[\(code)] \(message)")
+            }
+        case .hostBinaryNotFound(let binPath):
+            return .dlopenFailed(OutOfProcessHostError.hostBinaryNotFound(binPath).localizedDescription)
+        case .timedOut(let seconds):
+            return .dlopenFailed("Isolated plugin host timed out after \(String(format: "%.1f", seconds))s.")
+        case .hostCrashed(_, let reason):
+            return .dlopenFailed("Isolated plugin host crashed during load (\(reason)).")
+        default:
+            return .dlopenFailed(hostError.localizedDescription)
+        }
+    }
+
+    /// Unloads a dynamically loaded plugin handle or shuts down its isolated helper process.
     ///
-    /// The handle is deliberately *not* `dlclose`d. Swift runtime metadata,
+    /// In-process handles are deliberately *not* `dlclose`d. Swift runtime metadata,
     /// dispatch blocks and KVO/notification observers registered by the plugin
     /// can outlive this call, and unmapping the image would turn a stale
-    /// callback into a crash. The plugin's views are torn down by the registry;
-    /// the image stays resident until the next launch.
+    /// callback into a crash. Out-of-process `PurahPluginHost` children are
+    /// cleanly terminated so the plugin can be reloaded immediately without
+    /// restarting Purah.
     public func unloadPlugin(id: String) {
         if let handle = loadedHandles.removeValue(forKey: id) {
             _ = handle // Intentionally retained: see doc comment.
         }
+        if let client = outOfProcessClients.removeValue(forKey: id) {
+            client.shutdown()
+        }
         loadedDylibPaths.removeValue(forKey: id)
         stagedDylibPaths.removeValue(forKey: id)
         stagedDylibSHAs.removeValue(forKey: id)
-        loadedPlugins.removeValue(forKey: id)
+        loadedControllers.removeValue(forKey: id)
         activeExternalAlertIds.removeValue(forKey: id)
+    }
+
+    /// Cleanly terminates every running out-of-process `PurahPluginHost` child
+    /// process (called during application termination).
+    public func shutdownAllOutOfProcessHosts() {
+        let clients = Array(outOfProcessClients.values)
+        outOfProcessClients.removeAll()
+        for client in clients {
+            client.shutdown()
+        }
+    }
+
+    /// Returns the active out-of-process host client for a loaded declarative `.dylib` plugin, if any.
+    public func outOfProcessClient(for id: String) -> OutOfProcessPluginHostClient? {
+        outOfProcessClients[id]
     }
 
     // MARK: - Immutable SHA-256 Read-Only Staging
@@ -1196,7 +1651,7 @@ public final class PluginDynamicLoader {
     }
 
     private func rejectDuplicate(id: String, path: String) throws {
-        if (loadedHandles[id] != nil || PluginRegistry.shared.catalogPlugin(for: id) != nil),
+        if (loadedHandles[id] != nil || outOfProcessClients[id] != nil || PluginRegistry.shared.catalogPlugin(for: id) != nil),
            loadedDylibPaths[id] != path {
             throw PluginDynamicLoadError.duplicatePluginId(id)
         }
@@ -1207,8 +1662,8 @@ public final class PluginDynamicLoader {
         loadedDylibPaths[id]
     }
 
-    /// Checks if a plugin is dynamically loaded
+    /// Checks if a plugin is dynamically loaded (in-process or out-of-process)
     public func isDynamicallyLoaded(id: String) -> Bool {
-        loadedHandles[id] != nil
+        loadedHandles[id] != nil || outOfProcessClients[id] != nil
     }
 }

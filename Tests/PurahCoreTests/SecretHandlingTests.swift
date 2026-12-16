@@ -404,6 +404,7 @@ struct SecretHandlingTests {
 
         let allowedSecurityImportFiles: Set<String> = [
             "PurahSMCHelper/main.swift", // SecCode/SecRequirement XPC peer verification only; no Keychain APIs.
+            "PurahPluginHost/main.swift", // SecStaticCode code-signature verification before dlopen only; no Keychain APIs.
         ]
 
         var violations: [String] = []

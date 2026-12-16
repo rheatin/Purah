@@ -828,7 +828,7 @@ public func purahHostActionBridgeDispatcher(
 // MARK: - Dynamic ABI Pod Plugin
 @MainActor
 @Observable
-public final class DynamicABIPodPlugin: PurahPodPlugin {
+public final class DynamicABIPodPlugin: PurahPodPlugin, ExternalLoadedPluginControllable {
     @ObservationIgnored public nonisolated let manifest: PurahPluginManifest
 
     public private(set) var renderRevision: UInt64 = 0
@@ -1510,16 +1510,20 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         acknowledgeAllAlertsFn?()
     }
 
-    public func contextMenuActions(subItemId: String?, context: PurahPluginContext) -> [PurahMenuAction] {
-        hostBridge.registerStore(context.store, for: manifest.id)
+    func contextMenuItems(contextPayload: PurahABIContextPayload) -> [PurahABIMenuItem] {
         guard let contextMenuItemsJSONFn else { return [] }
-        let payload = PurahABIContextPayload.from(context: context, subItemId: subItemId)
-        guard let json = payload.withJSONCString({ cStr -> String? in
+        guard let json = contextPayload.withJSONCString({ cStr -> String? in
             guard let out = contextMenuItemsJSONFn(cStr) else { return nil }
             return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
+        return decodeABIJSON([PurahABIMenuItem].self, from: json, source: "contextMenuItems") ?? []
+    }
 
-        let menuItems = decodeABIJSON([PurahABIMenuItem].self, from: json, source: "contextMenuItems") ?? []
+    public func contextMenuActions(subItemId: String?, context: PurahPluginContext) -> [PurahMenuAction] {
+        hostBridge.registerStore(context.store, for: manifest.id)
+        guard contextMenuItemsJSONFn != nil else { return [] }
+        let payload = PurahABIContextPayload.from(context: context, subItemId: subItemId)
+        let menuItems = contextMenuItems(contextPayload: payload)
         return menuItems.compactMap { item in
             guard item.isSeparator != true, !item.id.isEmpty, !item.title.isEmpty else {
                 return nil

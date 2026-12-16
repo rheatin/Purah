@@ -804,6 +804,9 @@ is only the compile-time vocabulary.
 | `purahExecuteAIAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | `(contextJSON, actionId, parametersJSON)` executes a user-approved plugin AI action and returns `PurahExternalAIActionExecutionResult` JSON (JS equivalent: `executeAIAction(actionId, params, ctx)`) |
 | `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalHandoffTarget]` JSON declaring cross-pod handoff targets (automatically exposed in "Send to…" submenus and rail drops) |
 | `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | Optional | `(contextJSON, targetId, payloadJSON)` receives a validated cross-pod handoff payload; return `1` if handled |
+| `purahRenderDeclarativeTreeJSON` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>?) -> UnsafePointer<CChar>?` | Optional | `(contextJSON, surface, subItemId?)` out-of-process (`PurahPluginHost`) declarative UI tree entry point returning `PurahExternalDeclarativeNode` JSON |
+| `purahRenderDrawerJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | `(contextJSON)` simplified out-of-process declarative drawer entry point returning `PurahExternalDeclarativeNode` JSON |
+| `purahOnDeclarativeAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void` | Optional | `(contextJSON, actionId, payloadJSON)` receives interactive actions emitted by out-of-process declarative UI nodes |
 
 > **Host-owned chrome rule.** The rail bar, header accessory, and header trailing tools are drawn exclusively by the host; plugins return JSON descriptors (`purahRailBarStateJSON`, `purahHeaderAccessoryJSON`, `purahHeaderTrailingItemsJSON`) instead of custom chrome views.
 
