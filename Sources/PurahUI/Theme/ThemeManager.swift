@@ -145,17 +145,67 @@ public final class ThemeManager {
         activeThemePackId = id
     }
 
+    public enum ImportConsentError: LocalizedError, Equatable, Sendable {
+        case consentRequired(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .consentRequired(let name):
+                return "Explicit user security consent is required before compiling or loading Track 2 native theme '\(name)'."
+            }
+        }
+    }
+
+    /// Returns `true` when `bundleURL` contains a Track 2 native `renderer.dylib`
+    /// that would execute native code via `dlopen`.
+    public static func isTrack2ThemeBundle(at bundleURL: URL) -> Bool {
+        let canonical = bundleURL.resolvingSymlinksInPath().standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonical.path, isDirectory: &isDir),
+              isDir.boolValue else {
+            return false
+        }
+        let rendererURL = canonical.appendingPathComponent(PurahThemeABI.bundleRendererFilename)
+        return FileManager.default.fileExists(atPath: rendererURL.path)
+    }
+
+    /// Static pre-consent metadata inspection for a Track 2 `.purahtheme` bundle
+    /// containing `renderer.dylib` (never executes `dlopen`).
+    public static func inspectStaticReviewRequest(
+        forThemeBundleAt bundleURL: URL
+    ) -> ExternalExecutionReviewRequest {
+        ExternalExecutionPreConsentInspector.inspectTrack2ThemeBundle(at: bundleURL)
+    }
+
+    /// Static pre-consent metadata inspection for a Track 2 Swift Theme package
+    /// (never executes `swift build` or `dlopen`).
+    public static func inspectStaticReviewRequest(
+        forThemePackageAt packageDir: URL
+    ) -> ExternalExecutionReviewRequest {
+        ExternalExecutionPreConsentInspector.inspectTrack2ThemePackage(at: packageDir)
+    }
+
     @discardableResult
     public func importThemePack(from data: Data) throws -> PurahThemePack {
         try packStore.importThemePack(from: data)
     }
 
+    /// Imports a `.purahtheme` directory bundle.
+    ///
+    /// Track 1 declarative bundles (no `renderer.dylib`) import immediately.
+    /// Track 2 bundles carrying `renderer.dylib` require `userConsentedToNativeCode == true`
+    /// (granted via `SecurityConfirmationSheet`), failing closed with
+    /// `ImportConsentError.consentRequired` before copying or `dlopen`-ing.
     @discardableResult
     public func importThemeBundle(
         from bundleURL: URL,
         loader: ThemeDynamicLoader = .shared,
-        registry: ThemeRendererRegistry = .shared
+        registry: ThemeRendererRegistry = .shared,
+        userConsentedToNativeCode: Bool = false
     ) throws -> PurahThemePack {
+        if Self.isTrack2ThemeBundle(at: bundleURL), !userConsentedToNativeCode {
+            throw ImportConsentError.consentRequired(bundleURL.lastPathComponent)
+        }
         let existingThemeIds = Set(packStore.importedPacks.map(\.id))
         let canonicalSource = bundleURL.resolvingSymlinksInPath().standardizedFileURL
         let pack = try packStore.importThemeBundle(from: bundleURL)
@@ -170,6 +220,15 @@ public final class ThemeManager {
             themeId: pack.id,
             relativePath: PurahThemeABI.bundleRendererFilename
         ) {
+            guard userConsentedToNativeCode else {
+                if let installedBundleURL {
+                    PurahMaterialTextureCache.shared.invalidateBundledAssets(for: installedBundleURL)
+                }
+                if shouldRollbackOnFailure {
+                    try? packStore.deleteImportedThemePack(id: pack.id)
+                }
+                throw ImportConsentError.consentRequired(bundleURL.lastPathComponent)
+            }
             do {
                 try loader.loadAndRegisterRenderer(from: dylibURL, registry: registry)
             } catch let error as ThemeDynamicLoadError {
@@ -202,14 +261,64 @@ public final class ThemeManager {
         return pack
     }
 
+    /// Consent-gated Track 2 theme bundle import: inspects static metadata and
+    /// presents `SecurityConfirmationSheet` BEFORE copying or `dlopen`-ing
+    /// `renderer.dylib`. Track 1 declarative bundles import without prompting.
+    @discardableResult
+    public func importThemeBundleWithConsent(
+        from bundleURL: URL,
+        loader: ThemeDynamicLoader = .shared,
+        registry: ThemeRendererRegistry = .shared,
+        requestConsent: (@MainActor (ExternalExecutionReviewRequest) async -> Bool)? = nil
+    ) async throws -> PurahThemePack {
+        guard Self.isTrack2ThemeBundle(at: bundleURL) else {
+            return try importThemeBundle(
+                from: bundleURL,
+                loader: loader,
+                registry: registry,
+                userConsentedToNativeCode: false
+            )
+        }
+        let review = Self.inspectStaticReviewRequest(forThemeBundleAt: bundleURL)
+        let approved: Bool
+        if let requestConsent {
+            approved = await requestConsent(review)
+        } else {
+            approved = await ExternalPluginWorkflowCoordinator.presentModalSecurityConfirmation(for: review)
+        }
+        guard approved else {
+            throw ImportConsentError.consentRequired(bundleURL.lastPathComponent)
+        }
+        return try importThemeBundle(
+            from: bundleURL,
+            loader: loader,
+            registry: registry,
+            userConsentedToNativeCode: true
+        )
+    }
+
+    /// Static pre-consent gated Track 2 Swift Theme package compilation & install.
+    /// Inspects static metadata and requires explicit user consent via
+    /// `SecurityConfirmationSheet` BEFORE running `swift build` or `dlopen`.
     @discardableResult
     public func importThemePackage(
         from packageDir: URL,
         configuration: String = "release",
         loader: ThemeDynamicLoader = .shared,
         registry: ThemeRendererRegistry = .shared,
-        disableSandbox: Bool = false
+        disableSandbox: Bool = false,
+        requestConsent: (@MainActor (ExternalExecutionReviewRequest) async -> Bool)? = nil
     ) async throws -> PurahThemePack {
+        let review = Self.inspectStaticReviewRequest(forThemePackageAt: packageDir)
+        let approved: Bool
+        if let requestConsent {
+            approved = await requestConsent(review)
+        } else {
+            approved = await ExternalPluginWorkflowCoordinator.presentModalSecurityConfirmation(for: review)
+        }
+        guard approved else {
+            throw ImportConsentError.consentRequired(packageDir.lastPathComponent)
+        }
         let (pack, _) = try await ThemeJITCompiler.shared.compileAndInstallThemePackage(
             packageDir: packageDir,
             into: packStore,

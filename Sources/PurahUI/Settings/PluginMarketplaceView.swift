@@ -36,6 +36,7 @@ public struct PluginMarketplaceView: View {
         case securityReview(PurahPluginManifest)
         case remoteSecurityReview(StagedRemotePluginDownload)
         case stagedReview(StagedPluginReview)
+        case preExecutionReview(ExternalExecutionReviewRequest)
         case gitInstall
         case scaffold
         case configure(String)
@@ -46,6 +47,7 @@ public struct PluginMarketplaceView: View {
             case .securityReview(let m): return "security-\(m.id)"
             case .remoteSecurityReview(let s): return "remote-security-\(s.id)"
             case .stagedReview(let s): return "staged-\(s.id)"
+            case .preExecutionReview(let r): return "pre-exec-\(r.id)"
             case .gitInstall: return "git-install"
             case .scaffold: return "scaffold"
             case .configure(let id): return "configure-\(id)"
@@ -213,6 +215,21 @@ public struct PluginMarketplaceView: View {
                     activeModal = nil
                 } onCancel: {
                     ExternalPluginWorkflowCoordinator.shared.cancelStagedReview(staged)
+                    activeModal = nil
+                }
+
+            case .preExecutionReview(let review):
+                SecurityConfirmationSheet(
+                    manifest: review.manifest,
+                    palette: palette,
+                    nativeCodeWarning: review.nativeCodeWarning,
+                    confirmButtonTitle: review.kind.requiresCompilation
+                        ? "marketplace.review.trustAndBuild".localized
+                        : "marketplace.review.trustAndLoad".localized
+                ) {
+                    activeModal = nil
+                    executeConsentedExternalArtifact(review)
+                } onCancel: {
                     activeModal = nil
                 }
 
@@ -850,19 +867,17 @@ public struct PluginMarketplaceView: View {
         if isDir.boolValue {
             let packageSwift = url.appendingPathComponent("Package.swift")
             if FileManager.default.fileExists(atPath: packageSwift.path) {
-                isCompiling = true
-                feedbackBanner = "market.theme.compilingPackage".localized
-                Task { @MainActor in
-                    defer { isCompiling = false }
-                    do {
-                        let pack = try await ThemeManager.shared.importThemePackage(from: url)
-                        feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
-                    } catch {
-                        feedbackBanner = nil
-                        sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
-                        showSideloadAlert = true
-                    }
-                }
+                // Static pre-consent gate BEFORE any `swift build` or `dlopen`.
+                let review = ThemeManager.inspectStaticReviewRequest(forThemePackageAt: url)
+                activeModal = .preExecutionReview(review)
+                return
+            }
+
+            if ThemeManager.isTrack2ThemeBundle(at: url) {
+                // Track 2 theme bundle contains native `renderer.dylib`: inspect
+                // static metadata and obtain explicit consent BEFORE loading.
+                let review = ThemeManager.inspectStaticReviewRequest(forThemeBundleAt: url)
+                activeModal = .preExecutionReview(review)
                 return
             }
 
@@ -1485,35 +1500,83 @@ public struct PluginMarketplaceView: View {
             return
         }
 
-        isCompiling = true
-        feedbackBanner = isPackage ? "Compiling local Swift package..." : "Loading dynamic library..."
-        Task {
-            if isPackage {
-                if let (dylibURL, plugin) = await PluginJITCompiler.shared.compileAndLoadForReview(packageDir: selectedURL) {
-                    isCompiling = false
+        // Static pre-consent gate: NEVER run `swift build` or `dlopen` before
+        // inspecting static metadata and obtaining explicit user confirmation.
+        pendingRestartLoad = nil
+        feedbackBanner = nil
+        if isPackage {
+            let review = PluginJITCompiler.inspectStaticReviewRequest(forPackageAt: selectedURL)
+            activeModal = .preExecutionReview(review)
+        } else {
+            let review = PluginDynamicLoader.inspectStaticReviewRequest(forDylibAt: selectedURL)
+            activeModal = .preExecutionReview(review)
+        }
+    }
+
+    @MainActor
+    private func executeConsentedExternalArtifact(_ review: ExternalExecutionReviewRequest) {
+        switch review.kind {
+        case .swiftPluginPackage(let packageURL):
+            isCompiling = true
+            feedbackBanner = "Compiling local Swift package..."
+            Task { @MainActor in
+                defer { isCompiling = false }
+                do {
+                    let plugin = try await PluginJITCompiler.shared.buildAndLoad(
+                        packageDir: packageURL,
+                        store: store,
+                        requestConsent: { _ in true }
+                    )
+                    activeDevPackageURL = packageURL
+                    pendingRestartLoad = nil
+                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                        feedbackBanner = "\(plugin.manifest.displayName) installed and added to rail."
+                    }
+                    store.triggerControlHaptic(.alignment)
+                } catch let err as PluginDynamicLoadError {
                     feedbackBanner = nil
-                    activeModal = .stagedReview(StagedPluginReview(plugin: plugin, dylibURL: dylibURL, packageDir: selectedURL))
-                } else {
-                    isCompiling = false
-                    if let restartPath = PluginJITCompiler.shared.lastRestartRequiredDylibPath {
+                    if case .restartRequired(let restartPath) = err {
                         pendingRestartLoad = PendingExternalPluginLoad(
                             dylibPath: restartPath,
-                            packagePath: selectedURL.path
+                            packagePath: packageURL.path
                         )
+                        sideloadError = err.localizedDescription
                     } else {
                         pendingRestartLoad = nil
+                        sideloadError = err.localizedDescription
                     }
-                    sideloadError = PluginJITCompiler.shared.lastCompilationError ?? "Failed to compile package at \(selectedURL.path)"
+                    showSideloadAlert = true
+                } catch {
+                    feedbackBanner = nil
+                    pendingRestartLoad = nil
+                    sideloadError = "Failed to compile package at \(packageURL.path):\n\(error.localizedDescription)"
                     showSideloadAlert = true
                 }
-            } else {
+            }
+
+        case .pluginDylib(let dylibURL):
+            isCompiling = true
+            feedbackBanner = "Loading dynamic library..."
+            Task { @MainActor in
+                defer { isCompiling = false }
                 do {
-                    let plugin = try PluginDynamicLoader.shared.loadPlugin(from: selectedURL)
-                    isCompiling = false
-                    feedbackBanner = nil
-                    activeModal = .stagedReview(StagedPluginReview(plugin: plugin, dylibURL: selectedURL, packageDir: nil))
+                    let plugin = try await PluginDynamicLoader.shared.loadPluginWithConsent(
+                        from: dylibURL,
+                        requestConsent: { _ in true }
+                    )
+                    PluginJITCompiler.shared.activateReviewedPlugin(
+                        plugin,
+                        dylibURL: dylibURL,
+                        packageDir: nil,
+                        store: store
+                    )
+                    pendingRestartLoad = nil
+                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                        feedbackBanner = "\(plugin.manifest.displayName) installed and added to rail."
+                    }
+                    store.triggerControlHaptic(.alignment)
                 } catch let err as PluginDynamicLoadError {
-                    isCompiling = false
+                    feedbackBanner = nil
                     if case .restartRequired(let restartPath) = err {
                         pendingRestartLoad = PendingExternalPluginLoad(
                             dylibPath: restartPath,
@@ -1526,11 +1589,80 @@ public struct PluginMarketplaceView: View {
                     }
                     showSideloadAlert = true
                 } catch {
-                    isCompiling = false
+                    feedbackBanner = nil
                     pendingRestartLoad = nil
                     sideloadError = "Failed to load dynamic library:\n\(error.localizedDescription)"
                     showSideloadAlert = true
                 }
+            }
+
+        case .swiftPluginRebuild(let packageURL, let displayName):
+            isCompiling = true
+            feedbackBanner = "Updating \(displayName ?? packageURL.lastPathComponent)..."
+            Task { @MainActor in
+                defer { isCompiling = false }
+                do {
+                    let plugin = try await ExternalPluginWorkflowCoordinator.shared.rebuildFromSource(
+                        packagePath: packageURL.path,
+                        pullUpdates: true,
+                        store: store,
+                        requestConsent: { _ in true }
+                    )
+                    pendingRestartLoad = nil
+                    feedbackBanner = "Updated & reloaded \(plugin.manifest.displayName)"
+                    store.triggerControlHaptic(.alignment)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                        feedbackBanner = nil
+                    }
+                } catch let err as PluginDynamicLoadError {
+                    feedbackBanner = nil
+                    if case .restartRequired(let restartPath) = err {
+                        pendingRestartLoad = PendingExternalPluginLoad(
+                            dylibPath: restartPath,
+                            packagePath: packageURL.path
+                        )
+                        sideloadError = err.localizedDescription
+                    } else {
+                        pendingRestartLoad = nil
+                        sideloadError = "Failed to rebuild plugin:\n\(err.localizedDescription)"
+                    }
+                    showSideloadAlert = true
+                } catch {
+                    feedbackBanner = nil
+                    pendingRestartLoad = nil
+                    sideloadError = "Failed to rebuild plugin:\n\(error.localizedDescription)"
+                    showSideloadAlert = true
+                }
+            }
+
+        case .track2ThemePackage(let packageURL):
+            isCompiling = true
+            feedbackBanner = "market.theme.compilingPackage".localized
+            Task { @MainActor in
+                defer { isCompiling = false }
+                do {
+                    let pack = try await ThemeManager.shared.importThemePackage(
+                        from: packageURL,
+                        requestConsent: { _ in true }
+                    )
+                    feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+                } catch {
+                    feedbackBanner = nil
+                    sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+                    showSideloadAlert = true
+                }
+            }
+
+        case .track2ThemeBundle(let bundleURL):
+            do {
+                let pack = try ThemeManager.shared.importThemeBundle(
+                    from: bundleURL,
+                    userConsentedToNativeCode: true
+                )
+                feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+            } catch {
+                sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+                showSideloadAlert = true
             }
         }
     }
@@ -1554,40 +1686,11 @@ public struct PluginMarketplaceView: View {
 
     @MainActor
     private func rebuildAndReloadPlugin(packagePath: String, displayName: String) {
-        isCompiling = true
-        feedbackBanner = "Updating \(displayName)..."
-        Task {
-            do {
-                let plugin = try await ExternalPluginWorkflowCoordinator.shared.rebuildFromSource(
-                    packagePath: packagePath,
-                    pullUpdates: true,
-                    store: store
-                )
-                isCompiling = false
-                feedbackBanner = "Updated & reloaded \(plugin.manifest.displayName)"
-                store.triggerControlHaptic(.alignment)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                    feedbackBanner = nil
-                }
-            } catch let err as PluginDynamicLoadError {
-                isCompiling = false
-                if case .restartRequired(let restartPath) = err {
-                    pendingRestartLoad = PendingExternalPluginLoad(
-                        dylibPath: restartPath,
-                        packagePath: packagePath
-                    )
-                    sideloadError = err.localizedDescription
-                } else {
-                    pendingRestartLoad = nil
-                    sideloadError = "Failed to rebuild plugin:\n\(err.localizedDescription)"
-                }
-                showSideloadAlert = true
-            } catch {
-                isCompiling = false
-                pendingRestartLoad = nil
-                sideloadError = "Failed to rebuild plugin:\n\(error.localizedDescription)"
-                showSideloadAlert = true
-            }
-        }
+        let review = PluginJITCompiler.inspectStaticReviewRequest(
+            forPackageAt: URL(fileURLWithPath: packagePath),
+            isRebuild: true,
+            displayNameOverride: displayName
+        )
+        activeModal = .preExecutionReview(review)
     }
 }

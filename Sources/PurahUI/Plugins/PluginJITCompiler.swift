@@ -176,12 +176,27 @@ public final class PluginJITCompiler {
         return dylib
     }
 
-    /// Set when `compileAndLoadForReview` built a `.dylib` whose path was
+    /// Inspects static metadata for a Swift plugin package WITHOUT executing
+    /// `swift build`, `git pull`, or `dlopen`.
+    public static func inspectStaticReviewRequest(
+        forPackageAt packageDir: URL,
+        isRebuild: Bool = false,
+        displayNameOverride: String? = nil
+    ) -> ExternalExecutionReviewRequest {
+        ExternalExecutionPreConsentInspector.inspectPluginPackage(
+            at: packageDir,
+            isRebuild: isRebuild,
+            displayNameOverride: displayNameOverride
+        )
+    }
+
+    /// Set when `compileAndLoadAfterConsent` built a `.dylib` whose path was
     /// already mapped in this process (`PluginDynamicLoadError.restartRequired`).
     public private(set) var lastRestartRequiredDylibPath: String? = nil
 
-    /// Compiles and loads a local Swift Package for security review without activating it.
-    public func compileAndLoadForReview(
+    /// Compiles and loads a local Swift Package AFTER explicit user consent has
+    /// been granted via `SecurityConfirmationSheet`.
+    public func compileAndLoadAfterConsent(
         packageDir: URL,
         configuration: String = "release"
     ) async -> (dylibURL: URL, plugin: any PurahPodPlugin)? {
@@ -196,11 +211,11 @@ public final class PluginJITCompiler {
                 lastRestartRequiredDylibPath = path
             }
             lastCompilationError = err.localizedDescription
-            DiagnosticLogger.shared.warn("Plugin", "compileAndLoadForReview failed for \(packageDir.path): \(err.localizedDescription)")
+            DiagnosticLogger.shared.warn("Plugin", "compileAndLoadAfterConsent failed for \(packageDir.path): \(err.localizedDescription)")
             return nil
         } catch {
             lastCompilationError = error.localizedDescription
-            DiagnosticLogger.shared.warn("Plugin", "compileAndLoadForReview failed for \(packageDir.path): \(error.localizedDescription)")
+            DiagnosticLogger.shared.warn("Plugin", "compileAndLoadAfterConsent failed for \(packageDir.path): \(error.localizedDescription)")
             return nil
         }
     }
@@ -222,14 +237,27 @@ public final class PluginJITCompiler {
         store.autoLayoutAll()
     }
 
-    /// High-level convenience: compiles local package, dynamically loads it, and mounts to workspace
+    /// Static pre-consent gated build & load: inspects static metadata FIRST,
+    /// obtains explicit user consent via `SecurityConfirmationSheet`, and ONLY
+    /// THEN executes `swift build`, `dlopen`, and mounts the plugin.
     @discardableResult
     public func buildAndLoad(
         packageDir: URL,
         store: PurahWorkspaceStore,
-        configuration: String = "release"
+        configuration: String = "release",
+        requestConsent: (@MainActor (ExternalExecutionReviewRequest) async -> Bool)? = nil
     ) async throws -> any PurahPodPlugin {
-        guard let (dylib, plugin) = await compileAndLoadForReview(packageDir: packageDir, configuration: configuration) else {
+        let review = Self.inspectStaticReviewRequest(forPackageAt: packageDir)
+        let approved: Bool
+        if let requestConsent {
+            approved = await requestConsent(review)
+        } else {
+            approved = await ExternalPluginWorkflowCoordinator.presentModalSecurityConfirmation(for: review)
+        }
+        guard approved else {
+            throw PluginDynamicLoadError.consentRequired(packageDir.lastPathComponent)
+        }
+        guard let (dylib, plugin) = await compileAndLoadAfterConsent(packageDir: packageDir, configuration: configuration) else {
             if let restartPath = lastRestartRequiredDylibPath {
                 throw PluginDynamicLoadError.restartRequired(restartPath)
             }
@@ -267,7 +295,12 @@ public final class PluginJITCompiler {
         guard FileManager.default.fileExists(atPath: gitDir.path) else { return }
         do {
             let res = try await Self.runGit(
-                arguments: ["-C", packageDir.path, "pull", "--ff-only"],
+                arguments: [
+                    "-c", "core.hooksPath=/dev/null",
+                    "-c", "core.fsmonitor=false",
+                    "-C", packageDir.path,
+                    "pull", "--ff-only"
+                ],
                 currentDirectoryURL: packageDir
             )
             if res.status != 0 {
@@ -282,6 +315,10 @@ public final class PluginJITCompiler {
 
     /// Clones or updates a git repository into destination directory.
     public func cloneOrPullGitRepository(from gitURL: URL, into parentDir: URL) async throws -> URL {
+        let rawURLString = gitURL.absoluteString
+        guard !rawURLString.hasPrefix("-") else {
+            throw PluginDynamicLoadError.compilationFailed("Refused invalid Git URL.")
+        }
         let rawName = gitURL.deletingPathExtension().lastPathComponent
         let sanitizedName = rawName.isEmpty ? "PurahPlugin" : rawName
         let targetDir = parentDir.appendingPathComponent(sanitizedName, isDirectory: true)
@@ -294,7 +331,12 @@ public final class PluginJITCompiler {
         }
 
         let res = try await Self.runGit(
-            arguments: ["clone", "--depth", "1", gitURL.absoluteString, targetDir.path],
+            arguments: [
+                "-c", "core.hooksPath=/dev/null",
+                "-c", "core.fsmonitor=false",
+                "clone", "--depth", "1",
+                "--", rawURLString, targetDir.path
+            ],
             currentDirectoryURL: parentDir
         )
         guard res.status == 0 else {

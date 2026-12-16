@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 import Foundation
+import CryptoKit
 import PurahCore
 
 public enum PluginDynamicLoadError: LocalizedError, Sendable {
@@ -22,6 +23,8 @@ public enum PluginDynamicLoadError: LocalizedError, Sendable {
     case invalidPluginId(String)
     /// A C entry point returned NULL.
     case nullEntryPoint(String)
+    /// Pre-execution user consent is required before compiling or loading native code.
+    case consentRequired(String)
 
     public var errorDescription: String? {
         switch self {
@@ -47,6 +50,8 @@ public enum PluginDynamicLoadError: LocalizedError, Sendable {
             return "Plugin id '\(id)' is invalid."
         case .nullEntryPoint(let symbol):
             return "Plugin entry point '\(symbol)' returned null."
+        case .consentRequired(let artifact):
+            return "Explicit user security consent is required before compiling or loading '\(artifact)'."
         }
     }
 }
@@ -85,6 +90,8 @@ public final class PluginDynamicLoader {
 
     private var loadedHandles: [String: UnsafeMutableRawPointer] = [:]
     private var loadedDylibPaths: [String: String] = [:]
+    private var stagedDylibPaths: [String: String] = [:]
+    private var stagedDylibSHAs: [String: String] = [:]
     private var loadedPlugins: [String: WeakDynamicPlugin] = [:]
     private var activeExternalAlertIds: [String: Set<String>] = [:]
     /// `unloadPlugin` deliberately keeps images mapped. Track their canonical
@@ -102,6 +109,7 @@ public final class PluginDynamicLoader {
     private let installedPackagePathsKey = "purah.dynamicPluginPackagePaths"
     private let pendingLoadKey = "purah.pendingDynamicPluginLoad"
     private let userDefaults: UserDefaults
+    private let stagingDirectory: URL?
     var hardwareControlPermissionManager: PermissionManager = .shared
     var hardwareControlHandler: (@MainActor (PurahABIHardwareControlRequest) async -> Void)?
 
@@ -111,9 +119,11 @@ public final class PluginDynamicLoader {
     private var steppedItemCache: [String: [PurahPluginSubItem]] = [:]
 
     /// Production uses `shared` and standard defaults. Tests inject an
-    /// isolated domain so installed-path persistence cannot leak.
-    public init(userDefaults: UserDefaults = .standard) {
+    /// isolated domain (and optional staging directory) so persistence and
+    /// staged binaries stay strictly isolated.
+    public init(userDefaults: UserDefaults = .standard, stagingDirectory: URL? = nil) {
         self.userDefaults = userDefaults
+        self.stagingDirectory = stagingDirectory
         installedDylibPaths = userDefaults.dictionary(forKey: installedPathsKey) as? [String: String] ?? [:]
         installedPackagePaths = userDefaults.dictionary(forKey: installedPackagePathsKey) as? [String: String] ?? [:]
     }
@@ -590,7 +600,36 @@ public final class PluginDynamicLoader {
         }
     }
 
-    /// Dynamically loads a compiled .dylib into the running process and resolves its PurahPodPlugin instance
+    /// Inspects static metadata alongside a `.dylib` WITHOUT staging or `dlopen`.
+    public static func inspectStaticReviewRequest(forDylibAt dylibURL: URL) -> ExternalExecutionReviewRequest {
+        ExternalExecutionPreConsentInspector.inspectPluginDylib(at: dylibURL)
+    }
+
+    /// Presents a pre-execution consent gate from static metadata BEFORE
+    /// staging, signature checking, or `dlopen`-ing an external `.dylib`.
+    public func loadPluginWithConsent(
+        from dylibURL: URL,
+        symbol: String = "createPlugin",
+        requestConsent: (@MainActor (ExternalExecutionReviewRequest) async -> Bool)? = nil
+    ) async throws -> any PurahPodPlugin {
+        let review = Self.inspectStaticReviewRequest(forDylibAt: dylibURL)
+        let approved: Bool
+        if let requestConsent {
+            approved = await requestConsent(review)
+        } else {
+            approved = await ExternalPluginWorkflowCoordinator.presentModalSecurityConfirmation(for: review)
+        }
+        guard approved else {
+            throw PluginDynamicLoadError.consentRequired(dylibURL.lastPathComponent)
+        }
+        return try loadPlugin(from: dylibURL, symbol: symbol)
+    }
+
+    /// Dynamically loads a compiled .dylib into the running process and resolves its PurahPodPlugin instance.
+    ///
+    /// Stages the binary into an immutable SHA-256-keyed `0o444` copy inside an
+    /// owner-only (`0o700`) staging directory BEFORE signature validation and
+    /// `dlopen`, eliminating TOCTOU swap races between `verifySignature` and `dlopen`.
     public func loadPlugin(from dylibURL: URL, symbol: String = "createPlugin") throws -> any PurahPodPlugin {
         let path = dylibURL.path
         guard FileManager.default.fileExists(atPath: path) else {
@@ -604,24 +643,17 @@ public final class PluginDynamicLoader {
             throw PluginDynamicLoadError.restartRequired(canonicalPath)
         }
 
-        // Trust gate before executing any code from the image: a plugin runs
-        // in-process with full user privileges, so a corrupted dylib must
-        // never reach dlopen.
-        //
-        // shortcut: this proves the seal is intact and that the signer is
-        // *some* valid authority — not that it is one we trust. A locally
-        // built plugin is ad-hoc signed (that is what `Dev: Load Package...`
-        // produces), so pinning a Team ID here would reject the feature's only
-        // real use. The check is also TOCTOU: the path can be replaced between
-        // this call and `dlopen`. Upgrade when plugins are distributed rather
-        // than built by their author: pin a Team ID, or copy the dylib into a
-        // directory this process owns and load from there.
-        try verifySignature(of: dylibURL)
+        // Stage into an immutable SHA-256-keyed read-only (`0o444`) copy BEFORE
+        // verifying the code signature or calling `dlopen`. Both `verifySignature`
+        // and `dlopen` operate strictly on the staged copy so a concurrent writer
+        // modifying `dylibURL` cannot swap the binary after signature verification.
+        let staged = try stageDylib(at: dylibURL)
+        try verifySignature(of: staged.url)
 
         // `RTLD_LOCAL` matches the theme loader. A plugin has no reason to
         // publish symbols into the host's global namespace, and doing so let
         // one plugin interpose another plugin's or the app's symbols.
-        guard let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
+        guard let handle = dlopen(staged.url.path, RTLD_NOW | RTLD_LOCAL) else {
             let errorMsg = dlerror().map { String(cString: $0) } ?? "Unknown dlopen error"
             throw PluginDynamicLoadError.dlopenFailed(errorMsg)
         }
@@ -770,6 +802,8 @@ public final class PluginDynamicLoader {
 
         loadedHandles[plugin.manifest.id] = handle
         loadedDylibPaths[plugin.manifest.id] = path
+        stagedDylibPaths[plugin.manifest.id] = staged.url.path
+        stagedDylibSHAs[plugin.manifest.id] = staged.sha256
         loadedPlugins[plugin.manifest.id] = WeakDynamicPlugin(value: plugin)
         return plugin
     }
@@ -786,8 +820,82 @@ public final class PluginDynamicLoader {
             _ = handle // Intentionally retained: see doc comment.
         }
         loadedDylibPaths.removeValue(forKey: id)
+        stagedDylibPaths.removeValue(forKey: id)
+        stagedDylibSHAs.removeValue(forKey: id)
         loadedPlugins.removeValue(forKey: id)
         activeExternalAlertIds.removeValue(forKey: id)
+    }
+
+    // MARK: - Immutable SHA-256 Read-Only Staging
+
+    struct StagedDylib: Equatable, Sendable {
+        let url: URL
+        let sha256: String
+    }
+
+    /// Copies `sourceURL` into an owner-only staging directory under its
+    /// SHA-256 hex digest with read-only (`0o444`) permissions before any
+    /// signature check or `dlopen`.
+    func stageDylib(at sourceURL: URL) throws -> StagedDylib {
+        let directory = stagingDirectory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-plugin-dylibs", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+
+        let incomingURL = directory.appendingPathComponent("incoming-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: incomingURL) }
+        try FileManager.default.copyItem(at: sourceURL, to: incomingURL)
+
+        let digest = try Self.sha256(of: incomingURL)
+        let hexDigest = digest.map { String(format: "%02x", $0) }.joined()
+        let stagedURL = directory.appendingPathComponent("\(hexDigest).dylib", isDirectory: false)
+
+        if !FileManager.default.fileExists(atPath: stagedURL.path) {
+            // Lock permissions to read-only BEFORE moving into the canonical
+            // SHA-256 slot so the staged file is never observable as writable.
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o444],
+                ofItemAtPath: incomingURL.path
+            )
+            do {
+                try FileManager.default.moveItem(at: incomingURL, to: stagedURL)
+            } catch {
+                guard FileManager.default.fileExists(atPath: stagedURL.path) else { throw error }
+            }
+        } else {
+            let existingDigest = try Self.sha256(of: stagedURL).map { String(format: "%02x", $0) }.joined()
+            guard existingDigest == hexDigest else {
+                throw PluginDynamicLoadError.unsignedPlugin("staged binary digest mismatch for \(hexDigest)")
+            }
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o444],
+                ofItemAtPath: stagedURL.path
+            )
+        }
+        return StagedDylib(url: stagedURL, sha256: hexDigest)
+    }
+
+    private static func sha256(of url: URL) throws -> SHA256Digest {
+        let fileHandle = try FileHandle(forReadingFrom: url)
+        defer { try? fileHandle.close() }
+        var digest = SHA256()
+        while let chunk = try fileHandle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            digest.update(data: chunk)
+        }
+        return digest.finalize()
+    }
+
+    /// Returns the immutable staged `0o444` dylib path for a loaded plugin.
+    public func stagedPath(for id: String) -> String? {
+        stagedDylibPaths[id]
+    }
+
+    /// Returns the verified SHA-256 hex digest of a loaded plugin's staged dylib.
+    public func stagedSHA256(for id: String) -> String? {
+        stagedDylibSHAs[id]
     }
 
     // MARK: - Trust gates

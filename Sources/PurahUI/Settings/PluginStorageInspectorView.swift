@@ -29,6 +29,7 @@ enum PluginStorageFocus {
 public struct PluginStorageInspectorView: View {
     @State private var rows: [PluginStorageRow] = []
     @State private var pendingDeletion: PendingStorageDeletion?
+    @State private var pendingRebuildReview: ExternalExecutionReviewRequest?
     @State private var reloadTask: Task<Void, Never>?
     @State private var flashingPluginId: String?
     @State private var focusTask: Task<Void, Never>?
@@ -176,6 +177,28 @@ public struct PluginStorageInspectorView: View {
                 pendingDeletion = nil
             }
             Button("common.cancel".localized, role: .cancel) { pendingDeletion = nil }
+        }
+        .sheet(item: $pendingRebuildReview) { review in
+            SecurityConfirmationSheet(
+                manifest: review.manifest,
+                palette: palette,
+                nativeCodeWarning: review.nativeCodeWarning,
+                confirmButtonTitle: "marketplace.review.trustAndBuild".localized
+            ) {
+                let packagePath = review.kind.sourceURL.path
+                pendingRebuildReview = nil
+                Task { @MainActor in
+                    _ = try? await ExternalPluginWorkflowCoordinator.shared.rebuildFromSource(
+                        packagePath: packagePath,
+                        pullUpdates: true,
+                        store: store,
+                        requestConsent: { _ in true }
+                    )
+                    reload()
+                }
+            } onCancel: {
+                pendingRebuildReview = nil
+            }
         }
     }
 
@@ -395,14 +418,12 @@ public struct PluginStorageInspectorView: View {
     }
 
     private func rebuildPackage(at pkgPath: String, pluginId: String) {
-        Task { @MainActor in
-            _ = try? await ExternalPluginWorkflowCoordinator.shared.rebuildFromSource(
-                packagePath: pkgPath,
-                pullUpdates: true,
-                store: store
-            )
-            reload()
-        }
+        let displayName = PluginRegistry.shared.manifest(for: pluginId)?.displayName
+        pendingRebuildReview = PluginJITCompiler.inspectStaticReviewRequest(
+            forPackageAt: URL(fileURLWithPath: pkgPath),
+            isRebuild: true,
+            displayNameOverride: displayName
+        )
     }
 
     private var summaryText: String {
