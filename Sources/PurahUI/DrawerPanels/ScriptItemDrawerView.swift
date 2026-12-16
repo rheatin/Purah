@@ -88,7 +88,7 @@ public struct ScriptItemDrawerView: View {
     @ViewBuilder
     private func expandedCard(cardH: CGFloat) -> some View {
         let effectiveW = store.effectiveDrawerWidth(for: action.name, baseWidth: 280.0, podId: "scripts")
-        let isRunning = runway.isRunning && runway.lastExecutedActionId == action.id
+        let isRunning = runway.isRunning(actionId: action.id)
         let scale = PurahSteppedCardMetrics.rowScale(cardHeight: cardH)
         let isDangerous = CommandRiskClassifier.classify(action.scriptContent) == .dangerous
         let borderAccent: Color = armedForExecution ? tokens.dangerAccent : podColor
@@ -100,7 +100,7 @@ public struct ScriptItemDrawerView: View {
             Button {
                 if isRunning {
                     armedForExecution = false
-                    runway.stopRunningScript()
+                    runway.stopRunningScript(actionId: action.id)
                 } else if isDangerous && !armedForExecution {
                     withAnimation(PurahMotionPolicy.microLight) {
                         armedForExecution = true
@@ -158,17 +158,19 @@ public struct ScriptItemDrawerView: View {
                         }
 
                         if isRunning {
-                            let streamLine = runway.liveStreamingOutput.components(separatedBy: .newlines).last ?? ""
+                            let stream = runway.liveStreamingOutputByActionId[action.id] ?? runway.liveStreamingOutput
+                            let streamLine = stream.components(separatedBy: .newlines).last ?? ""
                             Text(streamLine.isEmpty ? "Executing command..." : streamLine)
                                 .purahCaption(size: 8.5 * scale, weight: .medium, design: streamLine.isEmpty ? .default : .monospaced)
                                 .foregroundColor(podColor)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                        } else if let output = runway.lastOutput, runway.lastExecutedActionId == action.id {
+                        } else if let output = runway.lastOutputByActionId[action.id] ?? (runway.lastExecutedActionId == action.id ? runway.lastOutput : nil) {
+                            let succeeded = runway.latestRunRecord(for: action.id)?.succeeded ?? true
                             HStack(spacing: 3) {
-                                Image(systemName: "checkmark.circle.fill")
+                                Image(systemName: succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                     .font(.system(size: 8 * scale))
-                                    .foregroundColor(tokens.successAccent)
+                                    .foregroundColor(succeeded ? tokens.successAccent : tokens.dangerAccent)
                                 Text(output)
                                     .purahCaption(size: 8.5 * scale, weight: .regular, design: .monospaced)
                                     .foregroundColor(tokens.hudSecondaryInk)
@@ -225,18 +227,25 @@ public struct ScriptItemDrawerView: View {
             )
         )
         .animation(PurahMotionPolicy.hover, value: isHovered)
-        .purahContextMenu(
-            [
-                .item(PurahDropdownItem(
-                    id: "scripts-configure",
-                    title: String(format: "contextMenu.configure".localized, "Scripts"),
-                    systemImage: "gearshape",
-                    showsCheckmark: false,
-                    action: { store.openPluginSettings(id: "scripts") }
-                ))
-            ],
-            store: store
-        )
+        .purahContextMenu(store: store) {
+            var entries: [PurahDropdownEntry] = []
+            if let payload = ScriptRunwayPlugin.handoffPayload(
+                for: action,
+                record: runway.latestRunRecord(for: action.id),
+                fallbackOutput: runway.lastOutputByActionId[action.id]
+            ), let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(sendTo)
+                entries.append(.separator("scripts-chip-sep"))
+            }
+            entries.append(.item(PurahDropdownItem(
+                id: "scripts-configure",
+                title: String(format: "contextMenu.configure".localized, "Scripts"),
+                systemImage: "gearshape",
+                showsCheckmark: false,
+                action: { store.openPluginSettings(id: "scripts") }
+            )))
+            return entries
+        }
     }
 
     private var drawerShape: UnevenRoundedRectangle {

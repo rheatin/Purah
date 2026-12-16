@@ -141,10 +141,8 @@ public struct ScriptRunwayPlugin: PurahPodPlugin {
     }
 
     public func steppedItems(context: PurahPluginContext) -> [PurahPluginSubItem] {
-        let runway = ScriptRunwayService.shared
         return state.enabledActions.map { action in
-            let isRunning = (state.isRunning && state.lastExecutedActionId == action.id) ||
-                            (runway.isRunning && runway.lastExecutedActionId == action.id)
+            let isRunning = state.isRunning(actionId: action.id)
             return PurahPluginSubItem(
                 id: "scripts-\(action.id)",
                 title: action.name,
@@ -158,6 +156,57 @@ public struct ScriptRunwayPlugin: PurahPodPlugin {
                 isPinned: context.isItemPinned("scripts-\(action.id)")
             )
         }
+    }
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        [
+            PurahHandoffTarget(
+                id: "new_script",
+                title: "handoff.target.save_as_script".localized,
+                systemImage: "terminal",
+                acceptedKinds: [.text, .url, .file],
+                autoExpandDrawer: true
+            )
+        ]
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard targetId == "new_script",
+              let created = state.ingestHandoffScript(from: payload) else {
+            return false
+        }
+        context.store._scriptsEnabledActionIds = state.enabledActionIds
+        context.showToast(
+            String(format: "runway.handoffSaved".localized, created.name),
+            "terminal"
+        )
+        return true
+    }
+
+    public static func handoffPayload(
+        for action: ScriptActionItem,
+        record: ScriptRunRecord?,
+        fallbackOutput: String? = nil
+    ) -> PurahHandoffPayload? {
+        let output = record?.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? fallbackOutput?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body: String
+        if let output, !output.isEmpty {
+            if let record {
+                body = "# \(action.name) (exit \(record.exitCode))\n\n\(output)"
+            } else {
+                body = "# \(action.name)\n\n\(output)"
+            }
+        } else {
+            let cmd = action.scriptContent.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cmd.isEmpty else { return nil }
+            body = cmd
+        }
+        return .text(body, title: action.name, sourcePluginId: "scripts")
     }
 
     public func onRailBarTap(subItemId: String?, context: PurahPluginContext) {
@@ -225,6 +274,7 @@ public struct ScriptsPluginSettingsView: View {
     @State private var newDescription: String = ""
     @State private var newShowNotification: Bool = true
     @State private var newTimeoutSeconds: Int = ScriptActionItem.defaultTimeoutSeconds
+    @State private var newWorkingDirectory: String = ""
     @State private var isAddingAction: Bool = false
 
     // One-sentence drafting, in the form the draft lands in.
@@ -242,6 +292,7 @@ public struct ScriptsPluginSettingsView: View {
     @State private var editDescription: String = ""
     @State private var editShowNotification: Bool = true
     @State private var editTimeoutSeconds: Int = ScriptActionItem.defaultTimeoutSeconds
+    @State private var editWorkingDirectory: String = ""
 
     /// Presets cover the two ends of the range the form is for: a quick
     /// housekeeping command, a build, and a long backup. `0` is unlimited.
@@ -742,7 +793,8 @@ public struct ScriptsPluginSettingsView: View {
                                         scriptContent: newScriptContent.trimmingCharacters(in: .whitespaces),
                                         description: newDescription.trimmingCharacters(in: .whitespaces),
                                         showNotification: newShowNotification,
-                                        timeoutSeconds: newTimeoutSeconds
+                                        timeoutSeconds: newTimeoutSeconds,
+                                        workingDirectory: newWorkingDirectory
                                     )
                                     withAnimation {
                                         state.addAction(item)
@@ -753,6 +805,7 @@ public struct ScriptsPluginSettingsView: View {
                                         newDescription = ""
                                         newShowNotification = true
                                         newTimeoutSeconds = ScriptActionItem.defaultTimeoutSeconds
+                                        newWorkingDirectory = ""
                                         isAddingAction = false
                                     }
                                 } label: {
@@ -770,9 +823,16 @@ public struct ScriptsPluginSettingsView: View {
 
                             // Its own row: the row above already carries the icon,
                             // description, toast switch and Save button.
-                            HStack {
+                            HStack(spacing: 8) {
                                 timeoutField(selection: $newTimeoutSeconds)
-                                Spacer()
+                                if newCommandType != .shortcut {
+                                    customInputCapsule {
+                                        TextField("runway.workingDirectory.placeholder".localized, text: $newWorkingDirectory)
+                                            .textFieldStyle(.plain)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                    }
+                                }
+                                Spacer(minLength: 0)
                             }
                         }
                         .padding(10)
@@ -847,6 +907,7 @@ public struct ScriptsPluginSettingsView: View {
                                                 editDescription = action.description
                                                 editShowNotification = action.showNotification
                                                 editTimeoutSeconds = action.timeoutSeconds ?? ScriptActionItem.defaultTimeoutSeconds
+                                                editWorkingDirectory = action.workingDirectory ?? ""
                                                 isAddingAction = false
                                             }
                                         }
@@ -917,9 +978,16 @@ public struct ScriptsPluginSettingsView: View {
                                                 .accessibilityLabel("help.hudOnCompletion".localized)
                                         }
 
-                                        HStack {
+                                        HStack(spacing: 8) {
                                             timeoutField(selection: $editTimeoutSeconds)
-                                            Spacer()
+                                            if editCommandType != .shortcut {
+                                                customInputCapsule {
+                                                    TextField("runway.workingDirectory.placeholder".localized, text: $editWorkingDirectory)
+                                                        .textFieldStyle(.plain)
+                                                        .font(.system(size: 10.5, design: .monospaced))
+                                                }
+                                            }
+                                            Spacer(minLength: 0)
                                         }
 
                                         HStack {
@@ -954,7 +1022,8 @@ public struct ScriptsPluginSettingsView: View {
                                                     scriptContent: trimmedContent,
                                                     description: editDescription.trimmingCharacters(in: .whitespaces),
                                                     showNotification: editShowNotification,
-                                                    timeoutSeconds: editTimeoutSeconds
+                                                    timeoutSeconds: editTimeoutSeconds,
+                                                    workingDirectory: editWorkingDirectory
                                                 )
                                                 withAnimation(PurahMotionPolicy.confirm) {
                                                     state.updateAction(updated)

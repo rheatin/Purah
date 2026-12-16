@@ -14,11 +14,29 @@ public final class ScriptsPluginState: Sendable {
     public var actions: [ScriptActionItem]
     public var lastOutput: String?
     public var liveStreamingOutput: String = ""
-    public var isRunning: Bool
+    public private(set) var runningActionIds: Set<String> = []
     public var lastExecutedActionId: String?
+    public var highlightedActionId: String?
     public let storage: any PurahPluginStorage
+    public let runwayService: ScriptRunwayService
 
     @ObservationIgnored private weak var boundStore: PurahWorkspaceStore?
+
+    public var isRunning: Bool {
+        !runningActionIds.isEmpty || runwayService.isRunning
+    }
+
+    public func isRunning(actionId: String) -> Bool {
+        runningActionIds.contains(actionId) || runwayService.isRunning(actionId: actionId)
+    }
+
+    public func runHistory(for actionId: String) -> [ScriptRunRecord] {
+        runwayService.runHistory(for: actionId)
+    }
+
+    public func latestRunRecord(for actionId: String) -> ScriptRunRecord? {
+        runwayService.latestRunRecord(for: actionId)
+    }
 
     public var enabledActions: [ScriptActionItem] {
         if enabledActionIds.isEmpty {
@@ -36,8 +54,12 @@ public final class ScriptsPluginState: Sendable {
         enabledActions
     }
 
-    public init(storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "scripts")) {
+    public init(
+        storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "scripts"),
+        runwayService: ScriptRunwayService = .shared
+    ) {
         self.storage = storage
+        self.runwayService = runwayService
         if storage.string(forKey: "isDecomposed") != nil {
             self.isDecomposed = storage.bool(forKey: "isDecomposed")
         } else {
@@ -46,9 +68,8 @@ public final class ScriptsPluginState: Sendable {
         self.enabledActionIds = storage.codable(forKey: "enabledActionIds", as: [String].self) ?? []
         let savedSlotLimit = storage.int(forKey: "maxRailActions")
         self.maxRailActions = (savedSlotLimit > 0) ? savedSlotLimit : 12
-        self.actions = storage.codable(forKey: "actions", as: [ScriptActionItem].self) ?? ScriptRunwayService.shared.actions
+        self.actions = storage.codable(forKey: "actions", as: [ScriptActionItem].self) ?? runwayService.actions
         self.lastOutput = nil
-        self.isRunning = false
         self.lastExecutedActionId = nil
     }
 
@@ -87,15 +108,16 @@ public final class ScriptsPluginState: Sendable {
             enabledActionIds.append(action.id)
         }
         save()
-        ScriptRunwayService.shared.addAction(action)
+        runwayService.addAction(action)
         boundStore?._scriptsEnabledActionIds = enabledActionIds
     }
 
     public func removeAction(id: String) {
         actions.removeAll { $0.id == id }
         enabledActionIds.removeAll { $0 == id }
+        if highlightedActionId == id { highlightedActionId = nil }
         save()
-        ScriptRunwayService.shared.removeAction(id: id)
+        runwayService.removeAction(id: id)
         boundStore?._scriptsEnabledActionIds = enabledActionIds
     }
 
@@ -104,40 +126,137 @@ public final class ScriptsPluginState: Sendable {
             actions[idx] = action
             save()
         }
-        ScriptRunwayService.shared.updateAction(action)
+        runwayService.updateAction(action)
     }
 
     public func resetToDefaults() {
-        ScriptRunwayService.shared.resetToDefaults()
-        actions = ScriptRunwayService.shared.actions
+        runwayService.resetToDefaults()
+        actions = runwayService.actions
         enabledActionIds = actions.map(\.id)
         save()
         boundStore?._scriptsEnabledActionIds = enabledActionIds
     }
 
-    public func stopRunningScript() {
-        ScriptRunwayService.shared.stopRunningScript()
-        isRunning = false
-        lastOutput = "Stopped by user"
-        liveStreamingOutput = "Stopped by user"
+    public func stopRunningScript(actionId: String? = nil) {
+        runwayService.stopRunningScript(actionId: actionId)
+        if let actionId {
+            runningActionIds.remove(actionId)
+            if lastExecutedActionId == actionId {
+                lastOutput = "Stopped by user"
+                liveStreamingOutput = "Stopped by user"
+            }
+        } else {
+            runningActionIds.removeAll()
+            lastOutput = "Stopped by user"
+            liveStreamingOutput = "Stopped by user"
+        }
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
     }
 
     public func executeAction(_ action: ScriptActionItem, store: PurahWorkspaceStore? = nil) async -> (success: Bool, message: String) {
-        isRunning = true
+        runningActionIds.insert(action.id)
         lastExecutedActionId = action.id
         liveStreamingOutput = ""
         defer {
-            isRunning = false
+            runningActionIds.remove(action.id)
         }
-        let result = await ScriptRunwayService.shared.executeAction(action) { [weak self] chunkTail in
+        let result = await runwayService.executeAction(action) { [weak self] chunkTail in
             guard let self = self else { return }
-            self.liveStreamingOutput = chunkTail
-            self.lastOutput = chunkTail
+            if self.lastExecutedActionId == action.id {
+                self.liveStreamingOutput = chunkTail
+                self.lastOutput = chunkTail
+            }
         }
-        lastOutput = result.message
-        liveStreamingOutput = result.message
+        if lastExecutedActionId == action.id {
+            lastOutput = result.message
+            liveStreamingOutput = result.message
+        }
         return result
+    }
+
+    /// Creates a saved draft shell script from an inbound cross-pod Handoff payload.
+    /// Never auto-executes received commands; the user explicitly runs or edits it.
+    @discardableResult
+    public func ingestHandoffScript(from payload: PurahHandoffPayload) -> ScriptActionItem? {
+        let scriptText: String
+        let derivedTitle: String
+        var workingDir: String? = nil
+
+        switch payload.kind {
+        case .file:
+            guard let paths = payload.filePaths, !paths.isEmpty else { return nil }
+            if paths.count == 1 {
+                let firstPath = paths[0]
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: firstPath, isDirectory: &isDir), isDir.boolValue {
+                    workingDir = firstPath
+                    scriptText = "ls -la"
+                    derivedTitle = URL(fileURLWithPath: firstPath).lastPathComponent
+                } else {
+                    let ext = URL(fileURLWithPath: firstPath).pathExtension.lowercased()
+                    let escaped = "'\(firstPath.replacingOccurrences(of: "'", with: "'\\''"))'"
+                    if ["sh", "zsh", "bash"].contains(ext) {
+                        scriptText = "/bin/zsh \(escaped)"
+                    } else if ext == "py" {
+                        scriptText = "python3 \(escaped)"
+                    } else {
+                        scriptText = "open \(escaped)"
+                    }
+                    derivedTitle = URL(fileURLWithPath: firstPath).lastPathComponent
+                }
+            } else {
+                let escapedList = paths.map { "'\($0.replacingOccurrences(of: "'", with: "'\\''"))'" }.joined(separator: " ")
+                scriptText = "ls -la \(escapedList)"
+                derivedTitle = "Inspect \(paths.count) Files"
+            }
+        case .text, .url:
+            guard let raw = payload.displayText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { return nil }
+            scriptText = Self.extractShellCommand(from: raw)
+            let firstLine = scriptText
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first(where: { !$0.isEmpty && !$0.hasPrefix("#") }) ?? scriptText
+            derivedTitle = String(firstLine.prefix(32))
+        case .image, .color:
+            return nil
+        }
+
+        let cleanTitle: String = {
+            if let explicit = payload.title?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return String(explicit.prefix(40))
+            }
+            return derivedTitle.isEmpty ? "Handoff Script" : derivedTitle
+        }()
+
+        let item = ScriptActionItem(
+            id: UUID().uuidString,
+            name: cleanTitle,
+            systemIcon: "terminal",
+            commandType: .shell,
+            scriptContent: scriptText,
+            description: "runway.handoffDraftDesc".localized,
+            showNotification: true,
+            workingDirectory: workingDir
+        )
+        addAction(item)
+        highlightedActionId = item.id
+        return item
+    }
+
+    /// Extracts a fenced code block (if present in e.g. an AI reply) or returns the raw text.
+    public nonisolated static func extractShellCommand(from text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let fenceStart = trimmed.range(of: "```") else { return trimmed }
+        let afterOpen = trimmed[fenceStart.upperBound...]
+        guard let firstNewline = afterOpen.firstIndex(of: "\n") else { return trimmed }
+        let bodyStart = afterOpen.index(after: firstNewline)
+        guard let fenceEnd = trimmed.range(of: "```", range: bodyStart..<trimmed.endIndex) else {
+            return trimmed
+        }
+        let extracted = trimmed[bodyStart..<fenceEnd.lowerBound]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return extracted.isEmpty ? trimmed : extracted
     }
 
     public func mount(store: PurahWorkspaceStore) {
@@ -147,7 +266,7 @@ public final class ScriptsPluginState: Sendable {
             self.enabledActionIds = store._scriptsEnabledActionIds
         }
         if actions.isEmpty {
-            actions = ScriptRunwayService.shared.actions
+            actions = runwayService.actions
         }
     }
 
