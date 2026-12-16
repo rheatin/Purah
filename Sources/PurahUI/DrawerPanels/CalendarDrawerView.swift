@@ -385,7 +385,7 @@ public struct CalendarDrawerView: View {
         .liquidCardBackground(strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? tokens.warningAccent.opacity(0.85) : (isPast ? tokens.cardBorder.opacity(0.15) : podColor.opacity(isAlerting ? 1.0 : 0.8))))
         .opacity(isPast ? 0.55 : 1.0)
         .purahContextMenu(store: store) {
-            calendarEventContextMenuEntries(for: event)
+            eventContextEntries(for: event)
         }
         .onAppear {
             if event.isOngoing || event.isImminent {
@@ -731,7 +731,7 @@ public struct CalendarDrawerView: View {
         )
         .liquidCardBackground(strokeColor: urgencyColor.opacity(0.55))
         .purahContextMenu(store: store) {
-            calendarEventContextMenuEntries(for: event)
+            eventContextEntries(for: event)
         }
     }
 
