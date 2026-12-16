@@ -1,5 +1,6 @@
 // Sources/PurahUI/Plugins/JSBackedPodPlugin.swift
 import SwiftUI
+import AppKit
 import Observation
 import PurahCore
 
@@ -7,8 +8,11 @@ import PurahCore
 ///
 /// Conforms directly to `PurahPodPlugin` so the rail strip, stepped container,
 /// settings pages, and workspace store require zero special-case branching.
-/// Incrementing `renderRevision` triggers immediate SwiftUI re-rendering of
-/// declarative drawers, stepped bodies, overviews, headers, and rail bars.
+/// JavaScript evaluation runs strictly off `@MainActor` on the sandbox's
+/// dedicated serial execution queue, delivering immutable parsed snapshots back
+/// to `@MainActor`. Incrementing `renderRevision` triggers immediate SwiftUI
+/// re-rendering of declarative drawers, stepped bodies, overviews, headers, and
+/// rail bars.
 @MainActor
 @Observable
 public final class JSBackedPodPlugin: PurahPodPlugin {
@@ -19,6 +23,13 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     /// Optional injectable handler for host-mediated `purah.askAI(...)` calls
     /// (used by isolated tests; production routes through `PurahAIService.ask`).
     @ObservationIgnored public var aiAskHandler: (@MainActor (PurahABIAIRequest) async throws -> String)?
+    /// Optional injectable HTTP fetcher for `purah.http.fetch(...)` so unit tests
+    /// never touch the live network while still exercising full policy enforcement.
+    @ObservationIgnored public var httpFetcher: PurahJSHTTPFetcher?
+    /// Optional injectable URL opener for `purah.openURL(...)` and declarative `link`
+    /// nodes (production uses `NSWorkspace.shared.open`).
+    @ObservationIgnored public var urlOpener: (@MainActor (URL) -> Bool)?
+
     @ObservationIgnored private let declaredDecomposedPolicy: PurahDecomposedPolicy?
     @ObservationIgnored private var cachedSteppedItems: [PurahPluginSubItem] = []
     @ObservationIgnored private weak var boundStore: PurahWorkspaceStore?
@@ -46,11 +57,23 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         let grantedPermissions: [String]
     }
 
+    private struct SurfaceSnapshotKey: Hashable {
+        let hook: String
+        let extraArgsKey: String
+        let renderRevision: UInt64
+        let storageRevision: UInt64
+        let errorRevision: UInt64
+        let themeRevision: UInt64
+        let isDark: Bool
+        let isDecomposed: Bool
+    }
+
     @ObservationIgnored private var railBarCache: (key: QueryCacheKey, value: PurahRailBarDescriptor)?
     @ObservationIgnored private var headerAccessoryCache: (key: QueryCacheKey, value: PurahHeaderAccessoryDescriptor?)?
     @ObservationIgnored private var headerTrailingCache: (key: QueryCacheKey, value: [PurahHeaderTrailingItem])?
     @ObservationIgnored private var steppedItemsCache: (key: QueryCacheKey, value: [PurahPluginSubItem])?
     @ObservationIgnored private var handoffTargetsCache: (revision: UInt64, value: [PurahHandoffTarget])?
+    @ObservationIgnored private var surfaceSnapshotCache: [SurfaceSnapshotKey: PurahDeclarativeNode] = [:]
 
     private func makeQueryCacheKey(context: PurahPluginContext) -> QueryCacheKey {
         let theme = ThemeManager.shared
@@ -86,12 +109,31 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         )
     }
 
+    private func makeSurfaceSnapshotKey(
+        hook: String,
+        extraArgs: [Any],
+        context: PurahPluginContext
+    ) -> SurfaceSnapshotKey {
+        let extraKey = extraArgs.map { String(describing: $0) }.joined(separator: "\u{1F}")
+        return SurfaceSnapshotKey(
+            hook: hook,
+            extraArgsKey: extraKey,
+            renderRevision: renderRevision,
+            storageRevision: sandbox.storageMutationRevision,
+            errorRevision: sandbox.errorRevision,
+            themeRevision: ThemeManager.shared.packStore.stateRevision,
+            isDark: PurahABIContextPayload.resolvedIsDark(),
+            isDecomposed: context.store.isPodDecomposed(context.pod.id)
+        )
+    }
+
     private func clearQueryCaches() {
         railBarCache = nil
         headerAccessoryCache = nil
         headerTrailingCache = nil
         steppedItemsCache = nil
         handoffTargetsCache = nil
+        surfaceSnapshotCache.removeAll(keepingCapacity: true)
     }
 
     /// Observable revision bumped whenever JS state may have mutated.
@@ -118,6 +160,22 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         }
 
         wireHostCallbacks()
+    }
+
+    public func bindStore(_ store: PurahWorkspaceStore) {
+        boundStore = store
+    }
+
+    private func resolvedHook(primary: String, fallback: String) -> String? {
+        if sandbox.hasExport(primary) { return primary }
+        if sandbox.hasExport(fallback) { return fallback }
+        return nil
+    }
+
+    private func resolvedHookAsync(primary: String, fallback: String) async -> String? {
+        if await sandbox.hasExportAsync(primary) { return primary }
+        if await sandbox.hasExportAsync(fallback) { return fallback }
+        return nil
     }
 
     private func wireHostCallbacks() {
@@ -172,6 +230,18 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         sandbox.onAskAI = { [weak self] requestJSON in
             self?.handleAskAIRequest(requestJSON)
         }
+        sandbox.onHTTPFetch = { [weak self] request in
+            self?.handleHTTPFetchRequest(request)
+        }
+        sandbox.onOpenURL = { [weak self] url in
+            self?.openExternalURL(url) ?? false
+        }
+        sandbox.onSetAlert = { [weak self] title, severity in
+            self?.handleSetAlert(title: title, severity: severity)
+        }
+        sandbox.onClearAlert = { [weak self] in
+            self?.handleClearAlert()
+        }
     }
 
     private func handleAskAIRequest(_ requestJSON: String) {
@@ -183,11 +253,13 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         // Host capability gate: a JS plugin must declare `"usesAI": true` in its manifest
         // before it is allowed to invoke Purah's AI Assistant.
         guard manifest.usesAI else {
-            sandbox.deliverAIResponse(
-                requestId: request.id,
-                answer: nil,
-                error: "\(manifest.displayName) did not declare AI use in its manifest."
-            )
+            Task { @MainActor [weak self] in
+                await self?.sandbox.deliverAIResponseAsync(
+                    requestId: request.id,
+                    answer: nil,
+                    error: "\(self?.manifest.displayName ?? "Plugin") did not declare AI use in its manifest."
+                )
+            }
             return
         }
         Task { @MainActor [weak self] in
@@ -203,15 +275,112 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                         privacy: request.privacyMode
                     )
                 }
-                self.sandbox.deliverAIResponse(requestId: request.id, answer: answer, error: nil)
+                await self.sandbox.deliverAIResponseAsync(requestId: request.id, answer: answer, error: nil)
                 self.bumpRenderRevision()
             } catch {
-                self.sandbox.deliverAIResponse(
+                await self.sandbox.deliverAIResponseAsync(
                     requestId: request.id,
                     answer: nil,
                     error: error.localizedDescription
                 )
             }
+        }
+    }
+
+    private func handleHTTPFetchRequest(_ request: PurahJSHTTPFetchBridgeRequest) {
+        guard !request.id.isEmpty else { return }
+        let allowedDomains = manifest.allowedDomains ?? sandbox.allowedDomains
+        let activeFetcher = httpFetcher
+        let timeoutSeconds = request.timeoutMs.map { $0 / 1000.0 }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let response = try await PurahJSHTTPExecutor.execute(
+                    rawURL: request.url,
+                    method: request.method ?? "GET",
+                    headers: request.headers ?? [:],
+                    body: request.body,
+                    timeoutSeconds: timeoutSeconds,
+                    allowedDomains: allowedDomains,
+                    fetcher: activeFetcher
+                )
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        await self.sandbox.deliverHTTPResponseAsync(
+                            requestId: request.id,
+                            response: response,
+                            error: nil
+                        )
+                        self.bumpRenderRevision()
+                    }
+                }
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        await self.sandbox.deliverHTTPResponseAsync(
+                            requestId: request.id,
+                            response: nil,
+                            error: message
+                        )
+                        self.bumpRenderRevision()
+                    }
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func openExternalURL(_ url: URL) -> Bool {
+        let allowedSchemes = manifest.allowedURLSchemes ?? sandbox.allowedURLSchemes
+        guard case .success(let validated) = PurahJSCapabilityPolicy.validateOpenURL(
+            url.absoluteString,
+            allowedURLSchemes: allowedSchemes
+        ) else {
+            return false
+        }
+        if let urlOpener {
+            return urlOpener(validated)
+        }
+        if PurahWorkspaceStore.isTestingEnvironment {
+            return true
+        }
+        return NSWorkspace.shared.open(validated)
+    }
+
+    private func handleSetAlert(title: String, severity: PurahPluginAlertSeverity) {
+        guard manifest.supportsAlerts, let store = boundStore else {
+            return
+        }
+        store.setPluginAlert(id: manifest.id, title: title, severity: severity)
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            store.deliverAlert(
+                forPodId: manifest.id,
+                id: manifest.id,
+                message: trimmed,
+                icon: manifest.systemIcon
+            )
+        }
+    }
+
+    private func handleClearAlert() {
+        guard let store = boundStore else { return }
+        store.clearPluginAlert(id: manifest.id)
+        store.acknowledgeAllAlerts(forPodId: manifest.id)
+    }
+
+    public func acknowledgeAllAlerts(context: PurahPluginContext) {
+        boundStore = context.store
+        context.store.clearPluginAlert(id: manifest.id)
+        context.store.acknowledgeAllAlerts(forPodId: manifest.id)
+        if sandbox.hasExport("acknowledgeAllAlerts") {
+            let payload = PurahABIContextPayload.from(context: context)
+            sandbox.callVoid("acknowledgeAllAlerts", contextPayload: payload)
         }
     }
 
@@ -228,10 +397,26 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
 
     // MARK: - Declarative Action Dispatch
 
-    public func performAction(_ actionId: String, context: PurahPluginContext) {
+    public func performAction(
+        _ actionId: String,
+        value: String? = nil,
+        context: PurahPluginContext
+    ) {
         boundStore = context.store
         let payload = PurahABIContextPayload.from(context: context)
-        sandbox.callVoid("onAction", extraArgs: [actionId], contextPayload: payload)
+        sandbox.callVoid("onAction", extraArgs: [actionId], contextPayload: payload, actionValue: value)
+        bumpRenderRevision()
+        context.store.invalidateLayoutCache()
+    }
+
+    public func performActionAsync(
+        _ actionId: String,
+        value: String? = nil,
+        context: PurahPluginContext
+    ) async {
+        boundStore = context.store
+        let payload = PurahABIContextPayload.from(context: context)
+        await sandbox.callVoidAsync("onAction", extraArgs: [actionId], contextPayload: payload, actionValue: value)
         bumpRenderRevision()
         context.store.invalidateLayoutCache()
     }
@@ -269,7 +454,48 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return desc
     }
 
-    // MARK: - Composite Drawer
+    // MARK: - Composite Drawer & Off-MainActor Snapshot Rendering
+
+    fileprivate func evaluateAndCacheSurfaceSnapshot(
+        hook: String,
+        extraArgs: [Any],
+        context: PurahPluginContext
+    ) -> PurahDeclarativeNode? {
+        let key = makeSurfaceSnapshotKey(hook: hook, extraArgs: extraArgs, context: context)
+        if let cached = surfaceSnapshotCache[key] {
+            return cached
+        }
+        let payload = PurahABIContextPayload.from(context: context)
+        let node = sandbox.renderNode(hook, extraArgs: extraArgs, contextPayload: payload)
+        if let node {
+            surfaceSnapshotCache[key] = node
+        }
+        return node
+    }
+
+    /// Evaluates the requested declarative render hook (defaulting to
+    /// `renderDrawer` / `render`) off `@MainActor`, decodes the JSON tree off
+    /// `@MainActor`, caches the immutable snapshot, and returns it.
+    public func renderNodeAsync(
+        hook: String? = nil,
+        extraArgs: [Any] = [],
+        context: PurahPluginContext
+    ) async -> PurahDeclarativeNode? {
+        boundStore = context.store
+        let resolved: String
+        if let hook {
+            resolved = hook
+        } else {
+            resolved = await resolvedHookAsync(primary: "renderDrawer", fallback: "render") ?? "renderDrawer"
+        }
+        let key = makeSurfaceSnapshotKey(hook: resolved, extraArgs: extraArgs, context: context)
+        let payload = PurahABIContextPayload.from(context: context)
+        let node = await sandbox.renderNodeAsync(resolved, extraArgs: extraArgs, contextPayload: payload)
+        if let node {
+            surfaceSnapshotCache[key] = node
+        }
+        return node
+    }
 
     private func makeSurfaceView(
         hook: String,
@@ -285,18 +511,98 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                 wrapsInScrollableBody: wrapsInScrollableBody,
                 renderNode: { [weak self] in
                     guard let self else { return nil }
-                    let payload = PurahABIContextPayload.from(context: context)
-                    return self.sandbox.renderNode(hook, extraArgs: extraArgs, contextPayload: payload)
+                    return self.evaluateAndCacheSurfaceSnapshot(
+                        hook: hook,
+                        extraArgs: extraArgs,
+                        context: context
+                    )
                 },
                 onAction: { [weak self] actionId in
                     self?.performAction(actionId, context: context)
+                },
+                onValueAction: { [weak self] actionId, value in
+                    self?.performAction(actionId, value: value, context: context)
+                },
+                onOpenURL: { [weak self] url in
+                    _ = self?.openExternalURL(url)
                 }
             )
         )
     }
 
     public func makeDrawerView(context: PurahPluginContext) -> AnyView {
-        makeSurfaceView(hook: "renderDrawer", wrapsInScrollableBody: true, context: context)
+        let hook = resolvedHook(primary: "renderDrawer", fallback: "render") ?? "renderDrawer"
+        return makeSurfaceView(hook: hook, wrapsInScrollableBody: true, context: context)
+    }
+
+    // MARK: - Context Menu
+
+    public func contextMenuActions(
+        subItemId: String?,
+        context: PurahPluginContext
+    ) -> [PurahMenuAction] {
+        _ = renderRevision
+        boundStore = context.store
+        guard let hook = resolvedHook(primary: "contextMenu", fallback: "contextMenuItems") else {
+            return []
+        }
+        let payload = PurahABIContextPayload.from(context: context)
+        let idArg: Any = subItemId ?? NSNull()
+        guard let json = sandbox.callJSON(hook, extraArgs: [idArg], contextPayload: payload) else {
+            return []
+        }
+        return buildContextMenuActions(from: json, subItemId: subItemId, context: context)
+    }
+
+    public func contextMenuActionsAsync(
+        subItemId: String?,
+        context: PurahPluginContext
+    ) async -> [PurahMenuAction] {
+        boundStore = context.store
+        guard let hook = await resolvedHookAsync(primary: "contextMenu", fallback: "contextMenuItems") else {
+            return []
+        }
+        let payload = PurahABIContextPayload.from(context: context)
+        let idArg: Any = subItemId ?? NSNull()
+        guard let json = await sandbox.callJSONAsync(hook, extraArgs: [idArg], contextPayload: payload) else {
+            return []
+        }
+        return buildContextMenuActions(from: json, subItemId: subItemId, context: context)
+    }
+
+    private func buildContextMenuActions(
+        from json: String,
+        subItemId: String?,
+        context: PurahPluginContext
+    ) -> [PurahMenuAction] {
+        let decoded = PurahABIMenuItem.decodeList(json)
+        return decoded.compactMap { item in
+            guard item.isSeparator != true, !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return PurahMenuAction(
+                id: item.id,
+                title: item.title,
+                systemImage: item.systemImage,
+                isDestructive: item.isDestructive ?? false
+            ) { [weak self] in
+                guard let self else { return }
+                self.boundStore = context.store
+                let payload = PurahABIContextPayload.from(context: context)
+                if self.sandbox.hasExport("onContextMenuAction") {
+                    let subArg: Any = subItemId ?? NSNull()
+                    self.sandbox.callVoid(
+                        "onContextMenuAction",
+                        extraArgs: [item.id, subArg],
+                        contextPayload: payload
+                    )
+                    self.bumpRenderRevision()
+                    context.store.invalidateLayoutCache()
+                } else {
+                    self.performAction(item.id, context: context)
+                }
+            }
+        }
     }
 
     // MARK: - Header Accessory & Trailing Tools
@@ -438,7 +744,7 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return makeSurfaceView(hook: "renderOverview", wrapsInScrollableBody: true, context: context)
     }
 
-    // MARK: - Settings
+    // MARK: - Settings & SecretStore Routing
 
     public func settingsSections(store: PurahWorkspaceStore) -> [PurahPluginSettingSection] {
         _ = renderRevision
@@ -449,11 +755,65 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return PurahPluginSettingSection.decodeList(json)
     }
 
+    private func isDeclaredSecretField(key: String, store: PurahWorkspaceStore) -> Bool {
+        settingsSections(store: store).contains { section in
+            section.items.contains { $0.id == key && $0.type == "secretField" }
+        }
+    }
+
+    /// Writes a `secretField` value strictly through `SecretStore` (NEVER `UserDefaults`)
+    /// and notifies the plugin without passing raw secret material into JS storage hooks.
+    public func setSecretSetting(key: String, value: String?, store: PurahWorkspaceStore) {
+        boundStore = store
+        let scopedKey = JSPluginSandbox.secretStorageKey(pluginId: manifest.id, key: key)
+        sandbox.secretStore.setSecret(value, forKey: scopedKey)
+        let isConfigured = sandbox.secretStore.secret(forKey: scopedKey) != nil
+        notifySecretChanged(key: key, isConfigured: isConfigured, store: store)
+    }
+
+    private func notifySecretChanged(key: String, isConfigured: Bool, store: PurahWorkspaceStore) {
+        boundStore = store
+        let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        if sandbox.hasExport("onSecretChanged") {
+            sandbox.callVoid("onSecretChanged", extraArgs: [key, isConfigured], contextPayload: payload)
+        }
+        bumpRenderRevision()
+        store.invalidateLayoutCache()
+        store.onWindowsRebuildNeeded?()
+    }
+
     public func onSettingChanged(key: String, value: String, store: PurahWorkspaceStore) {
         boundStore = store
-        guard sandbox.hasExport("onSettingChanged") else { return }
+        if isDeclaredSecretField(key: key, store: store) {
+            setSecretSetting(key: key, value: value.isEmpty ? nil : value, store: store)
+            return
+        }
+        guard let hook = resolvedHook(primary: "onSettingChanged", fallback: "onSettingsChanged") else { return }
         let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
-        sandbox.callVoid("onSettingChanged", extraArgs: [key, value], contextPayload: payload)
+        sandbox.callVoid(hook, extraArgs: [key, value], contextPayload: payload)
+        bumpRenderRevision()
+        store.invalidateLayoutCache()
+        store.onWindowsRebuildNeeded?()
+    }
+
+    public func onSettingChangedAsync(key: String, value: String, store: PurahWorkspaceStore) async {
+        boundStore = store
+        if isDeclaredSecretField(key: key, store: store) {
+            let scopedKey = JSPluginSandbox.secretStorageKey(pluginId: manifest.id, key: key)
+            sandbox.secretStore.setSecret(value.isEmpty ? nil : value, forKey: scopedKey)
+            let isConfigured = sandbox.secretStore.secret(forKey: scopedKey) != nil
+            let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+            if await sandbox.hasExportAsync("onSecretChanged") {
+                await sandbox.callVoidAsync("onSecretChanged", extraArgs: [key, isConfigured], contextPayload: payload)
+            }
+            bumpRenderRevision()
+            store.invalidateLayoutCache()
+            store.onWindowsRebuildNeeded?()
+            return
+        }
+        guard let hook = await resolvedHookAsync(primary: "onSettingChanged", fallback: "onSettingsChanged") else { return }
+        let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        await sandbox.callVoidAsync(hook, extraArgs: [key, value], contextPayload: payload)
         bumpRenderRevision()
         store.invalidateLayoutCache()
         store.onWindowsRebuildNeeded?()
@@ -465,6 +825,8 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return AnyView(
             PurahDeclarativeSettingsView(
                 store: store,
+                pluginId: manifest.id,
+                secretStore: sandbox.secretStore,
                 sectionsProvider: { [weak self, weak store] in
                     guard let self, let store else { return [] }
                     return self.settingsSections(store: store)
@@ -472,6 +834,10 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                 onSettingChanged: { [weak self, weak store] key, val in
                     guard let self, let store else { return }
                     self.onSettingChanged(key: key, value: val, store: store)
+                },
+                onSecretChanged: { [weak self, weak store] key, isConfigured in
+                    guard let self, let store else { return }
+                    self.notifySecretChanged(key: key, isConfigured: isConfigured, store: store)
                 }
             )
         )
@@ -508,7 +874,9 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     }
 
     public var preferredPollingInterval: TimeInterval? {
-        guard sandbox.hasExport("onPollingTick"), let interval = manifest.pollingInterval, interval > 0 else {
+        guard resolvedHook(primary: "onPollingTick", fallback: "onTick") != nil,
+              let interval = manifest.pollingInterval,
+              interval > 0 else {
             return nil
         }
         return max(interval, PurahPluginManifest.minimumPollingInterval)
@@ -516,9 +884,9 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
 
     public func onPollingTick(store: PurahWorkspaceStore) async {
         boundStore = store
-        guard sandbox.hasExport("onPollingTick") else { return }
+        guard let hook = await resolvedHookAsync(primary: "onPollingTick", fallback: "onTick") else { return }
         let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
-        sandbox.callVoid("onPollingTick", contextPayload: payload)
+        await sandbox.callVoidAsync(hook, contextPayload: payload)
         bumpRenderRevision()
     }
 
@@ -634,6 +1002,19 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         return normalized.isEmpty ? nil : normalized
     }
 
+    public func provideAIContextAsync(store: PurahWorkspaceStore) async -> PurahAIContextContribution? {
+        boundStore = store
+        guard await sandbox.hasExportAsync("getAIContext") else { return nil }
+        let ctxPayload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        guard let json = await sandbox.callJSONAsync("getAIContext", contextPayload: ctxPayload),
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(PurahAIContextContribution.self, from: data) else {
+            return nil
+        }
+        let normalized = decoded.normalized(podId: manifest.id, displayTitle: manifest.displayName)
+        return normalized.isEmpty ? nil : normalized
+    }
+
     public func declaredAIActions() -> [PurahAIActionDescriptor] {
         guard sandbox.hasExport("getAIActions") else { return [] }
         let ctxPayload = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
@@ -655,11 +1036,38 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
             return .failure("Action '\(actionId)' is not supported by pod '\(manifest.id)'.")
         }
         let ctxPayload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
-        guard let raw = sandbox.callJSON(
+        let raw = sandbox.callJSON(
             "executeAIAction",
             extraArgs: [actionId, parameters],
             contextPayload: ctxPayload
-        ) else {
+        )
+        return finalizeAIActionResult(raw: raw, actionId: actionId, store: store)
+    }
+
+    public func executeAIActionAsync(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) async -> PurahAIActionExecutionResult {
+        boundStore = store
+        guard await sandbox.hasExportAsync("executeAIAction") else {
+            return .failure("Action '\(actionId)' is not supported by pod '\(manifest.id)'.")
+        }
+        let ctxPayload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        let raw = await sandbox.callJSONAsync(
+            "executeAIAction",
+            extraArgs: [actionId, parameters],
+            contextPayload: ctxPayload
+        )
+        return finalizeAIActionResult(raw: raw, actionId: actionId, store: store)
+    }
+
+    private func finalizeAIActionResult(
+        raw: String?,
+        actionId: String,
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        guard let raw else {
             if let err = sandbox.lastError {
                 return .failure(err)
             }
@@ -698,6 +1106,8 @@ private struct JSDeclarativeSurfaceView: View {
     let wrapsInScrollableBody: Bool
     let renderNode: () -> PurahDeclarativeNode?
     let onAction: (String) -> Void
+    let onValueAction: (String, String) -> Void
+    let onOpenURL: (URL) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -724,7 +1134,11 @@ private struct JSDeclarativeSurfaceView: View {
             node: node,
             runtimeState: finalState,
             accentColor: resolvedAccentOverride,
+            pluginDirectoryURL: plugin.packageURL,
+            allowedURLSchemes: plugin.manifest.allowedURLSchemes ?? [],
             onAction: onAction,
+            onValueAction: onValueAction,
+            onOpenURL: onOpenURL,
             onRetry: plugin.sandbox.didFailInitialLoad ? nil : { [weak plugin] in
                 plugin?.retryAfterError()
             }

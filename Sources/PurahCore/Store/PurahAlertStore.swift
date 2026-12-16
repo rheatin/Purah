@@ -2,6 +2,46 @@
 import Foundation
 import Observation
 
+public enum PurahPluginAlertSeverity: String, Codable, Sendable, Equatable, CaseIterable {
+    case info
+    case warning
+    case critical
+
+    public static func parse(_ raw: String?) -> PurahPluginAlertSeverity {
+        guard let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return .warning
+        }
+        switch normalized {
+        case "info", "low", "notice":
+            return .info
+        case "critical", "error", "danger", "high":
+            return .critical
+        default:
+            return .warning
+        }
+    }
+}
+
+public struct PurahPluginAlertRecord: Codable, Sendable, Equatable {
+    public let pluginId: String
+    public let title: String
+    public let severity: PurahPluginAlertSeverity
+    public let updatedAt: Date
+
+    public init(
+        pluginId: String,
+        title: String,
+        severity: PurahPluginAlertSeverity = .warning,
+        updatedAt: Date = Date()
+    ) {
+        self.pluginId = pluginId
+        self.title = title
+        self.severity = severity
+        self.updatedAt = updatedAt
+    }
+}
+
 /// Focused `@Observable` collaborator owning attention-alert configuration,
 /// live breach state, acknowledgment receipts, quiet hours, and sensory
 /// feedback preferences.
@@ -36,6 +76,7 @@ public final class PurahAlertStore {
     public var disabledAlertPodIds: Set<String> = []
 
     public var activePluginAlertIds: Set<String> = []
+    public var activePluginAlerts: [String: PurahPluginAlertRecord] = [:]
     public var acknowledgedAlertIds: Set<String> = []
     public var notifiedToastEventIds: Set<String> = []
     public var announcedAlertIds: Set<String> = []

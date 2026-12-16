@@ -66,20 +66,40 @@ public final class JSPluginLoader {
     private let installedPathsKey = "purah.jsPluginPaths"
     private let userDefaults: UserDefaults
     private let pluginStorageDefaults: UserDefaults
+    private let secretStore: any SecretStore
 
     private var installedFolderPaths: [String: String] = [:]
     private var loadedPlugins: [String: JSBackedPodPlugin] = [:]
+    private var watchers: [String: JSPluginDirectoryWatcher] = [:]
+
+    /// Optional callback invoked on `@MainActor` whenever an active file watcher
+    /// completes a zero-restart hot-reload attempt.
+    public var onHotReload: (@MainActor (String, Result<JSBackedPodPlugin, Error>) -> Void)?
 
     /// Production uses `.shared` (`.standard` defaults). Tests inject an
-    /// isolated `UserDefaults` domain so persistence and plugin storage never
-    /// touch `UserDefaults.standard`.
-    public init(userDefaults: UserDefaults = .standard, pluginStorageDefaults: UserDefaults? = nil) {
+    /// isolated `UserDefaults` domain and `InMemorySecretStore` so persistence
+    /// and plugin storage never touch real user stores.
+    public init(
+        userDefaults: UserDefaults = .standard,
+        pluginStorageDefaults: UserDefaults? = nil,
+        secretStore: any SecretStore = FileSecretStore()
+    ) {
         self.userDefaults = userDefaults
         self.pluginStorageDefaults = pluginStorageDefaults ?? userDefaults
+        self.secretStore = secretStore
         self.installedFolderPaths = userDefaults.dictionary(forKey: installedPathsKey) as? [String: String] ?? [:]
     }
 
     // MARK: - Package Detection & Validation
+
+    /// Returns `true` when `url` is a `.purahplugin` ZIP archive file.
+    nonisolated public static func isPurahPluginArchive(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+            return false
+        }
+        return url.pathExtension.lowercased() == "purahplugin"
+    }
 
     /// Returns `true` when `url` is a folder containing `manifest.json` and
     /// not a SwiftPM package (`Package.swift`).
@@ -218,7 +238,10 @@ public final class JSPluginLoader {
             pluginId: id,
             source: source,
             sourceURL: package.entryScriptURL,
-            userDefaults: pluginStorageDefaults
+            userDefaults: pluginStorageDefaults,
+            secretStore: secretStore,
+            allowedDomains: package.manifest.allowedDomains ?? [],
+            allowedURLSchemes: package.manifest.allowedURLSchemes ?? []
         )
         let plugin = JSBackedPodPlugin(
             manifest: package.manifest,
@@ -227,6 +250,29 @@ public final class JSPluginLoader {
         )
         loadedPlugins[id] = plugin
         return plugin
+    }
+
+    /// Unpacks a `.purahplugin` (or `.zip`) JS plugin archive into
+    /// `installedPluginsDirectory/<id>/`, validates it, and loads it immediately.
+    @discardableResult
+    public func installAndLoadArchive(
+        from archiveURL: URL,
+        installedPluginsDirectory: URL = RemotePluginPackageInstaller.defaultInstalledPluginsDirectory,
+        stagingRootDirectory: URL = RemotePluginPackageInstaller.defaultStagingRootDirectory,
+        allowReplaceExisting: Bool = true,
+        registry: PluginRegistry? = nil
+    ) async throws -> JSBackedPodPlugin {
+        let installer = RemotePluginPackageInstaller(
+            installedPluginsDirectory: installedPluginsDirectory,
+            stagingRootDirectory: stagingRootDirectory
+        )
+        let staged = try await installer.stageLocalArchive(at: archiveURL)
+        let installed = try installer.commitStagedInstall(staged)
+        return try loadPlugin(
+            from: installed.artifactURL,
+            allowReplaceExisting: allowReplaceExisting,
+            registry: registry
+        )
     }
 
     public func unloadPlugin(id: String) {
@@ -282,7 +328,76 @@ public final class JSPluginLoader {
         }
         store.invalidateLayoutCache()
         store.onWindowsRebuildNeeded?()
+        if let watcher = watchers[id] {
+            watcher.updateWatchedFiles(
+                directoryURL: validated.directoryURL,
+                entryScriptURL: validated.entryScriptURL,
+                manifestURL: validated.manifestURL
+            )
+        }
         return freshPlugin
+    }
+
+    // MARK: - Opt-In Dev Hot-Reload File Watcher
+
+    /// Starts an opt-in `DispatchSourceFileSystemObject` watcher on a JS plugin's
+    /// folder, `manifest.json`, and entry script so edits during development
+    /// trigger zero-restart auto-reload cleanly.
+    public func startWatching(
+        pluginId: String,
+        store: PurahWorkspaceStore,
+        registry: PluginRegistry = .shared,
+        debounceInterval: TimeInterval = 0.15
+    ) throws {
+        guard let folderPath = installedFolderPaths[pluginId] ?? loadedPlugins[pluginId]?.packageURL.path else {
+            throw JSPluginLoadError.pluginNotInstalled(pluginId)
+        }
+        let validated = try Self.validatePackage(at: URL(fileURLWithPath: folderPath))
+        stopWatching(pluginId: pluginId)
+
+        let watcher = try JSPluginDirectoryWatcher(
+            directoryURL: validated.directoryURL,
+            entryScriptURL: validated.entryScriptURL,
+            manifestURL: validated.manifestURL,
+            debounceInterval: debounceInterval
+        ) { [weak self, weak store, weak registry] in
+            Task { @MainActor [weak self, weak store, weak registry] in
+                guard let self, let store else { return }
+                let targetRegistry = registry ?? .shared
+                do {
+                    let reloaded = try self.reloadPlugin(
+                        id: pluginId,
+                        store: store,
+                        registry: targetRegistry
+                    )
+                    self.onHotReload?(pluginId, .success(reloaded))
+                } catch {
+                    DiagnosticLogger.shared.warn(
+                        "JSPlugin",
+                        "Hot-reload failed for '\(pluginId)': \(error.localizedDescription)"
+                    )
+                    self.onHotReload?(pluginId, .failure(error))
+                }
+            }
+        }
+        watchers[pluginId] = watcher
+    }
+
+    public func stopWatching(pluginId: String) {
+        if let watcher = watchers.removeValue(forKey: pluginId) {
+            watcher.stop()
+        }
+    }
+
+    public func stopAllWatchers() {
+        for watcher in watchers.values {
+            watcher.stop()
+        }
+        watchers.removeAll()
+    }
+
+    public func isWatching(pluginId: String) -> Bool {
+        watchers[pluginId] != nil
     }
 
     // MARK: - Persistence & Restore
@@ -293,6 +408,7 @@ public final class JSPluginLoader {
     }
 
     public func forgetInstalled(id: String) {
+        stopWatching(pluginId: id)
         installedFolderPaths.removeValue(forKey: id)
         userDefaults.set(installedFolderPaths, forKey: installedPathsKey)
     }
@@ -360,5 +476,144 @@ public final class JSPluginLoader {
             store.savePersistentState()
             store.onWindowsRebuildNeeded?()
         }
+    }
+}
+
+/// Watches a JS plugin directory and its key files (`manifest.json` + entry
+/// script) via `DispatchSourceFileSystemObject` for zero-restart dev hot-reload.
+///
+/// Watching both the directory FD and the file FDs ensures both in-place writes
+/// and atomic rename saves (`write(..., atomically: true)`) fire reliably, and
+/// debouncing coalesces multi-file saves into a single reload.
+private final class JSPluginDirectoryWatcher: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private let debounceInterval: TimeInterval
+    private let onChange: @Sendable () -> Void
+
+    private var directoryURL: URL
+    private var entryScriptURL: URL
+    private var manifestURL: URL
+    private var sources: [DispatchSourceFileSystemObject] = []
+    private var pendingDebounce: DispatchWorkItem?
+    private var isStopped: Bool = false
+
+    init(
+        directoryURL: URL,
+        entryScriptURL: URL,
+        manifestURL: URL,
+        debounceInterval: TimeInterval,
+        onChange: @escaping @Sendable () -> Void
+    ) throws {
+        self.directoryURL = directoryURL
+        self.entryScriptURL = entryScriptURL
+        self.manifestURL = manifestURL
+        self.debounceInterval = max(0.02, debounceInterval)
+        self.onChange = onChange
+        self.queue = DispatchQueue(
+            label: "com.purah.js-watcher.\(UUID().uuidString)",
+            qos: .utility
+        )
+
+        var openError: Error?
+        queue.sync {
+            do {
+                try armSourcesLocked()
+            } catch {
+                openError = error
+            }
+        }
+        if let openError {
+            throw openError
+        }
+    }
+
+    deinit {
+        stop()
+    }
+
+    func updateWatchedFiles(directoryURL: URL, entryScriptURL: URL, manifestURL: URL) {
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            self.directoryURL = directoryURL
+            self.entryScriptURL = entryScriptURL
+            self.manifestURL = manifestURL
+            self.cancelSourcesLocked()
+            try? self.armSourcesLocked()
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            guard !isStopped else { return }
+            isStopped = true
+            pendingDebounce?.cancel()
+            pendingDebounce = nil
+            cancelSourcesLocked()
+        }
+    }
+
+    private func armSourcesLocked() throws {
+        guard !isStopped else { return }
+        // Directory source is required; file sources are best-effort supplements.
+        guard let dirSource = makeSource(for: directoryURL, mask: [.write, .rename, .extend, .attrib]) else {
+            throw JSPluginLoadError.directoryNotFound(directoryURL.path)
+        }
+        sources.append(dirSource)
+
+        var fileURLs: [URL] = [entryScriptURL, manifestURL]
+        let entryParent = entryScriptURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+        let canonicalRoot = directoryURL.standardizedFileURL.resolvingSymlinksInPath()
+        if entryParent.path != canonicalRoot.path {
+            fileURLs.append(entryParent)
+        }
+
+        var seenPaths = Set<String>([directoryURL.path])
+        for url in fileURLs where seenPaths.insert(url.path).inserted {
+            if let src = makeSource(for: url, mask: [.write, .rename, .delete, .extend, .attrib]) {
+                sources.append(src)
+            }
+        }
+    }
+
+    private func makeSource(
+        for url: URL,
+        mask: DispatchSource.FileSystemEvent
+    ) -> DispatchSourceFileSystemObject? {
+        let fd = open(url.path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: mask,
+            queue: queue
+        )
+        source.setEventHandler { [weak self] in
+            self?.scheduleDebouncedReloadLocked()
+        }
+        source.setCancelHandler {
+            close(fd)
+        }
+        source.resume()
+        return source
+    }
+
+    private func scheduleDebouncedReloadLocked() {
+        guard !isStopped else { return }
+        pendingDebounce?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isStopped else { return }
+            // Re-arm file descriptors in case an editor replaced files atomically.
+            self.cancelSourcesLocked()
+            try? self.armSourcesLocked()
+            self.onChange()
+        }
+        pendingDebounce = work
+        queue.asyncAfter(deadline: .now() + debounceInterval, execute: work)
+    }
+
+    private func cancelSourcesLocked() {
+        for source in sources {
+            source.cancel()
+        }
+        sources.removeAll(keepingCapacity: true)
     }
 }

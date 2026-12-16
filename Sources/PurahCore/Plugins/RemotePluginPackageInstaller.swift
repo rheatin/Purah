@@ -291,6 +291,96 @@ public struct RemotePluginPackageInstaller: Sendable {
         try? FileManager.default.removeItem(at: staged.stagingDirectory)
     }
 
+    /// Stages a local `.purahplugin` (or `.zip`) archive on disk for static
+    /// validation and installation without touching the network.
+    public func stageLocalArchive(
+        at archiveURL: URL,
+        expectedPluginId: String? = nil
+    ) async throws -> StagedRemotePluginDownload {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: archiveURL.path, isDirectory: &isDir), !isDir.boolValue else {
+            throw RemotePluginInstallError.unsupportedArtifact("Archive not found at \(archiveURL.path).")
+        }
+        if let fileSize = try? archiveURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           fileSize > maxDownloadBytes {
+            throw RemotePluginInstallError.downloadTooLarge(maxBytes: maxDownloadBytes)
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: archiveURL)
+        } catch {
+            throw RemotePluginInstallError.extractionFailed(error.localizedDescription)
+        }
+        guard data.count <= maxDownloadBytes else {
+            throw RemotePluginInstallError.downloadTooLarge(maxBytes: maxDownloadBytes)
+        }
+        guard Self.looksLikeZipArchive(data) else {
+            throw RemotePluginInstallError.unsupportedArtifact(
+                "'\(archiveURL.lastPathComponent)' is not a valid .purahplugin ZIP archive."
+            )
+        }
+
+        let digest = Self.sha256Hex(of: data)
+        let stagingDir = stagingRootDirectory
+            .appendingPathComponent("local-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        do {
+            let stagedArchiveURL = stagingDir.appendingPathComponent("archive.zip")
+            let extractDir = stagingDir.appendingPathComponent("extracted", isDirectory: true)
+            try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+            try data.write(to: stagedArchiveURL, options: .atomic)
+
+            try await Self.extractZip(archiveURL: stagedArchiveURL, destinationDir: extractDir)
+            try Self.verifyExtractedTreeSafety(rootDir: extractDir)
+
+            let rootDir = Self.unwrapSingleTopLevelDirectory(in: extractDir)
+            let manifestURL = rootDir.appendingPathComponent("manifest.json")
+            guard fm.fileExists(atPath: manifestURL.path) else {
+                throw RemotePluginInstallError.unsupportedArtifact(
+                    "Archive is missing manifest.json."
+                )
+            }
+
+            let manifestData = try Data(contentsOf: manifestURL)
+            let decoded: PurahPluginManifest
+            do {
+                decoded = try JSONDecoder().decode(PurahPluginManifest.self, from: manifestData)
+            } catch {
+                throw RemotePluginInstallError.unsupportedArtifact(
+                    "Invalid manifest.json: \(error.localizedDescription)"
+                )
+            }
+
+            guard PurahPluginFileStorage.isValidPluginId(decoded.id),
+                  !PurahPluginFileStorage.isReservedBuiltInId(decoded.id) else {
+                throw RemotePluginInstallError.invalidPluginId(decoded.id)
+            }
+            if let expectedPluginId, decoded.id != expectedPluginId {
+                throw RemotePluginInstallError.manifestMismatch(expectedId: expectedPluginId, actualId: decoded.id)
+            }
+            guard Self.hasValidJSEntry(in: rootDir, manifest: decoded) else {
+                throw RemotePluginInstallError.unsupportedArtifact(
+                    "Archive contains manifest.json but is missing a valid JavaScript entry script."
+                )
+            }
+
+            return StagedRemotePluginDownload(
+                catalogManifest: decoded,
+                reviewManifest: decoded,
+                stagingDirectory: stagingDir,
+                artifactURL: rootDir,
+                kind: .javaScriptBundle,
+                sha256: digest
+            )
+        } catch {
+            try? fm.removeItem(at: stagingDir)
+            throw error
+        }
+    }
+
     /// Lowercase hex SHA-256 of in-memory data.
     public static func sha256Hex(of data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -340,7 +430,7 @@ public struct RemotePluginPackageInstaller: Sendable {
         sha256: String
     ) async throws -> StagedRemotePluginDownload {
         let ext = sourceURL.pathExtension.lowercased()
-        let isZip = ext == "zip" || Self.looksLikeZipArchive(data)
+        let isZip = ext == "zip" || ext == "purahplugin" || Self.looksLikeZipArchive(data)
         let isDylib = !isZip && (ext == "dylib" || Self.looksLikeMachO(data))
         let isJS = !isZip && !isDylib && (ext == "js" || manifest.runtime?.lowercased() == "js")
 
@@ -392,7 +482,7 @@ public struct RemotePluginPackageInstaller: Sendable {
         }
 
         throw RemotePluginInstallError.unsupportedArtifact(
-            "Expected a .js file, JS plugin .zip bundle, .dylib binary, or zipped Swift Package."
+            "Expected a .js file, .purahplugin / .zip JS plugin bundle, .dylib binary, or zipped Swift Package."
         )
     }
 

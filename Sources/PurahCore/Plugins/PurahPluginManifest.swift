@@ -213,6 +213,16 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     /// Built-in and native C-ABI / JS plugins may also supply targets dynamically.
     public var handoffTargets: [PurahHandoffTarget]?
 
+    /// Optional list of HTTPS domains this JS plugin is permitted to reach via
+    /// `purah.http.fetch`. Empty or `nil` denies all network fetches by default.
+    public var allowedDomains: [String]?
+
+    /// Optional list of custom URL schemes (beyond `https` and `mailto`) this
+    /// plugin is permitted to open via `purah.openURL` or declarative `link`
+    /// nodes. Dangerous schemes (`file`, `javascript`, `data`, etc.) are always
+    /// rejected regardless of declaration.
+    public var allowedURLSchemes: [String]?
+
     public init(
         id: String,
         displayName: String,
@@ -244,6 +254,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         alertStyle: PluginAlertStyle? = nil,
         entry: String? = nil,
         handoffTargets: [PurahHandoffTarget]? = nil,
+        allowedDomains: [String]? = nil,
+        allowedURLSchemes: [String]? = nil,
         sha256: String? = nil,
         runtime: String? = nil
     ) {
@@ -277,6 +289,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         self.alertStyle = alertStyle
         self.entry = entry
         self.handoffTargets = handoffTargets
+        self.allowedDomains = allowedDomains
+        self.allowedURLSchemes = allowedURLSchemes
         self.sha256 = sha256
         self.runtime = runtime
     }
@@ -288,6 +302,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         case category, permissions, website, tags, isCommunity, downloadUrl, sha256, runtime
         case minimumDrawerHeight, preferredDrawerHeight, defaultDecomposed, pollingInterval
         case usesAI, supportsAlerts, alertStyle, entry, handoffTargets
+        case allowedDomains, allowedURLSchemes
     }
 
     public init(from decoder: Decoder) throws {
@@ -342,6 +357,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         }
         entry = try container.decodeIfPresent(String.self, forKey: .entry)
         handoffTargets = try container.decodeIfPresent([PurahHandoffTarget].self, forKey: .handoffTargets)
+        allowedDomains = try container.decodeIfPresent([String].self, forKey: .allowedDomains)
+        allowedURLSchemes = try container.decodeIfPresent([String].self, forKey: .allowedURLSchemes)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -379,6 +396,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         }
         try container.encodeIfPresent(entry, forKey: .entry)
         try container.encodeIfPresent(handoffTargets, forKey: .handoffTargets)
+        try container.encodeIfPresent(allowedDomains, forKey: .allowedDomains)
+        try container.encodeIfPresent(allowedURLSchemes, forKey: .allowedURLSchemes)
     }
 
     public func makeDefaultSlotPod(range: NormalizedRange? = nil, isEnabled: Bool = true) -> SlotPod {

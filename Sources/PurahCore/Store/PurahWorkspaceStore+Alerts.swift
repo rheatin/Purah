@@ -59,6 +59,11 @@ extension PurahWorkspaceStore {
         set { alerts.activePluginAlertIds = newValue }
     }
 
+    public var activePluginAlerts: [String: PurahPluginAlertRecord] {
+        get { alerts.activePluginAlerts }
+        set { alerts.activePluginAlerts = newValue }
+    }
+
     public var acknowledgedAlertIds: Set<String> {
         get { alerts.acknowledgedAlertIds }
         set { alerts.acknowledgedAlertIds = newValue }
@@ -221,7 +226,28 @@ extension PurahWorkspaceStore {
             notifiedToastEventIds.remove(id)
         } else {
             activePluginAlertIds.remove(id)
+            activePluginAlerts.removeValue(forKey: id)
         }
+    }
+
+    public func setPluginAlert(
+        id: String,
+        title: String,
+        severity: PurahPluginAlertSeverity = .warning
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = trimmed.isEmpty ? "alert.message.generic".localized : trimmed
+        activePluginAlerts[id] = PurahPluginAlertRecord(
+            pluginId: id,
+            title: resolvedTitle,
+            severity: severity
+        )
+        setPluginAlert(id: id, isAlerting: true)
+    }
+
+    public func clearPluginAlert(id: String) {
+        activePluginAlerts.removeValue(forKey: id)
+        setPluginAlert(id: id, isAlerting: false)
     }
 
     public func triggerAlert(id: String) {
@@ -496,7 +522,7 @@ extension PurahWorkspaceStore {
             events.append((
                 podId: podId,
                 id: podId,
-                message: "alert.message.generic".localized,
+                message: activePluginAlerts[podId]?.title ?? "alert.message.generic".localized,
                 icon: pods.first(where: { $0.id == podId })?.systemIcon
             ))
         }
