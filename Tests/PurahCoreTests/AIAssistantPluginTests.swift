@@ -434,7 +434,7 @@ struct AIAssistantPluginTests {
         #expect(manifest.defaultColorHex == "#A855F7")
         #expect(manifest.defaultDrawerWidth == 420.0)
         #expect(manifest.category == .systemService)
-        #expect(manifest.permissions == [.pasteboard, .fileSystem])
+        #expect(manifest.permissions == [.pasteboard, .fileSystem, .accessibility, .screenRecording])
         #expect(manifest.tags.contains("ai"))
         #expect(manifest.tags.contains("assistant"))
         #expect(manifest.tags.contains("chat"))

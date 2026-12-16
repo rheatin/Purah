@@ -206,7 +206,10 @@ struct LocalizationTests {
             // +21: Phase 7.2 multi-track scaffold template picker (5) and per-plugin developer console (16).
             // +3: Phase 7.1 plugin secretField show/hide tooltips and saved badge (plugin.settings.secret.*).
             // +10: PurahThemedDateTimePicker calendar/time navigation tooltips (datetime.picker.*).
-            .traditionalChinese: 1603
+            // +18: Phase 8.1 ambient screen perception bar, capture tooltips, auto-sense toggle, and provider capability badges (ai.perception.*, ai.settings.perception.*, ai.settings.capabilities.*).
+            // +10: Phase 8.2 collapsible tool trace strip, context-aware skill recommendations, and MCP tool discovery controls (ai.tools.trace.*, ai.skills.suggested.*, ai.settings.mcpDiscover*).
+            // +33: Phase 8.3 quiet memory turn receipt with 1-click undo, memory categories, and Settings Personal Memory manager (ai.memory.*, ai.settings.memory.*).
+            .traditionalChinese: 1664
         ]
 
         for (language, expected) in pinnedCoverage {

@@ -4,7 +4,7 @@ The order below is not "what would be fun to build". It is the order in which
 things stop a stranger from using Purah, then stop them from trusting it, then
 stop them from keeping it.
 
-Last reviewed: 2026-12-16 (v0.10.9)
+Last reviewed: 2026-12-17 (v0.10.9)
 
 ---
 
@@ -12,12 +12,12 @@ Last reviewed: 2026-12-16 (v0.10.9)
 
 | Area | State |
 |---|---|
-| Features | 10 built-in plugins (`Vitals` + hardened `PurahSMCHelper` via shared `PurahSMCProtocol`, folder-backed `Notes` with editable Markdown tables & inline images, Perl-free fallback `Music`, `Shelf`, login-shell/concurrent `Scripts`, writable `Calendar` with per-calendar filters, full-CRUD `Todos`, shortcut/OSC-7/Bash+Fish `Terminal`, opt-in privacy `Clipboard`, personal-assistant `AI` with multi-turn Apple Intelligence, named HTTP profiles & open `PurahPluginAIBridge`), 4 built-in themes, 3-zone Sculptor snapping, full 10-pod Cross-Pod Handoff with rail drag badges, configurable `.fullScreenAuxiliary` Spaces, `purah://` URL scheme, and native `AppIntents` |
-| Quality | 1,800+ tests across 190+ suites, Swift 6 strict concurrency with warnings-as-errors, zero-exemption test isolation guardrail (all 156 bare store calls eliminated), `PurahWorkspaceStore.swift` decomposed from 4,617 LOC to 391 LOC (-91.5%), `PurahSMCProtocol` & mock multi-display CI tests, and live-service CI `PerformanceBudgetTests` (+0.10% idle CPU, 0.05ms median MainActor hop) |
+| Features | 10 built-in plugins (`Vitals` + hardened `PurahSMCHelper` via shared `PurahSMCProtocol`, folder-backed `Notes` with editable Markdown tables and inline images, Perl-free fallback `Music`, `Shelf`, login-shell concurrent `Scripts`, writable `Calendar` with per-calendar filters, full-CRUD `Todos`, shortcut/OSC-7/Bash+Fish `Terminal`, opt-in privacy `Clipboard`, and personal-assistant `AI` with `AmbientPerceptionService`, `PurahMCPClient`, `AIToolOrchestrator`, `AISessionTranscriptStore`, SQLite FTS5 `PersonalMemoryStore`, multi-turn Apple Intelligence, named HTTP profiles, and `PurahPluginAIBridge`), 4 built-in themes, 3-zone Sculptor snapping, full 10-pod Cross-Pod Handoff with rail drag badges, configurable `.fullScreenAuxiliary` Spaces, `purah://` URL scheme, and native `AppIntents` |
+| Quality | 1,816 tests across 194 suites, Swift 6 strict concurrency with warnings-as-errors, zero-exemption test isolation guardrail (all 156 bare store calls eliminated), `PurahWorkspaceStore.swift` decomposed from 4,617 LOC to 391 LOC (-91.5%), `PurahSMCProtocol` and mock multi-display CI tests, and live-service CI `PerformanceBudgetTests` (+0.10% idle CPU, 0.05ms median MainActor hop) |
 | Distribution | Apple Silicon only. Pinned self-signed certificate (`SigningIdentity.lock`), distributed via self-hosted Homebrew tap (`rheatin/tap/purah`). Ed25519 `ManifestSignatureVerifier` supports signed `release-info.json` & `catalog.json`. Long-term no Apple Developer ID ($99/yr) |
 | Ecosystem | Versioned zero-dependency SwiftPM SDK (`Packages/PurahPluginSDK`), Track 1 off-MainActor JS runtime (domain-allowlisted `fetch`, scheme-allowlisted `openURL`, `setAlert`, `secretField`, 7 rich declarative UI primitives, `.purahplugin` packaging, hot-reload watcher, 5 curated starter JS plugins + `scripts/validate_market_catalog.py`), Track 2 out-of-process `PurahPluginHost` crash/privilege isolation, multi-track scaffold generator, wired remote Market plugin installer, and per-plugin Developer Console |
 | Trust | Static `manifest.json` pre-consent before any `swift build`/`dlopen` (Pods, Track 2 Themes, Rebuilds), immutable SHA-256 `0444` dylib staging in both `PluginDynamicLoader` & `ThemeDynamicLoader`, fail-closed explicit preference allowlist in `PurahConfigBackupManager` + portable `.purahbackup` archive, `audit_token_t` + SHA-256 auth in `PurahSMCHelper`, and Ed25519 manifest signature verification |
-| Localization | `en`, `zh-Hans`, and `zh-Hant` (1,593 keys each) 100% synced and pinned by `LocalizationTests`, including all 5 acts of `OnboardingWorkbenchView` (guarded against hardcoded CJK) |
+| Localization | `en`, `zh-Hans`, and `zh-Hant` (1,664 keys each) 100% synced and pinned by `LocalizationTests`, including all 5 acts of `OnboardingWorkbenchView` (guarded against hardcoded CJK) |
 | Resources | ~33–46 MB idle `phys_footprint`, +0.10% live-service idle CPU, 0.05ms median MainActor hop. `HardwareVitalsService` 1Hz IOKit/SMC/CoreWLAN probes offloaded to non-main actor `VitalsHardwareProbeWorker`; idle Music 2s heartbeat paused when no player runs; ScriptRunway `TimelineView` capped at 30Hz |
 | Diagnostics | Async-signal-safe local crash reporter with UTC timestamps & size rotation (`crash-log.txt`, never uploaded), surfaced directly in `DiagnosticReportView` with Clear / Reveal `.ips` / 1-click Report on GitHub, actionable `LaunchHealthMarker` alerts, per-plugin `PluginDiagnosticConsole`, and `runway.lastOutput` redaction |
 
@@ -254,6 +254,37 @@ Three parallel product tracks elevating daily retention:
       `PurahPluginHostProtocol` + crash-isolating `OutOfProcessPluginHostClient`
       (requiring no Developer ID); added per-plugin `PluginDiagnosticConsole` &
       `PluginConsoleView` in Settings.
+
+## Phase 8 (`v0.12`) — Personal Assistant Kernel
+
+- [x] **8.1 Graded ambient window perception and role and provider policies** —
+      completed. `AmbientPerceptionService` reads L1 active-window metadata
+      (`NSWorkspace`, Accessibility title, browser URL, and selected text) and
+      runs opt-in L2 window capture (`ScreenCaptureKit` and `Vision` OCR).
+      `PermissionManager` tracks `accessibility` and `screenRecording` grants.
+      `AIRoleCapabilityPolicy` separates `assistant`, `interpreter`, and
+      `transform` role tiers, and `AIProviderCapabilities` resolves Vision, MCP,
+      native tools, background memory extraction, and local execution flags per
+      provider.
+- [x] **8.2 Native MCP client and multi-round HTTP tool loop** — completed.
+      `PurahMCPClient` connects to `stdio` and Streamable HTTP MCP servers over
+      JSON-RPC 2.0 for tool discovery and execution. `AIToolOrchestrator` merges
+      read-only `PurahPluginAIBridge` tools with discovered MCP tools and runs a
+      bounded multi-round tool loop across OpenAI, Ollama, and Anthropic HTTP
+      providers while keeping mutating workspace actions on explicit approval
+      cards. `LocalSkillMatcher` ranks context-relevant skills above the
+      composer, and `AIAssistantRoleWorkbenchView` renders collapsible
+      `AIToolInvocationStep` traces via `PurahScrollableBody`.
+- [x] **8.3 Three-layer session storage and SQLite FTS5 personal memory** —
+      completed. `AISessionTranscriptStore` moves per-session `[AIChatMessage]`
+      payloads out of `UserDefaults` into atomic JSON transcript files, applies
+      retention against `updatedAt`, maintains `rollingSummary` for long
+      threads, and distills uncaptured turns before pruning expired sessions.
+      `PersonalMemoryStore` backs durable user facts with SQLite WAL and FTS5
+      BM25 recall, supersede chains, and `MemoryTurnReceipt` 1-click undo
+      (`revert`). `MemoryConsolidator` extracts facts after assistant turns
+      without spawning CLI subprocesses, and AI Settings includes a searchable
+      Personal Memory Manager.
 
 ---
 
