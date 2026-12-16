@@ -210,28 +210,28 @@ Shipped as incremental `0.10.x` patch releases:
 
 Three parallel product tracks elevating daily retention:
 
-- [ ] **6.1 Personal Assistant AI + open Plugin↔AI Capability Bridge** — keep
-      AI focused on being a fast personal assistant (not a coding-IDE
-      workspace): add multi-turn memory to Apple Intelligence, multiple named
-      HTTP provider profiles, and a unified **host Plugin↔AI bridge** so every
-      built-in *and* third-party (JS/Swift) Pod Plugin can declare readable
-      context snippets and approval-gated assistant actions — plus call
-      `askAI` from plugins.
-- [ ] **6.2 Folder-backed Notes & writable Calendar/Todos** — allow Quick Notes
-      to mount any local Markdown folder (Obsidian vault, iCloud Drive, local
-      docs) with safe two-way file watching, inline images, and CJK word count;
-      expose Calendar in-drawer event create/edit (wired to existing
-      `SystemCalendarSyncService.createEvent`) and per-calendar visibility
-      filters; finish full Todos EventKit CRUD and custom due-date/list
-      pickers.
-- [ ] **6.3 Scripts, Terminal, Handoff & Music resilience** — run
-      `ScriptRunwayService` with cached login-shell `PATH`, per-script `cwd`,
-      concurrent runs, and full scrollable log history; add `⌘F`/`⌘T`/`⌘W`,
-      dynamic per-tab titles, and Bash/Fish integration to Terminal; complete
-      the 10-pod Cross-Pod Handoff graph (including AI/Scripts/Calendar/Vitals/
-      Clipboard) with lightweight rail drag-over intent badges; prepare a
-      graceful AppleScript/JXA/Spotify fallback for Music that does not depend
-      on `/usr/bin/perl` `DynaLoader`.
+- [x] **6.1 Personal Assistant AI + open Plugin↔AI Capability Bridge** —
+      completed: built `PurahPluginAIBridge` across built-in pods, C-ABI
+      `.dylib` (`purahGetAIContext`/`purahGetAIActions`/`purahExecuteAIAction`),
+      and JS plugins (`getAIContext`/`getAIActions`/`executeAIAction` +
+      `purah.askAI`); added Apple Intelligence multi-turn memory, named HTTP
+      provider profiles (with custom base URL, `maxTokens`, `thinking_delta`),
+      CLI session provenance + `--model` forwarding, and multi-action approval
+      cards.
+- [x] **6.2 Folder-backed Notes & writable Calendar/Todos** — completed: added
+      non-destructive external Markdown folder mounting & watching in Quick
+      Notes (preserving unmanaged files, CJK-aware word count, 48-char
+      auto-title); exposed in-drawer Calendar event create/edit/delete &
+      per-calendar visibility filters; added Todo in-drawer search, custom due
+      date picker, and Reminders list picker.
+- [x] **6.3 Scripts, Terminal, Handoff & Music resilience** — completed: added
+      cached login-shell `PATH`, per-script `cwd`, concurrent execution, and
+      scrollable run history in `ScriptRunwayService`; added `⌘F`/`⌘T`/`⌘W`/
+      `⌘1-5`, OSC 7 live tab titles, 5,000-line scrollback, and Bash/Fish
+      integration with exit-code alerts in Terminal; completed the 10-pod
+      Cross-Pod Handoff graph with rail drag-over intent badges; added a
+      Perl-free Apple Music + Spotify fallback tier and dynamic per-player
+      launcher in Music.
 
 ## Phase 7 (`v0.11.x`) — Dual-Track Plugin Ecosystem
 
