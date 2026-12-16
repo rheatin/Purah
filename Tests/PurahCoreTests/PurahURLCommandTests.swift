@@ -109,4 +109,40 @@ struct PurahURLCommandTests {
             .switchProfile(nameOrId: "Focus")
         ])
     }
+
+    @Test("AppDelegate.handleURLCommand ignores drawer-opening routes while rails are frozen")
+    @MainActor
+    func frozenRailsGuardBlocksDrawerOpeningURLCommands() {
+        let suite = TestDefaults.uniqueName("url_command_frozen_guard")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        if let idx = store.pods.firstIndex(where: { $0.id == "notes" }) {
+            store.pods[idx].isEnabled = true
+        }
+        if let idx = store.pods.firstIndex(where: { $0.id == "ai" }) {
+            store.pods[idx].isEnabled = true
+        }
+        store.isRailsFrozen = true
+        store.dismissActiveDrawer()
+
+        let delegate = AppDelegate(store: store)
+        delegate.handleURLCommand(.openDrawer(podId: "notes"))
+        #expect(store.activeDrawerPodId == nil)
+        #expect(store.activeDrawerItemId == nil)
+
+        delegate.handleURLCommand(.createNote(title: "Frozen Note", content: "Body", tag: ""))
+        #expect(store.activeDrawerPodId == nil)
+
+        delegate.handleURLCommand(.askAI(prompt: "Summarize", autoSend: false))
+        #expect(store.activeDrawerPodId == nil)
+
+        // toggleFreeze must still unfreeze rails cleanly, after which openDrawer succeeds
+        delegate.handleURLCommand(.toggleFreeze)
+        #expect(store.isRailsFrozen == false)
+
+        delegate.handleURLCommand(.openDrawer(podId: "notes"))
+        #expect(store.activeDrawerPodId == "notes")
+    }
 }

@@ -199,7 +199,8 @@ struct LocalizationTests {
             // +5: remote Market plugin install progress, success, and error toast strings.
             // +3: Pre-consent native code warning title and Trust & Compile / Trust & Load actions in SecurityConfirmationSheet.
             // +12: Portable .purahbackup export button, actionable unclean-exit alert, and crash-log diagnostics actions.
-            .traditionalChinese: 1486
+            // +2: general.display.fullScreenSpaces.title and .subtitle for configurable Full-Screen Spaces overlay support.
+            .traditionalChinese: 1488
         ]
 
         for (language, expected) in pinnedCoverage {

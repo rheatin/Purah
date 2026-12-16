@@ -924,7 +924,7 @@ struct EdgeTriggerIntentTests {
         #expect(store.activeDrawerPodId == "shelf")
     }
 
-    @Test("Global Esc dismisses context menu first, then exits Sculptor Mode reliably")
+    @Test("Esc is ignored without a key Purah window, and dismisses context menu before Sculptor Mode when key")
     @MainActor
     func testEscapeDismissesContextMenuBeforeExitingSculptorMode() {
         let suiteName = TestDefaults.uniqueName("EdgeEscSculptor")
@@ -943,13 +943,18 @@ struct EdgeTriggerIntentTests {
             store.activeContextMenuScreenFrame = nil
         }
 
-        // First Esc dismisses context menu without leaving Sculptor Mode
-        #expect(monitor.handleEscapeKey() == true)
+        // Without a key Purah window (e.g. Vim/Xcode focused), Esc must not be stolen
+        #expect(monitor.handleEscapeKey(hasKeyWindow: false) == false)
+        #expect(dismissedMenu == false)
+        #expect(store.isLiveRailEditingMode == true)
+
+        // First Esc with Purah key window dismisses context menu without leaving Sculptor Mode
+        #expect(monitor.handleEscapeKey(hasKeyWindow: true) == true)
         #expect(dismissedMenu == true)
         #expect(store.isLiveRailEditingMode == true)
 
-        // Second Esc exits Sculptor Mode
-        #expect(monitor.handleEscapeKey() == true)
+        // Second Esc with Purah key window exits Sculptor Mode
+        #expect(monitor.handleEscapeKey(hasKeyWindow: true) == true)
         #expect(store.isLiveRailEditingMode == false)
     }
 
