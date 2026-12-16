@@ -356,11 +356,9 @@ struct ArchitectureGuardrailTests {
 
     @Test("No test files instantiate bare PurahWorkspaceStore() or LocalizationManager() without isolated defaults")
     func testNoBareUnisolatedStoreCallsInTests() throws {
-        // Explicit test-infrastructure files that reference the pattern or are
-        // concurrently isolated in a parallel branch (`MultiDisplayTests.swift`).
+        // Explicit test-infrastructure file that references the pattern itself.
         let allowedFiles: Set<String> = [
-            "ArchitectureGuardrailTests.swift",
-            "MultiDisplayTests.swift"
+            "ArchitectureGuardrailTests.swift"
         ]
         let regex = try NSRegularExpression(pattern: #"\b(PurahWorkspaceStore|LocalizationManager)\s*\(\s*\)"#)
         var offenders: [String] = []
