@@ -1,18 +1,21 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Strict concurrency is a property of the code this repo owns. Passing these
+// Strict concurrency is the default under `// swift-tools-version: 6.0`, so
+// only `-warnings-as-errors` needs to be stated explicitly here. Passing flags
 // on the command line with `-Xswiftc` applies them to every target in the
 // graph, including the vendored SwiftTerm, which is Swift 5 code that cannot
 // satisfy them — CI then reports hundreds of errors in a dependency nobody is
-// editing. Declaring them here scopes them to the three targets that must
-// comply, and keeps the build description identical no matter which tool
-// invokes the build: a flag passed on the command line is part of the build
-// fingerprint, so one bare `swift build` (no flag) or an editor's background
-// build re-dirties every module — including SwiftTerm — and the next
-// `./build.sh` recompiles it from scratch.
+// editing. Declaring `-warnings-as-errors` per target scopes it to the
+// first-party targets that must comply, and keeps the build description
+// identical no matter which tool invokes the build: a flag passed on the
+// command line is part of the build fingerprint, so one bare `swift build`
+// (no flag) or an editor's background build re-dirties every module —
+// including SwiftTerm — and the next `./build.sh` recompiles it from scratch.
+// Note: `.treatAllWarnings(as: .errors)` requires `swift-tools-version: 6.2`,
+// so `.unsafeFlags(["-warnings-as-errors"])` is retained under tools-version 6.0.
 let firstPartyStrictness: [SwiftSetting] = [
-    .unsafeFlags(["-strict-concurrency=complete", "-warnings-as-errors"])
+    .unsafeFlags(["-warnings-as-errors"])
 ]
 
 let package = Package(

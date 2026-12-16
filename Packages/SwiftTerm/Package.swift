@@ -15,7 +15,8 @@ let package = Package(
             path: "Sources/SwiftTerm",
             exclude: [
                 "Mac/README.md",
-                "Apple/Metal/Shaders.metal"
+                "Apple/Metal/Shaders.metal",
+                "iOS"
             ],
             // SwiftTerm is upstream code built for Swift 5; several of its
             // AppKit subclasses implement `NSTextInputClient` and
