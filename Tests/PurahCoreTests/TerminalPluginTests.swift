@@ -227,7 +227,7 @@ struct TerminalPluginTests {
             #expect(termView.optionAsMetaKey == true)
             #expect(termView.allowMouseReporting == true)
             #expect(termView.useBrightColors == true)
-            #expect(termView.getTerminal().options.scrollback == 2000)
+            #expect(termView.getTerminal().options.scrollback == TerminalManager.defaultScrollbackLines)
         }
 
         // Test applying appearance settings with Menlo font

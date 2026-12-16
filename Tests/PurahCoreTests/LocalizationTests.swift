@@ -202,7 +202,8 @@ struct LocalizationTests {
             // +2: general.display.fullScreenSpaces.title and .subtitle for configurable Full-Screen Spaces overlay support.
             // +41: Phase 6.2 external Markdown folder (11), writable calendar & visibility filters (21), and Todos search / custom due date / list picker (9).
             // +10: Phase 6.1 AI Bridge & Personal Assistant named HTTP profiles, CLI model override, plugin action approval cards, and external plugin context toggles.
-            .traditionalChinese: 1539
+            // +30: Phase 6.3 Scripts run history/cwd/handoff (11), Terminal search/scrollback/completion/busy-cd (10), 10-pod Handoff badges/targets/AI copy (8), and dynamic Music player launcher (1).
+            .traditionalChinese: 1569
         ]
 
         for (language, expected) in pinnedCoverage {
