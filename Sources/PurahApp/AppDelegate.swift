@@ -8,7 +8,16 @@ import PurahUI
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     public weak static var active: AppDelegate?
 
-    public let store = PurahWorkspaceStore()
+    public let store: PurahWorkspaceStore
+
+    public convenience override init() {
+        self.init(store: PurahWorkspaceStore())
+    }
+
+    public init(store: PurahWorkspaceStore) {
+        self.store = store
+        super.init()
+    }
     var coordinator: ScreenEdgeCoordinator?
     var mouseMonitor: EdgeMouseMonitor?
     var alertDeliveryMonitor: AlertDeliveryMonitor?
@@ -41,6 +50,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         JSPluginLoader.shared.restoreInstalledPlugins(into: store)
         PluginRegistry.shared.bindStore(store)
         TransientHUDController.shared.store = store
+        PurahContextMenuController.shared.store = store
+        ClipboardHoverPreviewController.shared.store = store
 
         // `??` needs its loopback listener and managed zsh files ready before a
         // shell starts. Warming them now keeps that wait off the terminal's
@@ -286,6 +297,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         DiagnosticLogger.shared.info("URLScheme", "Executing URL command: \(command)")
         switch command {
         case .openDrawer(let podId):
+            guard !store.isRailsFrozen else {
+                DiagnosticLogger.shared.info("URLScheme", "Ignored openDrawer(\(podId)) while rails are frozen")
+                return
+            }
             guard store.pods.contains(where: { $0.id == podId && $0.isEnabled }) else { return }
             store.activateDrawer(podId: podId)
 
@@ -304,9 +319,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
                 _ = notesPlugin.state.createNote(title: title, tag: tag, content: content)
             }
+            guard !store.isRailsFrozen else {
+                DiagnosticLogger.shared.info("URLScheme", "Created note without opening drawer while rails are frozen")
+                return
+            }
             store.activateDrawer(podId: "notes")
 
         case .askAI(let prompt, let autoSend):
+            guard !store.isRailsFrozen else {
+                DiagnosticLogger.shared.info("URLScheme", "Ignored askAI while rails are frozen")
+                return
+            }
             guard store.pods.contains(where: { $0.id == "ai" && $0.isEnabled }) else { return }
             store.activateDrawer(podId: "ai")
             if let aiPlugin = PluginRegistry.shared.plugin(for: "ai") as? AIAssistantPlugin {
