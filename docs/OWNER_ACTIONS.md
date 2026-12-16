@@ -25,8 +25,8 @@ brew install --cask rheatin/tap/purah
 The three parts are `user/tap/cask` — Homebrew's fully qualified form, which
 also taps the repo on the way in, so it is the single command to publish.
 Homebrew 5 asks users to trust a third-party tap first (`brew trust rheatin/tap`),
-and answers that with an error rather than a prompt, so the caveat has to be in
-the README.
+and answers that with an error rather than a prompt, so both READMEs document
+that step upfront.
 
 **Every release:** nothing to do by hand. `release.sh` publishes `dist/purah.rb`
 (written with the version and ZIP checksum filled in) as a release asset and
@@ -63,36 +63,39 @@ deliberately so Gatekeeper can judge a download — but a self-signed build has
 no notarization for Gatekeeper to accept, so the verdict would always be
 "cannot be opened". Clearing it leaves the app in the same state as one built
 locally. The DMG path from the Releases page still goes through Gatekeeper
-normally. Delete the `postflight` block the day a Developer ID signs a release.
+normally. The `postflight` block stays in place as long as releases ship with
+the pinned self-signed certificate rather than Apple notarization.
 
 ---
 
-## 2. Developer ID + notarization — deferred, not cancelled
+## 2. Code signing — pinned self-signed certificate (Apple Silicon only, no Developer ID long-term)
 
-$99/year, owner action, and the only thing that would change:
+**Decision: Apple Silicon only, pinned self-signed certificate long-term (no $99/year Apple Developer ID).**
+Shipped releases target Apple Silicon (`arm64`) Macs on macOS 14.0+ and are
+signed with the pinned self-signed `Purah Local` certificate whose SHA-1
+fingerprint is locked in `SigningIdentity.lock`.
 
-- people downloading the DMG from the website stop hitting the Gatekeeper wall;
-- `spctl --assess` passes, so MDM and security tooling stop refusing the app;
-- the cask's `postflight` block can be deleted.
-
-It does **not** buy TCC stability. The self-signed `Purah Local` identity already
-gives a designated requirement that survives updates, so calendar and reminders
-are not re-prompted on every build. On a fresh or migrated Mac, provision it once
-with:
+This already buys full TCC stability: the self-signed `Purah Local` identity
+gives a stable designated requirement that survives in-place updates, so
+Calendar and Reminders grants are not re-prompted on every release. On a fresh
+or migrated release Mac, provision or import the identity once with:
 
 ```bash
 ./scripts/setup-local-signing.sh
 ```
 
-The plumbing is already here:
+External contributors building from source do not hold the release certificate
+in `SigningIdentity.lock`, so they should run:
 
-- `release.sh` notarizes whenever `PURAH_NOTARY_PROFILE` is set
-  (`xcrun notarytool store-credentials purah-notary …` once).
-- `signing-identity.sh` resolves `APPLE_SIGNING_IDENTITY` first, so setting that
-  environment variable is the whole switch.
+```bash
+# Optional: provision a personal local signing cert once to keep TCC grants across rebuilds
+./scripts/setup-local-signing.sh
+PURAH_ALLOW_IDENTITY_CHANGE=1 ./build.sh --configuration release
+```
 
-One-time cost when you do switch: calendar and reminders prompts appear exactly
-once more, because the designated requirement changes identity.
+Optional notarization hooks (`APPLE_SIGNING_IDENTITY` / `PURAH_SIGN_IDENTITY`
+and `PURAH_NOTARY_PROFILE`) remain supported in `signing-identity.sh` and
+`release.sh`, but no Developer ID subscription is planned.
 
 ### The signing identity is pinned, and the scripts enforce it
 

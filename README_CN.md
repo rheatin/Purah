@@ -207,11 +207,12 @@ Purah 的理念是“非请勿扰”，在无意触发时完全隐形，在使�
 
 ### 📦 安装
 
-**需要 macOS 14 或更高版本。** 端侧 AI 功能需要 macOS 26。
+**需要 macOS 14 (Sonoma) 或更高版本（仅限 Apple Silicon）。** 端侧 AI 功能需要 macOS 26。
 
 **1. Homebrew（推荐）**
 
 ```bash
+brew trust rheatin/tap   # Homebrew 5+ 首次需先信任第三方 tap
 brew install --cask rheatin/tap/purah
 ```
 
@@ -223,7 +224,7 @@ brew install --cask rheatin/tap/purah
 
 **3. 如果你自己把 App 拖进了「应用程序」**
 
-macOS 会拒绝打开无法验证的应用。Purah 是 MIT 开源的免费软件，采用 ad-hoc 签名：作者没有 99 美元/年的 Apple 开发者账号，系统找不到可以核对的发布者。
+macOS 会拒绝打开未经 Apple 公证的应用。Purah 是 MIT 开源的免费软件，正式版采用**固定自签名证书**签名（证书指纹锁定于 `SigningIdentity.lock`，可在版本更新时保留日历与提醒事项等 TCC 权限），长期不接入 99 美元/年的 Apple Developer ID 与公证，因此 Gatekeeper 找不到可核对的官方发布者。
 
 - **macOS 15 (Sequoia) 及更新版本**：双击 Purah → 打开「系统设置 → 隐私与安全性」→ 滑到底 → 点「仍要打开」。
 - **macOS 14 (Sonoma)**：右键（或 Control-点击）Purah → **打开** → **打开**。
@@ -232,11 +233,12 @@ macOS 会拒绝打开无法验证的应用。Purah 是 MIT 开源的免费软件
 
 **4. 自己编译**
 
-如果不放心别人的二进制，源码就是产出它的同一份代码：
+如果不放心别人的二进制，源码就是产出它的同一份代码。由于 `build.sh` 会校验 `SigningIdentity.lock` 中锁定的发布证书，外部贡献者本地编译时需传入 `PURAH_ALLOW_IDENTITY_CHANGE=1`（也可以先运行一次 `./scripts/setup-local-signing.sh` 生成本地自签名证书，避免每次重编重置系统权限）：
 
 ```bash
 git clone https://github.com/rheatin/Purah.git && cd Purah
-./build.sh --configuration release
+# 可选（推荐本地开发）：./scripts/setup-local-signing.sh
+PURAH_ALLOW_IDENTITY_CHANGE=1 ./build.sh --configuration release
 open build/Purah.app
 ```
 
@@ -244,16 +246,16 @@ open build/Purah.app
 
 **国内下载（GitHub 慢或打不开）**
 
-GitHub 的 Release 下载会跳转到 `objects.githubusercontent.com`，国内经常被重置。在下载链接前面加一个加速前缀即可：
+GitHub 的 Release 下载会跳转到 `objects.githubusercontent.com`，国内经常被重置。在 [Releases](https://github.com/rheatin/Purah/releases/latest) 获取最新 DMG 链接后，在前面加上加速前缀即可：
 
 ```
-https://gh-proxy.com/https://github.com/rheatin/Purah/releases/download/v0.8.4/Purah-v0.8.4-macOS.dmg
-https://ghfast.top/https://github.com/rheatin/Purah/releases/download/v0.8.4/Purah-v0.8.4-macOS.dmg
+https://gh-proxy.com/https://github.com/rheatin/Purah/releases/download/<version>/Purah-<version>-macOS.dmg
+https://ghfast.top/https://github.com/rheatin/Purah/releases/download/<version>/Purah-<version>-macOS.dmg
 ```
 
-把版本号换成你要的版本。Purah 自带的更新器也是同一套逻辑：直连失败后会自动按同样的加速源重试，不需要额外设置。加速源是第三方服务，下载后仍可对照 Release 页面公布的 SHA-256 核对文件。
+把 `<version>` 替换为最新版本号即可（详见 [Releases](https://github.com/rheatin/Purah/releases/latest)）。Purah 自带的更新器也是同一套逻辑：直连失败后会自动按同样的加速源重试，不需要额外设置。加速源是第三方服务，下载后仍可对照 Release 页面公布的 SHA-256 核对文件。
 
-**模型服务跑在自己局域网里？** Purah 第一次访问 `192.168.x.x` 或 `*.local` 这类地址时，macOS 会询问「本地网络」权限，请允许。如果 AI 抽屉提示连不上，请到 **系统设置 → 隐私与安全性 → 本地网络** 里打开 Purah —— 重新编译会改变应用的签名，更新后这个开关可能又变回关闭。
+**模型服务跑在自己局域网里？** Purah 第一次访问 `192.168.x.x` 或 `*.local` 这类地址时，macOS 会询问「本地网络」权限，请允许。如果 AI 抽屉提示连不上，请到 **系统设置 → 隐私与安全性 → 本地网络** 里打开 Purah —— 若你从源码以 ad-hoc 方式重新编译，签名会发生变化，重编后这个开关可能需要重新打开。
 
 ---
 
@@ -271,7 +273,7 @@ swift test --disable-sandbox
 swift build -c release --disable-sandbox
 
 # 运行二进制
-.build/release/PurahApp
+.build/release/Purah
 ```
 
 #### 发布

@@ -207,11 +207,12 @@ Purah is designed to stay completely out of your way until intentionally summone
 
 ### 📦 Install
 
-**Requires macOS 14 or later.** The on-device AI features need macOS 26.
+**Requires macOS 14 (Sonoma) or later on Apple Silicon.** The on-device AI features need macOS 26.
 
 **1. Homebrew (recommended)**
 
 ```bash
+brew trust rheatin/tap   # Homebrew 5+: trust the third-party tap once
 brew install --cask rheatin/tap/purah
 ```
 
@@ -223,7 +224,7 @@ Download the DMG from [Releases](https://github.com/rheatin/Purah/releases/lates
 
 **3. If you moved the app into Applications yourself**
 
-macOS refuses to open apps it cannot verify. Purah is free and MIT-licensed, and it is **ad-hoc signed**: there is no $99/year Apple Developer account behind it, so Gatekeeper has no publisher to check.
+macOS refuses to open apps that are not notarized by Apple. Purah is free and MIT-licensed, and shipped releases are signed with a **pinned self-signed certificate** (`SigningIdentity.lock`, so macOS preserves your Calendar/Reminders permissions across updates) rather than a paid $99/year Apple Developer ID, so Gatekeeper has no notarized publisher to check.
 
 - **macOS 15 (Sequoia) and later** — double-click Purah, then open **System Settings → Privacy & Security**, scroll to the bottom, and click **Open Anyway**.
 - **macOS 14 (Sonoma)** — right-click (or Control-click) Purah → **Open** → **Open**.
@@ -232,11 +233,12 @@ The right-click trick no longer exists on macOS 15 and later; Apple removed that
 
 **4. Build it yourself**
 
-If you would rather not trust a binary, the source is the same code that produced it:
+If you would rather not trust a binary, the source is the same code that produced it. Because `build.sh` verifies the release certificate pinned in `SigningIdentity.lock`, external contributors should pass `PURAH_ALLOW_IDENTITY_CHANGE=1` (and optionally run `./scripts/setup-local-signing.sh` once to create a local self-signed certificate so macOS preserves permissions across your own rebuilds):
 
 ```bash
 git clone https://github.com/rheatin/Purah.git && cd Purah
-./build.sh --configuration release
+# Optional (recommended for local dev): ./scripts/setup-local-signing.sh
+PURAH_ALLOW_IDENTITY_CHANGE=1 ./build.sh --configuration release
 open build/Purah.app
 ```
 
@@ -244,16 +246,16 @@ Every release publishes its SHA-256 beside the DMG; check it with `shasum -a 256
 
 **Downloading from mainland China**
 
-GitHub release downloads redirect to `objects.githubusercontent.com`, which is frequently reset there. Prefix the download URL with an acceleration proxy:
+GitHub release downloads redirect to `objects.githubusercontent.com`, which is frequently reset there. Grab the DMG URL from [Releases](https://github.com/rheatin/Purah/releases/latest) and prefix it with an acceleration proxy:
 
 ```
-https://gh-proxy.com/https://github.com/rheatin/Purah/releases/download/v0.8.4/Purah-v0.8.4-macOS.dmg
-https://ghfast.top/https://github.com/rheatin/Purah/releases/download/v0.8.4/Purah-v0.8.4-macOS.dmg
+https://gh-proxy.com/https://github.com/rheatin/Purah/releases/download/<version>/Purah-<version>-macOS.dmg
+https://ghfast.top/https://github.com/rheatin/Purah/releases/download/<version>/Purah-<version>-macOS.dmg
 ```
 
-Swap in the version you want. Purah's updater already does the same thing on its own: it retries through these prefixes when the direct download fails, with no setting to flip. The proxies are third-party, so compare the file against the SHA-256 published on the release page.
+Replace `<version>` with the release tag (for example from [Releases](https://github.com/rheatin/Purah/releases/latest)). Purah's updater already does the same thing on its own: it retries through these prefixes when the direct download fails, with no setting to flip. The proxies are third-party, so compare the file against the SHA-256 published on the release page.
 
-**Using a model server on your own network?** The first time Purah reaches an address like `192.168.x.x` or `*.local`, macOS asks for Local Network access — allow it. If the AI drawer reports that it cannot connect, check **System Settings → Privacy & Security → Local Network** and turn Purah on there; a rebuild changes the app's signature, so the switch can be off again after an update.
+**Using a model server on your own network?** The first time Purah reaches an address like `192.168.x.x` or `*.local`, macOS asks for Local Network access — allow it. If the AI drawer reports that it cannot connect, check **System Settings → Privacy & Security → Local Network** and turn Purah on there; if you rebuild from source with an ad-hoc signature, the app's signature changes and the switch may need to be re-enabled.
 
 ---
 
@@ -271,7 +273,7 @@ swift test --disable-sandbox
 swift build -c release --disable-sandbox
 
 # Launch the app
-.build/release/PurahApp
+.build/release/Purah
 ```
 
 #### Releasing

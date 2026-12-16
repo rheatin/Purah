@@ -455,7 +455,7 @@ else
 ${CHANGELOG_ITEMS}
 
 ## System Requirements
-* macOS 14.0 (Sonoma) or newer (Apple Silicon & Intel)
+* macOS 14.0 (Sonoma) or newer (Apple Silicon)
 EOF
 fi
 echo -e "${GREEN}✓ Generated ${NOTES_PATH}${RESET}\n"
