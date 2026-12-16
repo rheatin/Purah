@@ -135,14 +135,14 @@ public struct AIAssistantRoleWorkbenchView: View {
             : content
     }
 
-    /// The draft this answer proposes, parsed from the message text rather than
-    /// stored, so it is the same value after a relaunch and cannot drift from
+    /// All drafts this answer proposes, parsed from the message text rather than
+    /// stored, so they stay identical after a relaunch and cannot drift from
     /// what the person is reading.
-    private var pendingDraft: AIActionDraft? {
+    private var pendingDrafts: [AIActionDraft] {
         guard let msg = lastAssistantMsg, msg.role == .assistant,
               msg.content.contains(AIActionDraftParser.actionFenceTag)
-        else { return nil }
-        return AIActionDraftParser.extract(from: msg.content)
+        else { return [] }
+        return AIActionDraftParser.extractAll(from: msg.content)
     }
 
     private var isRoleStreaming: Bool {
@@ -777,14 +777,28 @@ public struct AIAssistantRoleWorkbenchView: View {
                     }
                 }
 
-            // 3. The one-row confirmation for anything the answer proposed to write
-            if let draft = pendingDraft, let messageId = lastAssistantMsg?.id {
-                AIActionDraftCard(
-                    draft: draft,
-                    accentColor: roleColor,
-                    isSaved: state.savedActionDraftIDs.contains(messageId)
-                ) { container in
-                    saveDraft(draft, container: container, messageID: messageId)
+            // 3. One-row confirmations for every action the answer proposed
+            if !pendingDrafts.isEmpty, let messageId = lastAssistantMsg?.id {
+                VStack(spacing: 4) {
+                    ForEach(Array(pendingDrafts.enumerated()), id: \.offset) { index, draft in
+                        AIActionDraftCard(
+                            draft: draft,
+                            accentColor: roleColor,
+                            isSaved: state.isActionDraftSaved(
+                                messageId: messageId,
+                                index: index,
+                                totalCount: pendingDrafts.count
+                            )
+                        ) { container in
+                            saveDraft(
+                                draft,
+                                container: container,
+                                messageID: messageId,
+                                draftIndex: index,
+                                totalCount: pendingDrafts.count
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2140,7 +2154,14 @@ public struct AIAssistantRoleWorkbenchView: View {
     /// site, and a failure comes back to the card instead of being folded into
     /// a friendly toast — "added" for something that was not added is exactly
     /// the bug this path exists to fix.
-    private func saveDraft(_ draft: AIActionDraft, container: String?, messageID: UUID) -> String? {
+    private func saveDraft(
+        _ draft: AIActionDraft,
+        container: String?,
+        messageID: UUID,
+        draftIndex: Int = 0,
+        totalCount: Int = 1
+    ) -> String? {
+        var successToast = "ai.draft.saved".localized
         do {
             switch draft.kind {
             case .event:
@@ -2170,14 +2191,28 @@ public struct AIAssistantRoleWorkbenchView: View {
                     title: draft.title,
                     content: draft.notes ?? ""
                 )
+            case .pluginAction:
+                guard let podId = draft.podId, let actionId = draft.actionId else {
+                    return AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription
+                }
+                let result = state.pluginAIBridge.executeAction(
+                    podId: podId,
+                    actionId: actionId,
+                    parameters: draft.parameters,
+                    store: store
+                )
+                guard result.succeeded else {
+                    return result.message.isEmpty ? "Plugin action failed." : result.message
+                }
+                successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
             }
         } catch {
             return error.localizedDescription
         }
 
-        state.savedActionDraftIDs.insert(messageID)
+        state.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-        showToast("ai.draft.saved".localized, icon: "checkmark.circle.fill")
+        showToast(successToast, icon: "checkmark.circle.fill")
         return nil
     }
 

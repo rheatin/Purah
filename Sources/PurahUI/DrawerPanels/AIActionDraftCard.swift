@@ -91,7 +91,7 @@ struct AIActionDraftCard: View {
                 containers = SystemCalendarSyncService.shared.writableContainerTitles()
             case .task:
                 containers = SystemRemindersSyncService.shared.writableContainerTitles()
-            case .note:
+            case .note, .pluginAction:
                 containers = []
             }
         }
@@ -102,6 +102,13 @@ struct AIActionDraftCard: View {
         case .event: return "calendar"
         case .task: return "checklist"
         case .note: return "note.text"
+        case .pluginAction:
+            if let podId = draft.podId,
+               let icon = PluginRegistry.shared.manifest(for: podId)?.systemIcon,
+               !icon.isEmpty {
+                return icon
+            }
+            return "puzzlepiece.extension"
         }
     }
 
@@ -111,7 +118,7 @@ struct AIActionDraftCard: View {
             HStack(spacing: 3) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 9))
-                Text("ai.draft.saved".localized)
+                Text((draft.kind == .pluginAction ? "ai.draft.done" : "ai.draft.saved").localized)
                     .font(tokens.displayFont(size: 9, weight: .semibold))
                     .tracking(tokens.titleTracking)
             }
@@ -120,7 +127,7 @@ struct AIActionDraftCard: View {
             Button {
                 errorText = onSave(target)
             } label: {
-                Text("ai.draft.save".localized)
+                Text((draft.kind == .pluginAction ? "ai.draft.run" : "ai.draft.save").localized)
                     .font(tokens.bodyFont(size: 9, weight: .bold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
@@ -183,6 +190,19 @@ struct AIActionDraftCard: View {
         case .note:
             let body = draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
+        case .pluginAction:
+            let podId = draft.podId ?? ""
+            let podName = PluginRegistry.shared.manifest(for: podId)?.displayName ?? podId
+            let actionId = draft.actionId ?? ""
+            let paramSummary = draft.parameters
+                .sorted { $0.key < $1.key }
+                .prefix(2)
+                .map { "\($0.key)=\(String($0.value.prefix(24)))" }
+                .joined(separator: ", ")
+            if paramSummary.isEmpty {
+                return "\(podName) · \(actionId)"
+            }
+            return "\(podName) · \(paramSummary)"
         }
     }
 

@@ -151,11 +151,23 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     /// next message will use.
     func headerAttribution() -> (icon: String, label: String, fullName: String) {
         let configured = state.selectedProvider
+        let providerLabel: String = {
+            switch configured {
+            case .httpOpenAI:
+                let profile = state.activeHTTPProfile(for: .openAICompatible)
+                return profile.isDefault ? configured.displayName : profile.name
+            case .httpAnthropic:
+                let profile = state.activeHTTPProfile(for: .anthropic)
+                return profile.isDefault ? configured.displayName : profile.name
+            default:
+                return configured.displayName
+            }
+        }()
         if let model = configuredModelName(for: configured)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
-            return (configured.systemIcon, model, "\(configured.displayName) · \(model)")
+            return (configured.systemIcon, model, "\(providerLabel) · \(model)")
         }
-        return (configured.systemIcon, providerShortLabel(configured), configured.displayName)
+        return (configured.systemIcon, providerShortLabel(configured), providerLabel)
     }
 
     /// The provider and model recorded on the answer currently on screen, when
@@ -992,6 +1004,20 @@ public struct AIAssistantPluginSettingsView: View {
                 .padding(.leading, 118)
             }
 
+            // Optional CLI Model Override Row (passed via `--model`)
+            HStack(spacing: 8) {
+                Text("ai.settings.cliModel".localized)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 110, alignment: .leading)
+
+                customInputCapsule {
+                    TextField("default (e.g. sonnet, o3-mini)", text: $state.cliModel)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11))
+                }
+            }
+
             // Status Pill Footer
             let resolvedPath = resolvedCLIPath
             let isFound = resolvedPath != nil
@@ -1031,7 +1057,137 @@ public struct AIAssistantPluginSettingsView: View {
     // MARK: - HTTP Provider Panels
     @ViewBuilder
     private var openAIPanel: some View {
+        httpProfilePanel(
+            protocolKind: .openAICompatible,
+            provider: .httpOpenAI,
+            urlPlaceholder: "https://api.openai.com/v1",
+            keyPlaceholder: "sk-..."
+        )
+    }
+
+    @ViewBuilder
+    private var anthropicPanel: some View {
+        httpProfilePanel(
+            protocolKind: .anthropic,
+            provider: .httpAnthropic,
+            urlPlaceholder: "https://api.anthropic.com/v1",
+            keyPlaceholder: "sk-ant-..."
+        )
+    }
+
+    @ViewBuilder
+    private func httpProfilePanel(
+        protocolKind: AIHTTPProviderProtocol,
+        provider: AIProviderKind,
+        urlPlaceholder: String,
+        keyPlaceholder: String
+    ) -> some View {
+        let matchingProfiles = state.profiles(for: protocolKind)
+        let activeProfile = state.activeHTTPProfile(for: protocolKind)
+
         VStack(alignment: .leading, spacing: 8) {
+            // Named Profile Switcher + Quick-Add Presets
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("ai.settings.profiles".localized)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 90, alignment: .leading)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(matchingProfiles) { profile in
+                                let isSelected = profile.id == activeProfile.id
+                                Button {
+                                    withAnimation(PurahMotionPolicy.tabSwitch) {
+                                        state.selectHTTPProfile(profile.id, for: protocolKind)
+                                    }
+                                } label: {
+                                    Text(profile.name)
+                                        .font(.system(size: 9.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .fill(isSelected ? palette.primaryAccent.opacity(0.16) : tokens.hudPrimaryInk.opacity(0.04))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.25), lineWidth: isSelected ? 1.1 : 0.7)
+                                        )
+                                        .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if matchingProfiles.count > 1 && !activeProfile.isDefault {
+                        Button {
+                            state.deleteHTTPProfile(id: activeProfile.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 9))
+                                .foregroundColor(tokens.dangerAccent)
+                                .frame(width: 22, height: 22)
+                                .background(tokens.dangerAccent.opacity(0.10))
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        }
+                        .buttonStyle(.plain)
+                        .help("ai.settings.deleteProfile".localized)
+                        .accessibilityLabel("ai.settings.deleteProfile".localized)
+                    }
+                }
+
+                // Quick-add preset pills
+                HStack(spacing: 5) {
+                    if protocolKind == .openAICompatible {
+                        httpPresetAddButton(title: "+ OpenRouter") {
+                            state.addHTTPProfile(.openRouterPreset())
+                        }
+                        httpPresetAddButton(title: "+ DeepSeek") {
+                            state.addHTTPProfile(.deepSeekPreset())
+                        }
+                        httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
+                            state.addHTTPProfile(AIHTTPProviderProfile(
+                                name: "Custom OpenAI",
+                                protocolKind: .openAICompatible,
+                                baseURL: "https://api.openai.com/v1",
+                                model: "gpt-4o-mini",
+                                maxTokens: 4096
+                            ))
+                        }
+                    } else {
+                        httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
+                            state.addHTTPProfile(.customAnthropicPreset())
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.leading, 98)
+            }
+
+            HStack(spacing: 8) {
+                Text("ai.settings.profileName".localized)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 90, alignment: .leading)
+
+                customInputCapsule {
+                    TextField("Profile Name", text: Binding(
+                        get: { activeProfile.name },
+                        set: { newName in
+                            var updated = activeProfile
+                            updated.name = newName
+                            state.updateHTTPProfile(updated)
+                        }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                }
+            }
+
             HStack(spacing: 8) {
                 Text("ai.settings.baseURL".localized)
                     .font(.system(size: 10.5, weight: .medium))
@@ -1039,9 +1195,16 @@ public struct AIAssistantPluginSettingsView: View {
                     .frame(width: 90, alignment: .leading)
 
                 customInputCapsule {
-                    TextField("https://api.openai.com/v1", text: $state.openAIBaseURL)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11))
+                    TextField(urlPlaceholder, text: Binding(
+                        get: { activeProfile.baseURL },
+                        set: { newURL in
+                            var updated = activeProfile
+                            updated.baseURL = newURL
+                            state.updateHTTPProfile(updated)
+                        }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
                 }
             }
 
@@ -1052,46 +1215,96 @@ public struct AIAssistantPluginSettingsView: View {
                     .frame(width: 90, alignment: .leading)
 
                 customInputCapsule {
-                    SecureField("sk-...", text: $state.openAIAPIKey)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11))
+                    SecureField(keyPlaceholder, text: Binding(
+                        get: { state.apiKey(for: activeProfile) },
+                        set: { state.setAPIKey($0, for: activeProfile) }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
                 }
             }
 
-            secretSourcesHint(forKey: "ai.openAIAPIKey")
+            secretSourcesHint(forKey: activeProfile.secretKey)
 
             modelSelectorRow(
                 title: "Model ID",
-                text: $state.openAIModel,
-                provider: .httpOpenAI
+                text: Binding(
+                    get: { activeProfile.model },
+                    set: { newModel in
+                        var updated = activeProfile
+                        updated.model = newModel
+                        state.updateHTTPProfile(updated)
+                    }
+                ),
+                provider: provider
             )
+
+            // Configurable Max Tokens Row
+            HStack(spacing: 8) {
+                Text("ai.settings.maxTokens".localized)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 90, alignment: .leading)
+
+                customInputCapsule {
+                    TextField("4096", text: Binding(
+                        get: { String(activeProfile.maxTokens) },
+                        set: { raw in
+                            let digits = raw.filter(\.isNumber)
+                            if let parsed = Int(digits), parsed >= 256 {
+                                var updated = activeProfile
+                                updated.maxTokens = min(parsed, 200_000)
+                                state.updateHTTPProfile(updated)
+                            }
+                        }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, design: .monospaced))
+                }
+                .frame(width: 84)
+
+                HStack(spacing: 4) {
+                    ForEach([2048, 4096, 8192, 16384], id: \.self) { preset in
+                        let isChosen = activeProfile.maxTokens == preset
+                        Button {
+                            var updated = activeProfile
+                            updated.maxTokens = preset
+                            state.updateHTTPProfile(updated)
+                        } label: {
+                            Text("\(preset / 1024)K")
+                                .font(.system(size: 8.5, weight: isChosen ? .bold : .medium, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .fill(isChosen ? palette.primaryAccent.opacity(0.16) : tokens.hudPrimaryInk.opacity(0.04))
+                                )
+                                .foregroundColor(isChosen ? palette.primaryAccent : tokens.hudSecondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Spacer()
+            }
         }
     }
 
     @ViewBuilder
-    private var anthropicPanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("ai.settings.apiKey".localized)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .frame(width: 90, alignment: .leading)
-
-                customInputCapsule {
-                    SecureField("sk-ant-...", text: $state.anthropicAPIKey)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11))
-                }
-            }
-
-            secretSourcesHint(forKey: "ai.anthropicAPIKey")
-
-            modelSelectorRow(
-                title: "Model ID",
-                text: $state.anthropicModel,
-                provider: .httpAnthropic
-            )
+    private func httpPresetAddButton(title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(palette.primaryAccent.opacity(0.10))
+                .foregroundColor(palette.primaryAccent)
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
+                        .stroke(palette.primaryAccent.opacity(0.28), lineWidth: 0.7)
+                )
         }
+        .buttonStyle(.plain)
     }
 
     /// Tells the user where a key can live besides this field. Keys saved here
@@ -2337,6 +2550,49 @@ public struct AIAssistantPluginSettingsView: View {
                         .accessibilityLabel(source.displayName)
                     }
                 }
+
+                let builtInContextPodIds = Set(AIContextSnapshot.Source.allCases.map(\.podId))
+                let dynamicPods = state.pluginAIBridge.dynamicContextPods(excluding: builtInContextPodIds)
+                if !dynamicPods.isEmpty {
+                    Divider().opacity(0.3)
+
+                    Text("ai.settings.context.externalPlugins".localized)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(tokens.hudSecondaryInk)
+
+                    ForEach(dynamicPods, id: \.podId) { entry in
+                        HStack(spacing: 8) {
+                            Image(systemName: entry.systemIcon)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(palette.primaryAccent)
+                                .frame(width: 16)
+
+                            Text(entry.displayName)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
+
+                            Spacer()
+
+                            Toggle("", isOn: Binding(
+                                get: { state.contextPreferences.isPluginEnabled(entry.podId) },
+                                set: { enabled in
+                                    var prefs = state.contextPreferences
+                                    prefs.setPluginEnabled(enabled, for: entry.podId)
+                                    state.contextPreferences = prefs
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .accessibilityLabel(entry.displayName)
+                        }
+                    }
+                }
+
+                Text("ai.settings.context.externalPluginsNote".localized)
+                    .font(.system(size: 9.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Text("ai.settings.context.privacyNote".localized)
                     .font(.system(size: 9.5))

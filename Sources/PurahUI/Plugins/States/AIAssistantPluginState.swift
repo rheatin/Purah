@@ -77,7 +77,9 @@ public final class AIAssistantPluginState: Sendable {
     /// Credentials are kept out of `UserDefaults` and out of config backups.
     public let secretStore: any SecretStore
     public let aiService: AIAssistantService
+    public let pluginAIBridge: PurahPluginAIBridge
     @ObservationIgnored public weak var boundStore: PurahWorkspaceStore?
+    @ObservationIgnored private var isSyncingProfileFields: Bool = false
 
     // MARK: - File Permission Control
     public var allowedFilePaths: Set<String> = []
@@ -200,32 +202,50 @@ public final class AIAssistantPluginState: Sendable {
     public var openAIBaseURL: String {
         didSet {
             storage.set(openAIBaseURL, forKey: "openAIBaseURL")
+            syncLegacyFieldToActiveProfile(protocolKind: .openAICompatible) { $0.baseURL = openAIBaseURL }
         }
     }
 
     public var openAIAPIKey: String {
         didSet {
             guard openAIAPIKey != oldValue else { return }
-            secretStore.setSecret(openAIAPIKey, forKey: "ai.openAIAPIKey")
+            secretStore.setSecret(openAIAPIKey, forKey: activeHTTPProfile(for: .openAICompatible).secretKey)
+            if activeHTTPProfile(for: .openAICompatible).secretKey != "ai.openAIAPIKey" {
+                // Keep legacy key untouched when editing a secondary profile.
+            } else {
+                secretStore.setSecret(openAIAPIKey, forKey: "ai.openAIAPIKey")
+            }
         }
     }
 
     public var openAIModel: String {
         didSet {
             storage.set(openAIModel, forKey: "openAIModel")
+            syncLegacyFieldToActiveProfile(protocolKind: .openAICompatible) { $0.model = openAIModel }
+        }
+    }
+
+    public var anthropicBaseURL: String {
+        didSet {
+            storage.set(anthropicBaseURL, forKey: "anthropicBaseURL")
+            syncLegacyFieldToActiveProfile(protocolKind: .anthropic) { $0.baseURL = anthropicBaseURL }
         }
     }
 
     public var anthropicAPIKey: String {
         didSet {
             guard anthropicAPIKey != oldValue else { return }
-            secretStore.setSecret(anthropicAPIKey, forKey: "ai.anthropicAPIKey")
+            secretStore.setSecret(anthropicAPIKey, forKey: activeHTTPProfile(for: .anthropic).secretKey)
+            if activeHTTPProfile(for: .anthropic).secretKey == "ai.anthropicAPIKey" {
+                secretStore.setSecret(anthropicAPIKey, forKey: "ai.anthropicAPIKey")
+            }
         }
     }
 
     public var anthropicModel: String {
         didSet {
             storage.set(anthropicModel, forKey: "anthropicModel")
+            syncLegacyFieldToActiveProfile(protocolKind: .anthropic) { $0.model = anthropicModel }
         }
     }
 
@@ -238,6 +258,161 @@ public final class AIAssistantPluginState: Sendable {
     public var ollamaModel: String {
         didSet {
             storage.set(ollamaModel, forKey: "ollamaModel")
+        }
+    }
+
+    public var cliModel: String {
+        didSet {
+            storage.set(cliModel, forKey: "cliModel")
+        }
+    }
+
+    /// Named HTTP provider profiles (e.g. OpenAI, OpenRouter, DeepSeek, Custom Anthropic).
+    public var httpProviderProfiles: [AIHTTPProviderProfile] {
+        didSet {
+            AIHTTPProviderProfileStore.saveProfiles(httpProviderProfiles, to: storage)
+        }
+    }
+
+    public var activeOpenAIProfileId: String {
+        didSet {
+            AIHTTPProviderProfileStore.setActiveProfileId(activeOpenAIProfileId, for: .openAICompatible, in: storage)
+            mirrorActiveProfileToLegacyFields(for: .openAICompatible)
+        }
+    }
+
+    public var activeAnthropicProfileId: String {
+        didSet {
+            AIHTTPProviderProfileStore.setActiveProfileId(activeAnthropicProfileId, for: .anthropic, in: storage)
+            mirrorActiveProfileToLegacyFields(for: .anthropic)
+        }
+    }
+
+    public func profiles(for protocolKind: AIHTTPProviderProtocol) -> [AIHTTPProviderProfile] {
+        httpProviderProfiles.filter { $0.protocolKind == protocolKind }
+    }
+
+    public func activeHTTPProfile(for protocolKind: AIHTTPProviderProtocol) -> AIHTTPProviderProfile {
+        let selectedId = protocolKind == .openAICompatible ? activeOpenAIProfileId : activeAnthropicProfileId
+        if let chosen = AIHTTPProviderProfileStore.activeProfile(
+            for: protocolKind,
+            in: httpProviderProfiles,
+            selectedId: selectedId
+        ) {
+            return chosen
+        }
+        return protocolKind == .openAICompatible
+            ? AIHTTPProviderProfile.defaultOpenAI(baseURL: openAIBaseURL, model: openAIModel)
+            : AIHTTPProviderProfile.defaultAnthropic(baseURL: anthropicBaseURL, model: anthropicModel)
+    }
+
+    public func selectHTTPProfile(_ profileId: String, for protocolKind: AIHTTPProviderProtocol) {
+        guard httpProviderProfiles.contains(where: { $0.id == profileId && $0.protocolKind == protocolKind }) else {
+            return
+        }
+        switch protocolKind {
+        case .openAICompatible:
+            activeOpenAIProfileId = profileId
+        case .anthropic:
+            activeAnthropicProfileId = profileId
+        }
+    }
+
+    @discardableResult
+    public func addHTTPProfile(_ profile: AIHTTPProviderProfile, apiKey: String = "") -> AIHTTPProviderProfile {
+        var resolved = profile
+        if httpProviderProfiles.contains(where: { $0.id == resolved.id }) {
+            resolved.id = "\(resolved.id)-\(UUID().uuidString.prefix(4).lowercased())"
+            resolved.secretKey = AIHTTPProviderProfile.defaultSecretKey(
+                forProfileId: resolved.id,
+                protocolKind: resolved.protocolKind
+            )
+        }
+        httpProviderProfiles.append(resolved)
+        if !apiKey.isEmpty {
+            secretStore.setSecret(apiKey, forKey: resolved.secretKey)
+        }
+        selectHTTPProfile(resolved.id, for: resolved.protocolKind)
+        return resolved
+    }
+
+    public func updateHTTPProfile(_ profile: AIHTTPProviderProfile) {
+        guard let idx = httpProviderProfiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        var normalized = profile
+        normalized.maxTokens = max(256, normalized.maxTokens)
+        httpProviderProfiles[idx] = normalized
+        if normalized.protocolKind == .openAICompatible, activeOpenAIProfileId == normalized.id {
+            mirrorActiveProfileToLegacyFields(for: .openAICompatible)
+        } else if normalized.protocolKind == .anthropic, activeAnthropicProfileId == normalized.id {
+            mirrorActiveProfileToLegacyFields(for: .anthropic)
+        }
+    }
+
+    public func deleteHTTPProfile(id: String) {
+        guard let idx = httpProviderProfiles.firstIndex(where: { $0.id == id }) else { return }
+        let removed = httpProviderProfiles[idx]
+        let siblings = profiles(for: removed.protocolKind)
+        guard siblings.count > 1 else { return }
+        httpProviderProfiles.remove(at: idx)
+        if removed.secretKey != "ai.openAIAPIKey" && removed.secretKey != "ai.anthropicAPIKey" {
+            secretStore.setSecret(nil, forKey: removed.secretKey)
+        }
+        if let fallback = profiles(for: removed.protocolKind).first {
+            if removed.protocolKind == .openAICompatible && activeOpenAIProfileId == id {
+                activeOpenAIProfileId = fallback.id
+            } else if removed.protocolKind == .anthropic && activeAnthropicProfileId == id {
+                activeAnthropicProfileId = fallback.id
+            }
+        }
+    }
+
+    public func apiKey(for profile: AIHTTPProviderProfile) -> String {
+        secretStore.secret(forKey: profile.secretKey) ?? ""
+    }
+
+    public func setAPIKey(_ key: String, for profile: AIHTTPProviderProfile) {
+        secretStore.setSecret(key, forKey: profile.secretKey)
+        if profile.protocolKind == .openAICompatible, activeOpenAIProfileId == profile.id {
+            isSyncingProfileFields = true
+            openAIAPIKey = key
+            isSyncingProfileFields = false
+        } else if profile.protocolKind == .anthropic, activeAnthropicProfileId == profile.id {
+            isSyncingProfileFields = true
+            anthropicAPIKey = key
+            isSyncingProfileFields = false
+        }
+    }
+
+    private func syncLegacyFieldToActiveProfile(
+        protocolKind: AIHTTPProviderProtocol,
+        _ mutate: (inout AIHTTPProviderProfile) -> Void
+    ) {
+        guard !isSyncingProfileFields else { return }
+        let activeId = protocolKind == .openAICompatible ? activeOpenAIProfileId : activeAnthropicProfileId
+        guard let idx = httpProviderProfiles.firstIndex(where: { $0.id == activeId && $0.protocolKind == protocolKind }) else {
+            return
+        }
+        isSyncingProfileFields = true
+        var updated = httpProviderProfiles[idx]
+        mutate(&updated)
+        httpProviderProfiles[idx] = updated
+        isSyncingProfileFields = false
+    }
+
+    private func mirrorActiveProfileToLegacyFields(for protocolKind: AIHTTPProviderProtocol) {
+        guard !isSyncingProfileFields else { return }
+        let active = activeHTTPProfile(for: protocolKind)
+        isSyncingProfileFields = true
+        defer { isSyncingProfileFields = false }
+        switch protocolKind {
+        case .openAICompatible:
+            openAIBaseURL = active.baseURL
+            openAIModel = active.model
+            openAIAPIKey = secretStore.secret(forKey: active.secretKey) ?? ""
+        case .anthropic:
+            anthropicBaseURL = active.baseURL
+            anthropicModel = active.model
+            anthropicAPIKey = secretStore.secret(forKey: active.secretKey) ?? ""
         }
     }
 
@@ -271,21 +446,50 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     /// Single resolved view of the active AI provider, credentials, endpoint,
-    /// and model — derived through `AISettingsSnapshot.resolve`.
+    /// model, and maxTokens — derived through `AISettingsSnapshot.resolve`.
     public var currentSettingsSnapshot: AISettingsSnapshot {
-        AISettingsSnapshot.resolve(
+        let openAIProfile = activeHTTPProfile(for: .openAICompatible)
+        let anthropicProfile = activeHTTPProfile(for: .anthropic)
+        let resolvedMaxTokens: Int? = {
+            switch selectedProvider {
+            case .httpOpenAI: return openAIProfile.maxTokens
+            case .httpAnthropic: return anthropicProfile.maxTokens
+            default: return nil
+            }
+        }()
+        let resolvedProfileId: String? = {
+            switch selectedProvider {
+            case .httpOpenAI: return openAIProfile.id
+            case .httpAnthropic: return anthropicProfile.id
+            default: return nil
+            }
+        }()
+        let resolvedProfileName: String? = {
+            switch selectedProvider {
+            case .httpOpenAI: return openAIProfile.name
+            case .httpAnthropic: return anthropicProfile.name
+            default: return nil
+            }
+        }()
+
+        return AISettingsSnapshot.resolve(
             provider: selectedProvider,
             cli: selectedCLI,
             customCLIPath: customCLIPath,
             customCLIArguments: customCLIArguments,
             customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
-            openAIAPIKey: openAIAPIKey,
-            anthropicAPIKey: anthropicAPIKey,
-            openAIBaseURL: openAIBaseURL,
+            openAIAPIKey: apiKey(for: openAIProfile),
+            anthropicAPIKey: apiKey(for: anthropicProfile),
+            openAIBaseURL: openAIProfile.baseURL,
+            anthropicBaseURL: anthropicProfile.baseURL,
             ollamaBaseURL: ollamaBaseURL,
-            openAIModel: openAIModel,
-            anthropicModel: anthropicModel,
-            ollamaModel: ollamaModel
+            openAIModel: openAIProfile.model,
+            anthropicModel: anthropicProfile.model,
+            ollamaModel: ollamaModel,
+            cliModel: cliModel,
+            maxTokens: resolvedMaxTokens,
+            profileId: resolvedProfileId,
+            profileName: resolvedProfileName
         )
     }
 
@@ -305,57 +509,77 @@ public final class AIAssistantPluginState: Sendable {
         return try await aiService.streamChat(request, onChunk: onChunk)
     }
 
-    /// Reads the enabled workspace sources into one prompt block.
+    /// Reads the enabled workspace sources into one prompt block through the
+    /// open `PurahPluginAIBridge`, so built-in pods, external C-ABI `.dylib`
+    /// plugins, and external JS plugins all contribute through the exact same seam.
     ///
-    /// Collectors read the pod states the person can already see. Nothing is
-    /// fetched from the network, and a source that is switched off is never
-    /// touched, so "off" means the data does not leave its pod.
-    public func workspaceContextSnapshot(now: Date = Date()) -> AIContextSnapshot {
+    /// Nothing is fetched from the network, and a source that is switched off is
+    /// never touched, so "off" means the data does not leave its pod.
+    public func workspaceContextSnapshot(
+        store: PurahWorkspaceStore? = nil,
+        now: Date = Date()
+    ) -> AIContextSnapshot {
         let prefs = contextPreferences
-        guard !prefs.enabledSources.isEmpty else {
+        guard prefs.hasAnyEnabledSource else {
             return AIContextSnapshot(sections: [], generatedAt: now)
         }
 
+        let resolvedStore = store ?? boundStore
         var calendarLines: [String]?
-        if prefs.isEnabled(.calendar),
-           let plugin = PluginRegistry.shared.plugin(for: "calendar") as? CalendarPlugin {
-            let (upcoming, _) = CalendarOrdering.splitByNow(plugin.state.events, now: now)
-            calendarLines = upcoming.prefix(8).map { event in
-                "\(event.startTime.formatted(date: .abbreviated, time: .shortened)) \(event.title) (\(event.calendarTitle))"
-            }
-        }
-
         var reminderLines: [String]?
-        if prefs.isEnabled(.reminders),
-           let plugin = PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin {
-            reminderLines = plugin.state.incompleteTodos.prefix(10).map { todo in
-                if let due = todo.dueDate {
-                    return "\(todo.title) due \(due.formatted(date: .abbreviated, time: .shortened)) [\(todo.listTitle)]"
-                }
-                return "\(todo.title) [\(todo.listTitle)]"
-            }
-        }
-
         var clipboardLines: [String]?
-        if prefs.isEnabled(.clipboard),
-           let plugin = PluginRegistry.shared.plugin(for: "clipboard") as? ClipboardPlugin {
-            clipboardLines = plugin.state.items.prefix(5).map(AIContextFormatter.clipboardLine)
-        }
-
         var noteLines: [String]?
-        if prefs.isEnabled(.notes),
-           let plugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
-            noteLines = plugin.state.documents.prefix(5).map(AIContextFormatter.noteLine)
-        }
-
         var vitalLines: [String]?
-        if prefs.isEnabled(.vitals) {
-            let metrics = HardwareVitalsService.shared.metrics
-            vitalLines = [
-                "CPU \(Int(metrics.cpuUsage * 100))%, memory \(Int(metrics.memoryUsage * 100))% (\(String(format: "%.1f", metrics.memoryUsedGB)) of \(String(format: "%.1f", metrics.memoryTotalGB)) GB)",
-                "Disk free \(String(format: "%.1f", metrics.diskFreeGB)) GB of \(String(format: "%.1f", metrics.diskTotalGB)) GB",
-                "Battery \(metrics.batteryLevel)% \(metrics.isCharging ? "charging" : metrics.powerSource)"
-            ]
+        var externalContributions: [PurahAIContextContribution] = []
+
+        if let resolvedStore {
+            let bridgeContributions = pluginAIBridge.collectContext(
+                store: resolvedStore,
+                enabledPodIds: prefs.allEnabledPodIds
+            )
+            for contribution in bridgeContributions {
+                switch contribution.podId {
+                case "calendar": calendarLines = contribution.items
+                case "todo": reminderLines = contribution.items
+                case "clipboard": clipboardLines = contribution.items
+                case "notes": noteLines = contribution.items
+                case "vitals": vitalLines = contribution.items
+                default: externalContributions.append(contribution)
+                }
+            }
+        } else {
+            if prefs.isEnabled(.calendar),
+               let plugin = PluginRegistry.shared.plugin(for: "calendar") as? CalendarPlugin {
+                let (upcoming, _) = CalendarOrdering.splitByNow(plugin.state.events, now: now)
+                calendarLines = upcoming.prefix(8).map { event in
+                    "\(event.startTime.formatted(date: .abbreviated, time: .shortened)) \(event.title) (\(event.calendarTitle))"
+                }
+            }
+            if prefs.isEnabled(.reminders),
+               let plugin = PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin {
+                reminderLines = plugin.state.incompleteTodos.prefix(10).map { todo in
+                    if let due = todo.dueDate {
+                        return "\(todo.title) due \(due.formatted(date: .abbreviated, time: .shortened)) [\(todo.listTitle)]"
+                    }
+                    return "\(todo.title) [\(todo.listTitle)]"
+                }
+            }
+            if prefs.isEnabled(.clipboard),
+               let plugin = PluginRegistry.shared.plugin(for: "clipboard") as? ClipboardPlugin {
+                clipboardLines = plugin.state.items.prefix(5).map(AIContextFormatter.clipboardLine)
+            }
+            if prefs.isEnabled(.notes),
+               let plugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+                noteLines = plugin.state.documents.prefix(5).map(AIContextFormatter.noteLine)
+            }
+            if prefs.isEnabled(.vitals) {
+                let metrics = HardwareVitalsService.shared.metrics
+                vitalLines = [
+                    "CPU \(Int(metrics.cpuUsage * 100))%, memory \(Int(metrics.memoryUsage * 100))% (\(String(format: "%.1f", metrics.memoryUsedGB)) of \(String(format: "%.1f", metrics.memoryTotalGB)) GB)",
+                    "Disk free \(String(format: "%.1f", metrics.diskFreeGB)) GB of \(String(format: "%.1f", metrics.diskTotalGB)) GB",
+                    "Battery \(metrics.batteryLevel)% \(metrics.isCharging ? "charging" : metrics.powerSource)"
+                ]
+            }
         }
 
         return AIContextBuilder.build(
@@ -365,6 +589,7 @@ public final class AIAssistantPluginState: Sendable {
             clipboard: clipboardLines,
             notes: noteLines,
             vitals: vitalLines,
+            pluginContributions: externalContributions,
             now: now
         )
     }
@@ -456,6 +681,27 @@ public final class AIAssistantPluginState: Sendable {
     /// A relaunch offers Save again, which is the honest state of a memory that
     /// did not persist.
     public var savedActionDraftIDs: Set<UUID> = []
+    /// Per-draft completion keys (`"<messageId>#<index>"`) so a single AI response
+    /// proposing multiple drafts tracks each approval card independently.
+    public var savedActionDraftKeys: Set<String> = []
+
+    public static func actionDraftKey(messageId: UUID, index: Int) -> String {
+        "\(messageId.uuidString)#\(index)"
+    }
+
+    public func isActionDraftSaved(messageId: UUID, index: Int, totalCount: Int) -> Bool {
+        if savedActionDraftKeys.contains(Self.actionDraftKey(messageId: messageId, index: index)) {
+            return true
+        }
+        return totalCount == 1 && savedActionDraftIDs.contains(messageId)
+    }
+
+    public func markActionDraftSaved(messageId: UUID, index: Int, totalCount: Int) {
+        savedActionDraftKeys.insert(Self.actionDraftKey(messageId: messageId, index: index))
+        if totalCount == 1 {
+            savedActionDraftIDs.insert(messageId)
+        }
+    }
     public var activeSessionId: String = "" {
         didSet {
             viewingStepIndex = nil
@@ -860,10 +1106,12 @@ public final class AIAssistantPluginState: Sendable {
         storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "ai"),
         repository: PurahDiskRepository<AIChatSession> = PurahDiskRepository(pluginId: "ai"),
         secretStore: any SecretStore = FileSecretStore(),
-        aiService: AIAssistantService = .shared
+        aiService: AIAssistantService = .shared,
+        pluginAIBridge: PurahPluginAIBridge = .shared
     ) {
         self.storage = storage
         self.aiService = aiService
+        self.pluginAIBridge = pluginAIBridge
         self.repository = repository
         self.secretStore = secretStore
 
@@ -957,7 +1205,6 @@ public final class AIAssistantPluginState: Sendable {
         self.retentionPeriod = resolvedRetention
         self.repository.retentionPeriod = resolvedRetention
 
-        self.openAIBaseURL = storage.string(forKey: "openAIBaseURL") ?? "https://api.openai.com/v1"
         // One-time migration: plaintext keys used to live in the plugin storage
         // (and therefore in every exported config backup).
         FileSecretStore.migrateLegacyDefaultsKey(
@@ -966,12 +1213,32 @@ public final class AIAssistantPluginState: Sendable {
         FileSecretStore.migrateLegacyDefaultsKey(
             "purah.plugin.ai.anthropicAPIKey", to: "ai.anthropicAPIKey", store: secretStore
         )
-        self.openAIAPIKey = secretStore.secret(forKey: "ai.openAIAPIKey") ?? ""
-        self.openAIModel = storage.string(forKey: "openAIModel") ?? "gpt-4o-mini"
-        self.anthropicAPIKey = secretStore.secret(forKey: "ai.anthropicAPIKey") ?? ""
-        self.anthropicModel = storage.string(forKey: "anthropicModel") ?? "claude-3-7-sonnet-latest"
+        let loadedProfiles = AIHTTPProviderProfileStore.loadProfiles(from: storage)
+        let resolvedOpenAIProfile = AIHTTPProviderProfileStore.activeProfile(
+            for: .openAICompatible,
+            in: loadedProfiles,
+            selectedId: AIHTTPProviderProfileStore.activeProfileId(for: .openAICompatible, in: storage)
+        ) ?? loadedProfiles.first(where: { $0.protocolKind == .openAICompatible })
+            ?? AIHTTPProviderProfile.defaultOpenAI()
+        let resolvedAnthropicProfile = AIHTTPProviderProfileStore.activeProfile(
+            for: .anthropic,
+            in: loadedProfiles,
+            selectedId: AIHTTPProviderProfileStore.activeProfileId(for: .anthropic, in: storage)
+        ) ?? loadedProfiles.first(where: { $0.protocolKind == .anthropic })
+            ?? AIHTTPProviderProfile.defaultAnthropic()
+
+        self.httpProviderProfiles = loadedProfiles
+        self.activeOpenAIProfileId = resolvedOpenAIProfile.id
+        self.activeAnthropicProfileId = resolvedAnthropicProfile.id
+        self.openAIBaseURL = resolvedOpenAIProfile.baseURL
+        self.openAIAPIKey = secretStore.secret(forKey: resolvedOpenAIProfile.secretKey) ?? ""
+        self.openAIModel = resolvedOpenAIProfile.model
+        self.anthropicBaseURL = resolvedAnthropicProfile.baseURL
+        self.anthropicAPIKey = secretStore.secret(forKey: resolvedAnthropicProfile.secretKey) ?? ""
+        self.anthropicModel = resolvedAnthropicProfile.model
         self.ollamaBaseURL = storage.string(forKey: "ollamaBaseURL") ?? "http://localhost:11434"
         self.ollamaModel = storage.string(forKey: "ollamaModel") ?? "llama3.2"
+        self.cliModel = storage.string(forKey: "cliModel") ?? ""
 
         if storage.string(forKey: "isDecomposed") != nil {
             self.isDecomposed = storage.bool(forKey: "isDecomposed")
@@ -1200,12 +1467,19 @@ public final class AIAssistantPluginState: Sendable {
         )
         storage.set(retentionPeriod.rawValue, forKey: "retentionPeriod")
         storage.set(openAIBaseURL, forKey: "openAIBaseURL")
-        secretStore.setSecret(openAIAPIKey, forKey: "ai.openAIAPIKey")
+        let openAIProfile = activeHTTPProfile(for: .openAICompatible)
+        secretStore.setSecret(openAIAPIKey, forKey: openAIProfile.secretKey)
         storage.set(openAIModel, forKey: "openAIModel")
-        secretStore.setSecret(anthropicAPIKey, forKey: "ai.anthropicAPIKey")
+        storage.set(anthropicBaseURL, forKey: "anthropicBaseURL")
+        let anthropicProfile = activeHTTPProfile(for: .anthropic)
+        secretStore.setSecret(anthropicAPIKey, forKey: anthropicProfile.secretKey)
         storage.set(anthropicModel, forKey: "anthropicModel")
         storage.set(ollamaBaseURL, forKey: "ollamaBaseURL")
         storage.set(ollamaModel, forKey: "ollamaModel")
+        storage.set(cliModel, forKey: "cliModel")
+        AIHTTPProviderProfileStore.saveProfiles(httpProviderProfiles, to: storage)
+        AIHTTPProviderProfileStore.setActiveProfileId(activeOpenAIProfileId, for: .openAICompatible, in: storage)
+        AIHTTPProviderProfileStore.setActiveProfileId(activeAnthropicProfileId, for: .anthropic, in: storage)
         storage.set(isDecomposed, forKey: "isDecomposed")
         storage.set(maxRailRoles, forKey: "maxRailRoles")
         storage.set(selectedRoleId, forKey: "selectedRoleId")
@@ -1562,18 +1836,20 @@ public final class AIAssistantPluginState: Sendable {
         isFetchingModels = true
         fetchModelsStatusMessage = nil
         let provider = selectedProvider
+        let openAIProfile = activeHTTPProfile(for: .openAICompatible)
+        let anthropicProfile = activeHTTPProfile(for: .anthropic)
         let baseURL: String = {
             switch provider {
-            case .httpOpenAI: return openAIBaseURL
+            case .httpOpenAI: return openAIProfile.baseURL
             case .httpOllama: return ollamaBaseURL
-            case .httpAnthropic: return ""
+            case .httpAnthropic: return anthropicProfile.baseURL
             default: return ""
             }
         }()
         let apiKey: String = {
             switch provider {
-            case .httpOpenAI: return openAIAPIKey
-            case .httpAnthropic: return anthropicAPIKey
+            case .httpOpenAI: return self.apiKey(for: openAIProfile)
+            case .httpAnthropic: return self.apiKey(for: anthropicProfile)
             default: return ""
             }
         }()
@@ -1860,7 +2136,11 @@ public final class AIAssistantPluginState: Sendable {
         // along there and nowhere else. Transform roles must return only the
         // text they were given.
         if customSystemPrompt == nil, effectiveRoleId == AIQuickActionType.ask.id {
-            effectivePromptOverride = [effectivePromptOverride, AIActionDraftParser.instructions()]
+            let declaredActions = pluginAIBridge.allDeclaredActions()
+            effectivePromptOverride = [
+                effectivePromptOverride,
+                AIActionDraftParser.instructions(pluginActions: declaredActions)
+            ]
                 .compactMap { $0 }
                 .joined(separator: "\n\n")
         }
@@ -1948,11 +2228,16 @@ public final class AIAssistantPluginState: Sendable {
         let settings = currentSettingsSnapshot
         let provider = settings.provider
 
-        // The CLI's own record of this conversation. Captured on the process's
-        // reader thread and written back when the turn ends: a half-finished
-        // turn must not claim a session it never completed.
+        // The CLI's own record of this conversation. Tagged with its executable
+        // identity so switching CLIs never passes a foreign session ID.
         let sessionIdBox = CLIStreamSessionIDBox()
-        let resumeCLISessionId = sessions[sessionIdx].cliSessionId
+        let cliOwnerId = AIAssistantService.cliSessionOwnerId(
+            executable: settings.cli,
+            cliPath: settings.customCLIPath
+        )
+        let resumeCLISessionId = provider == .localCLI
+            ? sessions[sessionIdx].resumableCLISessionId(for: cliOwnerId)
+            : nil
         let request = AIExecutionRequest(
             messages: msgsToSend,
             settings: settings,
@@ -1999,6 +2284,7 @@ public final class AIAssistantPluginState: Sendable {
                 self?.handleStreamingComplete(
                     forSession: targetSessionId,
                     cliSessionId: sessionIdBox.current,
+                    cliExecutableId: provider == .localCLI ? cliOwnerId : nil,
                     generation: generation
                 )
             }
@@ -2085,7 +2371,12 @@ public final class AIAssistantPluginState: Sendable {
         }
     }
 
-    private func handleStreamingComplete(forSession sessionId: String, cliSessionId: String? = nil, generation: Int) {
+    private func handleStreamingComplete(
+        forSession sessionId: String,
+        cliSessionId: String? = nil,
+        cliExecutableId: String? = nil,
+        generation: Int
+    ) {
         // A cancelled turn still reaches here after the request that replaced
         // it has started; its completion must not clear the new one's state.
         guard generation == streamGeneration else { return }
@@ -2097,9 +2388,10 @@ public final class AIAssistantPluginState: Sendable {
         currentStreamingTask = nil
         if let sIdx = sessions.firstIndex(where: { $0.id == sessionId }) {
             // The id the CLI reported this turn becomes the one the next turn
-            // resumes, replacing a stale one when a resume had to fall back.
-            if let cliSessionId, sessions[sIdx].cliSessionId != cliSessionId {
+            // resumes, tagged with the exact CLI executable that issued it.
+            if let cliSessionId, !cliSessionId.isEmpty {
                 sessions[sIdx].cliSessionId = cliSessionId
+                sessions[sIdx].cliSessionExecutableId = cliExecutableId
             }
             repository.update(sessions[sIdx])
         }

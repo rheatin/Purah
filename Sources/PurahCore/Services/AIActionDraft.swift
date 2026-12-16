@@ -1,21 +1,22 @@
 // Sources/PurahCore/Services/AIActionDraft.swift
 import Foundation
 
-/// What the assistant proposes to write, in the shape the host can actually
-/// save. Nothing here talks to EventKit; a draft is a value until somebody
-/// presses Save.
+/// What the assistant proposes to write or execute, in the shape the host can
+/// actually approve and perform. Nothing here mutates state; a draft is a value
+/// until the person presses Save / Run.
 public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
         case event
         case task
         case note
+        case pluginAction = "plugin_action"
     }
 
     public let id: UUID
     public var kind: Kind
     public var title: String
     /// Events: the start. Tasks: the due date. `nil` for a task with no date.
-    /// Notes ignore it.
+    /// Notes and plugin actions ignore it.
     public var start: Date?
     /// Events only. `nil` means "one hour after start".
     public var end: Date?
@@ -23,6 +24,12 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
     public var notes: String?
     /// Event calendar title, or reminders list title.
     public var container: String?
+    /// Target pod identifier for `.pluginAction` drafts.
+    public var podId: String?
+    /// Target action identifier declared by `podId` for `.pluginAction` drafts.
+    public var actionId: String?
+    /// Key-value parameters forwarded to `PurahPluginAIBridge.executeAction(...)`.
+    public var parameters: [String: String]
 
     public init(
         id: UUID = UUID(),
@@ -32,7 +39,10 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         end: Date? = nil,
         allDay: Bool = false,
         notes: String? = nil,
-        container: String? = nil
+        container: String? = nil,
+        podId: String? = nil,
+        actionId: String? = nil,
+        parameters: [String: String] = [:]
     ) {
         self.id = id
         self.kind = kind
@@ -42,6 +52,28 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         self.allDay = allDay
         self.notes = notes
         self.container = container
+        self.podId = podId
+        self.actionId = actionId
+        self.parameters = parameters
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, start, end, allDay, notes, container, podId, actionId, parameters
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.kind = try container.decode(Kind.self, forKey: .kind)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.start = try container.decodeIfPresent(Date.self, forKey: .start)
+        self.end = try container.decodeIfPresent(Date.self, forKey: .end)
+        self.allDay = try container.decodeIfPresent(Bool.self, forKey: .allDay) ?? false
+        self.notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        self.container = try container.decodeIfPresent(String.self, forKey: .container)
+        self.podId = try container.decodeIfPresent(String.self, forKey: .podId)
+        self.actionId = try container.decodeIfPresent(String.self, forKey: .actionId)
+        self.parameters = try container.decodeIfPresent([String: String].self, forKey: .parameters) ?? [:]
     }
 
     /// What Save actually writes, so an event with no end still has one.
@@ -75,12 +107,11 @@ public enum AIActionWriteError: LocalizedError, Equatable {
     }
 }
 
-/// Turns one sentence into one draft, under a strict contract.
+/// Turns assistant action proposals into structured drafts under a strict contract.
 ///
-/// Same shape as `ScriptDraftParser`: the model must answer with JSON, and
-/// prose is refused outright. A paragraph must never become a calendar entry,
-/// and a draft that cannot be parsed is an error the caller retries once —
-/// never a guess.
+/// Supports both single actions and multi-action responses (multiple `purah-action`
+/// fenced blocks or a JSON array inside one `purah-action` block), including
+/// open `plugin_action` drafts routed through `PurahPluginAIBridge`.
 public enum AIActionDraftParser {
 
     /// The fence info string the model is told to use, and the only label that
@@ -92,6 +123,7 @@ public enum AIActionDraftParser {
         case missingTitle
         case eventWithoutStart
         case badDate(String)
+        case missingPluginActionTarget
 
         public var errorDescription: String? {
             switch self {
@@ -103,18 +135,23 @@ public enum AIActionDraftParser {
                 return "The draft has no start time."
             case .badDate(let raw):
                 return "The draft's date could not be read: \(raw)"
+            case .missingPluginActionTarget:
+                return "The plugin action draft is missing podId or actionId."
             }
         }
     }
 
     /// What the assistant is told, appended to the ordinary Ask prompt.
     ///
-    /// The answer stays prose and the action rides along in one fenced block,
-    /// so a turn that is not about an entry produces nothing extra and needs no
-    /// trigger character to learn. The clock has to be here: "明天下午" is
-    /// unanswerable without it, and before this line existed the model put an
-    /// October meeting in April.
-    public static func instructions(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+    /// The answer stays prose and proposed actions ride along in one or more
+    /// `purah-action` fenced blocks. When installed plugins declare AI actions
+    /// via `PurahPluginAIBridge`, those capabilities are appended dynamically so
+    /// the assistant can act on built-in, C-ABI, and JS plugins alike.
+    public static func instructions(
+        now: Date = Date(),
+        timeZone: TimeZone = .current,
+        pluginActions: [PurahAIActionDescriptor] = []
+    ) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
@@ -122,11 +159,11 @@ public enum AIActionDraftParser {
         let stamp = formatter.string(from: now)
         let zone = timeZone.identifier
 
-        return """
-        Calendar and reminders
+        var text = """
+        Personal assistant actions
         The current date and time is \(stamp), time zone \(zone).
 
-        When — and only when — the person is asking you to put something on their calendar or in their reminders list, add one fenced block after your answer:
+        When — and only when — the person is asking you to create an entry or run an action in one of their pods, add one or more fenced blocks after your answer (or a JSON array inside a single block when proposing multiple actions):
         ```purah-action
         {"kind":"event","title":"…","start":"ISO-8601 with offset","end":"ISO-8601 with offset","allDay":false,"notes":"…","container":"calendar name or null"}
         ```
@@ -138,50 +175,125 @@ public enum AIActionDraftParser {
         ```purah-action
         {"kind":"note","title":"…","notes":"markdown body"}
         ```
+        or, to invoke any installed plugin action:
+        ```purah-action
+        {"kind":"plugin_action","podId":"…","actionId":"…","title":"short confirmation title","parameters":{"key":"value"}}
+        ```
 
         Rules:
-        1. Answer normally in prose first; the block is a proposal the person confirms, not the answer itself.
+        1. Answer normally in prose first; each block is a proposal the person confirms, not the answer itself.
         2. Resolve relative dates ("明天", "周五下午三点", "next Tuesday") against the current date above.
-        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down.
-        4. Never invent a calendar or list name; use null when the person does not name one.
-        5. Omit the block entirely when the person is not asking for an entry.
+        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, and "plugin_action" for any installed plugin capability below.
+        4. When the person asks for multiple things at once (e.g. an event, a reminder, and a plugin action), emit one action per item so each gets its own approval card.
+        5. Never invent a calendar, list, podId, or actionId; use null when the person does not name a calendar or list.
+        6. Omit the block entirely when the person is not asking for an action.
         """
+
+        let pluginBlock = AIContextFormatter.pluginActionsPromptBlock(pluginActions)
+        if !pluginBlock.isEmpty {
+            text += "\n\n" + pluginBlock
+        }
+        return text
     }
 
-    /// The draft inside an ordinary answer, if it carries one.
-    ///
-    /// Only a `purah-action` fence counts: an answer that merely contains JSON,
-    /// a table or an ICS sample is not a proposal to write anything, and
-    /// treating it as one would put somebody's example data in their calendar.
+    /// The first draft inside an ordinary answer, if it carries one.
     public static func extract(from answer: String, timeZone: TimeZone = .current) -> AIActionDraft? {
-        guard let lines = actionBlockLines(answer) else { return nil }
-        return try? parse(lines.body.joined(separator: "\n"), timeZone: timeZone)
+        extractAll(from: answer, timeZone: timeZone).first
     }
 
-    /// The answer without its action block, for display and copy.
+    /// Every valid draft carried inside `purah-action` fenced blocks in `answer`.
+    ///
+    /// Supports both multiple separate `purah-action` blocks and a JSON array
+    /// of action objects inside a single `purah-action` block.
+    /// Only a `purah-action` fence counts: an answer that merely contains JSON,
+    /// a table or an ICS sample is never treated as a proposal.
+    public static func extractAll(from answer: String, timeZone: TimeZone = .current) -> [AIActionDraft] {
+        let blocks = allActionBlockLines(answer)
+        guard !blocks.isEmpty else { return [] }
+        var drafts: [AIActionDraft] = []
+        for block in blocks {
+            let body = block.body.joined(separator: "\n")
+            if let parsed = try? parseAll(body, timeZone: timeZone) {
+                drafts.append(contentsOf: parsed)
+            }
+        }
+        return drafts
+    }
+
+    /// The answer without any `purah-action` fenced blocks, for display and copy.
     public static func strippingActionBlock(from answer: String) -> String {
-        guard let block = actionBlockLines(answer) else { return answer }
+        let blocks = allActionBlockLines(answer)
+        guard !blocks.isEmpty else { return answer }
         var lines = answer.components(separatedBy: .newlines)
-        // Drop the closing fence too; an unterminated block runs to the end.
-        let upper = block.close < lines.count ? block.close + 1 : lines.count
-        guard block.open < upper else { return answer }
-        lines.removeSubrange(block.open..<upper)
+        // Remove in reverse order so earlier indices stay valid.
+        for block in blocks.reversed() {
+            let upper = block.close < lines.count ? block.close + 1 : lines.count
+            guard block.open < upper, upper <= lines.count else { continue }
+            lines.removeSubrange(block.open..<upper)
+        }
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func actionBlockLines(
+    private static func allActionBlockLines(
         _ answer: String
-    ) -> (body: [String], open: Int, close: Int)? {
+    ) -> [(body: [String], open: Int, close: Int)] {
         let lines = answer.components(separatedBy: .newlines)
         let isFence: (String) -> Bool = {
             $0.trimmingCharacters(in: .whitespaces).hasPrefix("```")
         }
-        guard let open = lines.firstIndex(where: {
+        let isActionOpen: (String) -> Bool = {
             $0.trimmingCharacters(in: .whitespaces).lowercased()
                 .hasPrefix("```" + actionFenceTag)
-        }) else { return nil }
-        let close = lines[(open + 1)...].firstIndex(where: isFence) ?? lines.count
-        return (Array(lines[(open + 1)..<close]), open, close)
+        }
+
+        var blocks: [(body: [String], open: Int, close: Int)] = []
+        var cursor = 0
+        while cursor < lines.count {
+            if isActionOpen(lines[cursor]) {
+                let open = cursor
+                let searchStart = open + 1
+                let close: Int
+                if searchStart < lines.count,
+                   let foundClose = lines[searchStart...].firstIndex(where: isFence) {
+                    close = foundClose
+                } else {
+                    close = lines.count
+                }
+                let body = searchStart <= close ? Array(lines[searchStart..<close]) : []
+                blocks.append((body: body, open: open, close: close))
+                cursor = close < lines.count ? close + 1 : lines.count
+            } else {
+                cursor += 1
+            }
+        }
+        return blocks
+    }
+
+    /// Parses either a single JSON action object or a JSON array of action objects
+    /// (bare or wrapped in a ```json / ```purah-action fence).
+    public static func parseAll(_ raw: String, timeZone: TimeZone = .current) throws -> [AIActionDraft] {
+        let text = stripFences(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = text.data(using: .utf8),
+              let jsonObject = try? JSONSerialization.jsonObject(with: data) else {
+            throw Failure.notJSON
+        }
+
+        if let envelope = jsonObject as? [String: Any] {
+            return [try parseEnvelope(envelope, timeZone: timeZone)]
+        }
+
+        if let array = jsonObject as? [[String: Any]] {
+            var drafts: [AIActionDraft] = []
+            for item in array {
+                if let draft = try? parseEnvelope(item, timeZone: timeZone) {
+                    drafts.append(draft)
+                }
+            }
+            guard !drafts.isEmpty else { throw Failure.notJSON }
+            return drafts
+        }
+
+        throw Failure.notJSON
     }
 
     /// Accepts a bare object, or one wrapped in a ```json / ```purah-action
@@ -193,21 +305,56 @@ public enum AIActionDraftParser {
               let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { throw Failure.notJSON }
 
+        return try parseEnvelope(envelope, timeZone: timeZone)
+    }
+
+    private static func parseEnvelope(
+        _ envelope: [String: Any],
+        timeZone: TimeZone
+    ) throws -> AIActionDraft {
+        let rawKind = (envelope["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let kind: AIActionDraft.Kind = {
-            switch (envelope["kind"] as? String)?.lowercased() {
+            switch rawKind {
             case "task": return .task
             case "note": return .note
+            case "plugin_action", "pluginaction", "plugin": return .pluginAction
             default: return .event
             }
         }()
+
+        if kind == .pluginAction {
+            let podId = (envelope["podId"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let actionId = (envelope["actionId"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !podId.isEmpty, !actionId.isEmpty else {
+                throw Failure.missingPluginActionTarget
+            }
+            let explicitTitle = (envelope["title"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if envelope["title"] != nil && explicitTitle.isEmpty {
+                throw Failure.missingTitle
+            }
+            let resolvedTitle = explicitTitle.isEmpty ? "\(podId): \(actionId)" : explicitTitle
+            let parameters = stringifyParameters(envelope["parameters"])
+            return AIActionDraft(
+                kind: .pluginAction,
+                title: resolvedTitle,
+                notes: (envelope["notes"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                podId: podId,
+                actionId: actionId,
+                parameters: parameters
+            )
+        }
+
         let title = (envelope["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !title.isEmpty else { throw Failure.missingTitle }
 
         // Tasks read the date from `start` too, so one field name covers both.
         let startRaw = (envelope["start"] as? String) ?? (envelope["due"] as? String)
-        let start = try startRaw.map { try date(from: $0, timeZone: timeZone) }
+        let start = try startRaw.map { try parseDate($0, timeZone: timeZone) }
         let endRaw = envelope["end"] as? String
-        let end = try endRaw.map { try date(from: $0, timeZone: timeZone) }
+        let end = try endRaw.map { try parseDate($0, timeZone: timeZone) }
 
         if kind == .event, start == nil { throw Failure.eventWithoutStart }
 
@@ -222,6 +369,30 @@ public enum AIActionDraftParser {
         )
     }
 
+    private static func stringifyParameters(_ raw: Any?) -> [String: String] {
+        guard let dict = raw as? [String: Any] else { return [:] }
+        var out: [String: String] = [:]
+        for (key, value) in dict {
+            if let str = value as? String {
+                out[key] = str
+            } else if let num = value as? NSNumber {
+                // Distinguish JSON booleans from numbers (`CFBooleanGetTypeID`).
+                if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                    out[key] = num.boolValue ? "true" : "false"
+                } else {
+                    out[key] = num.stringValue
+                }
+            } else if value is NSNull {
+                continue
+            } else if JSONSerialization.isValidJSONObject(value),
+                      let data = try? JSONSerialization.data(withJSONObject: value),
+                      let json = String(data: data, encoding: .utf8) {
+                out[key] = json
+            }
+        }
+        return out
+    }
+
     private static func stripFences(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("```") else { return trimmed }
@@ -233,20 +404,21 @@ public enum AIActionDraftParser {
         return lines.joined(separator: "\n")
     }
 
-    private static func date(from raw: String, timeZone: TimeZone) throws -> Date {
+    public static func parseDate(_ raw: String, timeZone: TimeZone = .current) throws -> Date {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let iso = ISO8601DateFormatter()
         iso.timeZone = timeZone
-        if let value = iso.date(from: raw) { return value }
+        if let value = iso.date(from: trimmed) { return value }
 
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let value = iso.date(from: raw) { return value }
+        if let value = iso.date(from: trimmed) { return value }
 
         // Date-only ("2026-10-31") means midnight in the person's zone.
         let dayOnly = DateFormatter()
         dayOnly.locale = Locale(identifier: "en_US_POSIX")
         dayOnly.timeZone = timeZone
         dayOnly.dateFormat = "yyyy-MM-dd"
-        if let value = dayOnly.date(from: raw) { return value }
+        if let value = dayOnly.date(from: trimmed) { return value }
 
         throw Failure.badDate(raw)
     }
