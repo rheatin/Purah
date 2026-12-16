@@ -3,10 +3,76 @@ import Foundation
 import EventKit
 import Observation
 
+@MainActor
+public protocol CalendarWriteBackend: AnyObject {
+    func availableCalendars() -> [CalendarSourceInfo]
+    func fetchEvents(in interval: DateInterval) -> [CalendarEventItem]
+    func createEvent(
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool,
+        location: String?,
+        notes: String?,
+        calendarIdentifier: String?,
+        calendarTitle: String?
+    ) throws -> String
+    func updateEvent(
+        identifier: String,
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool,
+        location: String?,
+        notes: String?,
+        calendarIdentifier: String?,
+        calendarTitle: String?
+    ) throws
+    func deleteEvent(identifier: String) throws
+}
+
+public extension CalendarWriteBackend {
+    func availableCalendars() -> [CalendarSourceInfo] { [] }
+    func fetchEvents(in interval: DateInterval) -> [CalendarEventItem] { [] }
+    func createEvent(
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool,
+        location: String?,
+        notes: String?,
+        calendarIdentifier: String?,
+        calendarTitle: String?
+    ) throws -> String {
+        throw AIActionWriteError.saveFailed("Calendar backend does not implement createEvent")
+    }
+    func updateEvent(
+        identifier: String,
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool,
+        location: String?,
+        notes: String?,
+        calendarIdentifier: String?,
+        calendarTitle: String?
+    ) throws {
+        throw AIActionWriteError.saveFailed("Calendar backend does not implement updateEvent")
+    }
+    func deleteEvent(identifier: String) throws {
+        throw AIActionWriteError.saveFailed("Calendar backend does not implement deleteEvent")
+    }
+}
+
 @Observable
 @MainActor
 public final class SystemCalendarSyncService {
-    public static let shared = SystemCalendarSyncService()
+    public static let shared: SystemCalendarSyncService = {
+        if PurahWorkspaceStore.isTestingEnvironment {
+            return SystemCalendarSyncService(permissionStatus: { .denied })
+        }
+        return SystemCalendarSyncService()
+    }()
 
     private var eventStore: EKEventStore?
     @ObservationIgnored private var syncGeneration: UInt64 = 0
@@ -15,6 +81,22 @@ public final class SystemCalendarSyncService {
     public private(set) var lastSyncDate: Date?
     public private(set) var calendarCount: Int = 0
 
+    @ObservationIgnored private let permissionStatus: @MainActor () -> AccessStatus
+    @ObservationIgnored private let backend: (any CalendarWriteBackend)?
+
+    public var isAuthorized: Bool {
+        permissionStatus().isGranted
+    }
+
+    /// Extracts the underlying EventKit `eventIdentifier` from a composite
+    /// occurrence ID (`"<eventIdentifier>_<unixTimestamp>"`).
+    public static func baseIdentifier(from id: String) -> String {
+        guard let underscore = id.lastIndex(of: "_") else { return id }
+        let suffix = id[id.index(after: underscore)...]
+        guard !suffix.isEmpty, suffix.allSatisfy(\.isNumber) else { return id }
+        return String(id[..<underscore])
+    }
+
     /// Intentionally registers no `EKEventStoreChanged` observer.
     ///
     /// `CalendarPluginState` (the mounted pod) already observes that
@@ -22,7 +104,15 @@ public final class SystemCalendarSyncService {
     /// to observe it, so every calendar edit ran two EventKit queries and
     /// raced to write `store._calendarEvents`. The service stays a query layer
     /// driven by explicit `syncEvents(into:)` calls.
-    public init() {}
+    public init(
+        permissionStatus: @escaping @MainActor () -> AccessStatus = {
+            PermissionManager.status(from: EKEventStore.authorizationStatus(for: .event))
+        },
+        backend: (any CalendarWriteBackend)? = nil
+    ) {
+        self.permissionStatus = permissionStatus
+        self.backend = backend
+    }
 
     /// Refreshes the underlying EventStore so permission changes take effect immediately
     public func resetStore() {
@@ -47,7 +137,7 @@ public final class SystemCalendarSyncService {
         }
         let targetStore = store ?? self.boundStore
 
-        let status = PermissionManager.status(from: EKEventStore.authorizationStatus(for: .event))
+        let status = permissionStatus()
         guard status.isGranted else {
             targetStore?.isUsingRealCalendar = false
             return
@@ -60,17 +150,25 @@ public final class SystemCalendarSyncService {
         syncGeneration &+= 1
         let currentGen = syncGeneration
 
-        let currentStore = writableStore()
-        currentStore.refreshSourcesIfNecessary()
+        let deduplicated: [CalendarEventItem]
+        let fetchedCalendarCount: Int
+        if let backend {
+            deduplicated = backend.fetchEvents(in: interval)
+            fetchedCalendarCount = backend.availableCalendars().count
+        } else {
+            let currentStore = writableStore()
+            currentStore.refreshSourcesIfNecessary()
 
-        let allCalendars = currentStore.calendars(for: .event)
-        let predicate = currentStore.predicateForEvents(
-            withStart: interval.start,
-            end: interval.end,
-            calendars: allCalendars.isEmpty ? nil : allCalendars
-        )
-        let events = currentStore.events(matching: predicate)
-        let deduplicated = Self.processEvents(events)
+            let allCalendars = currentStore.calendars(for: .event)
+            let predicate = currentStore.predicateForEvents(
+                withStart: interval.start,
+                end: interval.end,
+                calendars: allCalendars.isEmpty ? nil : allCalendars
+            )
+            let events = currentStore.events(matching: predicate)
+            deduplicated = Self.processEvents(events)
+            fetchedCalendarCount = allCalendars.count
+        }
 
         if currentGen == self.syncGeneration {
             if let targetStore = self.boundStore {
@@ -78,9 +176,34 @@ public final class SystemCalendarSyncService {
                 targetStore.isUsingRealCalendar = true
                 targetStore._calendarEvents = deduplicated
             }
-            self.calendarCount = allCalendars.count
+            self.calendarCount = fetchedCalendarCount
             self.lastSyncDate = Date()
             self.isSyncing = false
+        }
+    }
+
+    /// Lists all available EventKit calendars (or injected backend calendars),
+    /// with the system default calendar ordered first.
+    public func availableCalendars() -> [CalendarSourceInfo] {
+        guard permissionStatus().isGranted else { return [] }
+        if let backend {
+            return backend.availableCalendars()
+        }
+        let store = writableStore()
+        let defaultId = store.defaultCalendarForNewEvents?.calendarIdentifier
+        let items = store.calendars(for: .event).map { cal in
+            CalendarSourceInfo(
+                id: cal.calendarIdentifier,
+                title: cal.title,
+                colorHex: Self.hexString(from: cal.cgColor),
+                allowsContentModifications: cal.allowsContentModifications,
+                isSubscribed: cal.isSubscribed,
+                isDefault: cal.calendarIdentifier == defaultId
+            )
+        }
+        return items.sorted { lhs, rhs in
+            if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
         }
     }
 
@@ -90,8 +213,16 @@ public final class SystemCalendarSyncService {
     /// and that is not always the calendar the person expects — the card shows
     /// this list precisely so the target is never a surprise after the fact.
     public func writableContainerTitles() -> [String] {
-        guard PermissionManager.status(from: EKEventStore.authorizationStatus(for: .event)).isGranted else {
+        guard permissionStatus().isGranted else {
             return []
+        }
+        if let backend {
+            let writable = backend.availableCalendars().filter(\.allowsContentModifications)
+            let sorted = writable.sorted { lhs, rhs in
+                if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
+            return sorted.map(\.title)
         }
         let store = writableStore()
         let names = store.calendars(for: .event)
@@ -117,22 +248,45 @@ public final class SystemCalendarSyncService {
         end: Date? = nil,
         allDay: Bool = false,
         notes: String? = nil,
-        calendarTitle: String? = nil
+        calendarTitle: String? = nil,
+        location: String? = nil,
+        calendarIdentifier: String? = nil
     ) throws -> String {
-        guard PermissionManager.status(from: EKEventStore.authorizationStatus(for: .event)).isGranted else {
+        guard permissionStatus().isGranted else {
             throw AIActionWriteError.accessDenied
+        }
+
+        let resolvedEnd = end ?? start.addingTimeInterval(allDay ? 86_400 : 3600)
+        if let backend {
+            return try backend.createEvent(
+                title: title,
+                start: start,
+                end: resolvedEnd,
+                allDay: allDay,
+                location: location,
+                notes: notes,
+                calendarIdentifier: calendarIdentifier,
+                calendarTitle: calendarTitle
+            )
         }
 
         let store = writableStore()
         let event = EKEvent(eventStore: store)
         event.title = title
         event.startDate = start
-        event.endDate = end ?? start.addingTimeInterval(allDay ? 86_400 : 3600)
+        event.endDate = resolvedEnd
         event.isAllDay = allDay
+        event.location = location
         event.notes = notes
 
         let calendars = store.calendars(for: .event).filter(\.allowsContentModifications)
-        if let calendarTitle, !calendarTitle.isEmpty {
+        if let calendarIdentifier, !calendarIdentifier.isEmpty {
+            let match = calendars.first { $0.calendarIdentifier == calendarIdentifier }
+            guard let match else {
+                throw AIActionWriteError.noWritableContainer(calendarTitle ?? calendarIdentifier)
+            }
+            event.calendar = match
+        } else if let calendarTitle, !calendarTitle.isEmpty {
             let match = calendars.first {
                 $0.title.compare(calendarTitle, options: .caseInsensitive) == .orderedSame
             }
@@ -166,6 +320,96 @@ public final class SystemCalendarSyncService {
         return identifier
     }
 
+    /// Updates an existing EventKit event (or delegates to the injected test backend).
+    public func updateEvent(
+        identifier: String,
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool = false,
+        location: String? = nil,
+        notes: String? = nil,
+        calendarIdentifier: String? = nil,
+        calendarTitle: String? = nil
+    ) throws {
+        guard permissionStatus().isGranted else {
+            throw AIActionWriteError.accessDenied
+        }
+
+        let baseId = Self.baseIdentifier(from: identifier)
+        if let backend {
+            try backend.updateEvent(
+                identifier: baseId,
+                title: title,
+                start: start,
+                end: end,
+                allDay: allDay,
+                location: location,
+                notes: notes,
+                calendarIdentifier: calendarIdentifier,
+                calendarTitle: calendarTitle
+            )
+            return
+        }
+
+        let store = writableStore()
+        guard let event = store.event(withIdentifier: baseId) else {
+            throw AIActionWriteError.saveFailed("Calendar event could not be found.")
+        }
+
+        event.title = title
+        event.startDate = start
+        event.endDate = end
+        event.isAllDay = allDay
+        event.location = location
+        event.notes = notes
+
+        let writableCalendars = store.calendars(for: .event).filter(\.allowsContentModifications)
+        if let calendarIdentifier, !calendarIdentifier.isEmpty {
+            guard let match = writableCalendars.first(where: { $0.calendarIdentifier == calendarIdentifier }) else {
+                throw AIActionWriteError.noWritableContainer(calendarTitle ?? calendarIdentifier)
+            }
+            event.calendar = match
+        } else if let calendarTitle, !calendarTitle.isEmpty {
+            guard let match = writableCalendars.first(where: {
+                $0.title.compare(calendarTitle, options: .caseInsensitive) == .orderedSame
+            }) else {
+                throw AIActionWriteError.noWritableContainer(calendarTitle)
+            }
+            event.calendar = match
+        }
+
+        do {
+            try store.save(event, span: .thisEvent, commit: true)
+        } catch {
+            throw AIActionWriteError.saveFailed(error.localizedDescription)
+        }
+    }
+
+    /// Removes an EventKit event (or delegates to the injected test backend).
+    public func deleteEvent(identifier: String) throws {
+        guard permissionStatus().isGranted else {
+            throw AIActionWriteError.accessDenied
+        }
+
+        let baseId = Self.baseIdentifier(from: identifier)
+        if let backend {
+            try backend.deleteEvent(identifier: baseId)
+            return
+        }
+
+        let store = writableStore()
+        guard let event = store.event(withIdentifier: baseId) else {
+            throw AIActionWriteError.saveFailed("Calendar event could not be found.")
+        }
+
+        do {
+            try store.remove(event, span: .thisEvent, commit: true)
+        } catch {
+            throw AIActionWriteError.saveFailed(error.localizedDescription)
+        }
+    }
+
     private func writableStore() -> EKEventStore {
         if let eventStore { return eventStore }
         let store = EKEventStore()
@@ -194,6 +438,8 @@ public final class SystemCalendarSyncService {
                 title: ekEvent.title ?? "Untitled Event",
                 location: ekEvent.location ?? "Apple Calendar",
                 calendarTitle: ekEvent.calendar?.title ?? "Calendar",
+                calendarIdentifier: ekEvent.calendar?.calendarIdentifier,
+                eventIdentifier: ekEvent.eventIdentifier,
                 colorHex: hexString(from: ekEvent.calendar?.cgColor),
                 url: extractedURL,
                 notes: validNotes,

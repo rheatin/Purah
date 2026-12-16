@@ -71,9 +71,38 @@ public struct CalendarPlugin: PurahPodPlugin {
     public func makeHeaderTrailingView(context: PurahPluginContext) -> AnyView? {
         let connected = context.store.isUsingRealCalendar
             && PermissionManager.shared.calendarStatus == .authorized
+        let hasHiddenCalendars = !state.hiddenCalendarIdentifiers.isEmpty
 
         return AnyView(
             PurahHeaderGroup {
+                PurahHeaderButton(
+                    systemImage: "plus",
+                    help: "calendar.action.newEvent".localized,
+                    tint: context.accentColor,
+                    isActive: state.isShowingEventEditor && state.editingEvent == nil
+                ) {
+                    if state.isShowingEventEditor && state.editingEvent == nil {
+                        state.closeEventEditor()
+                    } else {
+                        state.openNewEventEditor()
+                    }
+                    context.performHaptic(.alignment)
+                }
+
+                PurahHeaderButton(
+                    systemImage: hasHiddenCalendars
+                        ? "line.3.horizontal.decrease.circle.fill"
+                        : "line.3.horizontal.decrease.circle",
+                    help: "calendar.filter.title".localized,
+                    tint: context.accentColor,
+                    isActive: state.isShowingCalendarFilter || hasHiddenCalendars
+                ) {
+                    state.refreshAvailableCalendars()
+                    state.isShowingEventEditor = false
+                    state.isShowingCalendarFilter.toggle()
+                    context.performHaptic(.alignment)
+                }
+
                 if connected {
                     PurahHeaderButton(
                         systemImage: "calendar.badge.clock",
@@ -627,7 +656,17 @@ public struct CalendarPluginSettingsView: View {
                 }
             }
 
-            // Card 2: Advance Notice
+            // Card 2: Per-Calendar Visibility Filters
+            PurahPluginSettingsCard(
+                title: "calendar.filter.settingsTitle".localized,
+                subtitle: "calendar.filter.settingsSubtitle".localized,
+                icon: "line.3.horizontal.decrease.circle.fill",
+                iconColor: tokens.primaryAccent
+            ) {
+                CalendarVisibilityFilterSettingsSection(state: state, store: store)
+            }
+
+            // Card 3: Advance Notice
             //
             // Only calendar behaviour lives here. The edge style and the
             // notification channels moved to the Alerts card, where every other
@@ -684,6 +723,104 @@ public struct CalendarPluginSettingsView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct CalendarVisibilityFilterSettingsSection: View {
+    let state: CalendarPluginState
+    let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        let calendars = state.filterableCalendars
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+
+        VStack(alignment: .leading, spacing: 8) {
+            if calendars.isEmpty {
+                Text("calendar.filter.empty".localized)
+                    .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(calendars) { cal in
+                        let isVisible = !state.isCalendarHidden(cal.id)
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(cal.colorHex.map { Color(hex: $0) } ?? tokens.primaryAccent)
+                                .frame(width: 8, height: 8)
+
+                            Text(cal.title)
+                                .font(tokens.bodyFont(size: 11, weight: .semibold))
+                                .foregroundColor(isVisible ? tokens.hudPrimaryInk : tokens.hudSecondaryInk)
+                                .lineLimit(1)
+
+                            if cal.isSubscribed {
+                                Text("calendar.filter.subscribed".localized)
+                                    .font(tokens.monoFont(size: 8.5, weight: .semibold))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(tokens.controlFill)
+                                    .clipShape(Capsule())
+                            }
+
+                            Spacer(minLength: 6)
+
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { !state.isCalendarHidden(cal.id) },
+                                    set: { visible in
+                                        state.setCalendarHidden(!visible, identifier: cal.id, store: store)
+                                    }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .accessibilityLabel(cal.title)
+                            .help(String(format: "calendar.filter.toggleHelp".localized, cal.title))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                                .fill(tokens.recessedWellFill.opacity(0.5))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: 0.7)
+                        )
+                    }
+                }
+            }
+
+            if !state.hiddenCalendarIdentifiers.isEmpty {
+                HStack {
+                    Spacer()
+                    Button {
+                        state.showAllCalendars(store: store)
+                    } label: {
+                        Text("calendar.filter.showAll".localized)
+                            .font(tokens.bodyFont(size: 10, weight: .semibold))
+                            .foregroundColor(tokens.primaryAccent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(tokens.primaryAccent.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .onAppear {
+            state.refreshAvailableCalendars()
         }
     }
 }

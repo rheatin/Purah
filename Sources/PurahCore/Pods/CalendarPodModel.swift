@@ -1,11 +1,40 @@
 // Sources/PurahCore/Pods/CalendarPodModel.swift
 import Foundation
 
+/// Metadata for an available system calendar source (used for visibility filters
+/// and destination selection when creating or editing events).
+public struct CalendarSourceInfo: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+    public let colorHex: String?
+    public let allowsContentModifications: Bool
+    public let isSubscribed: Bool
+    public let isDefault: Bool
+
+    public init(
+        id: String,
+        title: String,
+        colorHex: String? = nil,
+        allowsContentModifications: Bool = true,
+        isSubscribed: Bool = false,
+        isDefault: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.colorHex = colorHex
+        self.allowsContentModifications = allowsContentModifications
+        self.isSubscribed = isSubscribed
+        self.isDefault = isDefault
+    }
+}
+
 public struct CalendarEventItem: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public var title: String
     public var location: String
     public var calendarTitle: String
+    public var calendarIdentifier: String?
+    public var eventIdentifier: String?
     public var colorHex: String?
     public var url: URL?
     public var notes: String?
@@ -18,6 +47,8 @@ public struct CalendarEventItem: Identifiable, Codable, Sendable, Equatable {
         title: String,
         location: String = "Apple Calendar",
         calendarTitle: String = "Calendar",
+        calendarIdentifier: String? = nil,
+        eventIdentifier: String? = nil,
         colorHex: String? = nil,
         url: URL? = nil,
         notes: String? = nil,
@@ -29,12 +60,44 @@ public struct CalendarEventItem: Identifiable, Codable, Sendable, Equatable {
         self.title = title
         self.location = location
         self.calendarTitle = calendarTitle
+        self.calendarIdentifier = calendarIdentifier
+        self.eventIdentifier = eventIdentifier
         self.colorHex = colorHex
         self.url = url
         self.notes = notes
         self.startTime = startTime
         self.endTime = endTime
         self.isAllDay = isAllDay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, location, calendarTitle, calendarIdentifier, eventIdentifier
+        case colorHex, url, notes, startTime, endTime, isAllDay
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        location = try container.decodeIfPresent(String.self, forKey: .location) ?? "Apple Calendar"
+        calendarTitle = try container.decodeIfPresent(String.self, forKey: .calendarTitle) ?? "Calendar"
+        calendarIdentifier = try container.decodeIfPresent(String.self, forKey: .calendarIdentifier)
+        eventIdentifier = try container.decodeIfPresent(String.self, forKey: .eventIdentifier)
+        colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+        url = try container.decodeIfPresent(URL.self, forKey: .url)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        startTime = try container.decode(Date.self, forKey: .startTime)
+        endTime = try container.decode(Date.self, forKey: .endTime)
+        isAllDay = try container.decodeIfPresent(Bool.self, forKey: .isAllDay) ?? false
+    }
+
+    /// Key used by per-calendar visibility filters; prefers the stable EventKit
+    /// calendar identifier and falls back to the calendar title for legacy/sample events.
+    public var filterCalendarKey: String {
+        if let calendarIdentifier, !calendarIdentifier.isEmpty {
+            return calendarIdentifier
+        }
+        return calendarTitle
     }
 
     /// "All Day", or "9:30 AM - 10:15 AM".

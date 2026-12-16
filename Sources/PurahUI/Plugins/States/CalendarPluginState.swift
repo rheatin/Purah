@@ -49,10 +49,28 @@ public final class CalendarPluginState: Sendable {
     public var isSyncing: Bool
     public var acknowledgedAlertIds: Set<String>
     public var lastAlertTick: Date
+    /// Calendar identifiers hidden by the user's per-calendar visibility filter.
+    public var hiddenCalendarIdentifiers: Set<String> {
+        didSet {
+            cachedSubItemHeaders = []
+            cacheTimestamp = 0
+        }
+    }
+    /// All known EventKit calendars (populated from `calendarService.availableCalendars()`).
+    public var availableCalendars: [CalendarSourceInfo] = []
+
+    // MARK: - In-drawer composer & filter panel state
+    public var isShowingEventEditor: Bool = false
+    public var editingEvent: CalendarEventItem? = nil
+    public var isShowingCalendarFilter: Bool = false
+    public var eventEditorError: String? = nil
+
     public let storage: any PurahPluginStorage
+    public let calendarService: SystemCalendarSyncService
 
     @ObservationIgnored public var cachedSubItemHeaders: [(id: String, title: String)] = []
     @ObservationIgnored public var cacheTimestamp: TimeInterval = 0
+    @ObservationIgnored private var allEvents: [CalendarEventItem] = []
     @ObservationIgnored private var eventStoreObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var syncGeneration: UInt64 = 0
@@ -70,13 +88,15 @@ public final class CalendarPluginState: Sendable {
 
     public init(
         storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "calendar"),
-        permissionStatus: @escaping @MainActor () -> AccessStatus = {
-            PermissionManager.status(from: EKEventStore.authorizationStatus(for: .event))
-        },
+        calendarService: SystemCalendarSyncService = .shared,
+        permissionStatus: (@MainActor () -> AccessStatus)? = nil,
         eventFetcher: EventFetcher? = nil
     ) {
         self.storage = storage
-        self.permissionStatus = permissionStatus
+        self.calendarService = calendarService
+        self.permissionStatus = permissionStatus ?? {
+            calendarService.isAuthorized ? .authorized : PermissionManager.status(from: EKEventStore.authorizationStatus(for: .event))
+        }
         self.eventFetcher = eventFetcher ?? { interval in
             await CalendarPluginState.fetchEventKitEvents(in: interval)
         }
@@ -99,7 +119,12 @@ public final class CalendarPluginState: Sendable {
         self.isSyncing = false
         self.acknowledgedAlertIds = []
         self.lastAlertTick = Date()
-        self.events = storage.codable(forKey: "events", as: [CalendarEventItem].self) ?? Self.defaultEvents()
+        let savedHidden = storage.codable(forKey: "hiddenCalendarIdentifiers", as: Set<String>.self) ?? []
+        self.hiddenCalendarIdentifiers = savedHidden
+        let loadedEvents = storage.codable(forKey: "events", as: [CalendarEventItem].self) ?? Self.defaultEvents()
+        self.allEvents = loadedEvents
+        self.events = Self.filterEvents(loadedEvents, hiddenIdentifiers: savedHidden)
+        self.availableCalendars = calendarService.availableCalendars()
     }
 
     public func load() {
@@ -116,9 +141,14 @@ public final class CalendarPluginState: Sendable {
         if savedMax > 0 {
             self.maxRailEvents = savedMax
         }
-        if let savedEvents = storage.codable(forKey: "events", as: [CalendarEventItem].self) {
-            self.events = savedEvents
+        if let savedHidden = storage.codable(forKey: "hiddenCalendarIdentifiers", as: Set<String>.self) {
+            self.hiddenCalendarIdentifiers = savedHidden
         }
+        if let savedEvents = storage.codable(forKey: "events", as: [CalendarEventItem].self) {
+            self.allEvents = savedEvents
+            self.events = Self.filterEvents(savedEvents, hiddenIdentifiers: hiddenCalendarIdentifiers)
+        }
+        refreshAvailableCalendars()
     }
 
     public func save() {
@@ -127,7 +157,289 @@ public final class CalendarPluginState: Sendable {
         storage.set(isDecomposed, forKey: "isDecomposed")
         storage.setCodable(overflowStrategy, forKey: "overflowStrategy")
         storage.set(maxRailEvents, forKey: "maxRailEvents")
-        storage.setCodable(events, forKey: "events")
+        storage.setCodable(hiddenCalendarIdentifiers, forKey: "hiddenCalendarIdentifiers")
+        storage.setCodable(allEvents.isEmpty ? events : allEvents, forKey: "events")
+    }
+
+    // MARK: - Per-Calendar Visibility Filters
+
+    public static func filterEvents(
+        _ events: [CalendarEventItem],
+        hiddenIdentifiers: Set<String>
+    ) -> [CalendarEventItem] {
+        guard !hiddenIdentifiers.isEmpty else { return events }
+        return events.filter { event in
+            if let calId = event.calendarIdentifier, !calId.isEmpty, hiddenIdentifiers.contains(calId) {
+                return false
+            }
+            if hiddenIdentifiers.contains(event.calendarTitle) {
+                return false
+            }
+            return true
+        }
+    }
+
+    /// Events currently visible after applying `hiddenCalendarIdentifiers`.
+    public var visibleEvents: [CalendarEventItem] {
+        Self.filterEvents(events, hiddenIdentifiers: hiddenCalendarIdentifiers)
+    }
+
+    /// Calendars available for visibility filtering — prefers real EventKit
+    /// calendars and falls back to calendars observed on loaded/sample events.
+    public var filterableCalendars: [CalendarSourceInfo] {
+        if !availableCalendars.isEmpty {
+            return availableCalendars
+        }
+        var seen = Set<String>()
+        var derived: [CalendarSourceInfo] = []
+        let sourceEvents = allEvents.isEmpty ? events : allEvents
+        for event in sourceEvents {
+            let key = event.filterCalendarKey
+            if seen.insert(key).inserted {
+                derived.append(
+                    CalendarSourceInfo(
+                        id: key,
+                        title: event.calendarTitle,
+                        colorHex: event.colorHex,
+                        allowsContentModifications: true,
+                        isSubscribed: false,
+                        isDefault: derived.isEmpty
+                    )
+                )
+            }
+        }
+        return derived
+    }
+
+    public var writableCalendars: [CalendarSourceInfo] {
+        availableCalendars.filter(\.allowsContentModifications)
+    }
+
+    public func isCalendarHidden(_ identifier: String) -> Bool {
+        hiddenCalendarIdentifiers.contains(identifier)
+    }
+
+    public func refreshAvailableCalendars() {
+        let fetched = calendarService.availableCalendars()
+        if !fetched.isEmpty || calendarService.isAuthorized {
+            availableCalendars = fetched
+        }
+    }
+
+    public func setCalendarHidden(
+        _ hidden: Bool,
+        identifier: String,
+        store: PurahWorkspaceStore? = nil
+    ) {
+        if hidden {
+            hiddenCalendarIdentifiers.insert(identifier)
+        } else {
+            hiddenCalendarIdentifiers.remove(identifier)
+        }
+        applyVisibilityFilter(into: store)
+    }
+
+    public func toggleCalendarVisibility(
+        identifier: String,
+        store: PurahWorkspaceStore? = nil
+    ) {
+        setCalendarHidden(!isCalendarHidden(identifier), identifier: identifier, store: store)
+    }
+
+    public func showAllCalendars(store: PurahWorkspaceStore? = nil) {
+        hiddenCalendarIdentifiers.removeAll()
+        applyVisibilityFilter(into: store)
+    }
+
+    private func applyVisibilityFilter(into store: PurahWorkspaceStore? = nil) {
+        let backing = allEvents.isEmpty ? events : allEvents
+        let filtered = Self.filterEvents(backing, hiddenIdentifiers: hiddenCalendarIdentifiers)
+        let previousIds = self.events.map(\.id)
+        let newIds = filtered.map(\.id)
+        self.events = filtered
+        save()
+        let targetStore = store ?? boundStore
+        if let targetStore {
+            targetStore._calendarEvents = filtered
+            targetStore.invalidateLayoutCache()
+            if previousIds != newIds {
+                targetStore.onWindowsRebuildNeeded?()
+            }
+        }
+    }
+
+    // MARK: - In-Drawer Event Editor & CRUD
+
+    public func openNewEventEditor() {
+        refreshAvailableCalendars()
+        editingEvent = nil
+        eventEditorError = nil
+        isShowingCalendarFilter = false
+        isShowingEventEditor = true
+    }
+
+    public func openEditEventEditor(_ event: CalendarEventItem) {
+        refreshAvailableCalendars()
+        editingEvent = event
+        eventEditorError = nil
+        isShowingCalendarFilter = false
+        isShowingEventEditor = true
+    }
+
+    public func closeEventEditor() {
+        isShowingEventEditor = false
+        editingEvent = nil
+        eventEditorError = nil
+    }
+
+    @discardableResult
+    public func createEvent(
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool = false,
+        location: String? = nil,
+        notes: String? = nil,
+        calendarIdentifier: String? = nil,
+        calendarTitle: String? = nil,
+        store: PurahWorkspaceStore? = nil
+    ) throws -> CalendarEventItem {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else {
+            throw AIActionWriteError.saveFailed("Event title cannot be empty.")
+        }
+        let resolvedEnd = end > start ? end : start.addingTimeInterval(allDay ? 86_400 : 3600)
+        let trimmedLocation = location?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedLocation = (trimmedLocation?.isEmpty == false) ? trimmedLocation : nil
+        let trimmedNotes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedNotes = (trimmedNotes?.isEmpty == false) ? trimmedNotes : nil
+
+        let identifier = try calendarService.createEvent(
+            title: trimmedTitle,
+            start: start,
+            end: resolvedEnd,
+            allDay: allDay,
+            notes: cleanedNotes,
+            calendarTitle: calendarTitle,
+            location: cleanedLocation,
+            calendarIdentifier: calendarIdentifier
+        )
+
+        let matchedCalendar = availableCalendars.first { cal in
+            if let calendarIdentifier, !calendarIdentifier.isEmpty {
+                return cal.id == calendarIdentifier
+            }
+            if let calendarTitle, !calendarTitle.isEmpty {
+                return cal.title.compare(calendarTitle, options: .caseInsensitive) == .orderedSame
+            }
+            return cal.isDefault
+        }
+
+        let occurrenceId = "\(identifier)_\(Int(start.timeIntervalSince1970))"
+        let created = CalendarEventItem(
+            id: occurrenceId,
+            title: trimmedTitle,
+            location: cleanedLocation ?? "Apple Calendar",
+            calendarTitle: matchedCalendar?.title ?? calendarTitle ?? "Calendar",
+            calendarIdentifier: matchedCalendar?.id ?? calendarIdentifier,
+            eventIdentifier: identifier,
+            colorHex: matchedCalendar?.colorHex,
+            url: cleanedNotes.flatMap { SystemCalendarSyncService.extractFirstURL(from: $0) }
+                ?? cleanedLocation.flatMap { SystemCalendarSyncService.extractFirstURL(from: $0) },
+            notes: cleanedNotes,
+            startTime: start,
+            endTime: resolvedEnd,
+            isAllDay: allDay
+        )
+
+        var backing = allEvents.isEmpty ? events : allEvents
+        backing.append(created)
+        backing.sort(by: Self.eventOrder)
+        allEvents = backing
+        isUsingRealCalendar = true
+        applyVisibilityFilter(into: store)
+        return created
+    }
+
+    public func updateEvent(
+        _ event: CalendarEventItem,
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool = false,
+        location: String? = nil,
+        notes: String? = nil,
+        calendarIdentifier: String? = nil,
+        calendarTitle: String? = nil,
+        store: PurahWorkspaceStore? = nil
+    ) throws {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else {
+            throw AIActionWriteError.saveFailed("Event title cannot be empty.")
+        }
+        let resolvedEnd = end > start ? end : start.addingTimeInterval(allDay ? 86_400 : 3600)
+        let trimmedLocation = location?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedLocation = (trimmedLocation?.isEmpty == false) ? trimmedLocation : nil
+        let trimmedNotes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedNotes = (trimmedNotes?.isEmpty == false) ? trimmedNotes : nil
+
+        let targetIdentifier = event.eventIdentifier ?? SystemCalendarSyncService.baseIdentifier(from: event.id)
+        try calendarService.updateEvent(
+            identifier: targetIdentifier,
+            title: trimmedTitle,
+            start: start,
+            end: resolvedEnd,
+            allDay: allDay,
+            location: cleanedLocation,
+            notes: cleanedNotes,
+            calendarIdentifier: calendarIdentifier,
+            calendarTitle: calendarTitle
+        )
+
+        let matchedCalendar = availableCalendars.first { cal in
+            if let calendarIdentifier, !calendarIdentifier.isEmpty {
+                return cal.id == calendarIdentifier
+            }
+            if let calendarTitle, !calendarTitle.isEmpty {
+                return cal.title.compare(calendarTitle, options: .caseInsensitive) == .orderedSame
+            }
+            return false
+        }
+
+        var backing = allEvents.isEmpty ? events : allEvents
+        if let idx = backing.firstIndex(where: { $0.id == event.id }) {
+            backing[idx].title = trimmedTitle
+            backing[idx].startTime = start
+            backing[idx].endTime = resolvedEnd
+            backing[idx].isAllDay = allDay
+            backing[idx].location = cleanedLocation ?? "Apple Calendar"
+            backing[idx].notes = cleanedNotes
+            backing[idx].url = cleanedNotes.flatMap { SystemCalendarSyncService.extractFirstURL(from: $0) }
+                ?? cleanedLocation.flatMap { SystemCalendarSyncService.extractFirstURL(from: $0) }
+            if let matchedCalendar {
+                backing[idx].calendarTitle = matchedCalendar.title
+                backing[idx].calendarIdentifier = matchedCalendar.id
+                backing[idx].colorHex = matchedCalendar.colorHex
+            } else if let calendarTitle, !calendarTitle.isEmpty {
+                backing[idx].calendarTitle = calendarTitle
+            }
+        }
+        backing.sort(by: Self.eventOrder)
+        allEvents = backing
+        applyVisibilityFilter(into: store)
+    }
+
+    public func deleteEvent(
+        _ event: CalendarEventItem,
+        store: PurahWorkspaceStore? = nil
+    ) throws {
+        let targetIdentifier = event.eventIdentifier ?? SystemCalendarSyncService.baseIdentifier(from: event.id)
+        try calendarService.deleteEvent(identifier: targetIdentifier)
+
+        var backing = allEvents.isEmpty ? events : allEvents
+        backing.removeAll { $0.id == event.id }
+        allEvents = backing
+        applyVisibilityFilter(into: store)
     }
 
     public func isAlertAcknowledged(id: String) -> Bool {
@@ -254,12 +566,14 @@ public final class CalendarPluginState: Sendable {
     public func loadSampleEvents(into store: PurahWorkspaceStore? = nil) {
         let targetStore = store ?? boundStore
         let sample = Self.defaultEvents(for: self.scope)
-        self.events = sample
+        self.allEvents = sample
+        let filtered = Self.filterEvents(sample, hiddenIdentifiers: hiddenCalendarIdentifiers)
+        self.events = filtered
         self.isUsingRealCalendar = false
         self.save()
         if let targetStore {
             targetStore.isUsingRealCalendar = false
-            targetStore._calendarEvents = sample
+            targetStore._calendarEvents = filtered
             targetStore.invalidateLayoutCache()
             targetStore.onWindowsRebuildNeeded?()
         }
@@ -285,11 +599,13 @@ public final class CalendarPluginState: Sendable {
             targetStore?.isUsingRealCalendar = false
             isSyncing = false
             let sample = Self.defaultEvents(for: currentScope)
+            self.allEvents = sample
+            let filtered = Self.filterEvents(sample, hiddenIdentifiers: hiddenCalendarIdentifiers)
             let previousIds = self.events.map(\.id)
-            let newIds = sample.map(\.id)
+            let newIds = filtered.map(\.id)
             let hasChanged = previousIds != newIds
-            self.events = sample
-            targetStore?._calendarEvents = sample
+            self.events = filtered
+            targetStore?._calendarEvents = filtered
             self.save()
             targetStore?.invalidateLayoutCache()
             if hasChanged {
@@ -299,6 +615,7 @@ public final class CalendarPluginState: Sendable {
             return nil
         }
 
+        refreshAvailableCalendars()
         syncTask?.cancel()
         syncGeneration &+= 1
         let currentGen = syncGeneration
@@ -310,18 +627,21 @@ public final class CalendarPluginState: Sendable {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 guard currentGen == self.syncGeneration else { return }
+                self.allEvents = deduplicated
+                let filtered = Self.filterEvents(deduplicated, hiddenIdentifiers: self.hiddenCalendarIdentifiers)
                 let previousIds = self.events.map(\.id)
-                let newIds = deduplicated.map(\.id)
+                let newIds = filtered.map(\.id)
                 let hasChanged = previousIds != newIds
 
-                self.events = deduplicated
+                self.events = filtered
                 self.isUsingRealCalendar = true
                 self.isSyncing = false
+                self.refreshAvailableCalendars()
                 self.save()
                 if let targetStore = self.boundStore {
                     targetStore.calendarScope = currentScope
                     targetStore.isUsingRealCalendar = true
-                    targetStore._calendarEvents = deduplicated
+                    targetStore._calendarEvents = filtered
                     targetStore.invalidateLayoutCache()
                     if hasChanged {
                         targetStore.onWindowsRebuildNeeded?()
