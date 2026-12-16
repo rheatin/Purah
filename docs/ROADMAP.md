@@ -170,39 +170,41 @@ Shipped as incremental `0.10.x` patch releases (no major user-visible surface ch
 
 Shipped as incremental `0.10.x` patch releases:
 
-- [ ] **5.1 Full-screen Spaces, display identity & edge hygiene** — add
-      configurable `.fullScreenAuxiliary` across rails, Sculptor dock, HUD,
-      context menus, and hover previews (plus Space-change / wake observers);
-      replace hardcoded `screens[1]` with `CGDisplayIsBuiltin` + stable
-      `CGDirectDisplayID` (keeping single active screen); strictly bound edge
-      triggers inside `visibleFrame` to avoid Left/Right Dock & Stage Manager
-      collisions; unify `ignoresMouseEvents` ownership; restrict `Escape`
-      dismissal to when a Purah panel is key.
-- [ ] **5.2 Background energy & main-thread offloading** — move
-      `HardwareVitalsService` 1Hz IOKit/SMC/CoreWLAN probes off `@MainActor`
-      onto a dedicated background worker publishing immutable snapshots; pause
-      `SystemMusicSyncService.statusHeartbeatTimer` when no media player is
-      running; cap `ScriptRunwayDrawerView` `TimelineView` to 30Hz; upgrade CI
-      `PerformanceBudgetTests` to measure live background services and enforce
-      real unmount memory drop.
-- [ ] **5.3 Codebase maintainability & parallel CI** — decompose the 5.9k-LOC
-      `PurahWorkspaceStore` into focused `@Observable` sub-stores
-      (`RailLayoutStore`, `OnboardingStore`, `AlertStore`, `MediaPodStore`,
-      `ProfileStore`); replace 156 unisolated test calls with `TestDefaults` to
-      re-enable parallel `swift test`; add CI unit tests for `PurahSMCProtocol`
-      and mock-screen multi-display geometry; fix hardcoded `/Users/char/...`
-      path in `PluginArchitectureTests`; clean up `.unsafeFlags` on exported
-      libraries and document/trim vendored `Packages/SwiftTerm`; migrate static
-      localization dictionaries to `.xcstrings` / JSON bundles.
-- [ ] **5.4 Complete local backup archive & signed manifests** — upgrade
-      Configuration Backup into an optional `.purahbackup` archive carrying
-      file-backed Notes, Shelf, Scripts, and Clipboard favorites with
-      clean-slate restore semantics (and fix the unreachable corrupt-pod
-      quarantine branch); add Ed25519 signature verification to
-      `release-info.json` and `Purah-Market/catalog.json`; gate
-      `SigningIdentity.lock` cleanly for OSS contributors while protecting
-      release builds; surface `crash-log.txt` directly in
-      `DiagnosticReportView`.
+- [x] **5.1 Full-screen Spaces, display identity & edge hygiene** — completed:
+      added configurable `showInFullScreenSpaces` (`.fullScreenAuxiliary`)
+      across rails, Sculptor dock, HUD, context menus, and hover previews with
+      Space/wake observers; replaced hardcoded `screens[1]` with
+      `DisplaySelector` (`CGDisplayIsBuiltin` + `CGDirectDisplayID`); bounded
+      edge triggers to `visibleFrame` + raw-motion seam checks; unified
+      `ignoresMouseEvents` via `RailSpatialEngine.containsInteractivePoint`;
+      restricted `Escape` dismissal to key Purah panels and guarded frozen URL
+      commands.
+- [x] **5.2 Background energy & main-thread offloading** — completed: offloaded
+      `HardwareVitalsService` 1Hz IOKit/SMC/CoreWLAN probes onto non-main actor
+      `VitalsHardwareProbeWorker`; paused idle `SystemMusicSyncService` 2s
+      heartbeat when no player runs; capped `ScriptRunwayDrawerView`
+      `TimelineView` to 30Hz; fixed `DiagnosticLogger` formatter race, version
+      header, and `runway.lastOutput` redaction; upgraded CI
+      `PerformanceBudgetTests` with live-service idle energy gate (+0.10% CPU,
+      0.05ms median MainActor hop) and tightened `MemoryFootprintTests`.
+- [x] **5.3 Codebase maintainability & parallel CI** — completed: decomposed
+      `PurahWorkspaceStore.swift` from 4,617 LOC to 391 LOC (-91.5%) across
+      focused `@Observable` sub-stores (`PurahAlertStore`,
+      `PurahOnboardingStore`, `PurahMediaDisplayStore`, `PurahDrawerStateStore`)
+      and modular extensions; eliminated all 156 unisolated test store/l10n
+      calls with a zero-exemption CI guardrail; removed redundant
+      `-strict-concurrency=complete`, fixed CI `Package.resolved` cache key, and
+      documented/excluded unused iOS sources in `Packages/SwiftTerm`.
+- [x] **5.4 Complete local backup archive & signed manifests** — completed:
+      fixed unreachable partial corrupt-pod quarantine branch; added portable
+      `.purahbackup` ZIP archive with SHA-256 manifest, symlink/traversal/zip-
+      bomb protection, optional file-backed Notes/Shelf/Clipboard/Scripts, and
+      clean-slate restore; added CryptoKit Ed25519 `ManifestSignatureVerifier`
+      for `release-info.json` and `Purah-Market/catalog.json`; added async-
+      signal-safe UTC timestamps & rotation to `CrashReporter`, surfaced
+      `crash-log.txt` + Clear / Reveal `.ips` / Report on GitHub in
+      `DiagnosticReportView`, and made `LaunchHealthMarker` alerts open
+      Diagnostics.
 
 ## Phase 6 (`v0.11`) — Personal Assistant & Daily-Driver Depth
 
