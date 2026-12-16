@@ -1,5 +1,6 @@
 // Sources/PurahApp/AppDelegate.swift
 import AppKit
+import Darwin
 import SwiftUI
 import PurahCore
 import PurahUI
@@ -26,6 +27,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var preferencesWindow: NSWindow?
     private var updaterWindow: NSWindow?
     private var restorePreferencesAfterSculpting: Bool = false
+    private var terminationSignalSource: DispatchSourceSignal?
     private let railWindowRebuild = RunLoopActionCoalescer()
     private lazy var menuHeaderIcon: NSImage? = {
         if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
@@ -201,6 +203,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                     self?.presentUncleanExitAlert()
                 }
             }
+        }
+
+        if !PurahWorkspaceStore.isTestingEnvironment {
+            installTerminationSignalHandler()
         }
 
         // Silent auto-check at launch (+8s), every 24 hours, and on wake from
@@ -628,8 +634,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
+    private func installTerminationSignalHandler() {
+        terminationSignalSource?.cancel()
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                NSApp.terminate(nil)
+            }
+        }
+        source.resume()
+        terminationSignalSource = source
+    }
+
     public func applicationWillTerminate(_ notification: Notification) {
+        terminationSignalSource?.cancel()
+        terminationSignalSource = nil
         AppUpdaterManager.shared.stopPeriodicChecks()
+        JSPluginLoader.shared.stopAllWatchers()
         alertDeliveryMonitor?.stop()
         SystemAudioLiveMonitor.shared.stop()
         VitalsKeepAwakeService.shared.shutdown()
