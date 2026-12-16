@@ -215,7 +215,7 @@ public struct TodoItemDrawerView: View {
         var entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "todo-due-today",
-                title: "Due Today (18:00)",
+                title: "todo.due.today18".localized,
                 showsCheckmark: false,
                 action: {
                     let target = TodoPluginState.dueTodayAt18()
@@ -228,7 +228,7 @@ public struct TodoItemDrawerView: View {
             )),
             .item(PurahDropdownItem(
                 id: "todo-due-tomorrow",
-                title: "Due Tomorrow (09:00)",
+                title: "todo.due.tomorrow09".localized,
                 showsCheckmark: false,
                 action: {
                     let target = TodoPluginState.dueTomorrowAt09()
@@ -241,7 +241,7 @@ public struct TodoItemDrawerView: View {
             )),
             .item(PurahDropdownItem(
                 id: "todo-due-clear",
-                title: "Clear Due Date",
+                title: "todo.due.clear".localized,
                 showsCheckmark: false,
                 action: {
                     (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.setDueDate(id: todo.id, date: nil)

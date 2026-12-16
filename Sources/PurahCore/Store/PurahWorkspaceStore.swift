@@ -5,11 +5,11 @@ import SwiftUI
 import Observation
 
 public enum OnboardingGuideStep: Int, CaseIterable, Codable, Sendable, Identifiable {
-    case feelTheEdge = 0          // Act 1: 边缘唤醒破冰 (Hover Dwell vs Push Force + Dual Meter)
-    case pickOrCustomRig = 1      // Act 2: 预设与位置调整 (Presets + 3-Column Position & Height Workbench)
-    case coreGrammar = 2          // Act 3: 五大空间内功 (Position & Height, Decompose, Stack, Pages, Breathing)
-    case appContextSwitch = 3     // Act 4: App 智能场景调度 (App-Aware Context Profiles)
-    case permissions = 4          // Act 5: 按需连接系统权限 (Connect Permissions)
+    case feelTheEdge = 0          // Act 1: Feel the Edge (Hover Dwell vs Push Force + Dual Meter)
+    case pickOrCustomRig = 1      // Act 2: Presets & Layout (Presets + 3-Column Position & Height Workbench)
+    case coreGrammar = 2          // Act 3: Core Spatial Skills (Position & Height, Decompose, Stack, Pages, Breathing)
+    case appContextSwitch = 3     // Act 4: App-Aware Context Profiles
+    case permissions = 4          // Act 5: Connect Permissions
 
     public var id: Int { rawValue }
 
@@ -25,40 +25,41 @@ public enum OnboardingGuideStep: Int, CaseIterable, Codable, Sendable, Identifia
     public static var stack: OnboardingGuideStep { .coreGrammar }
     public static var handAndPermissions: OnboardingGuideStep { .permissions }
 
-    public var badge: String { "STEP \(rawValue + 1) / 5" }
+    @MainActor
+    public var badge: String {
+        String(format: "onboarding.stepCounter".localized, rawValue + 1, Self.allCases.count)
+    }
 
+    @MainActor
     public var shortTitle: String {
         switch self {
-        case .feelTheEdge: return "1. 边缘唤醒"
-        case .pickOrCustomRig: return "2. 预设与位置调整"
-        case .coreGrammar: return "3. 进阶空间技巧"
-        case .appContextSwitch: return "4. App 智能场景"
-        case .permissions: return "5. 权限连接"
+        case .feelTheEdge: return "onboarding.step.feelTheEdge.short".localized
+        case .pickOrCustomRig: return "onboarding.step.pickOrCustomRig.short".localized
+        case .coreGrammar: return "onboarding.step.coreGrammar.short".localized
+        case .appContextSwitch: return "onboarding.step.appContextSwitch.short".localized
+        case .permissions: return "onboarding.step.permissions.short".localized
         }
     }
 
+    @MainActor
     public var title: String {
         switch self {
-        case .feelTheEdge: return "触碰屏幕边缘，唤醒你的第一个抽屉"
-        case .pickOrCustomRig: return "选择预设方案，或自由调整每个插件位置"
-        case .coreGrammar: return "解锁 5 项高效空间技巧：位置 · 分解 · 堆叠 · 翻页 · 呼吸"
-        case .appContextSwitch: return "随前台 App 自动切换工作台场景"
-        case .permissions: return "按需连接系统权限"
+        case .feelTheEdge: return "onboarding.step.feelTheEdge.title".localized
+        case .pickOrCustomRig: return "onboarding.step.pickOrCustomRig.title".localized
+        case .coreGrammar: return "onboarding.step.coreGrammar.title".localized
+        case .appContextSwitch: return "onboarding.step.appContextSwitch.title".localized
+        case .permissions: return "onboarding.step.permissions.title".localized
         }
     }
 
+    @MainActor
     public var subtitle: String {
         switch self {
-        case .feelTheEdge:
-            return "将鼠标移到屏幕最左或最右侧的彩色轨道条上，感受『贴边即开、移开即收、空白区 100% 穿透』，并通过下方 Meter 微调手感。"
-        case .pickOrCustomRig:
-            return "直接选用推荐布局，或展开下方三栏工作台调整每个插件的『上下位置顺序』『高矮比例』与『左右归属』。"
-        case .coreGrammar:
-            return "轨道有多长，弹出的抽屉就有多高。点击下方 5 张卡片，在两侧轨道实时体验 Purah 的空间折纸技巧！"
-        case .appContextSwitch:
-            return "写代码想要终端和 AI，查资料想要暂存架和便签？预览不同软件的自动变身效果（安全沙盒预览，不会覆盖你在第 2 步调好的布局）。"
-        case .permissions:
-            return "仅根据你当前启用的模块列出对应权限。每项独立点击授权，跳过也不影响其余功能。"
+        case .feelTheEdge: return "onboarding.step.feelTheEdge.subtitle".localized
+        case .pickOrCustomRig: return "onboarding.step.pickOrCustomRig.subtitle".localized
+        case .coreGrammar: return "onboarding.step.coreGrammar.subtitle".localized
+        case .appContextSwitch: return "onboarding.step.appContextSwitch.subtitle".localized
+        case .permissions: return "onboarding.step.permissions.subtitle".localized
         }
     }
 

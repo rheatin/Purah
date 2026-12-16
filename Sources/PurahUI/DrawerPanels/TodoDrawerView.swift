@@ -192,7 +192,7 @@ struct TodoOverviewRow: View {
         let entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "due-today",
-                title: "Due Today (18:00)",
+                title: "todo.due.today18".localized,
                 action: {
                     let target = TodoPluginState.dueTodayAt18()
                     state.setDueDate(id: todoId, date: target)
@@ -204,7 +204,7 @@ struct TodoOverviewRow: View {
             )),
             .item(PurahDropdownItem(
                 id: "due-tomorrow",
-                title: "Due Tomorrow (09:00)",
+                title: "todo.due.tomorrow09".localized,
                 action: {
                     let target = TodoPluginState.dueTomorrowAt09()
                     state.setDueDate(id: todoId, date: target)
@@ -217,7 +217,7 @@ struct TodoOverviewRow: View {
             .separator("due-clear"),
             .item(PurahDropdownItem(
                 id: "due-clear-date",
-                title: "Clear Due Date",
+                title: "todo.due.clear".localized,
                 action: {
                     state.setDueDate(id: todoId, date: nil)
                     if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
@@ -370,7 +370,7 @@ public struct TodoDrawerView: View {
 
     @ViewBuilder
     private func dueDateMenuItems(for todoId: String) -> some View {
-        Button("Due Today (18:00)") {
+        Button("todo.due.today18".localized) {
             let target = TodoPluginState.dueTodayAt18()
             state.setDueDate(id: todoId, date: target)
             if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
@@ -378,7 +378,7 @@ public struct TodoDrawerView: View {
             }
             SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
         }
-        Button("Due Tomorrow (09:00)") {
+        Button("todo.due.tomorrow09".localized) {
             let target = TodoPluginState.dueTomorrowAt09()
             state.setDueDate(id: todoId, date: target)
             if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
@@ -387,7 +387,7 @@ public struct TodoDrawerView: View {
             SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
         }
         Divider()
-        Button("Clear Due Date") {
+        Button("todo.due.clear".localized) {
             state.setDueDate(id: todoId, date: nil)
             if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
                 store._todos[idx].dueDate = nil

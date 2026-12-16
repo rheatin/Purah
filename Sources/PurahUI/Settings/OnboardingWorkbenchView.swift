@@ -35,7 +35,7 @@ public struct OnboardingWorkbenchView: View {
     @State private var liveHoverCharge: CGFloat = 0.0
     @State private var livePushCharge: CGFloat = 0.0
     @State private var isMistouchBlockedAlert: Bool = false
-    @State private var meterStatusText: String = "已加载你的默认参数 (80ms 极速悬停 · 24px 阻尼 · 180ms 宽限期) · 移至边缘或点击测试"
+    @State private var meterStatusText: String = ""
     @State private var chargeTimer: Timer? = nil
     @State private var showBothParameterMeters: Bool = false
 
@@ -124,7 +124,7 @@ public struct OnboardingWorkbenchView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 8.5))
-                    Text("跳过全部")
+                    Text("onboarding.wb.skipAll".localized)
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                 }
                 .foregroundColor(tokens.hudSecondaryInk)
@@ -207,7 +207,7 @@ public struct OnboardingWorkbenchView: View {
         )
     }
 
-    // MARK: - Act 1: 边缘唤醒破冰 (Feel the Edge)
+    // MARK: - Act 1: Feel the Edge
 
     private var act1FeelTheEdgeBody: some View {
         let isDone = store.onboardingDidTriggerEdgeDrawer
@@ -222,10 +222,10 @@ public struct OnboardingWorkbenchView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isDone ? "太棒了！你已成功唤醒边缘抽屉" : "去碰一下屏幕最左或最右侧的彩色轨道条")
+                    Text(isDone ? "onboarding.wb.act1.bannerDone".localized : "onboarding.wb.act1.bannerPrompt".localized)
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
                         .foregroundColor(isDone ? tokens.successAccent : tokens.hudPrimaryInk)
-                    Text("轨道条有多长，滑出的抽屉就有多高。将鼠标移至左右边缘触发，下方 Meter 会实时显示蓄力进度与当前手感参数。")
+                    Text("onboarding.wb.act1.bannerDesc".localized)
                         .font(.system(size: 9.5, design: .rounded))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
@@ -239,7 +239,7 @@ public struct OnboardingWorkbenchView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "play.fill")
                             .font(.system(size: 8.5))
-                        Text("演示蓄力唤醒")
+                        Text("onboarding.wb.act1.demoCharge".localized)
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(palette.primaryAccent)
@@ -263,8 +263,8 @@ public struct OnboardingWorkbenchView: View {
             // Trigger Mode Selector Cards
             HStack(spacing: 8) {
                 modeCard(
-                    title: "悬停唤醒 (\(Int(store.customInitialDwellMs))ms)",
-                    desc: "光标贴边停留 \(Int(store.customInitialDwellMs))ms 即滑出，适合触控板与轻快操作",
+                    title: String(format: "onboarding.wb.act1.hoverTitle".localized, Int(store.customInitialDwellMs)),
+                    desc: String(format: "onboarding.wb.act1.hoverDesc".localized, Int(store.customInitialDwellMs)),
                     icon: "timer",
                     isSelected: store.edgeTriggerMode == .hoverDwell
                 ) {
@@ -283,8 +283,8 @@ public struct OnboardingWorkbenchView: View {
                 }
 
                 modeCard(
-                    title: "轻推突破防误触 (\(Int(store.customPushResistanceBarrier))px)",
-                    desc: "向屏幕外侧继续轻推突破物理阻力墙才展开，彻底杜绝边缘误触",
+                    title: String(format: "onboarding.wb.act1.pushTitle".localized, Int(store.customPushResistanceBarrier)),
+                    desc: "onboarding.wb.act1.pushDesc".localized,
                     icon: "shield.lefthalf.filled",
                     isSelected: store.edgeTriggerMode == .pushForce
                 ) {
@@ -329,12 +329,12 @@ public struct OnboardingWorkbenchView: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(isSelected ? palette.primaryAccent : .secondary)
+                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundColor(isSelected ? .white : .secondary)
+                        .foregroundColor(isSelected ? tokens.hudPrimaryInk : tokens.hudSecondaryInk)
                     Text(desc)
                         .font(.system(size: 9, design: .rounded))
                         .foregroundColor(tokens.hudSecondaryInk)
@@ -387,7 +387,7 @@ public struct OnboardingWorkbenchView: View {
             return meterStatusText
         }
         if store.onboardingGateState == .suppressedFling {
-            return "[防误触拦截生效] 检测到贴边高速划过 (\(store.onboardingGateCurrentValue) pt/s)，已自动屏蔽"
+            return String(format: "onboarding.wb.act1.statusFlingBlocked".localized, store.onboardingGateCurrentValue)
         }
         if isMistouchBlockedAlert && store.activeDrawerPodId == nil && store.onboardingGateState == .idle {
             return meterStatusText
@@ -395,28 +395,36 @@ public struct OnboardingWorkbenchView: View {
         if let openPodId = store.activeDrawerPodId ?? store.activePod?.id,
            let pod = store.pods.first(where: { $0.id == openPodId }) {
             let modeDesc = (store.edgeTriggerMode == .hoverDwell)
-                ? "\(Int(store.customInitialDwellMs))ms 悬停达标"
-                : "\(Int(store.customPushResistanceBarrier))px 推压突破"
-            return "已唤醒『\(pod.name)』(\(modeDesc) · 100%) — 移开光标即自动收起"
+                ? String(format: "onboarding.wb.act1.modeHoverReached".localized, Int(store.customInitialDwellMs))
+                : String(format: "onboarding.wb.act1.modePushBroken".localized, Int(store.customPushResistanceBarrier))
+            return String(format: "onboarding.wb.act1.statusOpenedPod".localized, pod.name, modeDesc)
         }
         switch store.onboardingGateState {
         case .dwelling:
             let pct = Int(min(max(store.onboardingGateProgress, 0.0), 1.0) * 100)
             let target = max(store.onboardingGateTargetValue, Int(store.customInitialDwellMs))
-            return "正在边缘悬停蓄力：\(store.onboardingGateCurrentValue) / \(target) ms (\(pct)%)"
+            return String(format: "onboarding.wb.act1.statusDwelling".localized, store.onboardingGateCurrentValue, target, pct)
         case .pushing:
             let pct = Int(min(max(store.onboardingGateProgress, 0.0), 1.0) * 100)
             let target = max(store.onboardingGateTargetValue, Int(store.customPushResistanceBarrier))
-            return "正在推压边缘阻力墙：\(store.onboardingGateCurrentValue) / \(target) px (\(pct)%)"
+            return String(format: "onboarding.wb.act1.statusPushing".localized, store.onboardingGateCurrentValue, target, pct)
         case .opened:
-            return "达到触发阈值 (100%)，边缘抽屉已解锁滑出"
+            return "onboarding.wb.act1.statusThresholdReached".localized
         case .suppressedFling:
-            return "[防误触拦截生效] 检测到贴边高速划过 (\(store.onboardingGateCurrentValue) pt/s)，已自动屏蔽"
+            return String(format: "onboarding.wb.act1.statusFlingBlocked".localized, store.onboardingGateCurrentValue)
         case .idle:
             if store.edgeTriggerMode == .hoverDwell {
-                return "已就绪 (\(Int(store.customInitialDwellMs))ms 悬停唤醒 · \(Int(store.customExitGraceMs))ms 宽限期) · 请将光标移至左右屏幕边缘触发"
+                return String(
+                    format: "onboarding.wb.act1.statusReadyHover".localized,
+                    Int(store.customInitialDwellMs),
+                    Int(store.customExitGraceMs)
+                )
             } else {
-                return "已就绪 (\(Int(store.customPushResistanceBarrier))px 轻推防误触 · \(Int(store.customExitGraceMs))ms 宽限期) · 请在屏幕边缘向外轻推触发"
+                return String(
+                    format: "onboarding.wb.act1.statusReadyPush".localized,
+                    Int(store.customPushResistanceBarrier),
+                    Int(store.customExitGraceMs)
+                )
             }
         }
     }
@@ -436,7 +444,7 @@ public struct OnboardingWorkbenchView: View {
                         .fill(chargeColor)
                         .frame(width: 6, height: 6)
 
-                    Text("实时触发蓄力 Meter")
+                    Text("onboarding.wb.act1.meterTitle".localized)
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         .foregroundColor(tokens.hudPrimaryInk)
 
@@ -458,7 +466,7 @@ public struct OnboardingWorkbenchView: View {
                         HStack(spacing: 3) {
                             Image(systemName: "hand.raised.slash.fill")
                                 .font(.system(size: 8))
-                            Text("模拟甩鼠误触拦截")
+                            Text("onboarding.wb.act1.simulateFlick".localized)
                                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         }
                         .foregroundColor(tokens.warningAccent)
@@ -478,7 +486,7 @@ public struct OnboardingWorkbenchView: View {
                         HStack(spacing: 3) {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 8))
-                            Text(showBothParameterMeters ? "仅看当前模式表盘 ▴" : "同时对比双表盘 ▾")
+                            Text(showBothParameterMeters ? "onboarding.wb.act1.singleMeter".localized : "onboarding.wb.act1.dualMeters".localized)
                                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         }
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
@@ -519,7 +527,7 @@ public struct OnboardingWorkbenchView: View {
                             HStack(spacing: 3) {
                                 Image(systemName: activeCharge >= 1.0 ? "lock.open.fill" : "lock.fill")
                                     .font(.system(size: 7))
-                                Text(activeCharge >= 1.0 ? "已展开 (100%)" : "触发线 100%")
+                                Text(activeCharge >= 1.0 ? "onboarding.wb.act1.ledOpened".localized : "onboarding.wb.act1.ledThreshold".localized)
                                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                             }
                             .foregroundColor(activeCharge >= 1.0 ? tokens.successAccent : tokens.hudPrimaryInk.opacity(0.55))
@@ -561,10 +569,10 @@ public struct OnboardingWorkbenchView: View {
     private var hoverTimeMeterCard: some View {
         let norm = CGFloat((store.customInitialDwellMs - 50.0) / 350.0)
         let speedLabel: String = {
-            if store.customInitialDwellMs <= 90 { return "极速响应" }
-            if store.customInitialDwellMs <= 180 { return "黄金均衡" }
-            if store.customInitialDwellMs <= 280 { return "沉稳防抖" }
-            return "强力防误触"
+            if store.customInitialDwellMs <= 90 { return "onboarding.wb.act1.hoverSpeedInstant".localized }
+            if store.customInitialDwellMs <= 180 { return "onboarding.wb.act1.hoverSpeedBalanced".localized }
+            if store.customInitialDwellMs <= 280 { return "onboarding.wb.act1.hoverSpeedSteady".localized }
+            return "onboarding.wb.act1.hoverSpeedGuarded".localized
         }()
 
         return VStack(alignment: .leading, spacing: 5) {
@@ -573,7 +581,7 @@ public struct OnboardingWorkbenchView: View {
                     Image(systemName: "timer")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundColor(palette.primaryAccent)
-                    Text("Hover 悬停时间 Meter")
+                    Text("onboarding.wb.act1.hoverMeterTitle".localized)
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         .foregroundColor(tokens.hudPrimaryInk)
                 }
@@ -608,7 +616,7 @@ public struct OnboardingWorkbenchView: View {
                         RoundedRectangle(cornerRadius: 3)
                             .fill(
                                 LinearGradient(
-                                    colors: [palette.primaryAccent, .green],
+                                    colors: [palette.primaryAccent, tokens.successAccent],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
@@ -637,11 +645,16 @@ public struct OnboardingWorkbenchView: View {
                 ), in: 50...400, step: 10)
                 .controlSize(.mini)
                 .tint(palette.primaryAccent)
-                .accessibilityLabel("Hover 悬停时间")
+                .accessibilityLabel("onboarding.wb.act1.hoverA11y".localized)
             }
 
             HStack(spacing: 3) {
-                ForEach([(80.0, "80ms 极速"), (150.0, "150ms 推荐"), (240.0, "240ms 稳健"), (360.0, "360ms 防抖")], id: \.0) { val, label in
+                ForEach([
+                    (80.0, "onboarding.wb.act1.hoverPreset80".localized),
+                    (150.0, "onboarding.wb.act1.hoverPreset150".localized),
+                    (240.0, "onboarding.wb.act1.hoverPreset240".localized),
+                    (360.0, "onboarding.wb.act1.hoverPreset360".localized)
+                ], id: \.0) { val, label in
                     let isCurrent = abs(store.customInitialDwellMs - val) < 15
                     Button {
                         withAnimation(PurahMotionPolicy.surface) {
@@ -681,10 +694,10 @@ public struct OnboardingWorkbenchView: View {
     private var antiMistouchMeterCard: some View {
         let norm = CGFloat((store.customPushResistanceBarrier - 16.0) / 56.0)
         let armorLabel: String = {
-            if store.customPushResistanceBarrier <= 22 { return "轻触级" }
-            if store.customPushResistanceBarrier <= 40 { return "标准阻尼" }
-            if store.customPushResistanceBarrier <= 56 { return "强防误触" }
-            return "重装锁定"
+            if store.customPushResistanceBarrier <= 22 { return "onboarding.wb.act1.pushArmorLight".localized }
+            if store.customPushResistanceBarrier <= 40 { return "onboarding.wb.act1.pushArmorStandard".localized }
+            if store.customPushResistanceBarrier <= 56 { return "onboarding.wb.act1.pushArmorStrong".localized }
+            return "onboarding.wb.act1.pushArmorHeavy".localized
         }()
 
         return VStack(alignment: .leading, spacing: 5) {
@@ -713,7 +726,7 @@ public struct OnboardingWorkbenchView: View {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundColor(tokens.warningAccent)
-                Text("防误触阻力墙 Meter")
+                Text("onboarding.wb.act1.pushMeterTitle".localized)
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     .foregroundColor(tokens.hudPrimaryInk)
             }
@@ -775,16 +788,16 @@ public struct OnboardingWorkbenchView: View {
             ), in: 16...72, step: 4)
             .controlSize(.mini)
             .tint(tokens.warningAccent)
-            .accessibilityLabel("防误触阻力墙")
+            .accessibilityLabel("onboarding.wb.act1.pushA11y".localized)
         }
     }
 
     private var antiMistouchPresetRow: some View {
         let presets: [(Double, String)] = [
-            (20.0, "20px 轻柔"),
-            (24.0, "24px 默认"),
-            (36.0, "36px 推荐"),
-            (52.0, "52px 强阻")
+            (20.0, "onboarding.wb.act1.pushPreset20".localized),
+            (24.0, "onboarding.wb.act1.pushPreset24".localized),
+            (36.0, "onboarding.wb.act1.pushPreset36".localized),
+            (52.0, "onboarding.wb.act1.pushPreset52".localized)
         ]
         return HStack(spacing: 3) {
             ForEach(presets, id: \.0) { val, label in
@@ -824,8 +837,8 @@ public struct OnboardingWorkbenchView: View {
         let increment = CGFloat(stepMs / totalMs)
 
         meterStatusText = (store.edgeTriggerMode == .hoverDwell)
-            ? "正在边缘悬停蓄力 (0 / \(Int(totalMs)) ms)…"
-            : "正在推压边缘阻力墙 (0 / \(Int(store.customPushResistanceBarrier)) px)…"
+            ? String(format: "onboarding.wb.act1.demoHoverStart".localized, Int(totalMs))
+            : String(format: "onboarding.wb.act1.demoPushStart".localized, Int(store.customPushResistanceBarrier))
 
         chargeTimer = Timer.scheduledTimer(withTimeInterval: stepMs / 1000.0, repeats: true) { timer in
             Task { @MainActor in
@@ -834,11 +847,11 @@ public struct OnboardingWorkbenchView: View {
                 self.livePushCharge = next
                 if next < 1.0 {
                     let elapsed = Int(Double(next) * totalMs)
-                    self.meterStatusText = "蓄力中：\(elapsed) / \(Int(totalMs)) ms (\(Int(next * 100))%)"
+                    self.meterStatusText = String(format: "onboarding.wb.act1.demoCharging".localized, elapsed, Int(totalMs), Int(next * 100))
                 } else {
                     self.chargeTimer?.invalidate()
                     self.chargeTimer = nil
-                    self.meterStatusText = "达到阈值，抽屉已解锁滑出"
+                    self.meterStatusText = "onboarding.wb.act1.demoUnlocked".localized
                     withAnimation(PurahMotionPolicy.drawerEntrance) {
                         self.store.onboardingDidTriggerEdgeDrawer = true
                         if let firstRight = self.store.pods.first(where: { $0.edge == .right && $0.isEnabled }) {
@@ -857,10 +870,10 @@ public struct OnboardingWorkbenchView: View {
         isMistouchBlockedAlert = true
         liveHoverCharge = 0.20
         livePushCharge = 0.25
-        meterStatusText = "[防误触拦截生效] 检测到快速甩动光标，驻留不足 \(Int(store.customInitialDwellMs))ms，已自动屏蔽"
+        meterStatusText = String(format: "onboarding.wb.act1.demoFlickBlocked".localized, Int(store.customInitialDwellMs))
     }
 
-    // MARK: - Act 2: 预设与位置调整 (Presets & Progressive 3-Column Position/Height Workbench)
+    // MARK: - Act 2: Presets & Progressive 3-Column Position/Height Workbench
 
     private var act2PickOrCustomRigBody: some View {
         let showFullWorkbench = (selectedRigMode == .custom) || isCustomWorkbenchExpanded
@@ -879,7 +892,7 @@ public struct OnboardingWorkbenchView: View {
                     Image(systemName: "slider.vertical.3")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundColor(palette.primaryAccent)
-                    Text("三栏位置与高矮工作台：点击上下箭头调整顺序，点击百分比调节高度，点击切换按钮调整左右归属")
+                    Text("onboarding.wb.act2.workbenchHeader".localized)
                         .font(.system(size: 9, weight: .medium, design: .rounded))
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.82))
                     Spacer()
@@ -890,7 +903,7 @@ public struct OnboardingWorkbenchView: View {
                                 store.triggerControlHaptic(.alignment)
                             }
                         } label: {
-                            Text("收起三栏工作台 ▴")
+                            Text("onboarding.wb.act2.collapseWorkbench".localized)
                                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                                 .foregroundColor(tokens.hudSecondaryInk)
                                 .padding(.horizontal, 7)
@@ -905,13 +918,13 @@ public struct OnboardingWorkbenchView: View {
                 // 3-Column Position & Height Workbench
                 HStack(alignment: .top, spacing: 7) {
                     // Column 1: Left Rail
-                    railColumnView(title: "◀ 左轨位置顺序 (上→下)", accent: palette.primaryAccent, edge: .left)
+                    railColumnView(title: "onboarding.wb.act2.leftRailOrder".localized, accent: palette.primaryAccent, edge: .left)
 
                     // Column 2: Unmounted Library
                     unmountedLibraryColumn
 
                     // Column 3: Right Rail
-                    railColumnView(title: "右轨位置顺序 (上→下) ▶", accent: palette.secondaryAccent, edge: .right)
+                    railColumnView(title: "onboarding.wb.act2.rightRailOrder".localized, accent: palette.secondaryAccent, edge: .right)
                 }
             } else {
                 // Clean, Scannable Left/Right Summary Preview + One-Click Expand Workbench Button
@@ -928,8 +941,8 @@ public struct OnboardingWorkbenchView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                compactRailPreviewBox(title: "◀ 左侧屏幕边缘 (从上到下 \(leftPods.count) 个模块)", pods: leftPods, accent: palette.primaryAccent)
-                compactRailPreviewBox(title: "右侧屏幕边缘 (从上到下 \(rightPods.count) 个模块) ▶", pods: rightPods, accent: palette.secondaryAccent)
+                compactRailPreviewBox(title: String(format: "onboarding.wb.act2.leftSummaryTitle".localized, leftPods.count), pods: leftPods, accent: palette.primaryAccent)
+                compactRailPreviewBox(title: String(format: "onboarding.wb.act2.rightSummaryTitle".localized, rightPods.count), pods: rightPods, accent: palette.secondaryAccent)
             }
 
             HStack {
@@ -937,7 +950,7 @@ public struct OnboardingWorkbenchView: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 9.5))
                         .foregroundColor(palette.primaryAccent)
-                    Text("想要调整某个插件的上下顺序、高矮比例，或增删模块？")
+                    Text("onboarding.wb.act2.customizePrompt".localized)
                         .font(.system(size: 9.5, design: .rounded))
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
@@ -953,7 +966,7 @@ public struct OnboardingWorkbenchView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 9.5, weight: .bold))
-                        Text("展开三栏工作台：调整位置与高矮")
+                        Text("onboarding.wb.act2.expandWorkbench".localized)
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
@@ -1003,10 +1016,10 @@ public struct OnboardingWorkbenchView: View {
         let accentColor: Color = {
             switch preset {
             case .starter: return palette.primaryAccent
-            case .developer: return Color(red: 0.32, green: 0.62, blue: 0.98)
-            case .creator: return Color(red: 0.98, green: 0.52, blue: 0.24)
-            case .minimal: return Color(red: 0.35, green: 0.88, blue: 0.62)
-            case .custom: return Color(red: 0.85, green: 0.45, blue: 0.98)
+            case .developer: return tokens.primaryAccent
+            case .creator: return tokens.warningAccent
+            case .minimal: return tokens.successAccent
+            case .custom: return palette.secondaryAccent
             }
         }()
 
@@ -1015,10 +1028,10 @@ public struct OnboardingWorkbenchView: View {
                 selectedRigMode = preset
                 if preset == .custom {
                     isCustomWorkbenchExpanded = true
-                    positionActionFeedback = "已展开自由自定义工作台，可按需调整每个插件的上下顺序、高矮与左右归属"
+                    positionActionFeedback = "onboarding.wb.act2.feedbackCustom".localized
                 } else {
                     store.applyOnboardingRigPreset(preset)
-                    positionActionFeedback = "已套用「\(preset.title)」预设"
+                    positionActionFeedback = String(format: "onboarding.wb.act2.feedbackPreset".localized, preset.title)
                 }
                 store.triggerControlHaptic(.alignment)
             }
@@ -1066,13 +1079,13 @@ public struct OnboardingWorkbenchView: View {
                     .font(.system(size: 9, weight: .bold, design: .rounded))
                     .foregroundColor(accent)
                 Spacer()
-                Text("换位 · 调节高度")
+                Text("onboarding.wb.act2.columnHint".localized)
                     .font(.system(size: 8, design: .rounded))
                     .foregroundColor(tokens.hudSecondaryInk)
             }
 
             if railPods.isEmpty {
-                Text("空轨道（从中间点 +左轨 / +右轨 添加）")
+                Text("onboarding.wb.act2.emptyRail".localized)
                     .font(.system(size: 9, design: .rounded))
                     .foregroundColor(tokens.hudSecondaryInk)
                     .frame(maxWidth: .infinity, minHeight: 80)
@@ -1092,13 +1105,18 @@ public struct OnboardingWorkbenchView: View {
     }
 
     private func mountedRow(pod: SlotPod, index: Int, totalCount: Int, accent: Color) -> some View {
-        let podColor = palette.podColor(for: pod.id, store: store)
-        let zoneLabel: String = (index == 0) ? "顶部" : (index == totalCount - 1 && totalCount > 2 ? "底部" : "顺手区")
+        let podColor = palette.podInkColor(for: pod.id, store: store, colorScheme: colorScheme)
+        let isTop = (index == 0)
+        let isBottom = (index == totalCount - 1 && totalCount > 2)
+        let isReachableZone = !isTop && !isBottom
+        let zoneLabel: String = isTop
+            ? "onboarding.wb.act2.zoneTop".localized
+            : (isBottom ? "onboarding.wb.act2.zoneBottom".localized : "onboarding.wb.act2.zoneReach".localized)
 
         return HStack(spacing: 3) {
             Text(zoneLabel)
                 .font(.system(size: 7.5, weight: .bold, design: .rounded))
-                .foregroundColor(zoneLabel == "顺手区" ? .yellow : .secondary)
+                .foregroundColor(isReachableZone ? tokens.warningAccent : tokens.hudSecondaryInk)
                 .frame(width: 28, alignment: .leading)
 
             Image(systemName: pod.systemIcon)
@@ -1117,40 +1135,40 @@ public struct OnboardingWorkbenchView: View {
                 withAnimation(PurahMotionPolicy.surface) {
                     selectedRigMode = .custom
                     store.movePodInOrder(id: pod.id, direction: -1)
-                    positionActionFeedback = "已将「\(pod.name)」上移"
+                    positionActionFeedback = String(format: "onboarding.wb.act2.feedbackMoveUp".localized, pod.name)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(index > 0 ? .white : .secondary.opacity(0.25))
+                    .foregroundColor(index > 0 ? tokens.hudPrimaryInk : tokens.hudSecondaryInk.opacity(0.35))
                     .frame(width: 15, height: 15)
                     .background(index > 0 ? tokens.controlElevatedFill : tokens.controlFill)
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
             .disabled(index == 0)
-            .help("上移位置")
+            .help("onboarding.wb.act2.helpMoveUp".localized)
 
             // Reorder Down
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
                     selectedRigMode = .custom
                     store.movePodInOrder(id: pod.id, direction: 1)
-                    positionActionFeedback = "已将「\(pod.name)」下移"
+                    positionActionFeedback = String(format: "onboarding.wb.act2.feedbackMoveDown".localized, pod.name)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
                 Image(systemName: "arrow.down")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(index < totalCount - 1 ? .white : .secondary.opacity(0.25))
+                    .foregroundColor(index < totalCount - 1 ? tokens.hudPrimaryInk : tokens.hudSecondaryInk.opacity(0.35))
                     .frame(width: 15, height: 15)
                     .background(index < totalCount - 1 ? tokens.controlElevatedFill : tokens.controlFill)
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
             .disabled(index >= totalCount - 1)
-            .help("下移位置")
+            .help("onboarding.wb.act2.helpMoveDown".localized)
 
             // Height Stretch Badge (- / +)
             Button {
@@ -1158,7 +1176,8 @@ public struct OnboardingWorkbenchView: View {
                     selectedRigMode = .custom
                     let delta = (pod.range.length >= 0.32) ? -0.08 : 0.06
                     store.adjustPodLength(id: pod.id, delta: delta)
-                    positionActionFeedback = "已调整「\(pod.name)」高度占比为 \(Int(pod.range.length * 100))%"
+                    let updatedLength = store.pods.first(where: { $0.id == pod.id })?.range.length ?? pod.range.length
+                    positionActionFeedback = String(format: "onboarding.wb.act2.feedbackHeight".localized, pod.name, Int(updatedLength * 100))
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
@@ -1171,14 +1190,14 @@ public struct OnboardingWorkbenchView: View {
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
-            .help("点击调节高度占比（轨道多长 = 弹出的抽屉多高）")
+            .help("onboarding.wb.act2.helpHeight".localized)
 
             // Flip Left <-> Right Edge
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
                     selectedRigMode = .custom
                     store.flipPodEdge(id: pod.id)
-                    positionActionFeedback = "已将「\(pod.name)」换至另一侧轨道"
+                    positionActionFeedback = String(format: "onboarding.wb.act2.feedbackFlip".localized, pod.name)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
@@ -1190,14 +1209,14 @@ public struct OnboardingWorkbenchView: View {
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
-            .help("切换至另一侧屏幕边缘")
+            .help("onboarding.wb.act2.helpFlip".localized)
 
             // Unmount
             Button {
                 withAnimation(PurahMotionPolicy.surface) {
                     selectedRigMode = .custom
                     store.unmountPod(id: pod.id)
-                    positionActionFeedback = "已收起「\(pod.name)」至待命库"
+                    positionActionFeedback = String(format: "onboarding.wb.act2.feedbackUnmount".localized, pod.name)
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
@@ -1209,7 +1228,7 @@ public struct OnboardingWorkbenchView: View {
                     .cornerRadius(3)
             }
             .buttonStyle(.plain)
-            .help("暂不启用此模块")
+            .help("onboarding.wb.act2.helpUnmount".localized)
         }
         .padding(.horizontal, 5)
         .padding(.vertical, 3.5)
@@ -1227,7 +1246,7 @@ public struct OnboardingWorkbenchView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "tray.full.fill")
                         .font(.system(size: 9, weight: .bold))
-                    Text("待命模块库")
+                    Text("onboarding.wb.act2.libraryTitle".localized)
                         .font(.system(size: 9, weight: .bold, design: .rounded))
                 }
                 .foregroundColor(tokens.hudSecondaryInk)
@@ -1235,14 +1254,14 @@ public struct OnboardingWorkbenchView: View {
                 Button {
                     withAnimation(PurahMotionPolicy.surface) {
                         store.autoLayoutAll()
-                        positionActionFeedback = "已执行人体工学智能排布"
+                        positionActionFeedback = "onboarding.wb.act2.feedbackAutoLayout".localized
                         store.triggerControlHaptic(.alignment)
                     }
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "wand.and.stars")
                             .font(.system(size: 8, weight: .bold))
-                        Text("智能排布")
+                        Text("onboarding.wb.act2.autoLayout".localized)
                             .font(.system(size: 8, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(tokens.warningAccent)
@@ -1251,13 +1270,13 @@ public struct OnboardingWorkbenchView: View {
             }
 
             if unmounted.isEmpty {
-                Text("全部模块已挂载至两侧轨道")
+                Text("onboarding.wb.act2.allMounted".localized)
                     .font(.system(size: 9, design: .rounded))
                     .foregroundColor(tokens.successAccent)
                     .frame(maxWidth: .infinity, minHeight: 70)
             } else {
                 ForEach(unmounted) { pod in
-                    let podColor = palette.podColor(for: pod.id, store: store)
+                    let podColor = palette.podInkColor(for: pod.id, store: store, colorScheme: colorScheme)
                     HStack(spacing: 4) {
                         Image(systemName: pod.systemIcon)
                             .font(.system(size: 8.5, weight: .bold))
@@ -1271,11 +1290,11 @@ public struct OnboardingWorkbenchView: View {
                             withAnimation(PurahMotionPolicy.surface) {
                                 selectedRigMode = .custom
                                 store.mountPod(id: pod.id, to: .left)
-                                positionActionFeedback = "已将「\(pod.name)」挂载至左轨"
+                                positionActionFeedback = String(format: "onboarding.wb.act2.feedbackMountLeft".localized, pod.name)
                                 store.triggerControlHaptic(.alignment)
                             }
                         } label: {
-                            Text("+左轨")
+                            Text("onboarding.wb.act2.addLeft".localized)
                                 .font(.system(size: 8, weight: .bold, design: .rounded))
                                 .foregroundColor(palette.primaryAccent)
                                 .padding(.horizontal, 4)
@@ -1289,11 +1308,11 @@ public struct OnboardingWorkbenchView: View {
                             withAnimation(PurahMotionPolicy.surface) {
                                 selectedRigMode = .custom
                                 store.mountPod(id: pod.id, to: .right)
-                                positionActionFeedback = "已将「\(pod.name)」挂载至右轨"
+                                positionActionFeedback = String(format: "onboarding.wb.act2.feedbackMountRight".localized, pod.name)
                                 store.triggerControlHaptic(.alignment)
                             }
                         } label: {
-                            Text("+右轨")
+                            Text("onboarding.wb.act2.addRight".localized)
                                 .font(.system(size: 8, weight: .bold, design: .rounded))
                                 .foregroundColor(tokens.warningAccent)
                                 .padding(.horizontal, 4)
@@ -1318,7 +1337,7 @@ public struct OnboardingWorkbenchView: View {
         )
     }
 
-    // MARK: - Act 3: 进阶空间技巧 (5 Core Spatial Mechanics)
+    // MARK: - Act 3: 5 Core Spatial Mechanics
 
     private enum GrammarTab: String, CaseIterable, Identifiable {
         case positionResize = "positionResize"
@@ -1329,23 +1348,25 @@ public struct OnboardingWorkbenchView: View {
 
         var id: String { rawValue }
 
+        @MainActor
         var title: String {
             switch self {
-            case .positionResize: return "1. 位置与高矮"
-            case .decompose: return "2. 独立胶囊 (分解)"
-            case .stack: return "3. 共享抽屉 (堆叠)"
-            case .pages: return "4. 多页翻页"
-            case .breathing: return "5. 自动伸缩 (呼吸)"
+            case .positionResize: return "onboarding.wb.act3.pos.title".localized
+            case .decompose: return "onboarding.wb.act3.decomp.title".localized
+            case .stack: return "onboarding.wb.act3.stack.title".localized
+            case .pages: return "onboarding.wb.act3.pages.title".localized
+            case .breathing: return "onboarding.wb.act3.breath.title".localized
             }
         }
 
+        @MainActor
         var badge: String {
             switch self {
-            case .positionResize: return "上下换位 · 轨长=抽屉高"
-            case .decompose: return "多项内容独立秒开"
-            case .stack: return "多插件合一省空间"
-            case .pages: return "上下传送门切页"
-            case .breathing: return "平时收拢 · 悬停舒展"
+            case .positionResize: return "onboarding.wb.act3.pos.badge".localized
+            case .decompose: return "onboarding.wb.act3.decomp.badge".localized
+            case .stack: return "onboarding.wb.act3.stack.badge".localized
+            case .pages: return "onboarding.wb.act3.pages.badge".localized
+            case .breathing: return "onboarding.wb.act3.breath.badge".localized
             }
         }
 
@@ -1359,18 +1380,14 @@ public struct OnboardingWorkbenchView: View {
             }
         }
 
+        @MainActor
         var guideText: String {
             switch self {
-            case .positionResize:
-                return "【位置与等高法则】你既可以在两侧轨道上直接上下拖拽换位、拖拽底边拉长高度，也可点击右侧按钮体验：拉长轨道条 = 同步拉高弹出的抽屉！"
-            case .decompose:
-                return "【独立胶囊 (分解)】看左侧的『Vitals 硬件遥测』：开启分解后，一条长轨裂变为 CPU、内存、网络独立胶囊，悬停哪枚就单独滑出哪枚！"
-            case .stack:
-                return "【共享抽屉 (堆叠)】你的默认布局已内置三组黄金堆叠（左轨『暂存+剪贴+便签』、右顶『日历+待办』、右底『终端+音乐+脚本』），共享同一个抽屉并通过顶部 Tab 秒切！"
-            case .pages:
-                return "【多页翻页】当单侧插件较多时，轨道上下两端会出现『▲ 1/2 ▼ 翻页传送门』，悬停或点击即可切换到第 2 页轨道！"
-            case .breathing:
-                return "【自动伸缩 (呼吸)】当一条轨道挂载了较多模块时，平时会自动收拢；鼠标滑过哪个模块，哪个模块就像手风琴一样原地舒展放大！"
+            case .positionResize: return "onboarding.wb.act3.pos.guide".localized
+            case .decompose: return "onboarding.wb.act3.decomp.guide".localized
+            case .stack: return "onboarding.wb.act3.stack.guide".localized
+            case .pages: return "onboarding.wb.act3.pages.guide".localized
+            case .breathing: return "onboarding.wb.act3.breath.guide".localized
             }
         }
     }
@@ -1468,7 +1485,7 @@ public struct OnboardingWorkbenchView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.up.and.down")
                             .font(.system(size: 8, weight: .bold))
-                        Text("换位演示")
+                        Text("onboarding.wb.act3.demoReorder".localized)
                             .font(.system(size: 9, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(tokens.warningAccent.highContrastInk)
@@ -1490,7 +1507,7 @@ public struct OnboardingWorkbenchView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.up.and.down.and.sparkles")
                             .font(.system(size: 8, weight: .bold))
-                        Text("拉高演示")
+                        Text("onboarding.wb.act3.demoResize".localized)
                             .font(.system(size: 9, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(tokens.warningAccent)
@@ -1510,7 +1527,7 @@ public struct OnboardingWorkbenchView: View {
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
-                Text(isVitalsDecomp ? "切换回：整条长轨 (Bar)" : "切换为：3枚独立胶囊 (Chips)")
+                Text(isVitalsDecomp ? "onboarding.wb.act3.toBar".localized : "onboarding.wb.act3.toChips".localized)
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     .foregroundColor(palette.secondaryAccent.highContrastInk)
                     .padding(.horizontal, 9)
@@ -1527,7 +1544,7 @@ public struct OnboardingWorkbenchView: View {
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
-                Text("演示左轨模块磁吸堆叠")
+                Text("onboarding.wb.act3.demoStack".localized)
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     .foregroundColor(tokens.warningAccent.highContrastInk)
                     .padding(.horizontal, 9)
@@ -1544,7 +1561,7 @@ public struct OnboardingWorkbenchView: View {
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
-                Text("翻转右轨页码 (当前 Page \(store.rightRailPage + 1))")
+                Text(String(format: "onboarding.wb.act3.demoFlipPage".localized, store.rightRailPage + 1))
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     .foregroundColor(palette.secondaryAccent.highContrastInk)
                     .padding(.horizontal, 9)
@@ -1561,7 +1578,7 @@ public struct OnboardingWorkbenchView: View {
                     store.triggerControlHaptic(.alignment)
                 }
             } label: {
-                Text(store.isDynamicBreathingEnabled ? "自动伸缩中 (点击关闭)" : "开启自动伸缩演示")
+                Text(store.isDynamicBreathingEnabled ? "onboarding.wb.act3.breathingOn".localized : "onboarding.wb.act3.breathingOff".localized)
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     .foregroundColor(tokens.successAccent.highContrastInk)
                     .padding(.horizontal, 9)
@@ -1591,7 +1608,7 @@ public struct OnboardingWorkbenchView: View {
         }
     }
 
-    // MARK: - Act 4: App 智能场景调度 (App-Aware Context Profiles - Non-Destructive Sandbox)
+    // MARK: - Act 4: App-Aware Context Profiles (Non-Destructive Sandbox)
 
     public enum OnboardingSimulatedApp: String, CaseIterable, Identifiable {
         case xcode = "xcode"
@@ -1600,11 +1617,12 @@ public struct OnboardingWorkbenchView: View {
 
         public var id: String { rawValue }
 
+        @MainActor
         public var appName: String {
             switch self {
-            case .xcode: return "Xcode / Cursor"
-            case .safari: return "Safari / Arc 浏览器"
-            case .figma: return "Figma / Apple Music"
+            case .xcode: return "onboarding.wb.act4.appXcode".localized
+            case .safari: return "onboarding.wb.act4.appSafari".localized
+            case .figma: return "onboarding.wb.act4.appFigma".localized
             }
         }
 
@@ -1616,19 +1634,21 @@ public struct OnboardingWorkbenchView: View {
             }
         }
 
+        @MainActor
         public var profileName: String {
             switch self {
-            case .xcode: return "Coding 极客场景"
-            case .safari: return "Research 收集场景"
-            case .figma: return "Creative 灵感场景"
+            case .xcode: return "onboarding.wb.act4.profileXcode".localized
+            case .safari: return "onboarding.wb.act4.profileSafari".localized
+            case .figma: return "onboarding.wb.act4.profileFigma".localized
             }
         }
 
+        @MainActor
         public var description: String {
             switch self {
-            case .xcode: return "自动挂载：左轨 [Vitals + Terminal + Scripts] · 右轨 [AI + Clipboard]"
-            case .safari: return "自动挂载：左轨 [Drop Shelf 暂存架 + Notes 便签] · 右轨 [AI 摘要 + Clipboard]"
-            case .figma: return "自动挂载：左轨 [Music 黑胶 + Drop Shelf] · 右轨 [Calendar 日程 + Todo 待办]"
+            case .xcode: return "onboarding.wb.act4.descXcode".localized
+            case .safari: return "onboarding.wb.act4.descSafari".localized
+            case .figma: return "onboarding.wb.act4.descFigma".localized
             }
         }
     }
@@ -1640,12 +1660,12 @@ public struct OnboardingWorkbenchView: View {
                     Image(systemName: "sparkles.tv.fill")
                         .foregroundColor(palette.primaryAccent)
                         .font(.system(size: 11))
-                    Text("点击下方模拟切换前台软件，在两侧轨道预览场景自动变身效果：")
+                    Text("onboarding.wb.act4.prompt".localized)
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundColor(tokens.hudPrimaryInk)
                 }
                 Spacer()
-                Toggle("开启随前台 App 自动切换", isOn: Binding(
+                Toggle("onboarding.wb.act4.toggleAutoSwitch".localized, isOn: Binding(
                     get: { store.isAppProfileSwitchingEnabled },
                     set: { val in
                         store.isAppProfileSwitchingEnabled = val
@@ -1665,7 +1685,7 @@ public struct OnboardingWorkbenchView: View {
                         withAnimation(PurahMotionPolicy.surface) {
                             simulatedFrontmostApp = app
                             applySimulatedAppProfile(app)
-                            appSwitchBannerText = "正在预览「\(app.profileName)」(离开此步将自动恢复默认布局)"
+                            appSwitchBannerText = String(format: "onboarding.wb.act4.previewBanner".localized, app.profileName)
                             store.triggerControlHaptic(.alignment)
                         }
                     } label: {
@@ -1687,7 +1707,7 @@ public struct OnboardingWorkbenchView: View {
                                     .clipShape(Capsule())
                             }
 
-                            Text("预览切到 \(app.appName)")
+                            Text(String(format: "onboarding.wb.act4.previewSwitchTo".localized, app.appName))
                                 .font(.system(size: 10.5, weight: .bold, design: .rounded))
                                 .foregroundColor(tokens.hudPrimaryInk)
 
@@ -1716,7 +1736,7 @@ public struct OnboardingWorkbenchView: View {
                 Image(systemName: "shield.checkered")
                     .font(.system(size: 9.5))
                     .foregroundColor(palette.primaryAccent)
-                Text("安全沙盒保障：上方场景仅为临时预览，不会覆盖你在第 2 步设好的默认布局；当你正在抽屉内输入时，后台切换 App 也不会打断你。")
+                Text("onboarding.wb.act4.sandboxNotice".localized)
                     .font(.system(size: 9, design: .rounded))
                     .foregroundColor(tokens.hudSecondaryInk)
 
@@ -1726,14 +1746,14 @@ public struct OnboardingWorkbenchView: View {
                     Button {
                         withAnimation(PurahMotionPolicy.surface) {
                             store.restoreUserLayoutSnapshotIfNeeded()
-                            appSwitchBannerText = "已恢复你在第 2 步设好的默认布局"
+                            appSwitchBannerText = "onboarding.wb.act4.restoredBanner".localized
                             store.triggerControlHaptic(.alignment)
                         }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.uturn.backward.circle.fill")
                                 .font(.system(size: 9))
-                            Text("立即恢复我的第 2 步布局")
+                            Text("onboarding.wb.act4.restoreButton".localized)
                                 .font(.system(size: 9, weight: .bold, design: .rounded))
                         }
                         .foregroundColor(tokens.successAccent.highContrastInk)
@@ -1790,7 +1810,7 @@ public struct OnboardingWorkbenchView: View {
         store.autoLayoutAll()
     }
 
-    // MARK: - Act 5: 按需权限连接 (Connect Permissions)
+    // MARK: - Act 5: Connect Permissions
 
     private struct PermissionDisplayItem: Identifiable {
         let permission: PluginPermission
@@ -1804,19 +1824,44 @@ public struct OnboardingWorkbenchView: View {
     private var activePermissionItems: [PermissionDisplayItem] {
         let enabledIds = Set(store.pods.compactMap { $0.isEnabled ? $0.id : nil })
         var items: [PermissionDisplayItem] = [
-            PermissionDisplayItem(permission: .fileSystem, name: "辅助功能与边缘阻力监测", icon: "hand.point.up.braille.fill", usedBy: "边缘轻推突破 (Push Force) 与全局快捷键")
+            PermissionDisplayItem(
+                permission: .fileSystem,
+                name: "onboarding.wb.act5.permAccessibility.name".localized,
+                icon: "hand.point.up.braille.fill",
+                usedBy: "onboarding.wb.act5.permAccessibility.usedBy".localized
+            )
         ]
         if enabledIds.contains("calendar") {
-            items.append(PermissionDisplayItem(permission: .calendar, name: "日历访问权限 (Calendar)", icon: "calendar.badge.clock", usedBy: "Calendar 边缘日程芯片与会议提醒"))
+            items.append(PermissionDisplayItem(
+                permission: .calendar,
+                name: "onboarding.wb.act5.permCalendar.name".localized,
+                icon: "calendar.badge.clock",
+                usedBy: "onboarding.wb.act5.permCalendar.usedBy".localized
+            ))
         }
         if enabledIds.contains("todo") {
-            items.append(PermissionDisplayItem(permission: .reminders, name: "提醒事项权限 (Reminders)", icon: "checklist.checked", usedBy: "Reminders 待办事项双向同步"))
+            items.append(PermissionDisplayItem(
+                permission: .reminders,
+                name: "onboarding.wb.act5.permReminders.name".localized,
+                icon: "checklist.checked",
+                usedBy: "onboarding.wb.act5.permReminders.usedBy".localized
+            ))
         }
         if enabledIds.contains("terminal") || enabledIds.contains("scripts") {
-            items.append(PermissionDisplayItem(permission: .shellExecution, name: "终端与自动化权限", icon: "terminal.fill", usedBy: "Terminal ?? 命令生成与 Script Runway 执行"))
+            items.append(PermissionDisplayItem(
+                permission: .shellExecution,
+                name: "onboarding.wb.act5.permAutomation.name".localized,
+                icon: "terminal.fill",
+                usedBy: "onboarding.wb.act5.permAutomation.usedBy".localized
+            ))
         }
         if enabledIds.contains("music") {
-            items.append(PermissionDisplayItem(permission: .appleMusic, name: "系统媒体播放控制", icon: "music.note.list", usedBy: "Music 黑胶唱片封面与实时音频波形"))
+            items.append(PermissionDisplayItem(
+                permission: .appleMusic,
+                name: "onboarding.wb.act5.permMedia.name".localized,
+                icon: "music.note.list",
+                usedBy: "onboarding.wb.act5.permMedia.usedBy".localized
+            ))
         }
         return items
     }
@@ -1865,7 +1910,7 @@ public struct OnboardingWorkbenchView: View {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 9, weight: .bold))
                             }
-                            Text(isGranted ? "已授权" : "授权")
+                            Text(isGranted ? "onboarding.wb.act5.granted".localized : "onboarding.wb.act5.grant".localized)
                                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         }
                         .foregroundColor(isGranted ? tokens.successAccent : palette.primaryAccent.highContrastInk)
@@ -1896,7 +1941,7 @@ public struct OnboardingWorkbenchView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 8.5, weight: .bold))
-                        Text("上一步")
+                        Text("onboarding.back".localized)
                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     }
                     .foregroundColor(tokens.hudPrimaryInk)
@@ -1917,7 +1962,7 @@ public struct OnboardingWorkbenchView: View {
                         store.triggerControlHaptic(.alignment)
                     }
                 } label: {
-                    Text("跳过此步")
+                    Text("onboarding.wb.skipStep".localized)
                         .font(.system(size: 10, weight: .medium, design: .rounded))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .padding(.horizontal, 9)
@@ -1934,7 +1979,7 @@ public struct OnboardingWorkbenchView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("下一步")
+                        Text("onboarding.nextStep".localized)
                             .font(.system(size: 10.5, weight: .bold, design: .rounded))
                         Image(systemName: "chevron.right")
                             .font(.system(size: 8.5, weight: .bold))
@@ -1954,7 +1999,7 @@ public struct OnboardingWorkbenchView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 10, weight: .bold))
-                        Text("完成引导，开启 Purah")
+                        Text("onboarding.finish".localized)
                             .font(.system(size: 11, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(tokens.successAccent.highContrastInk)
@@ -1979,14 +2024,14 @@ private struct FlowLayoutPodsPreview: View {
 
     var body: some View {
         if pods.isEmpty {
-            Text("当前未挂载模块")
+            Text("onboarding.wb.emptyRailPreview".localized)
                 .font(.system(size: 8.5, design: .rounded))
                 .foregroundColor(tokens.hudSecondaryInk)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
                     ForEach(Array(pods.enumerated()), id: \.element.id) { idx, pod in
-                        let podColor = palette.podColor(for: pod.id, store: store)
+                        let podColor = palette.podInkColor(for: pod.id, store: store, colorScheme: colorScheme)
                         HStack(spacing: 4) {
                             Text("\(idx + 1)")
                                 .font(.system(size: 7.5, weight: .bold, design: .monospaced))
@@ -2008,7 +2053,7 @@ private struct FlowLayoutPodsPreview: View {
                                 HStack(spacing: 2) {
                                     Image(systemName: "square.stack.3d.up.fill")
                                         .font(.system(size: 6.5, weight: .bold))
-                                    Text("Stack")
+                                    Text("onboarding.wb.stackBadge".localized)
                                         .font(.system(size: 7, weight: .bold, design: .rounded))
                                 }
                                 .foregroundColor(podColor)
