@@ -456,7 +456,9 @@ public final class ScreenEdgeCoordinator {
         let hasActive = (store.activePod?.edge == edge) && (store.activeDrawerPodId != nil || store.activeDrawerItemId != nil)
         let hasPinned = store.hasPinnedItem(on: edge)
         let hasPending = store.isPendingDrawerActivation(on: edge)
-        guard !hasActive && !hasPinned && !hasPending && !isSculptingRails else { return }
+        let isHoldingHandoff = store.isHoldingHandoffDrawer(on: edge)
+        let isRailDragInteractive = store.isRailDragInteractive(on: edge)
+        guard !hasActive && !hasPinned && !hasPending && !isSculptingRails && !isHoldingHandoff && !isRailDragInteractive else { return }
 
         if edge == .left {
             leftRailWindow?.setExpanded(false)
@@ -506,6 +508,9 @@ public final class ScreenEdgeCoordinator {
 
             if (isCurrentOnEdge && !isPinned) || isPendingOnEdge {
                 isDismissingEdge[targetEdge] = true
+                if store.handoffActivationHoldEdge == targetEdge {
+                    store.clearHandoffActivationHold()
+                }
                 store.clearPendingDrawerActivation(for: targetEdge)
                 store.onDismissPreviewPanel?()
                 store.activePreviewScreenFrame = nil

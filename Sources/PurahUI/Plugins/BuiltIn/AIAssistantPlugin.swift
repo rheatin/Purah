@@ -271,12 +271,18 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         // Rail drops have no 50/50 split: they always stage into a new session.
         // The synchronous pasteboard path is preferred because the drag pasteboard is only valid
         // inside the drop callback.
+        let activateForDrop: () -> Void = {
+            let firstChipId: String? = (self.isDecomposed(store: context.store) && self.subItemCount(store: context.store) > 0)
+                ? self.steppedItems(context: context).first?.id
+                : nil
+            context.store.activateDrawerForHandoff(podId: self.manifest.id, itemId: firstChipId)
+        }
         if state.ingestDropFromDrag(target: .newSession) {
-            context.requestExpand()
+            activateForDrop()
             return true
         }
         return state.handleDroppedProviders(providers) {
-            context.requestExpand()
+            activateForDrop()
         }
     }
 
@@ -298,13 +304,18 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         context: PurahPluginContext
     ) -> Bool {
         guard targetId == "ask" else { return false }
+        let accepted: Bool
         switch payload.kind {
         case .text, .url, .color:
-            return state.stageHandoff(text: payload.displayText)
+            accepted = state.stageHandoff(text: payload.displayText)
         case .file, .image:
             guard let paths = payload.filePaths, !paths.isEmpty else { return false }
-            return state.stageHandoff(text: payload.text, filePaths: paths)
+            accepted = state.stageHandoff(text: payload.text, filePaths: paths)
         }
+        if accepted {
+            context.showToast("handoff.target.ask_ai".localized, "sparkles")
+        }
+        return accepted
     }
 
     public var decomposedPolicy: PurahDecomposedPolicy {

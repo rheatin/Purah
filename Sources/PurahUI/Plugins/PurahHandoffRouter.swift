@@ -120,7 +120,15 @@ public enum PurahHandoffRouter {
         let accepted = plugin.receiveHandoff(payload, targetId: target.id, context: context)
         if accepted {
             if target.autoExpandDrawer {
-                store.activateDrawer(podId: targetPluginId, itemId: nil)
+                let targetItemId: String?
+                if plugin.isDecomposed(store: store),
+                   plugin.subItemCount(store: store) > 0,
+                   let firstChipId = plugin.steppedItems(context: context).first?.id {
+                    targetItemId = firstChipId
+                } else {
+                    targetItemId = nil
+                }
+                store.activateDrawerForHandoff(podId: targetPluginId, itemId: targetItemId)
             }
             if isUserInitiated {
                 let now = Date()

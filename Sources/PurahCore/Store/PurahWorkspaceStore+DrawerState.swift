@@ -62,6 +62,100 @@ extension PurahWorkspaceStore {
         set { drawerState.isDraggingFromDrawer = newValue }
     }
 
+    public var dragHoveredPodId: String? {
+        get { drawerState.dragHoveredPodId }
+        set {
+            if drawerState.dragHoveredPodId != newValue {
+                drawerState.dragHoveredPodId = newValue
+            }
+        }
+    }
+
+    public func isRailDragInteractive(on edge: MountEdge) -> Bool {
+        drawerState.railDragInteractiveEdges.contains(edge)
+    }
+
+    public func setRailDragInteractive(_ interactive: Bool, for edge: MountEdge) {
+        if interactive {
+            if !drawerState.railDragInteractiveEdges.contains(edge) {
+                drawerState.railDragInteractiveEdges.insert(edge)
+            }
+        } else if drawerState.railDragInteractiveEdges.contains(edge) {
+            drawerState.railDragInteractiveEdges.remove(edge)
+        }
+    }
+
+    public func clearAllRailDragHoverState() {
+        if drawerState.dragHoveredPodId != nil {
+            drawerState.dragHoveredPodId = nil
+        }
+        if !drawerState.railDragInteractiveEdges.isEmpty {
+            drawerState.railDragInteractiveEdges.removeAll()
+        }
+    }
+
+    public var handoffActivationHoldUntil: Date? {
+        get { drawerState.handoffActivationHoldUntil }
+        set { drawerState.handoffActivationHoldUntil = newValue }
+    }
+
+    public var handoffActivationHoldEdge: MountEdge? {
+        get { drawerState.handoffActivationHoldEdge }
+        set { drawerState.handoffActivationHoldEdge = newValue }
+    }
+
+    public var handoffActivationHoldPodId: String? {
+        get { drawerState.handoffActivationHoldPodId }
+        set { drawerState.handoffActivationHoldPodId = newValue }
+    }
+
+    /// Activates `podId` (and optional stepped `itemId`) after a cross-pod handoff
+    /// while establishing a transient hold so `EdgeMouseMonitor` does not dismiss
+    /// or overwrite the target drawer before the user can move into it.
+    public func activateDrawerForHandoff(
+        podId: String,
+        itemId: String? = nil,
+        holdSeconds: TimeInterval = 2.2,
+        now: Date = Date()
+    ) {
+        let targetEdge = pods.first(where: { $0.id == podId })?.edge ?? .right
+        handoffActivationHoldPodId = podId
+        handoffActivationHoldEdge = targetEdge
+        handoffActivationHoldUntil = holdSeconds > 0 ? now.addingTimeInterval(holdSeconds) : nil
+        activateDrawer(podId: podId, itemId: itemId)
+    }
+
+    public func clearHandoffActivationHold() {
+        handoffActivationHoldUntil = nil
+        handoffActivationHoldEdge = nil
+        handoffActivationHoldPodId = nil
+    }
+
+    /// Returns true while a post-handoff drawer hold is still active (optionally
+    /// scoped to a specific `edge`). Automatically clears expired or superseded holds.
+    public func isHoldingHandoffDrawer(on edge: MountEdge? = nil, now: Date = Date()) -> Bool {
+        guard let until = handoffActivationHoldUntil,
+              let heldPodId = handoffActivationHoldPodId,
+              let heldEdge = handoffActivationHoldEdge else {
+            return false
+        }
+        if now >= until {
+            clearHandoffActivationHold()
+            return false
+        }
+        let isStillHeldTarget = (activeDrawerPodId == heldPodId)
+            || (pendingHoverPodId == heldPodId)
+            || (activeDrawerItemId.flatMap { pod(forItemId: $0)?.id } == heldPodId)
+        guard isStillHeldTarget else {
+            clearHandoffActivationHold()
+            return false
+        }
+        if let edge {
+            return heldEdge == edge
+        }
+        return true
+    }
+
     public var activePreviewScreenFrame: CGRect? {
         get { drawerState.activePreviewScreenFrame }
         set { drawerState.activePreviewScreenFrame = newValue }
@@ -280,6 +374,7 @@ extension PurahWorkspaceStore {
 
         onDismissPreviewPanel?()
         onDismissContextMenu?()
+        clearHandoffActivationHold()
         activePreviewScreenFrame = nil
         activeDropdownScreenFrame = nil
         activeContextMenuScreenFrame = nil

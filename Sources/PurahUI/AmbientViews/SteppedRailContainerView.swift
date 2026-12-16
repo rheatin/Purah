@@ -69,6 +69,12 @@ public struct SteppedRailContainerView: View {
                     context: context
                 )
                     .frame(width: barW, height: totalHeight)
+                    .frame(
+                        width: store.isRailDragInteractive(on: edge) ? max(barW, 28.0) : barW,
+                        height: totalHeight,
+                        alignment: edge == .right ? .trailing : .leading
+                    )
+                    .contentShape(Rectangle())
             } else {
                 VStack(alignment: edge == .left ? .leading : .trailing, spacing: spacing) {
                     ForEach(Array(displayItems.enumerated()), id: \.element.id) { idx, subItem in
@@ -435,7 +441,8 @@ public struct SteppedRailContainerView: View {
                     }
                 }
             ),
-            store: store
+            store: store,
+            isFallbackHostMenu: true
         )
     }
 
@@ -829,7 +836,8 @@ public struct SteppedRailContainerView: View {
                     }
                 }
             ),
-            store: store
+            store: store,
+            isFallbackHostMenu: true
         )
     }
 

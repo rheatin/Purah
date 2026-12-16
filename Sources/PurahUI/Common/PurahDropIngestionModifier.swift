@@ -36,6 +36,22 @@ public struct PurahDropIngestionModifier: ViewModifier {
     }
 }
 
+public extension View {
+    func purahDropIngestion(
+        types: [UTType],
+        isTargeted: Binding<Bool>? = nil,
+        onDrop: @escaping ([NSItemProvider]) -> Bool
+    ) -> some View {
+        modifier(
+            PurahDropIngestionModifier(
+                types: types,
+                isTargeted: isTargeted,
+                onDrop: onDrop
+            )
+        )
+    }
+}
+
 private struct IngestionDropDelegate: DropDelegate {
     let types: [UTType]
     let isTargeted: Binding<Bool>?
@@ -60,13 +76,36 @@ private struct IngestionDropDelegate: DropDelegate {
     }
 
     func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: types) ||
-        (types.contains(.fileURL) && NSPasteboard(name: .drag).canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]))
+        if info.hasItemsConforming(to: types) {
+            return true
+        }
+        let pb = NSPasteboard(name: .drag)
+        if types.contains(.fileURL),
+           pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
+            return true
+        }
+        if (types.contains(.plainText) || types.contains(.utf8PlainText)),
+           let str = pb.string(forType: .string), !str.isEmpty {
+            return true
+        }
+        return false
     }
 
     func performDrop(info: DropInfo) -> Bool {
         isTargeted?.wrappedValue = false
-        let providers = info.itemProviders(for: types)
+        var providers = info.itemProviders(for: types)
+        if providers.isEmpty {
+            let pb = NSPasteboard(name: .drag)
+            if types.contains(.fileURL),
+               let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+               !urls.isEmpty {
+                providers = urls.compactMap { NSItemProvider(contentsOf: $0) }
+            } else if (types.contains(.plainText) || types.contains(.utf8PlainText)),
+                      let str = pb.string(forType: .string), !str.isEmpty {
+                providers = [NSItemProvider(object: str as NSString)]
+            }
+        }
+        guard !providers.isEmpty else { return false }
         return onDrop(providers)
     }
 }

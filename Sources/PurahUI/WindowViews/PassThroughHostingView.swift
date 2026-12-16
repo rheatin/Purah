@@ -469,6 +469,8 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         updateCacheIfNeeded()
 
         let barW: CGFloat = max(CGFloat(store.railBarWidth), 4.0)
+        let isRailDragActive = store.dragHoveredPodId != nil || store.isRailDragInteractive(on: edge)
+        let effectiveRailHitW: CGFloat = isRailDragActive ? max(barW, 28.0) : barW
         let totalH = Double(bounds.height)
         let currentWindowY = totalH - Double(point.y)
 
@@ -482,7 +484,9 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             return super.hitTest(point)
         }
 
-        let isOnRail = (edge == .right) ? (point.x >= bounds.maxX - barW) : (point.x <= bounds.minX + barW)
+        let isOnRail = (edge == .right)
+            ? (point.x >= bounds.maxX - effectiveRailHitW)
+            : (point.x <= bounds.minX + effectiveRailHitW)
         if isOnRail {
             // Only capture if physically over an actual pod on the rail (not in empty margins or corners!)
             let isOverPod = cache.cachedLayoutItems.contains(where: { item in

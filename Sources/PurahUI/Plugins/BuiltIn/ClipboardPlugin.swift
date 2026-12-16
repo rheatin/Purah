@@ -372,6 +372,43 @@ public struct ClipboardPlugin: PurahPodPlugin {
         context.showToast("handoff.copiedToClipboard".localized, "doc.on.clipboard.fill")
         return true
     }
+
+    public static func handoffPayload(
+        for item: ClipboardItem,
+        state: ClipboardPluginState
+    ) -> PurahHandoffPayload? {
+        switch item.type {
+        case .text(let inlineText):
+            let estimatedBytes = item.fullTextByteCount ?? inlineText.utf8.count
+            guard estimatedBytes > 0, estimatedBytes <= PurahHandoffPayload.maximumTextBytes else {
+                return nil
+            }
+            let text = state.fullText(for: item) ?? inlineText
+            guard text.utf8.count <= PurahHandoffPayload.maximumTextBytes else { return nil }
+            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
+            if text.utf8.count <= 8_192 {
+                // Fast-path check before allocating a trimmed copy: an HTTP(S) URL starts with
+                // "http"/"HTTP" after optional whitespace and contains no internal newline.
+                let firstNonWS = text.utf8.first(where: { $0 != 0x20 && ($0 < 0x09 || $0 > 0x0D) })
+                if firstNonWS == UInt8(ascii: "h") || firstNonWS == UInt8(ascii: "H") || (firstNonWS ?? 0) >= 0x80 {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.contains(where: \.isNewline),
+                       let parsed = URL(string: trimmed),
+                       let scheme = parsed.scheme?.lowercased(),
+                       (scheme == "http" || scheme == "https") {
+                        return .url(trimmed, sourcePluginId: "clipboard")
+                    }
+                }
+            }
+            return .text(text, sourcePluginId: "clipboard")
+        case .image(let path, _, _, _, _):
+            guard !path.isEmpty else { return nil }
+            return .files([path], kind: .image, sourcePluginId: "clipboard")
+        case .color(let hex, _, _, _, _):
+            guard !hex.isEmpty else { return nil }
+            return .color(hex, sourcePluginId: "clipboard")
+        }
+    }
 }
 
 // MARK: - Clipboard Stepped Item Drawer View
@@ -586,6 +623,82 @@ public struct ClipboardItemDrawerView: View {
         .onDisappear {
             ClipboardHoverPreviewController.shared.forceHide()
         }
+        .purahContextMenu(store: store) {
+            steppedContextEntries()
+        }
+    }
+
+    private func steppedContextEntries() -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = []
+        if let item = item {
+            entries.append(.item(PurahDropdownItem(
+                id: "clipboard-stepped-favorite",
+                title: (item.isFavorite ? "contextMenu.clipboard.unstarItem" : "contextMenu.clipboard.starItem").localized,
+                showsCheckmark: false,
+                action: {
+                    pluginState.toggleFavorite(id: item.id)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )))
+            entries.append(.separator("clipboard-stepped-copy-group"))
+            entries.append(.item(PurahDropdownItem(
+                id: "clipboard-stepped-copy",
+                title: "contextMenu.clipboard.copyToClipboard".localized,
+                showsCheckmark: false,
+                action: {
+                    pluginState.copyItem(item)
+                    store.onToast?("Copied to Clipboard", nil)
+                }
+            )))
+            if let handoffPayload = ClipboardPlugin.handoffPayload(for: item, state: pluginState),
+               let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: store) {
+                entries.append(sendToEntry)
+            }
+            if let snippet = item.swiftUIColorSnippet {
+                entries.append(.item(PurahDropdownItem(
+                    id: "clipboard-stepped-copy-swift",
+                    title: String(format: "contextMenu.clipboard.copySwiftUICode".localized, snippet),
+                    showsCheckmark: false,
+                    action: {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(snippet, forType: .string)
+                        store.onToast?("Copied SwiftUI Code", nil)
+                    }
+                )))
+            }
+            entries.append(.separator("clipboard-stepped-host-group"))
+        }
+
+        entries.append(.item(PurahDropdownItem(
+            id: "clipboard-stepped-configure",
+            title: String(format: "contextMenu.configure".localized, "Clipboard"),
+            systemImage: "gearshape",
+            showsCheckmark: false,
+            action: { store.openPluginSettings(id: "clipboard") }
+        )))
+        entries.append(.item(PurahDropdownItem(
+            id: "clipboard-stepped-pin",
+            title: (isPinned ? "contextMenu.unpinItem" : "contextMenu.pinItem").localized,
+            systemImage: isPinned ? "pin.slash" : "pin",
+            showsCheckmark: false,
+            action: onTogglePin
+        )))
+
+        if let item = item {
+            entries.append(.separator("clipboard-stepped-delete-group"))
+            entries.append(.item(PurahDropdownItem(
+                id: "clipboard-stepped-delete",
+                title: "contextMenu.clipboard.delete".localized,
+                systemImage: "trash",
+                isDestructive: true,
+                showsCheckmark: false,
+                action: {
+                    pluginState.deleteItem(id: item.id)
+                    store.unpinItem(id: subItemId)
+                }
+            )))
+        }
+        return entries
     }
 
     private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {
@@ -1161,7 +1274,7 @@ private struct ClipboardFullCardRowView: View {
             ))
         ]
 
-        if let handoffPayload = handoffPayload(for: item),
+        if let handoffPayload = ClipboardPlugin.handoffPayload(for: item, state: state),
            let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: context.store) {
             entries.append(sendToEntry)
         }
@@ -1195,37 +1308,7 @@ private struct ClipboardFullCardRowView: View {
     }
 
     private func handoffPayload(for item: ClipboardItem) -> PurahHandoffPayload? {
-        switch item.type {
-        case .text(let inlineText):
-            let estimatedBytes = item.fullTextByteCount ?? inlineText.utf8.count
-            guard estimatedBytes > 0, estimatedBytes <= PurahHandoffPayload.maximumTextBytes else {
-                return nil
-            }
-            let text = state.fullText(for: item) ?? inlineText
-            guard text.utf8.count <= PurahHandoffPayload.maximumTextBytes else { return nil }
-            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
-            if text.utf8.count <= 8_192 {
-                // Fast-path check before allocating a trimmed copy: an HTTP(S) URL starts with
-                // "http"/"HTTP" after optional whitespace and contains no internal newline.
-                let firstNonWS = text.utf8.first(where: { $0 != 0x20 && ($0 < 0x09 || $0 > 0x0D) })
-                if firstNonWS == UInt8(ascii: "h") || firstNonWS == UInt8(ascii: "H") || (firstNonWS ?? 0) >= 0x80 {
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.contains(where: \.isNewline),
-                       let parsed = URL(string: trimmed),
-                       let scheme = parsed.scheme?.lowercased(),
-                       (scheme == "http" || scheme == "https") {
-                        return .url(trimmed, sourcePluginId: "clipboard")
-                    }
-                }
-            }
-            return .text(text, sourcePluginId: "clipboard")
-        case .image(let path, _, _, _, _):
-            guard !path.isEmpty else { return nil }
-            return .files([path], kind: .image, sourcePluginId: "clipboard")
-        case .color(let hex, _, _, _, _):
-            guard !hex.isEmpty else { return nil }
-            return .color(hex, sourcePluginId: "clipboard")
-        }
+        ClipboardPlugin.handoffPayload(for: item, state: state)
     }
 
     private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider {

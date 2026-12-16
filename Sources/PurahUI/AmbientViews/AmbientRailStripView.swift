@@ -320,6 +320,12 @@ public struct AmbientRailStripView: View {
                 .onTapGesture {
                     plugin.onRailBarTap(subItemId: nil, context: barContext)
                 }
+                .frame(
+                    width: store.isRailDragInteractive(on: edge) ? max(railWidth, 28.0) : railWidth,
+                    height: barSlotH,
+                    alignment: edge == .right ? .trailing : .leading
+                )
+                .contentShape(Rectangle())
                 .modifier(PurahDropIngestionModifier(
                     types: plugin.supportedDropTypes,
                     isTargeted: Binding(
@@ -429,6 +435,14 @@ public struct AmbientRailStripView: View {
         )
         .clipped()
         .liquidDrawerBackground(shape: drawerShape, accentColor: color)
+        .purahDropIngestion(
+            types: (!plugin.handoffTargets.isEmpty && pod.id != "shelf" && pod.id != "ai")
+                ? plugin.supportedDropTypes
+                : [],
+            onDrop: { providers in
+                plugin.onDrop(providers: providers, context: context)
+            }
+        )
         .purahContextMenu(
             PurahContextMenuBuilder.hostEntries(
                 pluginActions: plugin.contextMenuActions(subItemId: nil, context: context),
@@ -439,7 +453,8 @@ public struct AmbientRailStripView: View {
                 onTogglePin: { store.togglePinItem(id: pod.id) },
                 onUnmount: { store.togglePodEnabled(id: pod.id) }
             ),
-            store: store
+            store: store,
+            isFallbackHostMenu: true
         )
     }
 
@@ -776,6 +791,12 @@ private struct PluginRailPodSlotView: View {
                 .onTapGesture {
                     plugin.onRailBarTap(subItemId: nil, context: barContext)
                 }
+                .frame(
+                    width: store.isRailDragInteractive(on: edge) ? max(railWidth, 28.0) : railWidth,
+                    height: barSlotH,
+                    alignment: edge == .right ? .trailing : .leading
+                )
+                .contentShape(Rectangle())
                 .modifier(PurahDropIngestionModifier(
                     types: plugin.supportedDropTypes,
                     isTargeted: Binding(
@@ -883,6 +904,14 @@ private struct PluginRailPodSlotView: View {
         )
         .clipped()
         .liquidDrawerBackground(shape: drawerShape, accentColor: color)
+        .purahDropIngestion(
+            types: (!plugin.handoffTargets.isEmpty && pod.id != "shelf" && pod.id != "ai")
+                ? plugin.supportedDropTypes
+                : [],
+            onDrop: { providers in
+                plugin.onDrop(providers: providers, context: context)
+            }
+        )
         .purahContextMenu(
             PurahContextMenuBuilder.hostEntries(
                 pluginActions: plugin.contextMenuActions(subItemId: nil, context: context),
@@ -893,7 +922,8 @@ private struct PluginRailPodSlotView: View {
                 onTogglePin: { store.togglePinItem(id: pod.id) },
                 onUnmount: { store.togglePodEnabled(id: pod.id) }
             ),
-            store: store
+            store: store,
+            isFallbackHostMenu: true
         )
     }
 

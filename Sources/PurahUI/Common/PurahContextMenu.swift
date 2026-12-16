@@ -29,22 +29,30 @@ public struct PurahContextMenuModifier: ViewModifier {
     let entries: [PurahDropdownEntry]?
     let entriesProvider: (@MainActor () -> [PurahDropdownEntry])?
     let store: PurahWorkspaceStore?
+    let isFallbackHostMenu: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.purahContextMenuEnabled) private var contextMenuEnabled
 
-    public init(entries: [PurahDropdownEntry], store: PurahWorkspaceStore?) {
+    public init(
+        entries: [PurahDropdownEntry],
+        store: PurahWorkspaceStore?,
+        isFallbackHostMenu: Bool = false
+    ) {
         self.entries = entries
         self.entriesProvider = nil
         self.store = store
+        self.isFallbackHostMenu = isFallbackHostMenu
     }
 
     public init(
         store: PurahWorkspaceStore?,
+        isFallbackHostMenu: Bool = false,
         entriesProvider: @escaping @MainActor () -> [PurahDropdownEntry]
     ) {
         self.entries = nil
         self.entriesProvider = entriesProvider
         self.store = store
+        self.isFallbackHostMenu = isFallbackHostMenu
     }
 
     public func body(content: Content) -> some View {
@@ -54,7 +62,8 @@ public struct PurahContextMenuModifier: ViewModifier {
                     entries: entries,
                     entriesProvider: entriesProvider,
                     store: store,
-                    colorScheme: colorScheme
+                    colorScheme: colorScheme,
+                    isFallbackHostMenu: isFallbackHostMenu
                 )
             )
         } else {
@@ -67,18 +76,32 @@ public extension View {
     /// Right-click with a menu drawn from the active theme.
     func purahContextMenu(
         _ entries: [PurahDropdownEntry],
-        store: PurahWorkspaceStore? = nil
+        store: PurahWorkspaceStore? = nil,
+        isFallbackHostMenu: Bool = false
     ) -> some View {
-        modifier(PurahContextMenuModifier(entries: entries, store: store))
+        modifier(
+            PurahContextMenuModifier(
+                entries: entries,
+                store: store,
+                isFallbackHostMenu: isFallbackHostMenu
+            )
+        )
     }
 
     /// Right-click with a lazily constructed menu, evaluated only on right-click
     /// so scrolling lists do not allocate context menu entries during layout.
     func purahContextMenu(
         store: PurahWorkspaceStore? = nil,
+        isFallbackHostMenu: Bool = false,
         entries: @escaping @MainActor () -> [PurahDropdownEntry]
     ) -> some View {
-        modifier(PurahContextMenuModifier(store: store, entriesProvider: entries))
+        modifier(
+            PurahContextMenuModifier(
+                store: store,
+                isFallbackHostMenu: isFallbackHostMenu,
+                entriesProvider: entries
+            )
+        )
     }
 }
 
@@ -162,6 +185,7 @@ private struct PurahContextMenuInstaller: NSViewRepresentable {
     let entriesProvider: (@MainActor () -> [PurahDropdownEntry])?
     let store: PurahWorkspaceStore?
     let colorScheme: ColorScheme
+    let isFallbackHostMenu: Bool
 
     func makeNSView(context: Context) -> PurahContextMenuCatcherView {
         let view = PurahContextMenuCatcherView()
@@ -169,6 +193,7 @@ private struct PurahContextMenuInstaller: NSViewRepresentable {
         view.entriesProvider = entriesProvider
         view.store = store
         view.colorScheme = colorScheme
+        view.isFallbackHostMenu = isFallbackHostMenu
         return view
     }
 
@@ -177,6 +202,7 @@ private struct PurahContextMenuInstaller: NSViewRepresentable {
         nsView.entriesProvider = entriesProvider
         nsView.store = store
         nsView.colorScheme = colorScheme
+        nsView.isFallbackHostMenu = isFallbackHostMenu
     }
 
     static func dismantleNSView(_ nsView: PurahContextMenuCatcherView, coordinator: ()) {
@@ -191,10 +217,15 @@ private struct PurahContextMenuInstaller: NSViewRepresentable {
 /// other event so hover and left-click keep flowing to the SwiftUI content
 /// underneath.
 final class PurahContextMenuCatcherView: NSView {
+    /// Test-only hook allowing headless unit tests to simulate `NSApp.currentEvent`
+    /// during `hitTest(_:)` without posting a live system event.
+    internal static var testingCurrentEventOverride: NSEvent? = nil
+
     var entries: [PurahDropdownEntry] = []
     var entriesProvider: (@MainActor () -> [PurahDropdownEntry])?
     weak var store: PurahWorkspaceStore?
     var colorScheme: ColorScheme = .dark
+    var isFallbackHostMenu: Bool = false
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -203,12 +234,43 @@ final class PurahContextMenuCatcherView: NSView {
         }
     }
 
+    private static func isContextMenuEvent(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        if event.type == .rightMouseDown { return true }
+        if event.type == .leftMouseDown && event.modifierFlags.contains(.control) {
+            return true
+        }
+        return false
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard NSApp.currentEvent?.type == .rightMouseDown else { return nil }
-        return super.hitTest(point)
+        let currentEvent = Self.testingCurrentEventOverride ?? NSApp?.currentEvent
+        guard Self.isContextMenuEvent(currentEvent) else { return nil }
+        guard let hit = super.hitTest(point) else { return nil }
+
+        if isFallbackHostMenu {
+            let windowPoint: NSPoint = superview?.convert(point, to: nil) ?? convert(point, to: nil)
+            if let rootView = resolvedSearchRoot(),
+               containsMoreSpecificContextTarget(in: rootView, windowPoint: windowPoint) {
+                return nil
+            }
+        }
+        return hit
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        showContextMenu(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            showContextMenu(with: event)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    private func showContextMenu(with event: NSEvent) {
         let resolvedEntries = entriesProvider?() ?? entries
         guard !resolvedEntries.isEmpty else { return }
         let screenPoint = window?.convertPoint(toScreen: event.locationInWindow)
@@ -220,6 +282,61 @@ final class PurahContextMenuCatcherView: NSView {
             colorScheme: colorScheme,
             ownerView: self
         )
+    }
+
+    private func resolvedSearchRoot() -> NSView? {
+        if let contentView = window?.contentView {
+            return contentView
+        }
+        var current: NSView? = superview
+        while let parent = current?.superview {
+            current = parent
+        }
+        return current
+    }
+
+    private func containsMoreSpecificContextTarget(in root: NSView, windowPoint: NSPoint) -> Bool {
+        var stack: [NSView] = [root]
+        while let view = stack.popLast() {
+            if view === self || view.isHidden || view.alphaValue <= 0.001 {
+                continue
+            }
+            if isSpecificContextTarget(view), viewContainsWindowPoint(view, windowPoint: windowPoint) {
+                return true
+            }
+            if !view.subviews.isEmpty {
+                stack.append(contentsOf: view.subviews)
+            }
+        }
+        return false
+    }
+
+    private func isSpecificContextTarget(_ view: NSView) -> Bool {
+        if let catcher = view as? PurahContextMenuCatcherView {
+            return !catcher.isFallbackHostMenu
+                && (!catcher.entries.isEmpty || catcher.entriesProvider != nil)
+        }
+        if let textView = view as? NSTextView {
+            return textView.isEditable || textView.isSelectable
+        }
+        if view is PurahTerminalView {
+            return true
+        }
+        return false
+    }
+
+    private func viewContainsWindowPoint(_ view: NSView, windowPoint: NSPoint) -> Bool {
+        guard !view.isHiddenOrHasHiddenAncestor else { return false }
+        let localPoint = view.convert(windowPoint, from: nil)
+        guard view.bounds.contains(localPoint) else { return false }
+        // On macOS 14+, `NSView.clipsToBounds` defaults to `false`, so `visibleRect`
+        // can extend beyond `bounds`; intersecting guarantees the point lies both
+        // within `bounds` and inside any clipping ancestor (`NSClipView` / scroll view).
+        if view.window != nil {
+            let clippedRect = view.bounds.intersection(view.visibleRect)
+            return !clippedRect.isNull && clippedRect.contains(localPoint)
+        }
+        return true
     }
 }
 

@@ -94,6 +94,8 @@ public final class EdgeMouseMonitor {
     private var wasAtAbsoluteBezel: Bool = false
     private var bezelArrivalTime: Date? = nil
     private var dragBandDwellStarts: [MountEdge: Date] = [:]
+    private var systemDragWatchTask: Task<Void, Never>?
+    private var isSystemDragActive: Bool = false
     private var isRunning: Bool = false
     public private(set) var isFrozen: Bool = false
     public static weak var shared: EdgeMouseMonitor?
@@ -147,6 +149,7 @@ public final class EdgeMouseMonitor {
     public func setFrozen(_ isFrozen: Bool) {
         self.isFrozen = isFrozen
         if isFrozen {
+            stopSystemDragWatch(clearHoverState: true)
             resetDragBandDwell()
             leftExitGraceTask?.cancel()
             leftExitGraceTask = nil
@@ -223,9 +226,11 @@ public final class EdgeMouseMonitor {
         stop()
         isRunning = true
         armDrawerDragWatch()
-        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .scrollWheel]
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .scrollWheel]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             switch event.type {
+            case .leftMouseDown:
+                self?.handleLeftMouseDown(isGlobal: true)
             case .leftMouseDragged, .leftMouseUp:
                 self?.handleDrag(event: event)
             default:
@@ -236,9 +241,11 @@ public final class EdgeMouseMonitor {
         // already arrive through `PassThroughHostingView.mouseMoved` →
         // `store.onLocalMouseMove`, so watching them here ran the dwell and
         // push-force pipeline twice for every pixel.
-        let localMask: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp, .scrollWheel]
+        let localMask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .scrollWheel]
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: localMask) { [weak self] event in
             switch event.type {
+            case .leftMouseDown:
+                self?.handleLeftMouseDown(isGlobal: false)
             case .leftMouseDragged, .leftMouseUp:
                 self?.handleDrag(event: event)
             default:
@@ -300,16 +307,124 @@ public final class EdgeMouseMonitor {
     ///
     /// This is not the hover trigger: it skips the dwell/push-force pipeline, and only expands the
     /// drawer of a pod that actually accepts the dragged payload.
+    /// Observes `.leftMouseDown` *before* CoreDrag swallows `.leftMouseDragged` from
+    /// global event monitors. Also clears a transient post-handoff drawer hold when
+    /// the user clicks outside the held drawer card.
+    private func handleLeftMouseDown(isGlobal: Bool) {
+        let now = Date()
+        if store.isHoldingHandoffDrawer(on: nil, now: now),
+           let heldEdge = store.handoffActivationHoldEdge {
+            let point = NSEvent.mouseLocation
+            let screen = coordinator?.targetScreen(for: point) ?? NSScreen.main ?? NSScreen.screens.first
+            let visibleRect = customTargetVisibleRect ?? screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let insideHeldCard = isPointInsideInteractiveRegion(point: point, visibleRect: visibleRect, edge: heldEdge)
+            if !insideHeldCard {
+                store.clearHandoffActivationHold()
+                if isGlobal {
+                    coordinator?.dismissDrawer(for: heldEdge)
+                }
+            }
+        }
+
+        guard isRunning, !isFrozen, !store.isRailsFrozen, !store.isLiveRailEditingMode else {
+            return
+        }
+        startSystemDragWatch()
+    }
+
+    private func startSystemDragWatch() {
+        systemDragWatchTask?.cancel()
+        systemDragWatchTask = nil
+        isSystemDragActive = false
+
+        let baselineChangeCount = NSPasteboard(name: .drag).changeCount
+        systemDragWatchTask = Task { @MainActor [weak self] in
+            var didActivateSystemDrag = false
+            while !Task.isCancelled {
+                guard let self, self.isRunning else { return }
+                guard NSEvent.pressedMouseButtons & 0x1 != 0 else { break }
+
+                if !didActivateSystemDrag {
+                    let dragPasteboardChanged = NSPasteboard(name: .drag).changeCount != baselineChangeCount
+                    if dragPasteboardChanged || self.store.isDraggingFromDrawer {
+                        didActivateSystemDrag = true
+                        self.isSystemDragActive = true
+                        // Cancel any duplicate drawer-only watch while this unified loop is running.
+                        self.drawerDragWatchTask?.cancel()
+                        self.drawerDragWatchTask = nil
+                        DiagnosticLogger.shared.info(
+                            "Drag",
+                            "System drag session detected: watching cursor for edge rail drop targets."
+                        )
+                    }
+                }
+
+                if didActivateSystemDrag {
+                    if self.isFrozen || self.store.isRailsFrozen || self.store.isLiveRailEditingMode {
+                        self.clearRailDragHoverAndCollapseIdleEdges()
+                    } else {
+                        if !self.store.isDraggingFromDrawer {
+                            self.keepOpenDrawersAliveDuringDrag()
+                        }
+                        self.processDragLocation(NSEvent.mouseLocation, now: Date())
+                    }
+                }
+
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
+
+            guard let self else { return }
+            self.systemDragWatchTask = nil
+            let wasActive = didActivateSystemDrag || self.isSystemDragActive || self.store.isDraggingFromDrawer
+            self.isSystemDragActive = false
+            guard wasActive else { return }
+
+            // Allow macOS CoreDrag a brief beat to finish delivering `performDragOperation:`
+            // on the active drop target before restoring click-through / collapsing idle canvas.
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            self.store.isDraggingFromDrawer = false
+            self.clearRailDragHoverAndCollapseIdleEdges()
+            self.processMouse(point: NSEvent.mouseLocation, now: Date())
+        }
+    }
+
+    private func stopSystemDragWatch(clearHoverState: Bool) {
+        systemDragWatchTask?.cancel()
+        systemDragWatchTask = nil
+        isSystemDragActive = false
+        if clearHoverState {
+            clearRailDragHoverAndCollapseIdleEdges()
+        }
+    }
+
+    private func clearRailDragHoverAndCollapseIdleEdges() {
+        let hadLeftDrag = store.isRailDragInteractive(on: .left)
+        let hadRightDrag = store.isRailDragInteractive(on: .right)
+        resetDragBandDwell()
+        store.clearAllRailDragHoverState()
+        if hadLeftDrag {
+            coordinator?.setInteractive(false, for: .left)
+            coordinator?.collapseCanvas(for: .left)
+        }
+        if hadRightDrag {
+            coordinator?.setInteractive(false, for: .right)
+            coordinator?.collapseCanvas(for: .right)
+        }
+    }
+
     private func handleDrag(event: NSEvent) {
         autoreleasepool {
             guard !isFrozen, !store.isRailsFrozen, !store.isLiveRailEditingMode else {
-                resetDragBandDwell()
+                clearRailDragHoverAndCollapseIdleEdges()
                 return
             }
 
             if event.type == .leftMouseUp {
-                resetDragBandDwell()
-                processMouse(point: NSEvent.mouseLocation, now: Date())
+                if !isSystemDragActive {
+                    clearRailDragHoverAndCollapseIdleEdges()
+                    processMouse(point: NSEvent.mouseLocation, now: Date())
+                }
                 return
             }
 
@@ -324,6 +439,20 @@ public final class EdgeMouseMonitor {
         }
     }
 
+    private func dropCapablePodId(on edge: MountEdge, currentWindowY: CGFloat, totalHeight: Double) -> String? {
+        let layoutItems = store.resolvedPhysicalLayout(for: edge, totalHeight: totalHeight)
+        let isBreathing = store.isBreathingActive(for: edge)
+        guard let matched = layoutItems.first(where: { item in
+            let topY = CGFloat(item.startY)
+            return currentWindowY >= topY && currentWindowY <= topY + actualOccupiedHeight(for: item, isBreathing: isBreathing)
+        }) else { return nil }
+        guard let plugin = PluginRegistry.shared.plugin(for: matched.pod.id),
+              !plugin.supportedDropTypes.isEmpty || !plugin.handoffTargets.isEmpty else {
+            return nil
+        }
+        return matched.pod.id
+    }
+
     /// Expands the drop-capable pod under the cursor and keeps the rail awake mid-drag.
     func processDragLocation(_ point: NSPoint, now: Date = Date()) {
         coordinator?.updateActiveScreenIfNeeded(for: point)
@@ -331,9 +460,10 @@ public final class EdgeMouseMonitor {
         let visibleRect = customTargetVisibleRect ?? screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let isWithinVerticalBounds = point.y >= visibleRect.minY && point.y <= visibleRect.maxY
         let barW = max(CGFloat(store.railBarWidth), 4.0)
-        let bandWidth = max(CGFloat(store.activeCatchCorridor), barW)
+        let bandWidth = max(CGFloat(store.activeCatchCorridor), max(barW, 28.0))
 
         let currentWindowY = visibleRect.maxY - point.y
+        var nextHoveredPodId: String? = nil
 
         for edge in [MountEdge.left, .right] {
             let withinBand = RailSpatialEngine.isPointInEdgeTriggerStrip(
@@ -346,12 +476,32 @@ public final class EdgeMouseMonitor {
                 && isPointInsideInteractiveRegion(point: point, visibleRect: visibleRect, edge: edge)
             guard withinBand || insideCard else {
                 dragBandDwellStarts[edge] = nil
+                if store.isRailDragInteractive(on: edge) {
+                    store.setRailDragInteractive(false, for: edge)
+                    coordinator?.setInteractive(false, for: edge)
+                    coordinator?.collapseCanvas(for: edge)
+                }
                 continue
             }
 
-            // While a drag is in flight the rail must accept drops even when nothing is pinned,
-            // otherwise the rail band (and its plugin drop targets) is skipped by hit-testing.
-            coordinator?.setInteractive(true, for: edge)
+            if withinBand {
+                if let hoveredId = dropCapablePodId(
+                    on: edge,
+                    currentWindowY: currentWindowY,
+                    totalHeight: Double(visibleRect.height)
+                ) {
+                    nextHoveredPodId = hoveredId
+                }
+                store.setRailDragInteractive(true, for: edge)
+                // Expand canvas while drag-hovering the edge so `PurahRailDropIntentBadgeView`
+                // pills are never clipped at the 28pt compact width; `PassThroughHostingView`
+                // still restricts `hitTest` to the 28pt rail drop corridor and open cards.
+                coordinator?.expandCanvas(for: edge)
+                coordinator?.setInteractive(true, for: edge)
+            } else {
+                store.setRailDragInteractive(false, for: edge)
+                coordinator?.setInteractive(true, for: edge)
+            }
 
             if insideCard {
                 dragBandDwellStarts[edge] = nil
@@ -365,7 +515,7 @@ public final class EdgeMouseMonitor {
 
                 // Crossing the edge while selecting text is not a drop intent.
                 // Once the payload rests in the band for the threshold, open
-                // the drop-capable pod so the card's drop targets are reachable.
+                // the Drop Shelf drawer so its 3-zone drop targets are reachable.
                 expandDropCapablePodIfNeeded(
                     edge: edge,
                     currentWindowY: currentWindowY,
@@ -373,20 +523,17 @@ public final class EdgeMouseMonitor {
                 )
             }
         }
+
+        store.dragHoveredPodId = nextHoveredPodId
     }
 
     private func resetDragBandDwell() {
         dragBandDwellStarts.removeAll()
     }
 
-    /// Opens the drawer of the drop-capable pod under the cursor during a drag session.
-    ///
-    /// This runs for payloads that came from Purah itself as well. It used to skip
-    /// them (`!store.isDraggingFromDrawer`), which meant a file dragged out of the
-    /// Drop Shelf could only ever come back to the Shelf: every other rail stayed
-    /// shut, so no other pod's drop target was reachable. The pod that already has
-    /// a drawer open is still skipped below, so dragging out of a drawer never
-    /// re-opens the card it came from.
+    /// Opens the Drop Shelf drawer on drag-dwell so its specialized 3-zone (Link / Move / AirDrop)
+    /// card is reachable. All other handoff-capable pods keep their rail bar + drop intent pill
+    /// visible so users drop directly onto the rail without a drawer covering the drop target.
     private func expandDropCapablePodIfNeeded(edge: MountEdge, currentWindowY: CGFloat, totalHeight: Double) {
         let layoutItems = store.resolvedPhysicalLayout(for: edge, totalHeight: totalHeight)
         let isBreathing = store.isBreathingActive(for: edge)
@@ -394,8 +541,7 @@ public final class EdgeMouseMonitor {
             let topY = CGFloat(item.startY)
             return currentWindowY >= topY && currentWindowY <= topY + actualOccupiedHeight(for: item, isBreathing: isBreathing)
         }) else { return }
-        // Only pods that actually accept payloads should pop open mid-drag; everything else
-        // would open a card that then refuses the drop.
+        guard matched.pod.id == "shelf" else { return }
         guard let plugin = PluginRegistry.shared.plugin(for: matched.pod.id),
               !plugin.supportedDropTypes.isEmpty else { return }
         guard store.activeDrawerPodId != matched.pod.id else { return }
@@ -480,7 +626,7 @@ public final class EdgeMouseMonitor {
             drawerDragWatchTask = nil
             return
         }
-        guard drawerDragWatchTask == nil else { return }
+        guard drawerDragWatchTask == nil, systemDragWatchTask == nil else { return }
 
         // The diagnostics report can then answer "did the rail see my drag?" without a
         // screen recording; the pod-open line is already written by
@@ -493,13 +639,16 @@ public final class EdgeMouseMonitor {
                 guard NSEvent.pressedMouseButtons & 0x1 != 0 else {
                     // SwiftUI's `.onDrag` cannot report the end of its own drag, so a source
                     // that never clears the flag would leave this loop (and a stale flag) alive.
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                    guard !Task.isCancelled else { return }
                     self.store.isDraggingFromDrawer = false
                     self.drawerDragWatchTask = nil
-                    self.resetDragBandDwell()
+                    self.clearRailDragHoverAndCollapseIdleEdges()
+                    self.processMouse(point: NSEvent.mouseLocation, now: Date())
                     return
                 }
                 guard !self.isFrozen, !self.store.isRailsFrozen, !self.store.isLiveRailEditingMode else {
-                    self.resetDragBandDwell()
+                    self.clearRailDragHoverAndCollapseIdleEdges()
                     try? await Task.sleep(nanoseconds: 40_000_000)
                     continue
                 }
@@ -525,6 +674,7 @@ public final class EdgeMouseMonitor {
 
     public func stop() {
         isRunning = false
+        stopSystemDragWatch(clearHoverState: true)
         resetDragBandDwell()
         drawerDragWatchTask?.cancel()
         drawerDragWatchTask = nil
@@ -612,7 +762,8 @@ public final class EdgeMouseMonitor {
                 initialDwellTask,
                 dwellTelemetryTask,
                 portalHoverTask,
-                drawerDragWatchTask
+                drawerDragWatchTask,
+                systemDragWatchTask
             ]
         )
 
@@ -993,6 +1144,16 @@ public final class EdgeMouseMonitor {
         let isPendingLeft = store.isPendingDrawerActivation(on: .left)
         let isPendingRight = store.isPendingDrawerActivation(on: .right)
 
+        // Once the cursor physically enters a freshly delivered handoff target drawer,
+        // clear the transient hold so normal card hover / exit-grace tracking resumes.
+        if store.isHoldingHandoffDrawer(on: .left, now: now), isInsideLeftInteractive {
+            store.clearHandoffActivationHold()
+        } else if store.isHoldingHandoffDrawer(on: .right, now: now), isInsideRightInteractive {
+            store.clearHandoffActivationHold()
+        }
+        let isHoldingHandoffLeft = store.isHoldingHandoffDrawer(on: .left, now: now)
+        let isHoldingHandoffRight = store.isHoldingHandoffDrawer(on: .right, now: now)
+
         let isDraggingFromDrawer = store.isDraggingFromDrawer
         let activeEdge = store.activePod?.edge
 
@@ -1013,6 +1174,13 @@ public final class EdgeMouseMonitor {
             leftExitGraceTask?.cancel()
             leftExitGraceTask = nil
             coordinator?.setInteractive(true, for: .left)
+        } else if isHoldingHandoffLeft {
+            leftExitGraceTask?.cancel()
+            leftExitGraceTask = nil
+            if coordinator?.isCanvasExpanded(for: .left) == false {
+                coordinator?.expandCanvas(for: .left)
+            }
+            coordinator?.setInteractive(false, for: .left)
         } else if isLeftActiveUnpinned {
             // Immediately restore click-through outside the drawer card even during the exit-grace window
             coordinator?.setInteractive(false, for: .left)
@@ -1041,6 +1209,13 @@ public final class EdgeMouseMonitor {
             rightExitGraceTask?.cancel()
             rightExitGraceTask = nil
             coordinator?.setInteractive(true, for: .right)
+        } else if isHoldingHandoffRight {
+            rightExitGraceTask?.cancel()
+            rightExitGraceTask = nil
+            if coordinator?.isCanvasExpanded(for: .right) == false {
+                coordinator?.expandCanvas(for: .right)
+            }
+            coordinator?.setInteractive(false, for: .right)
         } else if isRightActiveUnpinned {
             // Immediately restore click-through outside the drawer card even during the exit-grace window
             coordinator?.setInteractive(false, for: .right)
@@ -1071,7 +1246,7 @@ public final class EdgeMouseMonitor {
             bezelArrivalTime = nil
             cancelInitialDwell()
             cancelPortalHover()
-            if store.hoveredPodId != nil {
+            if !isHoldingHandoffLeft && !isHoldingHandoffRight, store.hoveredPodId != nil {
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.80, blendDuration: 0.08)) {
                     store.hoveredPodId = nil
                     store.invalidateLayoutCache()
@@ -1091,6 +1266,10 @@ public final class EdgeMouseMonitor {
 
         // Suppress triggering new drawer expansions while dragging items from drawer
         guard !store.isDraggingFromDrawer else { return }
+
+        // While holding a freshly delivered handoff target drawer, do not let
+        // stationary source-rail hover overwrite the target drawer.
+        guard !isHoldingHandoffLeft && !isHoldingHandoffRight else { return }
 
         // Only trigger drawer expansion when physically on the trigger edge
         guard isAtLeftEdge || isAtRightEdge else {

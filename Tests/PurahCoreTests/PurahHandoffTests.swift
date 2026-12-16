@@ -653,6 +653,246 @@ struct PurahHandoffTests {
             Issue.record("Expected Send to… submenu entry")
         }
     }
+
+    // MARK: - Live Runtime Blocker Regression Tests
+
+    @MainActor
+    private final class MockSteppedHandoffPlugin: PurahPodPlugin {
+        nonisolated let manifest: PurahPluginManifest
+        let handoffTargets: [PurahHandoffTarget]
+        var chipIds: [String] = ["chip-existing"]
+
+        init(id: String) {
+            self.manifest = PurahPluginManifest(
+                id: id,
+                displayName: "Stepped Target",
+                systemIcon: "checklist",
+                description: "Mock stepped handoff target",
+                defaultEdge: .right,
+                preferredZone: .goldenAction,
+                defaultColorHex: "#30D158"
+            )
+            self.handoffTargets = [
+                PurahHandoffTarget(
+                    id: "add",
+                    title: "Add Stepped Item",
+                    acceptedKinds: [.text],
+                    autoExpandDrawer: true
+                )
+            ]
+        }
+
+        var supportedDrawerModes: Set<PurahDrawerMode> { [.composite, .stepped] }
+        func isDecomposed(store: PurahWorkspaceStore) -> Bool { true }
+        func subItemCount(store: PurahWorkspaceStore) -> Int { chipIds.count }
+        func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool {
+            chipIds.contains(itemId)
+        }
+        func steppedItems(context: PurahPluginContext) -> [PurahPluginSubItem] {
+            chipIds.map { id in
+                PurahPluginSubItem(id: id, title: id, systemIcon: "circle")
+            }
+        }
+        func makeDrawerView(context: PurahPluginContext) -> AnyView { AnyView(EmptyView()) }
+
+        func receiveHandoff(
+            _ payload: PurahHandoffPayload,
+            targetId: String,
+            context: PurahPluginContext
+        ) -> Bool {
+            chipIds.insert("chip-newest", at: 0)
+            return true
+        }
+    }
+
+    private func makeTestNotesTextView(frame: NSRect) -> PurahNotesNSTextView {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(containerSize: NSSize(width: frame.width, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.widthTracksTextView = true
+        layoutManager.addTextContainer(textContainer)
+        let textView = PurahNotesNSTextView(frame: frame, textContainer: textContainer)
+        textView.isVerticallyResizable = false
+        return textView
+    }
+
+    @Test("Fallback host context menu catcher yields right-clicks to inner item rows and text editors")
+    func testFallbackHostContextMenuYieldsToInnerItemAndEditor() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 220),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 220))
+        window.contentView = container
+
+        let innerCatcher = PurahContextMenuCatcherView(frame: NSRect(x: 10, y: 10, width: 260, height: 44))
+        innerCatcher.isFallbackHostMenu = false
+        innerCatcher.entries = [
+            .item(PurahDropdownItem(id: "inner-send", title: "Send to…", showsCheckmark: false, action: {}))
+        ]
+
+        let notesEditor = makeTestNotesTextView(frame: NSRect(x: 10, y: 70, width: 260, height: 80))
+        notesEditor.isEditable = true
+        notesEditor.isSelectable = true
+
+        let outerFallback = PurahContextMenuCatcherView(frame: NSRect(x: 0, y: 0, width: 280, height: 220))
+        outerFallback.isFallbackHostMenu = true
+        outerFallback.entries = [
+            .item(PurahDropdownItem(id: "host-pin", title: "Pin Drawer", showsCheckmark: false, action: {}))
+        ]
+
+        // Mount outer fallback LAST (frontmost in AppKit hitTest order, mirroring SwiftUI .overlay).
+        container.addSubview(innerCatcher)
+        container.addSubview(notesEditor)
+        container.addSubview(outerFallback)
+
+        let rightClick = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown,
+                location: NSPoint(x: 50, y: 30),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1.0
+            )
+        )
+        let ctrlLeftClick = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: NSPoint(x: 50, y: 30),
+                modifierFlags: [.control],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: 1.0
+            )
+        )
+        let plainLeftClick = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: NSPoint(x: 50, y: 30),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 3,
+                clickCount: 1,
+                pressure: 1.0
+            )
+        )
+
+        defer { PurahContextMenuCatcherView.testingCurrentEventOverride = nil }
+
+        // 1. Right-click over inner row yields from outer fallback to inner catcher
+        PurahContextMenuCatcherView.testingCurrentEventOverride = rightClick
+        #expect(container.hitTest(NSPoint(x: 60, y: 30)) === innerCatcher)
+
+        // 2. Right-click over notes text editor yields from outer fallback to PurahNotesNSTextView
+        #expect(container.hitTest(NSPoint(x: 60, y: 100)) === notesEditor)
+
+        // 3. Right-click over empty header/chrome (outside inner catchers/editors) claims outer fallback
+        #expect(container.hitTest(NSPoint(x: 60, y: 195)) === outerFallback)
+
+        // 4. Control-left-click follows the exact same routing
+        PurahContextMenuCatcherView.testingCurrentEventOverride = ctrlLeftClick
+        #expect(container.hitTest(NSPoint(x: 60, y: 30)) === innerCatcher)
+        #expect(container.hitTest(NSPoint(x: 60, y: 195)) === outerFallback)
+
+        // 5. Normal left-click is never intercepted by context menu catchers
+        PurahContextMenuCatcherView.testingCurrentEventOverride = plainLeftClick
+        #expect(container.hitTest(NSPoint(x: 60, y: 30)) !== innerCatcher)
+        #expect(container.hitTest(NSPoint(x: 60, y: 195)) !== outerFallback)
+    }
+
+    @Test("Deliver sets transient handoff activation hold and activates first stepped sub-item when target is decomposed")
+    func testDeliverSetsHandoffHoldAndActivatesFirstSteppedChip() {
+        let store = makeIsolatedStore()
+        let steppedPlugin = MockSteppedHandoffPlugin(id: "test.handoff.stepped.target")
+
+        let registry = PluginRegistry.shared
+        registry.register(steppedPlugin, store: store)
+        defer {
+            registry.unregister(id: steppedPlugin.manifest.id, store: store)
+            registry.unregisterCatalog(id: steppedPlugin.manifest.id)
+        }
+        store.pods = [steppedPlugin.manifest.makeDefaultSlotPod(isEnabled: true)]
+
+        let ok = PurahHandoffRouter.deliver(
+            .text("New stepped handoff", sourcePluginId: "clipboard"),
+            toPluginId: steppedPlugin.manifest.id,
+            store: store,
+            registry: registry
+        )
+
+        #expect(ok)
+        #expect(store.activeDrawerPodId == steppedPlugin.manifest.id)
+        #expect(store.activeDrawerItemId == "chip-newest")
+        #expect(store.handoffActivationHoldUntil != nil)
+        #expect(store.isHoldingHandoffDrawer(on: .right))
+        #expect(!store.isHoldingHandoffDrawer(on: .left))
+
+        // Dismissing the drawer immediately clears the transient handoff hold
+        store.dismissActiveDrawer()
+        #expect(store.handoffActivationHoldUntil == nil)
+        #expect(!store.isHoldingHandoffDrawer(on: .right))
+    }
+
+    @Test("PurahNotesNSTextView context menu surfaces Send to… submenu for selected or full note text")
+    func testNotesEditorMenuSurfacesSendToSubmenu() throws {
+        let store = makeIsolatedStore()
+        let receiver = MockHandoffPlugin(
+            id: "test.handoff.notes.receiver",
+            displayName: "Receiver",
+            targets: [
+                PurahHandoffTarget(
+                    id: "ingest",
+                    title: "Ingest Note Text",
+                    acceptedKinds: [.text],
+                    autoExpandDrawer: true
+                )
+            ]
+        )
+
+        let registry = PluginRegistry.shared
+        registry.register(receiver, store: store)
+        defer {
+            registry.unregister(id: receiver.manifest.id, store: store)
+            registry.unregisterCatalog(id: receiver.manifest.id)
+        }
+        store.pods = [receiver.manifest.makeDefaultSlotPod(isEnabled: true)]
+
+        let textView = makeTestNotesTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+        textView.workspaceStore = store
+        textView.string = "Hello from Quick Notes"
+
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown,
+                location: NSPoint(x: 20, y: 20),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1.0
+            )
+        )
+
+        let menu = try #require(textView.menu(for: event))
+        let sendToItem = menu.items.first(where: { $0.title == "handoff.send_to".localized })
+        #expect(sendToItem != nil)
+        let childTitles = sendToItem?.submenu?.items.map { $0.title } ?? []
+        #expect(childTitles.contains("Ingest Note Text"))
+    }
 }
 
 private enum CABIHandOffCapture {

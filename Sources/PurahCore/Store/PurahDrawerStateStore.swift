@@ -30,6 +30,19 @@ public final class PurahDrawerStateStore {
 
     public var isDraggingFromDrawer: Bool = false
 
+    /// Pod id currently under an active system/in-app drag near a rail edge.
+    public var dragHoveredPodId: String? = nil
+
+    /// Edges currently receiving an active drag hover so the rail drop corridor
+    /// widens from 8pt to 28pt without altering resting hit-testing.
+    public var railDragInteractiveEdges: Set<MountEdge> = []
+
+    /// Transient hold window keeping a freshly delivered handoff target drawer
+    /// visible until the user moves into it or the hold expires.
+    @ObservationIgnored public var handoffActivationHoldUntil: Date? = nil
+    @ObservationIgnored public var handoffActivationHoldEdge: MountEdge? = nil
+    @ObservationIgnored public var handoffActivationHoldPodId: String? = nil
+
     public var activePreviewScreenFrame: CGRect? = nil
 
     /// An open in-drawer dropdown can extend past its drawer card. While it
