@@ -302,6 +302,110 @@ public struct QuickNotesMarkdownHelper: Sendable {
         }
     }
 
+    /// Represents a standalone Markdown image line (`![alt](path)`).
+    public struct MarkdownImageReference: Sendable, Equatable {
+        public let altText: String
+        public let rawPath: String
+
+        public init(altText: String, rawPath: String) {
+            self.altText = altText
+            self.rawPath = rawPath
+        }
+    }
+
+    /// Parses a standalone Markdown image line (`![alt](path)` or `![alt](<path>)` with optional title).
+    public static func parseStandaloneImage(from line: String) -> MarkdownImageReference? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("!["), trimmed.hasSuffix(")") else { return nil }
+        let afterBangBracket = trimmed.index(trimmed.startIndex, offsetBy: 2)
+        guard let mid = trimmed.range(of: "](", range: afterBangBracket..<trimmed.endIndex) else {
+            return nil
+        }
+
+        let alt = String(trimmed[afterBangBracket..<mid.lowerBound])
+        guard !alt.contains("\n"), !alt.contains("["), !alt.contains("]") else { return nil }
+
+        let destStart = mid.upperBound
+        let destEnd = trimmed.index(before: trimmed.endIndex)
+        guard destStart < destEnd else { return nil }
+
+        var rawDest = String(trimmed[destStart..<destEnd]).trimmingCharacters(in: .whitespaces)
+        guard !rawDest.isEmpty, !rawDest.contains("\n") else { return nil }
+
+        if rawDest.hasPrefix("<"), let closing = rawDest.firstIndex(of: ">") {
+            let inside = String(rawDest[rawDest.index(after: rawDest.startIndex)..<closing])
+            rawDest = inside.trimmingCharacters(in: .whitespaces)
+        } else if let firstSpace = rawDest.firstIndex(where: { $0.isWhitespace }) {
+            // Strip optional Markdown title after whitespace, e.g. `img.png "caption"`.
+            let remainder = rawDest[firstSpace...].trimmingCharacters(in: .whitespaces)
+            if remainder.hasPrefix("\"") || remainder.hasPrefix("'") {
+                rawDest = String(rawDest[..<firstSpace])
+            }
+        }
+
+        guard !rawDest.isEmpty, !rawDest.contains("("), !rawDest.contains(")") else { return nil }
+        return MarkdownImageReference(altText: alt, rawPath: rawDest)
+    }
+
+    /// Safely resolves a relative local note image path against `assetsDirectory`,
+    /// rejecting absolute paths, URL schemes, `..` traversal, percent-encoded traversal,
+    /// and symlinks escaping `assetsDirectory`.
+    public static func resolveSafeLocalImageURL(
+        rawPath: String,
+        assetsDirectory: URL,
+        requireExists: Bool = true
+    ) -> URL? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("\0"),
+              !trimmed.contains("\\"),
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("~"),
+              !trimmed.contains("://") else {
+            return nil
+        }
+
+        // Reject URI schemes such as `file:`, `http:`, `data:`, `javascript:`.
+        if let firstColon = trimmed.firstIndex(of: ":") {
+            let schemePrefix = trimmed[..<firstColon]
+            if !schemePrefix.contains("/") && !schemePrefix.isEmpty {
+                return nil
+            }
+        }
+
+        let decoded = trimmed.removingPercentEncoding ?? trimmed
+        guard !decoded.contains("\0"),
+              !decoded.contains("\\"),
+              !decoded.hasPrefix("/"),
+              !decoded.hasPrefix("~") else {
+            return nil
+        }
+
+        let rawComponents = trimmed.split(separator: "/")
+        let decodedComponents = decoded.split(separator: "/")
+        if rawComponents.contains("..") || decodedComponents.contains("..") {
+            return nil
+        }
+
+        let canonicalRoot = assetsDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        let candidate = canonicalRoot
+            .appendingPathComponent(decoded)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+
+        guard candidate.path.hasPrefix(rootPrefix) else { return nil }
+
+        if requireExists {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory),
+                  !isDirectory.boolValue else {
+                return nil
+            }
+        }
+        return candidate
+    }
+
     /// Container for all parsed code, table, and horizontal rule blocks in a Markdown document.
     public struct ParsedMarkdownBlocks: Sendable, Equatable {
         public let codeBlocks: [FencedCodeBlock]

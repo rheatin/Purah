@@ -58,6 +58,8 @@ public final class PurahNotesNSTextView: NSTextView {
     public var customTableColumnRatios: [Int: [CGFloat]] = [:]
     public var customTableColumnWidths: [Int: [CGFloat]] = [:]
     public weak var workspaceStore: PurahWorkspaceStore? = nil
+    /// Optional assets directory override (used by custom note storage and isolated tests).
+    public var assetsDirectoryOverride: URL? = nil
     /// ⌘F. The find bar lives in SwiftUI, so the text view can only ask for it.
     public var onFindRequested: (() -> Void)?
     public private(set) var activeCellSession: ActiveTableCellSession? = nil
@@ -1967,6 +1969,25 @@ public final class PurahNotesNSTextView: NSTextView {
         }
     }
 
+    /// Generates a collision-free filename for pasted note images (`img_<UUID>.png`).
+    public nonisolated static func makePastedImageFilename(uuid: UUID = UUID()) -> String {
+        "img_\(uuid.uuidString).png"
+    }
+
+    /// Writes pasted PNG data into `assetsDirectory` under a UUID filename and
+    /// returns the saved URL along with its Markdown image snippet.
+    public nonisolated static func savePastedImageData(
+        _ data: Data,
+        to assetsDirectory: URL,
+        uuid: UUID = UUID()
+    ) -> (url: URL, markdown: String)? {
+        try? FileManager.default.createDirectory(at: assetsDirectory, withIntermediateDirectories: true)
+        let filename = makePastedImageFilename(uuid: uuid)
+        let savedURL = assetsDirectory.appendingPathComponent(filename)
+        guard (try? data.write(to: savedURL, options: .atomic)) != nil else { return nil }
+        return (savedURL, "![Image](\(filename))\n")
+    }
+
     public override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         let hasPlainString = (pb.string(forType: .string)?.isEmpty == false)
@@ -1977,12 +1998,9 @@ public final class PurahNotesNSTextView: NSTextView {
                 pngData = bitmap.representation(using: .png, properties: [:])
             }
             if let data = pngData {
-                let assetsDir = PurahPluginFileStorage(pluginId: "notes").assetsDirectory
-                try? FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
-                let savedURL = assetsDir.appendingPathComponent("img_\(Int(Date().timeIntervalSince1970)).png")
-                if (try? data.write(to: savedURL, options: .atomic)) != nil {
-                    let markdownSnippet = "![Image](\(savedURL.lastPathComponent))\n"
-                    insertText(markdownSnippet, replacementRange: selectedRange())
+                let assetsDir = assetsDirectoryOverride ?? PurahPluginFileStorage(pluginId: "notes").assetsDirectory
+                if let saved = Self.savePastedImageData(data, to: assetsDir) {
+                    insertText(saved.markdown, replacementRange: selectedRange())
                     SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                     return
                 }

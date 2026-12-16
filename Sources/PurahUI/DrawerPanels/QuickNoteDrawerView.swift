@@ -109,6 +109,7 @@ public struct InteractiveMarkdownPreviewView: View {
     public let accentColor: Color
     public let showsScrollToBottomButton: Bool
     public let autoFollowTail: Bool
+    public let assetsDirectory: URL?
     public let onToggleChecklist: ((Int) -> Void)?
     public let onRequestEdit: (() -> Void)?
 
@@ -136,6 +137,7 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color,
         showsScrollToBottomButton: Bool = true,
         autoFollowTail: Bool = true,
+        assetsDirectory: URL? = nil,
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
     ) {
@@ -144,6 +146,7 @@ public struct InteractiveMarkdownPreviewView: View {
         self.accentColor = accentColor
         self.showsScrollToBottomButton = showsScrollToBottomButton
         self.autoFollowTail = autoFollowTail
+        self.assetsDirectory = assetsDirectory
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
         self._followsTail = State(initialValue: autoFollowTail)
@@ -152,6 +155,7 @@ public struct InteractiveMarkdownPreviewView: View {
     public init(
         markdown: String,
         accentColor: Color,
+        assetsDirectory: URL? = nil,
         onToggleChecklist: @escaping (Int) -> Void,
         onRequestEdit: (() -> Void)? = nil
     ) {
@@ -159,6 +163,7 @@ public struct InteractiveMarkdownPreviewView: View {
             markdown: markdown,
             fontSize: 11.5,
             accentColor: accentColor,
+            assetsDirectory: assetsDirectory,
             onToggleChecklist: Optional(onToggleChecklist),
             onRequestEdit: onRequestEdit
         )
@@ -170,6 +175,7 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color = ThemeManager.shared.palette.secondaryAccent,
         showsScrollToBottomButton: Bool = true,
         autoFollowTail: Bool = true,
+        assetsDirectory: URL? = nil,
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
     ) {
@@ -178,6 +184,7 @@ public struct InteractiveMarkdownPreviewView: View {
         self.accentColor = accentColor
         self.showsScrollToBottomButton = showsScrollToBottomButton
         self.autoFollowTail = autoFollowTail
+        self.assetsDirectory = assetsDirectory
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
         self._followsTail = State(initialValue: autoFollowTail)
@@ -192,6 +199,7 @@ public struct InteractiveMarkdownPreviewView: View {
         case table(id: String, headers: [String], rows: [[String]], alignments: [Alignment])
         case codeBlock(id: String, language: String, code: String)
         case horizontalRule(id: String)
+        case image(id: String, altText: String, path: String)
         case line(id: String, index: Int, text: String, previousSibling: String?)
 
         var id: String {
@@ -199,6 +207,7 @@ public struct InteractiveMarkdownPreviewView: View {
             case .table(let id, _, _, _): return id
             case .codeBlock(let id, _, _): return id
             case .horizontalRule(let id): return id
+            case .image(let id, _, _): return id
             case .line(let id, _, _, _): return id
             }
         }
@@ -334,6 +343,8 @@ public struct InteractiveMarkdownPreviewView: View {
             return code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .horizontalRule:
             return false
+        case .image:
+            return false
         case .line(_, _, let text, _):
             return text.trimmingCharacters(in: .whitespaces).isEmpty
         }
@@ -363,6 +374,13 @@ public struct InteractiveMarkdownPreviewView: View {
                 .fill(tokens.hairlineBorder)
                 .frame(height: 1)
                 .padding(.vertical, 4)
+        case .image(_, let altText, let path):
+            MarkdownLocalImageView(
+                altText: altText,
+                rawPath: path,
+                assetsDirectory: assetsDirectory ?? PurahPluginFileStorage(pluginId: "notes").assetsDirectory,
+                accentColor: accentColor
+            )
         case .line(_, let index, let text, let previousSibling):
             renderLine(text, index: index, previousSibling: previousSibling)
         }
@@ -1056,7 +1074,14 @@ public struct InteractiveMarkdownPreviewView: View {
                 continue
             }
 
-            // 4. Normal line
+            // 4. Standalone local image (![alt](path))
+            if let imageRef = QuickNotesMarkdownHelper.parseStandaloneImage(from: trimmed) {
+                blocks.append(.image(id: "img_\(i)", altText: imageRef.altText, path: imageRef.rawPath))
+                i += 1
+                continue
+            }
+
+            // 5. Normal line
             let lvl = QuickNotesMarkdownHelper.leadingIndentation(of: line).indentLevel
             let prev = QuickNotesMarkdownHelper.previousSiblingLine(in: lines, before: i, indentLevel: lvl)
             blocks.append(.line(id: "line_\(i)", index: i, text: line, previousSibling: prev))
@@ -1633,6 +1658,104 @@ public struct MarkdownCodeBlockView: View {
     }
 }
 
+/// Renders a local note image (`![alt](path)`) inline inside `InteractiveMarkdownPreviewView`,
+/// resolving relative paths strictly within `assetsDirectory` and falling back gracefully
+/// when the file is missing or fails safe-path validation.
+public struct MarkdownLocalImageView: View {
+    public let altText: String
+    public let rawPath: String
+    public let assetsDirectory: URL
+    public let accentColor: Color
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        altText: String,
+        rawPath: String,
+        assetsDirectory: URL,
+        accentColor: Color
+    ) {
+        self.altText = altText
+        self.rawPath = rawPath
+        self.assetsDirectory = assetsDirectory
+        self.accentColor = accentColor
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var resolvedImage: NSImage? {
+        guard let url = QuickNotesMarkdownHelper.resolveSafeLocalImageURL(
+            rawPath: rawPath,
+            assetsDirectory: assetsDirectory
+        ) else {
+            return nil
+        }
+        return NSImage(contentsOf: url)
+    }
+
+    public var fallbackDisplayText: String {
+        let trimmedAlt = altText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedAlt.isEmpty {
+            return rawPath
+        }
+        return trimmedAlt
+    }
+
+    public var body: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        if let nsImage = resolvedImage {
+            VStack(alignment: .leading, spacing: 4) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
+                    )
+                    .accessibilityLabel(fallbackDisplayText)
+
+                let trimmedAlt = altText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedAlt.isEmpty && trimmedAlt != "Image" {
+                    Text(trimmedAlt)
+                        .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(2)
+                }
+            }
+            .padding(.vertical, 2)
+        } else {
+            HStack(spacing: 6) {
+                Image(systemName: "photo")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(accentColor.adaptiveInk(for: colorScheme).opacity(0.8))
+                Text(fallbackDisplayText)
+                    .font(tokens.monoFont(size: 9.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.recessedWellFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(tokens.cardBorder, lineWidth: 0.8)
+            )
+            .padding(.vertical, 2)
+            .accessibilityLabel(fallbackDisplayText)
+        }
+    }
+}
+
 // MARK: - Quick Notes Markdown Block Models & Helper
 
 public extension QuickNotesMarkdownHelper {
@@ -1687,6 +1810,16 @@ public extension QuickNotesMarkdownHelper {
                 hrRun.swiftUI.font = .system(size: fontSize)
                 hrRun.swiftUI.foregroundColor = ink.opacity(0.45)
                 result += hrRun
+                continue
+            }
+
+            if let imageRef = parseStandaloneImage(from: trimmed) {
+                appendNewlineIfNeeded()
+                let label = imageRef.altText.isEmpty ? imageRef.rawPath : imageRef.altText
+                var imgRun = AttributedString("[\(label)]")
+                imgRun.swiftUI.font = .system(size: fontSize * 0.92, weight: .medium)
+                imgRun.swiftUI.foregroundColor = accentColor
+                result += imgRun
                 continue
             }
 
@@ -2036,6 +2169,7 @@ public struct QuickNoteDrawerView: View {
                 store: store,
                 onTextViewCreated: { textView in
                     self.activeTextView = textView
+                    textView.assetsDirectoryOverride = state.fileStorage.assetsDirectory
                     // The header's assistant menu has no view hierarchy
                     // connection to the editor; it reaches it through state.
                     state.activeTextView = textView
