@@ -40,8 +40,12 @@ let package = Package(
             ]
         ),
         .target(
+            name: "PurahSMCProtocol",
+            swiftSettings: firstPartyStrictness
+        ),
+        .target(
             name: "PurahCore",
-            dependencies: ["PurahSMC"],
+            dependencies: ["PurahSMC", "PurahSMCProtocol"],
             resources: [
                 .process("Resources")
             ],
@@ -63,7 +67,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "PurahSMCHelper",
-            dependencies: ["PurahSMC"],
+            dependencies: ["PurahSMC", "PurahSMCProtocol"],
             swiftSettings: firstPartyStrictness,
             linkerSettings: [
                 .linkedFramework("IOKit"),
@@ -92,7 +96,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PurahCoreTests",
-            dependencies: ["PurahCore", "PurahUI", "PurahApp"]
+            dependencies: ["PurahCore", "PurahUI", "PurahApp", "PurahSMCProtocol"]
         )
     ]
 )
