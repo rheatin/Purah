@@ -107,16 +107,238 @@ public enum PurahConfigBackupManager {
     /// flood `UserDefaults` or stall the main thread.
     public static let maximumImportedSettings = 5_000
 
-    /// Settings a backup may never carry, even though they are not secrets.
-    /// Each decides where credentials, prompts or commands are sent: an import
-    /// that only switches the provider, or only repoints the endpoint, hands
-    /// the person's stored key and prompt to whoever wrote the file. The
-    /// plugin path, dylib and MCP server keys name a library to `dlopen` or a
-    /// command to spawn, so an imported file could run code on every launch.
-    static let nonImportableFragments = [
-        "baseurl", "endpoint", "selectedprovider", "customclipath", "customcliarguments",
-        "pluginpath", "dylib", "mcpserver",
+    /// Explicit allowlist of safe, non-executable `purah.*` preference keys
+    /// permitted for configuration export (default mode) and import.
+    ///
+    /// Fail-closed by design: any key absent from this allowlist — including
+    /// executable CLI harnesses (`purah.plugin.ai.cliHarnesses`), runnable
+    /// scripts (`purah.runway.actions`, `purah.plugin.scripts.actions`),
+    /// dynamic plugin loaders (`purah.pendingDynamicPluginLoad`,
+    /// `purah.dynamicPluginPackagePaths`, `purah.dynamicPluginPaths`,
+    /// `purah.jsPluginPaths`), AI routing endpoints/providers, MCP server
+    /// commands, filesystem grants, and credentials — is excluded on export
+    /// and rejected on import.
+    public static let allowedPreferenceKeys: Set<String> = [
+        // Core workspace layout, rail geometry & trigger ergonomics
+        "purah.pods",
+        "purah.railBarWidth",
+        "purah.edgeTriggerMode",
+        "purah.edgeTriggerSensitivity",
+        "purah.customInitialDwellMs",
+        "purah.customExitGraceMs",
+        "purah.customCatchCorridorPt",
+        "purah.customPushForceThreshold",
+        "purah.customPushResistanceBarrier",
+        "purah.displayTargetMode",
+        "purah.customPodWidths",
+        "purah.customPodColors",
+        "purah.isDynamicBreathingEnabled",
+        "purah.externalDecomposedStates",
+        "purah.contextProfiles",
+        "purah.isAppProfileSwitchingEnabled",
+        // Hotkeys & haptics
+        "purah.hotkey.keyCode",
+        "purah.hotkey.modifiers",
+        "purah.sculptorHotkey.keyCode",
+        "purah.sculptorHotkey.modifiers",
+        "purah.isTrackpadHapticsEnabled",
+        "purah.isControlHapticEnabled",
+        "purah.isDrawerPopHapticEnabled",
+        // Alerts, quiet hours & sounds
+        "purah.alertMasterEnabled",
+        "purah.alertStyle",
+        "purah.alertStyleOverride",
+        "purah.alertChannels",
+        "purah.alertDisabledPods",
+        "purah.podAlertChannels",
+        "purah.podAlertSounds",
+        "purah.podAlertStyles",
+        "purah.isEventToastAlertEnabled",
+        "purah.isToastSoundEnabled",
+        "purah.toastNotificationSound",
+        "purah.quietHours",
+        // App preferences, localization, theme, updater & migration flags
+        "purah.appLanguage",
+        "purah.launchAtLogin",
+        "purah.activeThemePackId",
+        "purah.forceMonochromePods",
+        "purah.themeStyle",
+        "purah.appearanceMode",
+        "purah.isTerminalCommandSuggestEnabled",
+        "purah.updater.autoCheck",
+        "purah.installedPluginIds",
+        "purah.hasCompletedOnboarding",
+        "purah.didAutoInstallAIPlugin",
+        "purah.didRepairLegacyAutoStacks_v1",
+        "purah.didRestoreDefaultStacks_v0723",
+        "purah.didSeedMajorGroups.left",
+        "purah.didSeedMajorGroups.right",
+        // Legacy root pod preference keys migrated by PurahWorkspaceStore.loadPersistentState
+        "purah.calendarMaxRailEvents",
+        "purah.todoMaxRailTasks",
+        "purah.clipboardMaxRailItems",
+        "purah.vitals.isDecomposed",
+        "purah.vitals.enabledMetrics",
+        "purah.vitals.thresholds",
+        "purah.scripts.isDecomposed",
+        "purah.scripts.enabledActionIds",
+        "purah.ai.isDecomposed",
+        "purah.ai.rolePresets",
+        "purah.ai.enabledActions",
+        // Built-in plugin non-executable preferences (ScopedPluginStorage)
+        // AI (UI/model/tone preferences only — excludes provider/endpoint routing, CLI harnesses, MCP, allowedFilePaths, keys)
+        "purah.plugin.ai.isDecomposed",
+        "purah.plugin.ai.maxRailRoles",
+        "purah.plugin.ai.rolePresets",
+        "purah.plugin.ai.enabledActions",
+        "purah.plugin.ai.selectedRoleId",
+        "purah.plugin.ai.selectedPolishTone",
+        "purah.plugin.ai.translateTargetLanguage",
+        "purah.plugin.ai.polishTargetLanguage",
+        "purah.plugin.ai.retentionPeriod",
+        "purah.plugin.ai.openAIModel",
+        "purah.plugin.ai.anthropicModel",
+        "purah.plugin.ai.ollamaModel",
+        "purah.plugin.ai.contextPreferences",
+        "purah.plugin.ai.skillConfig",
+        "purah.plugin.ai.fetchedModels",
+        // Calendar
+        "purah.plugin.calendar.scope",
+        "purah.plugin.calendar.alertLeadTime",
+        "purah.plugin.calendar.isDecomposed",
+        "purah.plugin.calendar.overflowStrategy",
+        "purah.plugin.calendar.maxRailEvents",
+        "purah.plugin.calendar.isEventGlowAlertEnabled",
+        // Todo
+        "purah.plugin.todo.scope",
+        "purah.plugin.todo.maxRailTodos",
+        "purah.plugin.todo.todos",
+        // Clipboard
+        "purah.plugin.clipboard.isDecomposed",
+        "purah.plugin.clipboard.maxRailItems",
+        "purah.plugin.clipboard.retentionPeriod",
+        "purah.plugin.clipboard.diskQuota",
+        "purah.plugin.clipboard.autoPruneOnQuota",
+        // Music
+        "purah.plugin.music.railStyle",
+        "purah.plugin.music.dynamicSubStyle",
+        "purah.plugin.music.rhythmOffsetMs",
+        "purah.plugin.music.isWaveformAnimationEnabled",
+        // Notes
+        "purah.plugin.notes.availableTags",
+        "purah.plugin.notes.isPreviewMode",
+        "purah.plugin.notes.retentionPeriod",
+        "purah.plugin.notes.diskQuota",
+        "purah.plugin.notes.autoPrune",
+        "purah.plugin.notes.editorFontFamily",
+        "purah.plugin.notes.editorFontSize",
+        "purah.plugin.notes.noteContent",
+        // Scripts (display/layout preferences only — excludes executable `actions` scripts)
+        "purah.plugin.scripts.isDecomposed",
+        "purah.plugin.scripts.enabledActionIds",
+        "purah.plugin.scripts.maxRailActions",
+        // Shelf (retention/behavior only — excludes host-specific file paths)
+        "purah.plugin.shelf.retentionPeriod",
+        "purah.plugin.shelf.diskQuota",
+        "purah.plugin.shelf.autoPrune",
+        "purah.plugin.shelf.autoRemoveOnDrag",
+        // Terminal
+        "purah.plugin.terminal.fontFamily",
+        "purah.plugin.terminal.fontSize",
+        // Vitals
+        "purah.plugin.vitals.isDecomposed",
+        "purah.plugin.vitals.enabledMetrics",
+        "purah.plugin.vitals.headerMetric",
+        "purah.plugin.vitals.processSortMetric",
+        "purah.plugin.vitals.maxRailMetrics",
+        "purah.plugin.vitals.thresholds",
+        "purah.plugin.vitals.batteryChargeAlertConfig",
+        "purah.plugin.vitals.pingTarget",
+        "purah.plugin.vitals.samplingIntervalSeconds",
+        "purah.plugin.vitals.dashboardScopes",
+        "purah.plugin.vitals.metricScopes",
     ]
+
+    /// Keys carrying executable scripts, CLI harnesses, or dynamic loader paths
+    /// that must never be exported or imported, even when `includeSecrets` or
+    /// `allowSecrets` is set.
+    private static let executableExclusionFragments = [
+        "cliharness",
+        "customclipath",
+        "customcliarguments",
+        "pendingdynamicpluginload",
+        "dynamicpluginpackagepaths",
+        "dynamicpluginpaths",
+        "jspluginpaths",
+        "runway.actions",
+        "scripts.actions",
+        "allowedfilepaths",
+    ]
+
+    private static func isExecutableOrLoaderKey(_ key: String) -> Bool {
+        let lowered = key.lowercased()
+        return executableExclusionFragments.contains { lowered.contains($0) }
+    }
+
+    /// Returns `true` when `key` is an explicitly allowlisted, safe,
+    /// non-executable `purah.*` preference key.
+    public static func isAllowedPreferenceKey(_ key: String) -> Bool {
+        guard key.hasPrefix("purah."),
+              !key.hasSuffix(".transient"),
+              !key.hasSuffix(".lock"),
+              !key.hasSuffix(".corrupt"),
+              !PurahSecretKeys.isSecret(key),
+              !isExecutableOrLoaderKey(key) else {
+            return false
+        }
+        return allowedPreferenceKeys.contains(key)
+    }
+
+    /// Determines whether `key` may be included in an exported backup.
+    /// Safe allowlisted keys are exported by default; secret/MCP keys are only
+    /// exported when `includeSecrets == true`; executable/loader/script keys are
+    /// never exported.
+    public static func isExportableKey(_ key: String, includeSecrets: Bool) -> Bool {
+        if isAllowedPreferenceKey(key) {
+            return true
+        }
+        guard includeSecrets,
+              key.hasPrefix("purah."),
+              !key.hasSuffix(".transient"),
+              !key.hasSuffix(".lock"),
+              !key.hasSuffix(".corrupt"),
+              !isExecutableOrLoaderKey(key) else {
+            return false
+        }
+        let lowered = key.lowercased()
+        return PurahSecretKeys.isSecret(key) || lowered.contains("mcpservers")
+    }
+
+    /// Determines whether `key` may be applied from an imported backup.
+    /// Only explicitly allowlisted safe preference keys are accepted (plus
+    /// credential keys only when `allowSecrets == true`). Executable,
+    /// routing, MCP, and plugin-loader keys are always rejected.
+    public static func isImportableKey(_ key: String, allowSecrets: Bool = false) -> Bool {
+        if isAllowedPreferenceKey(key) {
+            return true
+        }
+        guard allowSecrets,
+              key.hasPrefix("purah."),
+              !key.hasSuffix(".transient"),
+              !key.hasSuffix(".lock"),
+              !key.hasSuffix(".corrupt"),
+              !isExecutableOrLoaderKey(key) else {
+            return false
+        }
+        let lowered = key.lowercased()
+        guard !lowered.contains("mcpservers"),
+              !lowered.contains("baseurl"),
+              !lowered.contains("endpoint"),
+              !lowered.contains("selectedprovider") else {
+            return false
+        }
+        return PurahSecretKeys.isSecret(key)
+    }
 
     public static func exportBackupData(
         from store: PurahWorkspaceStore,
@@ -129,18 +351,7 @@ public enum PurahConfigBackupManager {
         var settings: [String: PurahConfigValue] = [:]
         let dict = defaults.dictionaryRepresentation()
 
-        for (key, rawValue) in dict where key.hasPrefix("purah.") {
-            if key.hasSuffix(".transient") || key.hasSuffix(".lock") {
-                continue
-            }
-            // Credentials live in the keychain and must never travel in a plain
-            // JSON file the user may drop into git, a ticket or a shared disk.
-            if !includeSecrets && PurahSecretKeys.isSecret(key) {
-                continue
-            }
-            if !includeSecrets && key.lowercased().contains("mcpServers".lowercased()) {
-                continue
-            }
+        for (key, rawValue) in dict where Self.isExportableKey(key, includeSecrets: includeSecrets) {
             if let configVal = convertToConfigValue(rawValue) {
                 settings[key] = configVal
             }
@@ -195,19 +406,11 @@ public enum PurahConfigBackupManager {
             throw ImportError.tooManySettings(backup.settings.count)
         }
 
-        // Only Purah's own namespaced keys, and never credentials: without this
-        // an attacker-supplied file could rewrite API keys or inject arbitrary
-        // defaults domains. Refusing the *credential* is not enough on its own
-        // — a file that only repoints `openAIBaseURL` sends the person's own
-        // key to whoever wrote the file, so the settings that decide where a
-        // credential, a prompt or a command goes are refused too.
+        // Fail-closed explicit allowlist: only known, safe, non-executable
+        // `purah.*` preference keys may be imported. Executable script/CLI
+        // harness/dynamic-plugin-loader/routing keys are unconditionally refused.
         let accepted = backup.settings.keys.filter { key in
-            let lowered = key.lowercased()
-            return key.hasPrefix("purah.")
-                && !key.hasSuffix(".transient")
-                && !key.hasSuffix(".lock")
-                && !Self.nonImportableFragments.contains(where: { lowered.contains($0) })
-                && (allowSecrets || !PurahSecretKeys.isSecret(key))
+            Self.isImportableKey(key, allowSecrets: allowSecrets)
         }
         let rejected = backup.settings.keys.filter { !accepted.contains($0) }
 
