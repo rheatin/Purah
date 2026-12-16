@@ -601,14 +601,6 @@ public struct HardwareVitalsInfo: Sendable {
 }
 
 private final class CpuTelemetryBuffer: @unchecked Sendable {
-    var previousCpuInfo: processor_info_array_t?
-    var previousCpuInfoCount: mach_msg_type_number_t = 0
-    var previousNetworkInBytes: UInt64?
-    var previousNetworkOutBytes: UInt64?
-    var previousNetworkTimestamp: Date?
-    var previousDiskReadBytes: UInt64?
-    var previousDiskWriteBytes: UInt64?
-    var previousDiskTimestamp: Date?
     /// Per-PID CPU accounting. `pti_total_user + pti_total_system` is a
     /// monotonic mach-tick counter, so the delta is converted to nanoseconds
     /// before dividing by the wall-clock delta.
@@ -621,13 +613,6 @@ private final class CpuTelemetryBuffer: @unchecked Sendable {
     /// Bundle display names are immutable for an app's lifetime, so read the
     /// Info.plist once per bundle rather than once per process sample.
     var appBundles: [String: ProcessAppBundleInfo] = [:]
-
-    deinit {
-        if let prev = previousCpuInfo {
-            let byteSize = vm_size_t(previousCpuInfoCount * mach_msg_type_number_t(MemoryLayout<integer_t>.stride))
-            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: prev), byteSize)
-        }
-    }
 }
 
 /// `if_data` exposes 32-bit interface counters, so a busy interface can wrap
@@ -689,8 +674,16 @@ public final class HardwareVitalsService {
             guard isDrawerVisible != oldValue else { return }
             if isDrawerVisible {
                 wifiService.start()
-                refreshMetrics(includeProcesses: false)
+                if diskIOProbe != nil || batteryProbe != nil {
+                    // Synchronous path preserved for injected test probes that
+                    // inspect metrics immediately after flipping visibility.
+                    refreshMetrics(includeProcesses: false)
+                } else {
+                    scheduleOffMainRefresh(includeProcesses: false, includeGPU: true)
+                }
             } else {
+                drawerRefreshTask?.cancel()
+                drawerRefreshTask = nil
                 wifiService.stop()
             }
         }
@@ -702,9 +695,11 @@ public final class HardwareVitalsService {
     @ObservationIgnored public static var isPowerMetricVisibleOnRail = false
 
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
+    @ObservationIgnored private var drawerRefreshTask: Task<Void, Never>?
     @ObservationIgnored private let buffer = CpuTelemetryBuffer()
+    @ObservationIgnored private let kernelState: VitalsProbeKernelState
+    @ObservationIgnored private let probeWorker: VitalsHardwareProbeWorker
     @ObservationIgnored private let wifiService = VitalsWiFiService.shared
-    @ObservationIgnored private let hostPort: mach_port_t = mach_host_self()
     @ObservationIgnored private var saveThrottleCounter = 0
     @ObservationIgnored private let processNetworkSampler: ProcessNetworkSampler
     @ObservationIgnored private var processNetworkTask: Task<Void, Never>?
@@ -815,12 +810,34 @@ public final class HardwareVitalsService {
         storageDirectory: URL = defaultStorageDirectory,
         processNetworkSampler: ProcessNetworkSampler = ProcessNetworkSampler()
     ) {
+        let state = VitalsProbeKernelState()
+        self.kernelState = state
+        self.probeWorker = VitalsHardwareProbeWorker(kernelState: state)
         self.storageDirectory = storageDirectory
         self.processNetworkSampler = processNetworkSampler
         self.diskIOProbe = nil
         self.batteryProbe = nil
         loadHistoryFromDisk()
         // Collect initial baseline snapshot on startup without kicking off continuous kernel polling
+        refreshMetrics(includeProcesses: false)
+    }
+
+    init(
+        storageDirectory: URL,
+        processNetworkSampler: ProcessNetworkSampler = ProcessNetworkSampler(),
+        onProbeExecution: (@Sendable () -> Void)? = nil
+    ) {
+        let state = VitalsProbeKernelState()
+        self.kernelState = state
+        self.probeWorker = VitalsHardwareProbeWorker(
+            kernelState: state,
+            onProbeExecution: onProbeExecution
+        )
+        self.storageDirectory = storageDirectory
+        self.processNetworkSampler = processNetworkSampler
+        self.diskIOProbe = nil
+        self.batteryProbe = nil
+        loadHistoryFromDisk()
         refreshMetrics(includeProcesses: false)
     }
 
@@ -853,6 +870,9 @@ public final class HardwareVitalsService {
             designCapacityMAh: Double
         )
     ) {
+        let state = VitalsProbeKernelState()
+        self.kernelState = state
+        self.probeWorker = VitalsHardwareProbeWorker(kernelState: state)
         self.storageDirectory = storageDirectory
         self.processNetworkSampler = processNetworkSampler
         self.diskIOProbe = diskIOProbe
@@ -1138,7 +1158,7 @@ public final class HardwareVitalsService {
         samplingInterval = interval
         applyFastCapacityToBuffers()
         let saveIntervalTicks = Self.saveIntervalTicks(for: interval)
-        monitorTask = Task { [weak self] in
+        monitorTask = Task(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 guard let self = self else { break }
                 self.saveThrottleCounter += 1
@@ -1146,10 +1166,13 @@ public final class HardwareVitalsService {
                 // is by far the most expensive probe here. It feeds a colour
                 // signal, not a clock, so once every five ticks is plenty unless
                 // someone is actually looking at the drawer.
-                self.refreshMetrics(
-                    includeProcesses: self.isProcessesTabVisible && (self.saveThrottleCounter % 3 == 0),
-                    includeGPU: self.isDrawerVisible || self.saveThrottleCounter % 5 == 0
+                let includeProcesses = self.isProcessesTabVisible && (self.saveThrottleCounter % 3 == 0)
+                let includeGPU = self.isDrawerVisible || self.saveThrottleCounter % 5 == 0
+                await self.refreshMetricsOffMain(
+                    includeProcesses: includeProcesses,
+                    includeGPU: includeGPU
                 )
+                guard !Task.isCancelled else { break }
                 // The history is redrawn from memory; the file is a crash
                 // recovery copy, and ten minutes of it is ~150MB a day instead
                 // of ~1.4GB. `stopMonitoring` still writes on quit.
@@ -1195,6 +1218,8 @@ public final class HardwareVitalsService {
     public func stopMonitoring() {
         monitorTask?.cancel()
         monitorTask = nil
+        drawerRefreshTask?.cancel()
+        drawerRefreshTask = nil
         wifiService.stop()
         processSamplingTask?.cancel()
         processSamplingTask = nil
@@ -1203,122 +1228,133 @@ public final class HardwareVitalsService {
         saveHistoryToDisk()
     }
 
-    public func refreshMetrics(includeProcesses: Bool = true, includeGPU: Bool = true) {
-        let cpuBreakdown = readCPUBreakdown()
-        let loads = readLoadAverages()
-        let gpuDetailed = includeGPU ? readGPUUsageDetailed() : nil
-        let gpu = gpuDetailed?.device ?? metrics.gpuUsage
-        let mem = readMemoryBreakdown()
-        let disk = readDiskSpace()
-        let diskIO: (
-            readBytesPerSec: Double,
-            writeBytesPerSec: Double,
-            readTotalGB: Double,
-            writeTotalGB: Double
-        ) = isDrawerVisible
-            ? (diskIOProbe?() ?? readDiskIOThroughput())
-            : (
-                metrics.diskReadBytesPerSec,
-                metrics.diskWriteBytesPerSec,
-                metrics.diskReadTotalGB,
-                metrics.diskWriteTotalGB
-            )
-        let battery: (
-            level: Int,
-            isCharging: Bool,
-            source: String,
-            healthPercent: Int,
-            cycleCount: Int,
-            temperatureCelsius: Double,
-            isPresent: Bool,
-            voltageVolts: Double,
-            chargeWatts: Double,
-            timeRemainingMinutes: Int?,
-            condition: String,
-            systemWatts: Double,
-            systemVolts: Double,
-            systemAmps: Double,
-            adapterWatts: Double,
-            maxCapacityMAh: Double,
-            designCapacityMAh: Double,
-            hardwareChargeLimitPercent: Int?
+    private func probeOptions(includeGPU: Bool) -> HardwareVitalsProbeOptions {
+        HardwareVitalsProbeOptions(
+            includeGPU: includeGPU,
+            includeDrawerTelemetry: isDrawerVisible,
+            includeBattery: isDrawerVisible || Self.isPowerMetricVisibleOnRail,
+            useLiveDiskIO: diskIOProbe == nil,
+            useLiveBattery: batteryProbe == nil
         )
-        if isDrawerVisible || Self.isPowerMetricVisibleOnRail {
-            if let probe = batteryProbe {
-                let sampled = probe()
-                battery = (
-                    sampled.level,
-                    sampled.isCharging,
-                    sampled.source,
-                    sampled.healthPercent,
-                    sampled.cycleCount,
-                    sampled.temperatureCelsius,
-                    sampled.isPresent,
-                    sampled.voltageVolts,
-                    sampled.chargeWatts,
-                    sampled.timeRemainingMinutes,
-                    sampled.condition,
-                    sampled.systemWatts,
-                    sampled.systemVolts,
-                    sampled.systemAmps,
-                    sampled.adapterWatts,
-                    sampled.maxCapacityMAh,
-                    sampled.designCapacityMAh,
-                    nil
-                )
-            } else {
-                battery = readBatteryInfo()
-            }
-        } else {
-            battery = (
-                metrics.batteryLevel,
-                metrics.isCharging,
-                metrics.powerSource,
-                metrics.batteryHealthPercent,
-                metrics.batteryCycleCount,
-                metrics.batteryTemperatureCelsius,
-                metrics.batteryIsPresent,
-                metrics.batteryVoltageVolts,
-                metrics.batteryChargeWatts,
-                metrics.batteryTimeRemainingMinutes,
-                metrics.batteryCondition,
-                metrics.powerSystemWatts,
-                metrics.powerSystemVolts,
-                metrics.powerSystemAmps,
-                metrics.powerAdapterWatts,
-                metrics.batteryMaxCapacityMAh,
-                metrics.batteryDesignCapacityMAh,
-                metrics.hardwareChargeLimitPercent
+    }
+
+    private func scheduleOffMainRefresh(includeProcesses: Bool, includeGPU: Bool) {
+        drawerRefreshTask?.cancel()
+        drawerRefreshTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            await self.refreshMetricsOffMain(
+                includeProcesses: includeProcesses,
+                includeGPU: includeGPU
             )
         }
-        let net = readNetworkThroughputDetailed()
-        let thermal = readThermalStateLabel()
-        // One full SMC read is 21 keys and about 5ms of IOKit round-trips,
-        // and the temperature is a drawer-only fact, so it is sampled while
-        // someone can see it. Short of that the last reading is carried, so
-        // the rail never pays for a sensor nobody is looking at.
-        let sensors: (
-            cpu: Double?,
-            gpu: Double?,
-            fanRPM: Int?,
-            fanCount: Int,
-            fanMinRPM: Int?,
-            fanMaxRPM: Int?
-        ) = isDrawerVisible
-            ? HardwareSMCReader.thermalReadings()
-            : (
-                metrics.cpuTemperatureCelsius,
-                metrics.gpuTemperatureCelsius,
-                metrics.fanRPM,
-                metrics.fanCount,
-                metrics.fanMinRPM,
-                metrics.fanMaxRPM
+    }
+
+    /// Runs all blocking IOKit, SMC, CoreWLAN, Mach, disk, and network probes
+    /// on the dedicated non-main `VitalsHardwareProbeWorker` actor and swaps
+    /// the resulting immutable snapshot onto `@MainActor` in one fast pass.
+    public func refreshMetricsOffMain(includeProcesses: Bool = false, includeGPU: Bool = true) async {
+        let options = probeOptions(includeGPU: includeGPU)
+        let snapshot = await probeWorker.collectSnapshot(options: options)
+        guard !Task.isCancelled else { return }
+        applyProbeSnapshot(snapshot, includeProcesses: includeProcesses)
+    }
+
+    public func refreshMetrics(includeProcesses: Bool = true, includeGPU: Bool = true) {
+        let options = probeOptions(includeGPU: includeGPU)
+        let snapshot = kernelState.collectSnapshot(options: options)
+        applyProbeSnapshot(snapshot, includeProcesses: includeProcesses)
+    }
+
+    private func applyProbeSnapshot(
+        _ snapshot: HardwareVitalsProbeSnapshot,
+        includeProcesses: Bool
+    ) {
+        let cpuBreakdown = snapshot.cpu
+        let loads = snapshot.loads
+        let gpuDetailed = snapshot.gpu
+        let gpu = gpuDetailed?.device ?? metrics.gpuUsage
+        let mem = snapshot.memory
+        let disk = snapshot.diskSpace
+        let diskIO: VitalsDiskIOReading = {
+            if let sampled = snapshot.diskIO {
+                return sampled
+            }
+            if isDrawerVisible, let probe = diskIOProbe {
+                let sampled = probe()
+                return VitalsDiskIOReading(
+                    readBytesPerSec: sampled.readBytesPerSec,
+                    writeBytesPerSec: sampled.writeBytesPerSec,
+                    readTotalGB: sampled.readTotalGB,
+                    writeTotalGB: sampled.writeTotalGB
+                )
+            }
+            return VitalsDiskIOReading(
+                readBytesPerSec: metrics.diskReadBytesPerSec,
+                writeBytesPerSec: metrics.diskWriteBytesPerSec,
+                readTotalGB: metrics.diskReadTotalGB,
+                writeTotalGB: metrics.diskWriteTotalGB
             )
-        // Wi-Fi link facts are a drawer-only detail and one refresh is a few
-        // milliseconds of CoreWLAN work, so they follow the drawer. The ping
-        // probe is already gated the same way by `start()`/`stop()`.
-        if isDrawerVisible {
-            wifiService.refreshLink()
+        }()
+        let battery: VitalsBatteryReading = {
+            if let sampled = snapshot.battery {
+                return sampled
+            }
+            if isDrawerVisible || Self.isPowerMetricVisibleOnRail, let probe = batteryProbe {
+                let sampled = probe()
+                return VitalsBatteryReading(
+                    level: sampled.level,
+                    isCharging: sampled.isCharging,
+                    source: sampled.source,
+                    healthPercent: sampled.healthPercent,
+                    cycleCount: sampled.cycleCount,
+                    temperatureCelsius: sampled.temperatureCelsius,
+                    isPresent: sampled.isPresent,
+                    voltageVolts: sampled.voltageVolts,
+                    chargeWatts: sampled.chargeWatts,
+                    timeRemainingMinutes: sampled.timeRemainingMinutes,
+                    condition: sampled.condition,
+                    systemWatts: sampled.systemWatts,
+                    systemVolts: sampled.systemVolts,
+                    systemAmps: sampled.systemAmps,
+                    adapterWatts: sampled.adapterWatts,
+                    maxCapacityMAh: sampled.maxCapacityMAh,
+                    designCapacityMAh: sampled.designCapacityMAh,
+                    hardwareChargeLimitPercent: nil
+                )
+            }
+            return VitalsBatteryReading(
+                level: metrics.batteryLevel,
+                isCharging: metrics.isCharging,
+                source: metrics.powerSource,
+                healthPercent: metrics.batteryHealthPercent,
+                cycleCount: metrics.batteryCycleCount,
+                temperatureCelsius: metrics.batteryTemperatureCelsius,
+                isPresent: metrics.batteryIsPresent,
+                voltageVolts: metrics.batteryVoltageVolts,
+                chargeWatts: metrics.batteryChargeWatts,
+                timeRemainingMinutes: metrics.batteryTimeRemainingMinutes,
+                condition: metrics.batteryCondition,
+                systemWatts: metrics.powerSystemWatts,
+                systemVolts: metrics.powerSystemVolts,
+                systemAmps: metrics.powerSystemAmps,
+                adapterWatts: metrics.powerAdapterWatts,
+                maxCapacityMAh: metrics.batteryMaxCapacityMAh,
+                designCapacityMAh: metrics.batteryDesignCapacityMAh,
+                hardwareChargeLimitPercent: metrics.hardwareChargeLimitPercent
+            )
+        }()
+        let net = snapshot.network
+        let thermal = snapshot.thermalStateLabel
+        let sensors = snapshot.sensors ?? VitalsThermalSensorReading(
+            cpu: metrics.cpuTemperatureCelsius,
+            gpu: metrics.gpuTemperatureCelsius,
+            fanRPM: metrics.fanRPM,
+            fanCount: metrics.fanCount,
+            fanMinRPM: metrics.fanMinRPM,
+            fanMaxRPM: metrics.fanMaxRPM
+        )
+        if let wifiLink = snapshot.wifiLink {
+            wifiService.applyLinkReading(wifiLink)
         }
 
         metrics = HardwareVitalsInfo(
@@ -1396,10 +1432,10 @@ public final class HardwareVitalsService {
             wifiBand: wifiService.info.band,
             wifiLatencyMs: wifiService.info.latencyMs,
             wifiPacketLossPercent: wifiService.info.packetLossPercent,
-            systemUptimeSeconds: ProcessInfo.processInfo.systemUptime
+            systemUptimeSeconds: snapshot.systemUptimeSeconds
         )
 
-        let now = Date()
+        let now = snapshot.sampledAt
         cpuBuffer.append(VitalsHistoryPoint(timestamp: now, value: cpuBreakdown.totalUsage))
         gpuBuffer.append(VitalsHistoryPoint(timestamp: now, value: gpu))
         ramBuffer.append(VitalsHistoryPoint(timestamp: now, value: mem.usage))
@@ -1457,11 +1493,11 @@ public final class HardwareVitalsService {
         }
     }
 
-    /// Like `refreshMetrics`, but waits for the background process sample so
-    /// callers that explicitly ask for a fresh list (tests, the Process
-    /// Inspector opening) can observe it before returning.
+    /// Like `refreshMetrics`, but runs all hardware probes off `@MainActor`
+    /// and waits for the background process sample when requested so callers
+    /// (tests, the Process Inspector opening) observe fresh data before returning.
     public func refreshMetricsAsync(includeProcesses: Bool = false) async {
-        refreshMetrics(includeProcesses: includeProcesses)
+        await refreshMetricsOffMain(includeProcesses: includeProcesses, includeGPU: true)
         if includeProcesses {
             // An explicit async refresh is a request for a fresh list even
             // when its caller has not yet toggled the inspector-visible flag.
@@ -1535,10 +1571,10 @@ public final class HardwareVitalsService {
     }
 
     private func scheduleProcessRefreshAfterSignal() {
-        Task { [weak self] in
+        Task(priority: .utility) { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            self?.refreshMetrics(includeProcesses: true)
+            await self?.refreshMetricsOffMain(includeProcesses: true, includeGPU: false)
         }
     }
 
@@ -1609,34 +1645,15 @@ public final class HardwareVitalsService {
         metrics = updated
     }
 
-    // MARK: - Mach Kernel & System APIs (100% Native C/Darwin, zero overhead)
+    // MARK: - Mach Kernel & System APIs (delegated to VitalsProbeKernelState)
 
     public func readLoadAverages() -> (load1m: Double, load5m: Double, load15m: Double) {
-        var loads = [Double](repeating: 0.0, count: 3)
-        let count = getloadavg(&loads, 3)
-        guard count == 3 else { return (1.0, 1.0, 1.0) }
-        return (max(loads[0], 0.0), max(loads[1], 0.0), max(loads[2], 0.0))
+        let reading = kernelState.readLoadAverages()
+        return (reading.load1m, reading.load5m, reading.load15m)
     }
 
     public func readThermalStateLabel() -> String {
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal: return "Nominal"
-        case .fair: return "Fair"
-        case .serious: return "Serious"
-        case .critical: return "Critical"
-        @unknown default: return "Nominal"
-        }
-    }
-
-    private func readDiskSpace() -> (freeGB: Double, totalGB: Double) {
-        guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: "/") else {
-            return (256.0, 512.0)
-        }
-        let total = (attrs[.systemSize] as? Int64) ?? 0
-        let free = (attrs[.systemFreeSize] as? Int64) ?? 0
-        let totalGB = Double(total) / 1_000_000_000.0
-        let freeGB = Double(free) / 1_000_000_000.0
-        return (freeGB, totalGB)
+        kernelState.readThermalStateLabel()
     }
 
     public func readDiskIOThroughput() -> (
@@ -1645,60 +1662,8 @@ public final class HardwareVitalsService {
         readTotalGB: Double,
         writeTotalGB: Double
     ) {
-        var iterator: io_iterator_t = 0
-        let matchDict = IOServiceMatching("IOBlockStorageDriver")
-        let result = IOServiceGetMatchingServices(kIOMainPortDefault, matchDict, &iterator)
-        guard result == kIOReturnSuccess, iterator != 0 else { return (0.0, 0.0, 0.0, 0.0) }
-        defer { IOObjectRelease(iterator) }
-
-        var totalRead: UInt64 = 0
-        var totalWrite: UInt64 = 0
-        var service = IOIteratorNext(iterator)
-        while service != 0 {
-            defer {
-                IOObjectRelease(service)
-                service = IOIteratorNext(iterator)
-            }
-
-            var props: Unmanaged<CFMutableDictionary>?
-            if IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == kIOReturnSuccess,
-               let dict = props?.takeRetainedValue() as? [String: Any],
-               let stats = dict["Statistics"] as? [String: Any] {
-                if let r = stats["Bytes (Read)"] as? NSNumber {
-                    totalRead += r.uint64Value
-                }
-                if let w = stats["Bytes (Write)"] as? NSNumber {
-                    totalWrite += w.uint64Value
-                }
-            }
-        }
-
-        let now = Date()
-        var readSpeed: Double = 0.0
-        var writeSpeed: Double = 0.0
-
-        if let prevRead = buffer.previousDiskReadBytes,
-           let prevWrite = buffer.previousDiskWriteBytes,
-           let prevTime = buffer.previousDiskTimestamp {
-            let elapsed = now.timeIntervalSince(prevTime)
-            if elapsed > 0.05 {
-                let deltaRead = totalRead >= prevRead ? Double(totalRead - prevRead) : 0.0
-                let deltaWrite = totalWrite >= prevWrite ? Double(totalWrite - prevWrite) : 0.0
-                readSpeed = deltaRead / elapsed
-                writeSpeed = deltaWrite / elapsed
-            }
-        }
-
-        buffer.previousDiskReadBytes = totalRead
-        buffer.previousDiskWriteBytes = totalWrite
-        buffer.previousDiskTimestamp = now
-
-        return (
-            max(readSpeed, 0.0),
-            max(writeSpeed, 0.0),
-            Double(totalRead) / 1_073_741_824.0,
-            Double(totalWrite) / 1_073_741_824.0
-        )
+        let reading = kernelState.readDiskIOThroughput()
+        return (reading.readBytesPerSec, reading.writeBytesPerSec, reading.readTotalGB, reading.writeTotalGB)
     }
 
     public func readBatteryInfo() -> (
@@ -1721,149 +1686,26 @@ public final class HardwareVitalsService {
         designCapacityMAh: Double,
         hardwareChargeLimitPercent: Int?
     ) {
-        var level = 100
-        var isCharging = false
-        var sourceName = "AC Power"
-        var isPresent = false
-        var timeRemainingMinutes: Int?
-
-        if let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-           let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] {
-            for source in sources {
-                if let desc = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any] {
-                    isPresent = desc[kIOPSCurrentCapacityKey as String] != nil
-                    level = desc[kIOPSCurrentCapacityKey] as? Int ?? 100
-                    isCharging = desc[kIOPSIsChargingKey] as? Bool ?? false
-                    let source = desc[kIOPSPowerSourceStateKey] as? String ?? "AC Power"
-                    sourceName = (source == kIOPSACPowerValue) ? "AC Power" : "Battery"
-
-                    let timeKey = isCharging
-                        ? kIOPSTimeToFullChargeKey
-                        : kIOPSTimeToEmptyKey
-                    let minutes = (desc[timeKey as String] as? NSNumber)?.intValue
-                        ?? (desc[timeKey as String] as? Int)
-                    if let minutes, minutes > 0, minutes != 65535 {
-                        timeRemainingMinutes = minutes
-                    }
-                    break
-                }
-            }
-        }
-
-        var cycleCount = 0
-        var temperatureCelsius = 31.0
-        var healthPercent = 100
-        var voltageVolts = 0.0
-        var chargeWatts = 0.0
-        var maxCapacityMAh = 0.0
-        var designCapacityMAh = 0.0
-        var condition = "Normal"
-        var systemWatts = 0.0
-        var systemVolts = 0.0
-        var systemAmps = 0.0
-        var adapterWatts = 0.0
-
-        var iterator: io_iterator_t = 0
-        let matchDict = IOServiceMatching("AppleSmartBattery")
-        let res = IOServiceGetMatchingServices(kIOMainPortDefault, matchDict, &iterator)
-        if res == kIOReturnSuccess, iterator != 0 {
-            defer { IOObjectRelease(iterator) }
-            var service = IOIteratorNext(iterator)
-            while service != 0 {
-                defer {
-                    IOObjectRelease(service)
-                    service = IOIteratorNext(iterator)
-                }
-                var props: Unmanaged<CFMutableDictionary>?
-                if IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == kIOReturnSuccess,
-                   let dict = props?.takeRetainedValue() as? [String: Any] {
-                    if let cycles = dict["CycleCount"] as? Int {
-                        cycleCount = cycles
-                    } else if let cycles = dict["CycleCount"] as? NSNumber {
-                        cycleCount = cycles.intValue
-                    }
-                    if let rawTemp = dict["Temperature"] as? Double {
-                        temperatureCelsius = rawTemp / 100.0
-                    } else if let rawTemp = dict["Temperature"] as? NSNumber {
-                        temperatureCelsius = rawTemp.doubleValue / 100.0
-                    }
-                    let maxCap = (dict["MaxCapacity"] as? NSNumber)?.doubleValue
-                        ?? (dict["NominalChargeCapacity"] as? NSNumber)?.doubleValue
-                    let designCap = (dict["DesignCapacity"] as? NSNumber)?.doubleValue
-                    if let capVal = maxCap, let designVal = designCap, designVal > 0 {
-                        let calc = Int((capVal / designVal) * 100.0)
-                        healthPercent = Swift.min(Swift.max(calc, 50), 100)
-                    }
-
-                    if let rawVoltage = (dict["Voltage"] as? NSNumber)?.doubleValue {
-                        voltageVolts = rawVoltage / 1000.0
-                    }
-                    let amperage = (dict["Amperage"] as? NSNumber)?.doubleValue
-                        ?? (dict["InstantAmperage"] as? NSNumber)?.doubleValue
-                    if let amperage {
-                        // mA × V / 1000 = W; the raw sign is charging-positive.
-                        chargeWatts = amperage * voltageVolts / 1000.0
-                    }
-
-                    if let health = dict["BatteryHealth"] as? String, !health.isEmpty {
-                        condition = health
-                    }
-
-                    // Adapter → system → battery. `PowerTelemetryData` is
-                    // absent on desktops and older Intel Macs; every field
-                    // then stays 0 and the UI hides the flow band. The adapter
-                    // figure is the negotiated rating, never a live draw.
-                    let telemetry = dict["PowerTelemetryData"] as? [String: Any]
-                    systemWatts = ((telemetry?["SystemPowerIn"] as? NSNumber)?.doubleValue ?? 0) / 1000.0
-                    systemVolts = ((telemetry?["SystemVoltageIn"] as? NSNumber)?.doubleValue ?? 0) / 1000.0
-                    systemAmps = ((telemetry?["SystemCurrentIn"] as? NSNumber)?.doubleValue ?? 0) / 1000.0
-
-                    let adapter = dict["AdapterDetails"] as? [String: Any]
-                    let ratedWatts = (adapter?["Watts"] as? NSNumber)?.doubleValue ?? 0
-                    if ratedWatts > 0 {
-                        adapterWatts = ratedWatts
-                    } else {
-                        let port = dict["PortControllerInfo"] as? [String: Any]
-                        let maxMilliwatts = (port?["PortControllerMaxPower"] as? NSNumber)?.doubleValue ?? 0
-                        adapterWatts = maxMilliwatts / 1000.0
-                    }
-
-                    let batteryData = dict["BatteryData"] as? [String: Any]
-                    maxCapacityMAh = (batteryData?["AppleRawMaxCapacity"] as? NSNumber)?.doubleValue
-                        ?? (batteryData?["FullChargeCapacity"] as? NSNumber)?.doubleValue
-                        ?? (batteryData?["NominalChargeCapacity"] as? NSNumber)?.doubleValue
-                        ?? (dict["AppleRawMaxCapacity"] as? NSNumber)?.doubleValue
-                        ?? 0
-                    designCapacityMAh = (batteryData?["DesignCapacity"] as? NSNumber)?.doubleValue
-                        ?? (dict["DesignCapacity"] as? NSNumber)?.doubleValue
-                        ?? 0
-                }
-            }
-        }
-
-        let hardwareChargeLimitPercent: Int? = isPresent
-            ? HardwareSMCReader.readChargeLimitPercent()
-            : nil
-
+        let r = kernelState.readBatteryInfo()
         return (
-            level,
-            isCharging,
-            sourceName,
-            healthPercent,
-            cycleCount,
-            temperatureCelsius,
-            isPresent,
-            voltageVolts,
-            chargeWatts,
-            timeRemainingMinutes,
-            condition,
-            systemWatts,
-            systemVolts,
-            systemAmps,
-            adapterWatts,
-            maxCapacityMAh,
-            designCapacityMAh,
-            hardwareChargeLimitPercent
+            r.level,
+            r.isCharging,
+            r.source,
+            r.healthPercent,
+            r.cycleCount,
+            r.temperatureCelsius,
+            r.isPresent,
+            r.voltageVolts,
+            r.chargeWatts,
+            r.timeRemainingMinutes,
+            r.condition,
+            r.systemWatts,
+            r.systemVolts,
+            r.systemAmps,
+            r.adapterWatts,
+            r.maxCapacityMAh,
+            r.designCapacityMAh,
+            r.hardwareChargeLimitPercent
         )
     }
 
@@ -1881,68 +1723,20 @@ public final class HardwareVitalsService {
         freeGB: Double,
         swapTotalMB: Double
     ) {
-        var vmStats = vm_statistics64()
-        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
-
-        let result = withUnsafeMutablePointer(to: &vmStats) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(self.hostPort, HOST_VM_INFO64, $0, &count)
-            }
-        }
-
-        let totalMem = Double(ProcessInfo.processInfo.physicalMemory)
-        let totalGB = totalMem / 1_073_741_824.0
-
-        guard result == KERN_SUCCESS else {
-            return (0.45, totalGB * 0.45, totalGB, 4.0, 2.0, 1.0, 0.0, "Normal", 0, 0, 0, 0)
-        }
-
-        let pageSize = Double(getpagesize())
-        let active = Double(vmStats.active_count) * pageSize
-        let wired = Double(vmStats.wire_count) * pageSize
-        let compressed = Double(vmStats.compressor_page_count) * pageSize
-        let used = active + wired + compressed
-        let usedGB = used / 1_073_741_824.0
-        let usage = min(max(used / totalMem, 0.0), 1.0)
-
-        let wiredGB = (Double(vmStats.wire_count) * pageSize) / 1_073_741_824.0
-        let compressedGB = (Double(vmStats.compressor_page_count) * pageSize) / 1_073_741_824.0
-        let internalMinusPurgeable = (Double(max(Int64(vmStats.internal_page_count) - Int64(vmStats.purgeable_count), 0)) * pageSize) / 1_073_741_824.0
-        let activeGB = (Double(vmStats.active_count) * pageSize) / 1_073_741_824.0
-        let cachedGB = ((Double(vmStats.inactive_count) + Double(vmStats.speculative_count)) * pageSize) / 1_073_741_824.0
-        // Derived as the remainder so the five composition segments always add
-        // up to physical memory; `free_count` alone leaves pages unaccounted.
-        let freeGB = max(totalGB - (usedGB + cachedGB), 0)
-        let appGB = max(internalMinusPurgeable, activeGB)
-
-        var swapUsage = xsw_usage()
-        var swapSize = MemoryLayout<xsw_usage>.size
-        var swapUsedMB: Double = 0.0
-        var swapTotalMB: Double = 0.0
-        if sysctlbyname("vm.swapusage", &swapUsage, &swapSize, nil, 0) == 0 {
-            swapUsedMB = Double(swapUsage.xsu_used) / 1_048_576.0
-            swapTotalMB = Double(swapUsage.xsu_total) / 1_048_576.0
-        }
-
-        let pressureLevel: String = {
-            if usage >= 0.85 { return "Critical" }
-            if usage >= 0.70 { return "Warning" }
-            return "Normal"
-        }()
-
+        let r = kernelState.readMemoryBreakdown()
         return (
-            usage,
-            usedGB,
-            totalGB,
-            appGB,
-            wiredGB,
-            compressedGB,
-            swapUsedMB,
-            pressureLevel,
-            activeGB,
-            cachedGB,
-            freeGB,
-            swapTotalMB
+            r.usage,
+            r.usedGB,
+            r.totalGB,
+            r.appGB,
+            r.wiredGB,
+            r.compressedGB,
+            r.swapUsedMB,
+            r.pressureLevel,
+            r.activeGB,
+            r.cachedGB,
+            r.freeGB,
+            r.swapTotalMB
         )
     }
 
@@ -1953,91 +1747,15 @@ public final class HardwareVitalsService {
         idleUsage: Double,
         coreUsages: [Double]
     ) {
-        var numProcessors: natural_t = 0
-        var cpuInfo: processor_info_array_t?
-        var numCpuInfo: mach_msg_type_number_t = 0
-
-        let result = host_processor_info(
-            self.hostPort,
-            PROCESSOR_CPU_LOAD_INFO,
-            &numProcessors,
-            &cpuInfo,
-            &numCpuInfo
-        )
-
-        guard result == KERN_SUCCESS, let cpuInfo = cpuInfo else {
-            return (0.15, 0.10, 0.05, 0.85, [])
-        }
-
-        var totalUsage: Double = 0.15
-        var userUsage: Double = 0.10
-        var sysUsage: Double = 0.05
-        var idleUsage: Double = 0.85
-        var coreUsages: [Double] = []
-
-        if let prev = buffer.previousCpuInfo, buffer.previousCpuInfoCount == numCpuInfo {
-            var userTicks: Int64 = 0
-            var sysTicks: Int64 = 0
-            var idleTicks: Int64 = 0
-            var totalTicks: Int64 = 0
-            coreUsages.reserveCapacity(Int(numProcessors))
-
-            for i in 0..<Int(numProcessors) {
-                let userIdx = Int(CPU_STATE_MAX) * i + Int(CPU_STATE_USER)
-                let sysIdx = Int(CPU_STATE_MAX) * i + Int(CPU_STATE_SYSTEM)
-                let niceIdx = Int(CPU_STATE_MAX) * i + Int(CPU_STATE_NICE)
-                let idleIdx = Int(CPU_STATE_MAX) * i + Int(CPU_STATE_IDLE)
-
-                let u = max(Int64(cpuInfo[userIdx]) - Int64(prev[userIdx]), 0)
-                let s = max(Int64(cpuInfo[sysIdx]) - Int64(prev[sysIdx]), 0)
-                let n = max(Int64(cpuInfo[niceIdx]) - Int64(prev[niceIdx]), 0)
-                let id = max(Int64(cpuInfo[idleIdx]) - Int64(prev[idleIdx]), 0)
-
-                userTicks += (u + n)
-                sysTicks += s
-                idleTicks += id
-                let coreTicks = u + s + n + id
-                totalTicks += coreTicks
-                // Kernel logical CPU order: on Apple Silicon the performance
-                // cores occupy the first `performanceCoreCount` indices.
-                coreUsages.append(
-                    coreTicks > 0
-                        ? Double(u + s + n) / Double(coreTicks)
-                        : 0
-                )
-            }
-
-            if totalTicks > 0 {
-                let totalD = Double(totalTicks)
-                totalUsage = Double(userTicks + sysTicks) / totalD
-                userUsage = Double(userTicks) / totalD
-                sysUsage = Double(sysTicks) / totalD
-                idleUsage = Double(idleTicks) / totalD
-            }
-        }
-
-        if let prev = buffer.previousCpuInfo {
-            let byteSize = vm_size_t(buffer.previousCpuInfoCount * mach_msg_type_number_t(MemoryLayout<integer_t>.stride))
-            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: prev), byteSize)
-        }
-
-        buffer.previousCpuInfo = cpuInfo
-        buffer.previousCpuInfoCount = numCpuInfo
-
-        return (
-            min(max(totalUsage, 0.0), 1.0),
-            min(max(userUsage, 0.0), 1.0),
-            min(max(sysUsage, 0.0), 1.0),
-            min(max(idleUsage, 0.0), 1.0),
-            coreUsages.map { min(max($0, 0.0), 1.0) }
-        )
+        let r = kernelState.readCPUBreakdown()
+        return (r.totalUsage, r.userUsage, r.sysUsage, r.idleUsage, r.coreUsages)
     }
 
     deinit {
         monitorTask?.cancel()
+        drawerRefreshTask?.cancel()
         processNetworkTask?.cancel()
         processSamplingTask?.cancel()
-        mach_port_deallocate(mach_task_self_, hostPort)
     }
 
     private func startProcessNetworkSampling() {
@@ -2126,59 +1844,8 @@ public final class HardwareVitalsService {
         memoryInUseMB: Double,
         coreCount: Int
     ) {
-        var iterator: io_iterator_t = 0
-        let matchDict = IOServiceMatching("IOAccelerator")
-        let result = IOServiceGetMatchingServices(kIOMainPortDefault, matchDict, &iterator)
-        guard result == kIOReturnSuccess, iterator != 0 else { return (0, 0, 0, 0, 0) }
-        defer { IOObjectRelease(iterator) }
-
-        var device: Double = 0
-        var renderer: Double = 0
-        var tiler: Double = 0
-        var memoryInUseMB: Double = 0
-        var coreCount = 0
-        var service = IOIteratorNext(iterator)
-        while service != 0 {
-            defer {
-                IOObjectRelease(service)
-                service = IOIteratorNext(iterator)
-            }
-
-            var props: Unmanaged<CFMutableDictionary>?
-            if IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == kIOReturnSuccess,
-               let dict = props?.takeRetainedValue() as? [String: Any],
-               let perfStats = dict["PerformanceStatistics"] as? [String: Any] {
-                let devUtil = (perfStats["Device Utilization %"] as? NSNumber)?.doubleValue
-                    ?? (perfStats["Device Utilization %"] as? Int).map(Double.init)
-                let rendUtil = (perfStats["Renderer Utilization %"] as? NSNumber)?.doubleValue
-                    ?? (perfStats["Renderer Utilization %"] as? Int).map(Double.init)
-                let tilerUtil = (perfStats["Tiler Utilization %"] as? NSNumber)?.doubleValue
-                    ?? (perfStats["Tiler Utilization %"] as? Int).map(Double.init)
-                let memoryBytes = (perfStats["In use system memory"] as? NSNumber)?.doubleValue
-                    ?? (perfStats["In use system memory"] as? Int).map(Double.init)
-
-                // Today's headline chain: Device → Renderer.
-                if let devUtil {
-                    device = max(device, devUtil / 100.0)
-                } else if let rendUtil {
-                    device = max(device, rendUtil / 100.0)
-                }
-                if let rendUtil { renderer = max(renderer, rendUtil / 100.0) }
-                if let tilerUtil { tiler = max(tiler, tilerUtil / 100.0) }
-                if let memoryBytes { memoryInUseMB = max(memoryInUseMB, memoryBytes / 1_048_576.0) }
-
-                let cores = (dict["gpu-core-count"] as? NSNumber)?.intValue
-                    ?? (dict["gpu-core-count"] as? Int)
-                if let cores { coreCount = max(coreCount, cores) }
-            }
-        }
-        return (
-            min(max(device, 0.0), 1.0),
-            min(max(renderer, 0.0), 1.0),
-            min(max(tiler, 0.0), 1.0),
-            max(memoryInUseMB, 0),
-            max(coreCount, 0)
-        )
+        let r = kernelState.readGPUUsageDetailed()
+        return (r.device, r.renderer, r.tiler, r.memoryInUseMB, r.coreCount)
     }
 
     public func readNetworkThroughputDetailed() -> (
@@ -2190,99 +1857,8 @@ public final class HardwareVitalsService {
         localIP: String,
         activeVPNInterface: String?
     ) {
-        var ifap: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifap) == 0, let first = ifap else {
-            return (0.0, 0.0, 0.0, 0.0, "en0", "—", nil)
-        }
-        defer { freeifaddrs(ifap) }
-
-        var totalIn: UInt64 = 0
-        var totalOut: UInt64 = 0
-        var primaryInterface = "en0"
-        var primaryIP = "—"
-        var foundPrimary = false
-        var activeVPNInterface: String?
-
-        var ptr: UnsafeMutablePointer<ifaddrs>? = first
-
-        while let cur = ptr {
-            let flags = cur.pointee.ifa_flags
-            let isUp = (flags & UInt32(IFF_UP)) != 0
-            let isLoopback = (flags & UInt32(IFF_LOOPBACK)) != 0
-            let name = String(cString: cur.pointee.ifa_name)
-
-            if isUp && !isLoopback {
-                if let addr = cur.pointee.ifa_addr {
-                    let family = addr.pointee.sa_family
-                    if family == UInt8(AF_LINK), let data = cur.pointee.ifa_data {
-                        let ifData = data.assumingMemoryBound(to: if_data.self).pointee
-                        totalIn += UInt64(ifData.ifi_ibytes)
-                        totalOut += UInt64(ifData.ifi_obytes)
-                    } else if family == UInt8(AF_INET) {
-                        var addrBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-                        let sin = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-                        var inAddr = sin.sin_addr
-                        if inet_ntop(AF_INET, &inAddr, &addrBuf, socklen_t(INET_ADDRSTRLEN)) != nil {
-                            let ipStr = addrBuf.withUnsafeBufferPointer { ptr -> String in
-                                guard let base = ptr.baseAddress else { return "—" }
-                                return String(validatingCString: base) ?? "—"
-                            }
-                            if !ipStr.hasPrefix("127.") && !foundPrimary {
-                                primaryInterface = name
-                                primaryIP = ipStr
-                                if name == "en0" {
-                                    foundPrimary = true
-                                }
-                            }
-                            if activeVPNInterface == nil,
-                               VitalsVPNDetector.isActiveVPNIPv4(interfaceName: name, isUp: isUp, isLoopback: isLoopback, ipAddress: ipStr) {
-                                activeVPNInterface = name
-                            }
-                        }
-                    } else if family == UInt8(AF_INET6), activeVPNInterface == nil {
-                        let sin6 = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
-                        let bytes = withUnsafeBytes(of: sin6.sin6_addr) { Array($0) }
-                        if VitalsVPNDetector.isActiveVPNIPv6(interfaceName: name, isUp: isUp, isLoopback: isLoopback, addressBytes: bytes) {
-                            activeVPNInterface = name
-                        }
-                    }
-                }
-            }
-            ptr = cur.pointee.ifa_next
-        }
-
-        let totalReceivedGB = Double(totalIn) / 1_073_741_824.0
-        let totalSentGB = Double(totalOut) / 1_073_741_824.0
-
-        let now = Date()
-        var downSpeed: Double = 0.0
-        var upSpeed: Double = 0.0
-
-        if let prevIn = buffer.previousNetworkInBytes,
-           let prevOut = buffer.previousNetworkOutBytes,
-           let prevTime = buffer.previousNetworkTimestamp {
-            let elapsed = now.timeIntervalSince(prevTime)
-            if elapsed > 0.05 {
-                let deltaIn = Double(NetworkCounterDelta.bytes(previous: prevIn, current: totalIn))
-                let deltaOut = Double(NetworkCounterDelta.bytes(previous: prevOut, current: totalOut))
-                downSpeed = deltaIn / elapsed
-                upSpeed = deltaOut / elapsed
-            }
-        }
-
-        buffer.previousNetworkInBytes = totalIn
-        buffer.previousNetworkOutBytes = totalOut
-        buffer.previousNetworkTimestamp = now
-
-        return (
-            max(downSpeed, 0.0),
-            max(upSpeed, 0.0),
-            totalReceivedGB,
-            totalSentGB,
-            primaryInterface,
-            primaryIP,
-            activeVPNInterface
-        )
+        let r = kernelState.readNetworkThroughputDetailed()
+        return (r.down, r.up, r.totalReceivedGB, r.totalSentGB, r.interfaceName, r.localIP, r.activeVPNInterface)
     }
 
 }

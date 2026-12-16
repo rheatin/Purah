@@ -139,12 +139,19 @@ public final class VitalsWiFiService {
 
     public func start() {
         guard pingTask == nil else { return }
-        refreshLink()
         pingGeneration &+= 1
         let generation = pingGeneration
         pingTask = Task { [weak self] in
+            // CoreWLAN queries cross XPC to airportd; fetch off MainActor so
+            // opening the Vitals drawer never blocks a UI frame.
+            let initialLink = await Task.detached(priority: .utility) {
+                Self.readCurrentLink()
+            }.value
+            guard !Task.isCancelled, let self, self.pingGeneration == generation else { return }
+            self.applyLinkReading(initialLink)
+
             while !Task.isCancelled {
-                await self?.pingOnce(generation: generation)
+                await self.pingOnce(generation: generation)
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -156,30 +163,46 @@ public final class VitalsWiFiService {
         pingTask = nil
     }
 
-    public func refreshLink() {
+    public nonisolated static func readCurrentLink() -> VitalsWiFiLinkReading {
         guard let interface = CWWiFiClient.shared().interface() else {
-            info.ssid = ""
-            info.rssi = 0
-            info.transmitRateMbps = 0
-            info.channel = 0
-            info.band = ""
-            return
+            return VitalsWiFiLinkReading()
         }
-        info.ssid = interface.ssid() ?? ""
-        info.rssi = interface.rssiValue()
-        info.transmitRateMbps = interface.transmitRate()
+        let ssid = interface.ssid() ?? ""
+        let rssi = interface.rssiValue()
+        let transmitRateMbps = interface.transmitRate()
+        let channelNumber: Int
+        let band: String
         if let channel = interface.wlanChannel() {
-            info.channel = channel.channelNumber
+            channelNumber = channel.channelNumber
             switch channel.channelBand {
-            case .band2GHz: info.band = "2.4 GHz"
-            case .band5GHz: info.band = "5 GHz"
-            case .band6GHz: info.band = "6 GHz"
-            default: info.band = ""
+            case .band2GHz: band = "2.4 GHz"
+            case .band5GHz: band = "5 GHz"
+            case .band6GHz: band = "6 GHz"
+            default: band = ""
             }
         } else {
-            info.channel = 0
-            info.band = ""
+            channelNumber = 0
+            band = ""
         }
+        return VitalsWiFiLinkReading(
+            ssid: ssid,
+            rssi: rssi,
+            transmitRateMbps: transmitRateMbps,
+            channel: channelNumber,
+            band: band
+        )
+    }
+
+    public func applyLinkReading(_ reading: VitalsWiFiLinkReading) {
+        info.ssid = reading.ssid
+        info.rssi = reading.rssi
+        info.transmitRateMbps = reading.transmitRateMbps
+        info.channel = reading.channel
+        info.band = reading.band
+    }
+
+    public func refreshLink() {
+        applyLinkReading(Self.readCurrentLink())
     }
 
     public nonisolated static func defaultIPv4Gateway() -> String? {
