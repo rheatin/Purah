@@ -3,7 +3,12 @@ import SwiftUI
 import AppKit
 import Foundation
 
-// MARK: - ABI Generation
+// MARK: - SDK Version & ABI Generation
+
+/// Semantic version of the zero-dependency Purah Plugin Swift SDK.
+public enum PurahSDKVersion {
+    public static let current = "1.1.0"
+}
 
 /// The ABI generation this SDK is written against.
 ///
@@ -637,16 +642,30 @@ public final class PurahHostBridge {
         self.callback = callback
     }
 
-    public func expand(pluginId: String) {
-        invoke(pluginId: pluginId, action: "expand", payload: nil)
+    public func expand(pluginId: String, subItemId: String? = nil) {
+        invoke(pluginId: pluginId, action: "expand", payload: subItemId)
     }
 
-    public func dismiss(pluginId: String) {
-        invoke(pluginId: pluginId, action: "dismiss", payload: nil)
+    public func dismiss(pluginId: String, subItemId: String? = nil) {
+        invoke(pluginId: pluginId, action: "dismiss", payload: subItemId)
     }
 
-    public func togglePin(pluginId: String) {
-        invoke(pluginId: pluginId, action: "togglePin", payload: nil)
+    public func togglePin(pluginId: String, subItemId: String? = nil) {
+        invoke(pluginId: pluginId, action: "togglePin", payload: subItemId)
+    }
+
+    /// Plays a host-managed macOS alert sound (e.g. `"Glass"`, `"Tink"`, `"Pop"`),
+    /// or the pod's configured alert sound when `sound` is `nil`.
+    /// Respects Purah's sound-enabled setting.
+    public func playSound(pluginId: String, sound: String? = nil) {
+        invoke(pluginId: pluginId, action: "playSound", payload: sound)
+    }
+
+    /// Requests user authorization for a capability declared in `manifest.permissions`
+    /// (for example `"Calendar"`, `"Reminders"`, `"Microphone"`, `"Hardware Control"`).
+    /// Undeclared capabilities are rejected by the host without showing a system prompt.
+    public func requestCapability(pluginId: String, permission: String) {
+        invoke(pluginId: pluginId, action: "requestCapability", payload: permission)
     }
 
     public func showToast(pluginId: String, message: String) {

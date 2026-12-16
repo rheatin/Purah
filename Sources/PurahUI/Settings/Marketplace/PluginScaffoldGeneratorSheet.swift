@@ -22,6 +22,7 @@ struct PluginScaffoldGeneratorSheet: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
+    @State private var selectedTemplate: PurahPluginScaffoldTemplate = .track1JavaScript
     @State private var pluginId: String = "com.example.myplugin"
     @State private var displayName: String = "My Plugin"
     @State private var author: String = NSFullUserName()
@@ -156,7 +157,7 @@ struct PluginScaffoldGeneratorSheet: View {
 
             Spacer(minLength: 8)
 
-            Text("marketplace.scaffold.badge".localized)
+            Text(selectedTemplate.shortBadge)
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
@@ -181,6 +182,19 @@ struct PluginScaffoldGeneratorSheet: View {
     private var formContentView: some View {
         VStack(alignment: .leading, spacing: 12) {
             livePreviewCard
+
+            // Template Track Selector (Track 1 JS, Track 2 Swift, Track 1 Theme JSON, Track 2 Theme Swift)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("marketplace.scaffold.template".localized)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+
+                PurahThemedSegmentedPicker(
+                    options: PurahPluginScaffoldTemplate.allCases,
+                    selection: $selectedTemplate,
+                    titleForOption: { templateTitle(for: $0) }
+                )
+            }
 
             // Two-column: Display Name & Author
             HStack(spacing: 12) {
@@ -470,6 +484,19 @@ struct PluginScaffoldGeneratorSheet: View {
         .frame(minHeight: 340)
     }
 
+    private func templateTitle(for template: PurahPluginScaffoldTemplate) -> String {
+        switch template {
+        case .track1JavaScript:
+            return "marketplace.scaffold.template.js".localized
+        case .track2Swift:
+            return "marketplace.scaffold.template.swift".localized
+        case .track1ThemeJSON:
+            return "marketplace.scaffold.template.themeJSON".localized
+        case .track2ThemeSwift:
+            return "marketplace.scaffold.template.themeSwift".localized
+        }
+    }
+
     private func chooseDestinationAndGenerate() {
         let panel = NSOpenPanel()
         panel.title = "marketplace.scaffold.chooseFolderTitle".localized
@@ -486,7 +513,8 @@ struct PluginScaffoldGeneratorSheet: View {
                 description: description.trimmingCharacters(in: .whitespacesAndNewlines),
                 systemIcon: validSymbolName,
                 defaultEdge: .left,
-                defaultColorHex: defaultColorHex.trimmingCharacters(in: .whitespacesAndNewlines)
+                defaultColorHex: defaultColorHex.trimmingCharacters(in: .whitespacesAndNewlines),
+                template: selectedTemplate
             )
             do {
                 let pkgURL = try PurahPluginScaffoldGenerator.generatePackage(options: options, in: parentURL)

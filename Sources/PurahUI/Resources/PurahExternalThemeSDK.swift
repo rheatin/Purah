@@ -6,6 +6,13 @@ import AppKit
 import SwiftUI
 import Foundation
 
+// MARK: - Theme SDK Version
+
+/// Semantic version of the zero-dependency Purah Theme Swift SDK.
+public enum PurahThemeSDKVersion {
+    public static let current = "1.1.0"
+}
+
 // MARK: - Surface Slot & Edge Vocabulary
 
 public enum PurahExternalSurfaceSlot: String, Codable, Sendable, CaseIterable, Hashable {
