@@ -79,7 +79,7 @@ public struct TodoPlugin: PurahPodPlugin {
         PurahDrawerWidthBounds(minimum: 280.0, maximum: 460.0)
     }
 
-    public var supportedDrawerModes: Set<PurahDrawerMode> { [.stepped] }
+    public var supportedDrawerModes: Set<PurahDrawerMode> { [.composite, .stepped] }
 
     public var decomposedPolicy: PurahDecomposedPolicy {
         PurahDecomposedPolicy(
@@ -140,7 +140,7 @@ public struct TodoPlugin: PurahPodPlugin {
             .first(where: { !$0.isEmpty }) ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !firstLine.isEmpty else { return false }
         let clipped = String(firstLine.prefix(240))
-        state.addTodo(title: clipped, store: context.store)
+        state.addTodo(title: clipped, persistToReminders: true, store: context.store)
         return true
     }
 

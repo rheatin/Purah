@@ -19,6 +19,7 @@ public final class TodoPluginState: Sendable {
     /// so a finished task can never change how much rail the pod owns.
     public var showsCompleted: Bool = false
     public let storage: any PurahPluginStorage
+    public let remindersService: SystemRemindersSyncService
 
     @ObservationIgnored private var reminderStoreObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
@@ -37,8 +38,12 @@ public final class TodoPluginState: Sendable {
         todos.filter { $0.isCompleted }
     }
 
-    public init(storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "todo")) {
+    public init(
+        storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "todo"),
+        remindersService: SystemRemindersSyncService = .shared
+    ) {
         self.storage = storage
+        self.remindersService = remindersService
         self.scope = storage.codable(forKey: "scope", as: RemindersScope.self) ?? .allIncomplete
         self.isUsingRealReminders = false
         self.isSyncing = false
@@ -72,15 +77,14 @@ public final class TodoPluginState: Sendable {
         }
         let targetStore = store ?? boundStore
 
-        let status = PermissionManager.status(from: EKEventStore.authorizationStatus(for: .reminder))
-        guard status.isGranted else {
+        guard remindersService.isAuthorized else {
             isUsingRealReminders = false
             targetStore?.isUsingRealReminders = false
             return
         }
 
         isSyncing = true
-        let fetched = await SystemRemindersSyncService.shared.fetchReminders(scope: scope)
+        let fetched = await remindersService.fetchReminders(scope: scope)
         // Tasks written while access was denied are not in the fetch. Dropping
         // them here deleted every one the moment permission was granted.
         let localOnly = todos.filter { $0.id.hasPrefix(TodoItem.localIdPrefix) }
@@ -107,7 +111,7 @@ public final class TodoPluginState: Sendable {
         let targetStore = store ?? boundStore
         var didUpdateRealReminder = false
         if let targetStore {
-            didUpdateRealReminder = await SystemRemindersSyncService.shared.toggleCompletion(id: id, into: targetStore)
+            didUpdateRealReminder = await remindersService.toggleCompletion(id: id, into: targetStore)
             if let idx = targetStore._todos.firstIndex(where: { $0.id == id }),
                let selfIdx = todos.firstIndex(where: { $0.id == id }) {
                 todos[selfIdx].isCompleted = targetStore._todos[idx].isCompleted
@@ -191,7 +195,7 @@ public final class TodoPluginState: Sendable {
         // replaces the whole array with what EventKit reports. Returns false
         // for local-only items, where the local rule above is the only copy and
         // is correct as it stands.
-        SystemRemindersSyncService.shared.setRecurrence(id: id, recurrence: recurrence)
+        remindersService.setRecurrence(id: id, recurrence: recurrence)
     }
 
     public func updateTitle(id: String, title: String) {
@@ -202,6 +206,7 @@ public final class TodoPluginState: Sendable {
         if let boundStore, let idx = boundStore._todos.firstIndex(where: { $0.id == id }) {
             boundStore._todos[idx].title = title
         }
+        remindersService.updateReminderTitle(id: id, title: title)
     }
 
     public func setDueDate(id: String, date: Date?) {
@@ -216,6 +221,7 @@ public final class TodoPluginState: Sendable {
             boundStore.invalidateLayoutCache()
             boundStore.onWindowsRebuildNeeded?()
         }
+        remindersService.updateReminderDueDate(id: id, dueDate: date)
     }
 
     public static func dueTodayAt18(from now: Date = Date()) -> Date {
@@ -232,10 +238,19 @@ public final class TodoPluginState: Sendable {
         return cal.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
     }
 
-    public func addTodo(title: String, store: PurahWorkspaceStore? = nil) {
-        // Locally-owned: a later sync replaces the list with what Reminders
-        // returned, and this task is not in there (see `TodoItem.localIdPrefix`).
-        let item = TodoItem(id: TodoItem.localIdPrefix + UUID().uuidString, title: title, isCompleted: false)
+    public func addTodo(
+        title: String,
+        persistToReminders: Bool = false,
+        store: PurahWorkspaceStore? = nil
+    ) {
+        let item: TodoItem
+        if persistToReminders, let synced = remindersService.createSyncedReminder(title: title) {
+            item = synced
+        } else {
+            // Locally-owned: a later sync replaces the list with what Reminders
+            // returned, and this task is not in there (see `TodoItem.localIdPrefix`).
+            item = TodoItem(id: TodoItem.localIdPrefix + UUID().uuidString, title: title, isCompleted: false)
+        }
         todos.append(item)
         save()
         let targetStore = store ?? boundStore
@@ -251,6 +266,7 @@ public final class TodoPluginState: Sendable {
         targetStore?._todos.removeAll { $0.id == id }
         targetStore?.invalidateLayoutCache()
         targetStore?.onWindowsRebuildNeeded?()
+        remindersService.deleteReminder(id: id)
     }
 
     public func add(todo: TodoItem, store: PurahWorkspaceStore? = nil) {

@@ -452,7 +452,7 @@ struct PluginArchitectureTests {
         #expect(vitalsPlugin.supportedDrawerModes.contains(.composite))
         #expect(vitalsPlugin.supportedDrawerModes.contains(.stepped))
         #expect(scriptsPlugin.supportedDrawerModes.contains(.stepped))
-        #expect(todoPlugin.supportedDrawerModes == [.stepped])
+        #expect(todoPlugin.supportedDrawerModes == [.composite, .stepped])
         // Calendar's mode authority is isDecomposed: decomposed serves both
         // the stepped chips and the composite drawer.
         #expect(calPlugin.supportedDrawerModes == [.composite, .stepped])

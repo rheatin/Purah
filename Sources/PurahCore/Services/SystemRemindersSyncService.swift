@@ -3,10 +3,36 @@ import Foundation
 import EventKit
 import Observation
 
+@MainActor
+public protocol RemindersWriteBackend: AnyObject {
+    func fetchReminders(scope: RemindersScope) async -> [TodoItem]
+    func createReminder(title: String) -> TodoItem?
+    func updateReminderTitle(baseIdentifier: String, title: String) -> Bool
+    func updateReminderDueDate(baseIdentifier: String, dueDate: Date?) -> Bool
+    func deleteReminder(baseIdentifier: String) -> Bool
+    func toggleReminderCompletion(baseIdentifier: String) -> Bool
+    func setReminderRecurrence(baseIdentifier: String, recurrence: TodoRecurrence?) -> Bool
+}
+
+public extension RemindersWriteBackend {
+    func fetchReminders(scope: RemindersScope) async -> [TodoItem] { [] }
+    func createReminder(title: String) -> TodoItem? { nil }
+    func updateReminderTitle(baseIdentifier: String, title: String) -> Bool { false }
+    func updateReminderDueDate(baseIdentifier: String, dueDate: Date?) -> Bool { false }
+    func deleteReminder(baseIdentifier: String) -> Bool { false }
+    func toggleReminderCompletion(baseIdentifier: String) -> Bool { false }
+    func setReminderRecurrence(baseIdentifier: String, recurrence: TodoRecurrence?) -> Bool { false }
+}
+
 @Observable
 @MainActor
 public final class SystemRemindersSyncService {
-    public static let shared = SystemRemindersSyncService()
+    public static let shared: SystemRemindersSyncService = {
+        if PurahWorkspaceStore.isTestingEnvironment {
+            return SystemRemindersSyncService(permissionStatus: { .denied })
+        }
+        return SystemRemindersSyncService()
+    }()
 
     @ObservationIgnored private lazy var eventStore = EKEventStore()
     @ObservationIgnored private var syncGeneration: UInt64 = 0
@@ -14,9 +40,19 @@ public final class SystemRemindersSyncService {
     public private(set) var isSyncing: Bool = false
     public private(set) var lastSyncDate: Date?
 
-    /// Reminders permission probe. Tests inject `.denied` so they exercise the
-    /// in-memory fallback without touching the user's real Reminders database.
+    /// Reminders permission probe. Tests inject `.denied` or a mock backend so they
+    /// never touch the user's real Reminders database.
     @ObservationIgnored private let permissionStatus: @MainActor () -> AccessStatus
+    /// Optional injectable backend for unit testing EventKit write-back deterministically.
+    @ObservationIgnored private let backend: (any RemindersWriteBackend)?
+
+    public var isAuthorized: Bool {
+        permissionStatus().isGranted
+    }
+
+    public static func baseIdentifier(from id: String) -> String {
+        id.components(separatedBy: "_").first ?? id
+    }
 
     /// Intentionally registers no `EKEventStoreChanged` observer.
     ///
@@ -24,10 +60,14 @@ public final class SystemRemindersSyncService {
     /// and owns the authoritative `todos` array. Both sides used to observe it,
     /// so every Reminders edit ran two full EventKit fetches and raced to write
     /// `store._todos`. The service stays a stateless query layer.
-    public init(permissionStatus: @escaping @MainActor () -> AccessStatus = {
-        PermissionManager.status(from: EKEventStore.authorizationStatus(for: .reminder))
-    }) {
+    public init(
+        permissionStatus: @escaping @MainActor () -> AccessStatus = {
+            PermissionManager.status(from: EKEventStore.authorizationStatus(for: .reminder))
+        },
+        backend: (any RemindersWriteBackend)? = nil
+    ) {
         self.permissionStatus = permissionStatus
+        self.backend = backend
     }
 
     public func resetStore() {
@@ -35,10 +75,14 @@ public final class SystemRemindersSyncService {
     }
 
     public func fetchReminders(scope: RemindersScope = .allIncomplete) async -> [TodoItem] {
-        eventStore.refreshSourcesIfNecessary()
-
         let status = permissionStatus()
         guard status.isGranted else { return [] }
+
+        if let backend {
+            return await backend.fetchReminders(scope: scope)
+        }
+
+        eventStore.refreshSourcesIfNecessary()
 
         return await withCheckedContinuation { continuation in
             let predicate = eventStore.predicateForReminders(in: nil)
@@ -139,21 +183,163 @@ public final class SystemRemindersSyncService {
         guard !trimmed.isEmpty else { return false }
 
         let status = permissionStatus()
-        if status.isGranted, let calendar = eventStore.defaultCalendarForNewReminders() {
-            let reminder = EKReminder(eventStore: eventStore)
-            reminder.title = trimmed
-            reminder.calendar = calendar
-            do {
-                try eventStore.save(reminder, commit: true)
-                await syncReminders(into: targetStore)
-                return true
-            } catch {
-                targetStore?._todos.append(TodoItem(id: TodoItem.localIdPrefix + UUID().uuidString, title: trimmed))
-                return true
+        if status.isGranted {
+            if let backend {
+                if backend.createReminder(title: trimmed) != nil {
+                    await syncReminders(into: targetStore)
+                    return true
+                }
+            } else if let calendar = eventStore.defaultCalendarForNewReminders() {
+                let reminder = EKReminder(eventStore: eventStore)
+                reminder.title = trimmed
+                reminder.calendar = calendar
+                do {
+                    try eventStore.save(reminder, commit: true)
+                    await syncReminders(into: targetStore)
+                    return true
+                } catch {
+                    targetStore?._todos.append(TodoItem(id: TodoItem.localIdPrefix + UUID().uuidString, title: trimmed))
+                    return true
+                }
             }
-        } else {
-            targetStore?._todos.append(TodoItem(id: TodoItem.localIdPrefix + UUID().uuidString, title: trimmed))
+        }
+        targetStore?._todos.append(TodoItem(id: TodoItem.localIdPrefix + UUID().uuidString, title: trimmed))
+        return true
+    }
+
+    /// Synchronously creates a real EventKit reminder (or delegates to the injected test
+    /// backend) when authorized, returning the created `TodoItem`. Returns `nil` when
+    /// unauthorized, offline, or when saving fails so callers can fall back to local-only.
+    public func createSyncedReminder(title: String) -> TodoItem? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, permissionStatus().isGranted else { return nil }
+
+        if let backend {
+            return backend.createReminder(title: trimmed)
+        }
+
+        guard let calendar = eventStore.defaultCalendarForNewReminders()
+            ?? eventStore.calendars(for: .reminder).first else {
+            return nil
+        }
+
+        let reminder = EKReminder(eventStore: eventStore)
+        reminder.title = trimmed
+        reminder.calendar = calendar
+        do {
+            try eventStore.save(reminder, commit: true)
+            return TodoItem(
+                id: reminder.calendarItemIdentifier,
+                title: trimmed,
+                listTitle: calendar.title,
+                listColorHex: SystemCalendarSyncService.hexString(from: calendar.cgColor),
+                dueDate: nil,
+                isCompleted: false,
+                recurrence: nil
+            )
+        } catch {
+            DiagnosticLogger.shared.error(
+                "Reminders",
+                "Failed to create reminder: \(error.localizedDescription)"
+            )
+            return nil
+        }
+    }
+
+    /// Persists an updated title back to the underlying EventKit reminder.
+    ///
+    /// Returns `false` for local-only items or when permission is unavailable.
+    @discardableResult
+    public func updateReminderTitle(id: String, title: String) -> Bool {
+        guard !id.hasPrefix(TodoItem.localIdPrefix), permissionStatus().isGranted else {
+            return false
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        let baseIdentifier = Self.baseIdentifier(from: id)
+        if let backend {
+            return backend.updateReminderTitle(baseIdentifier: baseIdentifier, title: trimmed)
+        }
+
+        guard let item = eventStore.calendarItem(withIdentifier: baseIdentifier) as? EKReminder else {
+            return false
+        }
+        item.title = trimmed
+        do {
+            try eventStore.save(item, commit: true)
             return true
+        } catch {
+            DiagnosticLogger.shared.error(
+                "Reminders",
+                "Failed to save reminder title: \(error.localizedDescription)"
+            )
+            return false
+        }
+    }
+
+    /// Persists an updated due date (or clears it when `nil`) back to the underlying
+    /// EventKit reminder. Returns `false` for local-only items or when unauthorized.
+    @discardableResult
+    public func updateReminderDueDate(id: String, dueDate: Date?) -> Bool {
+        guard !id.hasPrefix(TodoItem.localIdPrefix), permissionStatus().isGranted else {
+            return false
+        }
+
+        let baseIdentifier = Self.baseIdentifier(from: id)
+        if let backend {
+            return backend.updateReminderDueDate(baseIdentifier: baseIdentifier, dueDate: dueDate)
+        }
+
+        guard let item = eventStore.calendarItem(withIdentifier: baseIdentifier) as? EKReminder else {
+            return false
+        }
+        if let dueDate {
+            item.dueDateComponents = Calendar.current.dateComponents(
+                [.year, .month, .day, .hour, .minute],
+                from: dueDate
+            )
+        } else {
+            item.dueDateComponents = nil
+        }
+        do {
+            try eventStore.save(item, commit: true)
+            return true
+        } catch {
+            DiagnosticLogger.shared.error(
+                "Reminders",
+                "Failed to save reminder due date: \(error.localizedDescription)"
+            )
+            return false
+        }
+    }
+
+    /// Deletes the underlying EventKit reminder so future syncs never resurrect it.
+    ///
+    /// Returns `false` for local-only items or when permission is unavailable.
+    @discardableResult
+    public func deleteReminder(id: String) -> Bool {
+        guard !id.hasPrefix(TodoItem.localIdPrefix), permissionStatus().isGranted else {
+            return false
+        }
+
+        let baseIdentifier = Self.baseIdentifier(from: id)
+        if let backend {
+            return backend.deleteReminder(baseIdentifier: baseIdentifier)
+        }
+
+        guard let item = eventStore.calendarItem(withIdentifier: baseIdentifier) as? EKReminder else {
+            return false
+        }
+        do {
+            try eventStore.remove(item, commit: true)
+            return true
+        } catch {
+            DiagnosticLogger.shared.error(
+                "Reminders",
+                "Failed to delete reminder: \(error.localizedDescription)"
+            )
+            return false
         }
     }
 
@@ -245,9 +431,14 @@ public final class SystemRemindersSyncService {
         let targetStore = store ?? self.boundStore
 
         let status = permissionStatus()
-        if status.isGranted {
-            let baseIdentifier = id.components(separatedBy: "_").first ?? id
-            if let item = eventStore.calendarItem(withIdentifier: baseIdentifier) as? EKReminder {
+        if status.isGranted, !id.hasPrefix(TodoItem.localIdPrefix) {
+            let baseIdentifier = Self.baseIdentifier(from: id)
+            if let backend {
+                if backend.toggleReminderCompletion(baseIdentifier: baseIdentifier) {
+                    await syncReminders(into: targetStore)
+                    return true
+                }
+            } else if let item = eventStore.calendarItem(withIdentifier: baseIdentifier) as? EKReminder {
                 item.isCompleted.toggle()
                 do {
                     try eventStore.save(item, commit: true)
@@ -343,8 +534,11 @@ public final class SystemRemindersSyncService {
     /// local-only), so the caller knows to keep the rule in its own model.
     @discardableResult
     public func setRecurrence(id: String, recurrence: TodoRecurrence?) -> Bool {
-        guard permissionStatus().isGranted else { return false }
-        let baseIdentifier = id.components(separatedBy: "_").first ?? id
+        guard !id.hasPrefix(TodoItem.localIdPrefix), permissionStatus().isGranted else { return false }
+        let baseIdentifier = Self.baseIdentifier(from: id)
+        if let backend {
+            return backend.setReminderRecurrence(baseIdentifier: baseIdentifier, recurrence: recurrence)
+        }
         guard let item = eventStore.calendarItem(withIdentifier: baseIdentifier) as? EKReminder else {
             return false
         }
