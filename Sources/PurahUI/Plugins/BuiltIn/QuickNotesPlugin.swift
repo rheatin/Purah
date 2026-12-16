@@ -269,11 +269,17 @@ struct NotesHeaderTools: View {
             // Where the note lives on disk is a header concern, same as find
             // and star — it was taking a slot in the footer next to Copy.
             PurahHeaderButton(
-                systemImage: "folder",
-                help: "help.openNotesInFinder".localized,
+                systemImage: state.isUsingExternalFolder ? "folder.fill" : "folder",
+                help: state.isUsingExternalFolder
+                    ? "notes.openExternalFolder".localized
+                    : "help.openNotesInFinder".localized,
                 tint: accent
             ) {
-                state.fileStorage.openInFinder()
+                if let externalURL = state.externalFolderURL {
+                    NSWorkspace.shared.open(externalURL)
+                } else {
+                    state.fileStorage.openInFinder()
+                }
             }
 
             PurahHeaderButton(
@@ -443,6 +449,16 @@ public struct NotesPluginSettingsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // 0. Storage source: built-in managed notes vs external Markdown folder
+            PurahPluginSettingsCard(
+                title: "notes.settings.folder.title".localized,
+                subtitle: "notes.settings.folder.subtitle".localized,
+                icon: state.isUsingExternalFolder ? "folder.badge.gearshape" : "externaldrive.fill",
+                iconColor: palette.primaryAccent
+            ) {
+                ExternalFolderSettingsSection(state: state, store: store)
+            }
+
             // 1. Tags: the note's single label
             PurahPluginSettingsCard(
                 title: "notes.settings.tags".localized,
@@ -553,18 +569,21 @@ public struct NotesPluginSettingsView: View {
             }
 
             // The retention controls that shared this card never ran, but
-            // clearing unstarred notes has no other entry point.
-            HStack {
-                Spacer()
-                PurahClearButton(
-                    title: "Clear Unstarred",
-                    icon: "trash.fill",
-                    isCompact: false,
-                    helpText: "Remove all unstarred notes"
-                ) {
-                    state.clearNonFavoriteNotes()
-                    store._quickNote = state.noteContent
-                    store.savePersistentState()
+            // clearing unstarred notes has no other entry point. Hidden when
+            // mounted to an external vault so unmanaged files are never swept.
+            if !state.isUsingExternalFolder {
+                HStack {
+                    Spacer()
+                    PurahClearButton(
+                        title: "Clear Unstarred",
+                        icon: "trash.fill",
+                        isCompact: false,
+                        helpText: "Remove all unstarred notes"
+                    ) {
+                        state.clearNonFavoriteNotes()
+                        store._quickNote = state.noteContent
+                        store.savePersistentState()
+                    }
                 }
             }
         }
@@ -760,6 +779,146 @@ private struct TypographySettings: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tokens.controlFill)
             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+        }
+    }
+}
+
+private struct ExternalFolderSettingsSection: View {
+    let state: NotesPluginState
+    let store: PurahWorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: state.isUsingExternalFolder ? "folder.fill" : "internaldrive")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(state.isUsingExternalFolder ? tokens.primaryAccent : tokens.hudSecondaryInk)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(
+                        state.isUsingExternalFolder
+                            ? (state.externalFolderURL?.lastPathComponent ?? "notes.settings.folder.external".localized)
+                            : "notes.settings.folder.builtIn".localized
+                    )
+                    .font(tokens.bodyFont(size: 11, weight: .semibold))
+                    .foregroundColor(tokens.hudPrimaryInk)
+
+                    Text(
+                        state.isUsingExternalFolder
+                            ? (state.externalFolderURL?.path ?? "")
+                            : "notes.settings.folder.builtInDesc".localized
+                    )
+                    .font(tokens.monoFont(size: 9.5, weight: .regular))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 6)
+
+                if state.isUsingExternalFolder {
+                    Button {
+                        state.reloadExternalFolder()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                            .frame(width: 24, height: 24)
+                            .background(tokens.controlFill)
+                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(tokens.cardBorder, lineWidth: 0.8)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("notes.settings.folder.reload".localized)
+                    .accessibilityLabel("notes.settings.folder.reload".localized)
+                }
+            }
+            .padding(9)
+            .background(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(tokens.recessedWellFill.opacity(0.6))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .stroke(tokens.cardBorder, lineWidth: 0.8)
+            )
+
+            HStack(spacing: 8) {
+                Button {
+                    chooseExternalFolder()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("notes.settings.folder.choose".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundColor(tokens.primaryAccent.contrastingSolidInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(tokens.primaryAccent)
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                if state.isUsingExternalFolder {
+                    Button {
+                        state.useBuiltInStorage()
+                        store._quickNote = state.noteContent
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("notes.settings.folder.useBuiltIn".localized)
+                                .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                        }
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(tokens.controlFill)
+                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+            }
+
+            Text("notes.settings.folder.safetyNote".localized)
+                .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                .foregroundColor(tokens.hudSecondaryInk)
+        }
+    }
+
+    private func chooseExternalFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "notes.settings.folder.choosePrompt".localized
+        if let current = state.externalFolderURL {
+            panel.directoryURL = current
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            if state.mountExternalFolder(url) {
+                store._quickNote = state.noteContent
+            }
         }
     }
 }

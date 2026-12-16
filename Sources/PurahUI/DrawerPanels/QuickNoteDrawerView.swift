@@ -1973,6 +1973,9 @@ public struct QuickNoteDrawerView: View {
             state.findIndex = 0
             if isFinding && state.findScope == .current { selectCurrentMatch() }
         }
+        .onChange(of: state.selectedNoteId) { _, _ in
+            activeTextView?.assetsDirectoryOverride = state.activeAssetsDirectory
+        }
         .onDisappear {
             state.findFocusNonce = 0
             state.save()
@@ -2169,7 +2172,7 @@ public struct QuickNoteDrawerView: View {
                 store: store,
                 onTextViewCreated: { textView in
                     self.activeTextView = textView
-                    textView.assetsDirectoryOverride = state.fileStorage.assetsDirectory
+                    textView.assetsDirectoryOverride = state.activeAssetsDirectory
                     // The header's assistant menu has no view hierarchy
                     // connection to the editor; it reaches it through state.
                     state.activeTextView = textView
@@ -2261,9 +2264,25 @@ public struct QuickNoteDrawerView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 } else {
-                    Circle()
-                        .fill(noteColor.opacity(0.85))
-                        .frame(width: 4.5, height: 4.5)
+                    if let externalURL = state.externalFolderURL {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 7.5))
+                            Text(externalURL.lastPathComponent)
+                                .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(noteColor.opacity(0.85))
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1.5)
+                        .background(noteColor.opacity(0.12))
+                        .clipShape(Capsule())
+                        .help(externalURL.path)
+                    } else {
+                        Circle()
+                            .fill(noteColor.opacity(0.85))
+                            .frame(width: 4.5, height: 4.5)
+                    }
                     Text(String(format: "notes.savedTime".localized, state.noteContent.lastModified.formatted(date: .omitted, time: .shortened)))
                         .font(tokens.monoFont(size: 8, weight: .regular))
                         .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))

@@ -19,10 +19,75 @@ public struct NoteContent: Codable, Sendable, Equatable {
 /// The one word counter. The drawer's footer and the document model both show
 /// it, and two copies drift the moment one is changed.
 public enum NoteText {
+    /// CJK-aware word count: each CJK ideograph / kana / Hangul syllable counts
+    /// as one word, while contiguous Latin/alphanumeric sequences count as one
+    /// word per token (ignoring standalone Markdown/punctuation syntax).
     public static func wordCount(in text: String) -> Int {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return 0 }
-        return trimmed.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.count
+        guard !text.isEmpty else { return 0 }
+        let scalars = Array(text.unicodeScalars)
+        var count = 0
+        var inWord = false
+
+        for index in scalars.indices {
+            let scalar = scalars[index]
+            if isCJKWordScalar(scalar) {
+                if inWord {
+                    count += 1
+                    inWord = false
+                }
+                count += 1
+            } else if isNonCJKWordScalar(scalar) {
+                inWord = true
+            } else if inWord,
+                      isWordInternalConnector(scalar),
+                      index + 1 < scalars.count,
+                      isNonCJKWordScalar(scalars[index + 1]) {
+                // Keep contractions (don't), hyphenated words (edge-rail), and
+                // decimal version numbers (6.2) as a single word token.
+                continue
+            } else if inWord {
+                count += 1
+                inWord = false
+            }
+        }
+
+        if inWord {
+            count += 1
+        }
+        return count
+    }
+
+    private static func isCJKWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3400...0x4DBF,   // CJK Unified Ideographs Extension A
+             0x4E00...0x9FFF,   // CJK Unified Ideographs
+             0xF900...0xFAFF,   // CJK Compatibility Ideographs
+             0x20000...0x2EBEF, // CJK Unified Ideographs Extensions B–F
+             0x3040...0x309F,   // Hiragana
+             0x30A0...0x30FF,   // Katakana
+             0x31F0...0x31FF,   // Katakana Phonetic Extensions
+             0xAC00...0xD7AF:   // Hangul Syllables
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isNonCJKWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+        guard !isCJKWordScalar(scalar) else { return false }
+        return scalar.properties.isAlphabetic || CharacterSet.decimalDigits.contains(scalar)
+    }
+
+    private static func isWordInternalConnector(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0027, // '
+             0x2019, // ’
+             0x002D, // -
+             0x002E: // .
+            return true
+        default:
+            return false
+        }
     }
 }
 
@@ -42,6 +107,8 @@ public struct NoteTag: Identifiable, Codable, Sendable, Hashable {
 
 /// Rich Markdown document managed by Quick Notes with a single tag and star protection.
 public struct NoteDocument: Identifiable, Codable, Sendable, Equatable, PurahStorableItem {
+    public static let maxDerivedTitleLength = 48
+
     public let id: String
     public var title: String
     /// Name of the note's tag; empty means untagged.
@@ -49,6 +116,9 @@ public struct NoteDocument: Identifiable, Codable, Sendable, Equatable, PurahSto
     public var content: String
     public var timestamp: Date
     public var isFavorite: Bool
+    /// Relative path inside a mounted external Markdown folder (e.g. `"Work/spec.md"`).
+    /// `nil` for built-in managed notes.
+    public var externalRelativePath: String?
 
     public var isPinned: Bool {
         get { isFavorite }
@@ -61,7 +131,8 @@ public struct NoteDocument: Identifiable, Codable, Sendable, Equatable, PurahSto
         tag: String = "",
         content: String = "",
         timestamp: Date = Date(),
-        isFavorite: Bool = false
+        isFavorite: Bool = false,
+        externalRelativePath: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -69,10 +140,11 @@ public struct NoteDocument: Identifiable, Codable, Sendable, Equatable, PurahSto
         self.content = content
         self.timestamp = timestamp
         self.isFavorite = isFavorite
+        self.externalRelativePath = externalRelativePath
     }
 
-    /// `tag` is absent from every note written before tags existed. A missing
-    /// key must cost the note its label, not the whole collection its decode.
+    /// `tag` and `externalRelativePath` are absent from older stored notes.
+    /// Missing keys must never fail decoding of the collection.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -81,12 +153,24 @@ public struct NoteDocument: Identifiable, Codable, Sendable, Equatable, PurahSto
         content = try container.decode(String.self, forKey: .content)
         timestamp = try container.decode(Date.self, forKey: .timestamp)
         isFavorite = try container.decode(Bool.self, forKey: .isFavorite)
+        externalRelativePath = try container.decodeIfPresent(String.self, forKey: .externalRelativePath)
     }
 
-    /// Derives an appropriate title from the first heading or first line of markdown
+    /// Derives an appropriate title from the first heading or first line of markdown,
+    /// skipping optional YAML frontmatter blocks (`--- ... ---`).
     public static func deriveTitle(from markdown: String, fallback: String = "Untitled Note") -> String {
         let lines = markdown.components(separatedBy: .newlines)
-        for line in lines {
+        var startIndex = 0
+        if let first = lines.first?.trimmingCharacters(in: .whitespaces), first == "---" {
+            if let closingOffset = lines.dropFirst().firstIndex(where: {
+                let t = $0.trimmingCharacters(in: .whitespaces)
+                return t == "---" || t == "..."
+            }) {
+                startIndex = closingOffset + 1
+            }
+        }
+
+        for line in lines[startIndex...] {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty else { continue }
             guard !trimmed.hasPrefix("- ") && !trimmed.hasPrefix("* ") && !trimmed.hasPrefix("- [") else { continue }
@@ -97,7 +181,7 @@ public struct NoteDocument: Identifiable, Codable, Sendable, Equatable, PurahSto
                 .trimmingCharacters(in: .whitespacesAndNewlines)
 
             if !stripped.isEmpty {
-                return String(stripped.prefix(16))
+                return String(stripped.prefix(Self.maxDerivedTitleLength))
             }
         }
         return fallback
