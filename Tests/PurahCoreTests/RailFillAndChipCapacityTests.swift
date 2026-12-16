@@ -2,7 +2,7 @@
 import Testing
 import Foundation
 import PurahCore
-import PurahUI
+@testable import PurahUI
 
 /// Rules governing rail fill, WYSIWYG sculpted whitespace, edge-snap sentinels,
 /// crowded-rail resizing, cluster reordering, and chip capacity:
@@ -388,5 +388,251 @@ struct RailFillAndChipCapacityTests {
             "the sculptor must show the gap exactly as it was hand-placed"
         )
         #expect(abs(music.startY - 0.80 * totalHeight) < 0.6)
+    }
+
+    @Test("Sculptor full-track resize maps [0.02...0.98] so Left and Right rails share identical top (16pt) and bottom (totalHeight-16pt) bounds after exiting Sculptor")
+    func sculptorFullTrackResizeMatchesOppositeRailAfterExit() throws {
+        let (store, isolated, suite) = makeIsolatedStore("sculptor_full_match")
+        defer { isolated.removePersistentDomain(forName: suite) }
+
+        let totalHeight = 1082.0
+        store.overriddenScreenHeight = totalHeight
+
+        // Configure exact Left (Vitals + 3-pod Stack) and Right (2-pod Stack + AI + 3-pod Stack) topology
+        for idx in store.pods.indices {
+            store.pods[idx].isEnabled = false
+            store.pods[idx].majorGroupId = nil
+            store.pods[idx].pageIndex = 0
+        }
+        func configure(_ id: String, edge: MountEdge, start: Double, length: Double, group: String? = nil) {
+            guard let idx = store.pods.firstIndex(where: { $0.id == id }) else {
+                Issue.record("Missing pod \(id)")
+                return
+            }
+            store.pods[idx].isEnabled = true
+            store.pods[idx].edge = edge
+            store.pods[idx].range = NormalizedRange(start: start, length: length)
+            store.pods[idx].majorGroupId = group
+        }
+
+        // Left rail: 279pt Vitals + 707pt 3-pod Stack (279 + 8 + 707 = 994pt == Sculptor track on 1082pt)
+        let subGapNorm = 3.0 / totalHeight
+        let leftStackSubLen = (707.0 - 6.0) / 3.0 / totalHeight
+        let leftVitalsLen = 279.0 / totalHeight
+        let leftStackStart = 0.02 + leftVitalsLen + (8.0 / totalHeight)
+        configure("vitals", edge: .left, start: 0.02, length: leftVitalsLen)
+        configure("shelf", edge: .left, start: leftStackStart, length: leftStackSubLen, group: "major_left_default")
+        configure("clipboard", edge: .left, start: leftStackStart + leftStackSubLen + subGapNorm, length: leftStackSubLen, group: "major_left_default")
+        configure("notes", edge: .left, start: leftStackStart + 2 * (leftStackSubLen + subGapNorm), length: leftStackSubLen, group: "major_left_default")
+
+        // Right rail: 290pt 2-pod Stack + 277pt AI + 410pt 3-pod Stack (290 + 277 + 410 + 16 = 993pt)
+        let rightTopSubLen = (290.0 - 3.0) / 2.0 / totalHeight
+        let rightAiLen = 277.0 / totalHeight
+        let rightBotSubLen = (410.0 - 6.0) / 3.0 / totalHeight
+        let rAiStart = 0.02 + (290.0 + 8.0) / totalHeight
+        let rBotStart = rAiStart + rightAiLen + (8.0 / totalHeight)
+        configure("calendar", edge: .right, start: 0.02, length: rightTopSubLen, group: "major_right_top")
+        configure("todo", edge: .right, start: 0.02 + rightTopSubLen + subGapNorm, length: rightTopSubLen, group: "major_right_top")
+        configure("ai", edge: .right, start: rAiStart, length: rightAiLen)
+        configure("terminal", edge: .right, start: rBotStart, length: rightBotSubLen, group: "major_right_bottom")
+        configure("music", edge: .right, start: rBotStart + rightBotSubLen + subGapNorm, length: rightBotSubLen, group: "major_right_bottom")
+        configure("scripts", edge: .right, start: rBotStart + 2 * (rightBotSubLen + subGapNorm), length: rightBotSubLen, group: "major_right_bottom")
+        store.invalidateLayoutCache()
+
+        // Enter Live Rail Sculptor and resize Vitals on Left (279pt) and AI on Right (277pt)
+        store.setLiveRailEditingMode(true)
+        store.sculptResizeCluster(anchorPodId: "vitals", desiredVisualSpan: 279.0, totalHeight: totalHeight)
+        store.sculptResizeCluster(anchorPodId: "ai", desiredVisualSpan: 277.0, totalHeight: totalHeight)
+
+        // Inside Sculptor: 1:1 visual heights preserved and track fills [72, 1066]
+        let leftSculpt = store.resolvedPhysicalLayout(for: .left, totalHeight: totalHeight)
+        let leftSculptVitals = try #require(leftSculpt.first(where: { $0.pod.id == "vitals" }))
+        let leftSculptStack = try #require(leftSculpt.first(where: { $0.pod.id == "shelf" }))
+        #expect(abs(leftSculptVitals.startY - 72.0) < 0.6)
+        #expect(abs(leftSculptVitals.spanH - 279.0) < 0.6)
+        #expect(abs(leftSculptStack.drawerSpanH - 707.0) < 0.6)
+        #expect(abs((leftSculptStack.drawerStartY + leftSculptStack.drawerSpanH) - (totalHeight - 16.0)) < 0.6)
+
+        // Persisted normalized ranges span [0.02 ... 0.98] cleanly
+        let persistedLeft = store.pods
+            .filter { $0.edge == .left && $0.isEnabled }
+            .sorted { $0.range.start < $1.range.start }
+        #expect((persistedLeft.first?.range.start ?? 1.0) <= 0.022)
+        #expect((persistedLeft.map(\.range.end).max() ?? 0.0) >= 0.978)
+
+        // Exit Sculptor Mode -> BOTH Left and Right rails must align identically to [16.0 ... 1066.0]
+        store.setLiveRailEditingMode(false)
+        let leftNormal = store.resolvedPhysicalLayout(for: .left, totalHeight: totalHeight)
+        let rightNormal = store.resolvedPhysicalLayout(for: .right, totalHeight: totalHeight)
+
+        let leftTop = try #require(leftNormal.first).startY
+        let leftLast = try #require(leftNormal.last)
+        let leftBottom = leftLast.startY + leftLast.spanH
+        let rightTop = try #require(rightNormal.first).startY
+        let rightLast = try #require(rightNormal.last)
+        let rightBottom = rightLast.startY + rightLast.spanH
+
+        #expect(abs(leftTop - 16.0) < 0.6)
+        #expect(abs(rightTop - 16.0) < 0.6)
+        #expect(abs(leftBottom - (totalHeight - 16.0)) < 0.6)
+        #expect(abs(rightBottom - (totalHeight - 16.0)) < 0.6)
+        #expect(abs(leftBottom - rightBottom) < 0.6)
+    }
+
+    @Test("SculptMagneticSnapEngine .topEdge + .neighborKiss avoids 56pt phantom gap on exiting Sculptor and allows bottom kiss >= 0.978")
+    func magneticSnapTopEdgeAndNeighborKissAvoidsPhantomGap() throws {
+        let (store, isolated, suite) = makeIsolatedStore("magnetic_kiss_gap")
+        defer { isolated.removePersistentDomain(forName: suite) }
+
+        let totalHeight = 1082.0
+        let safeTop = 72.0
+        let safeBottom = totalHeight - 16.0 // 1066.0
+        store.overriddenScreenHeight = totalHeight
+
+        let topSpan = 279.0
+        let topNormSpan = topSpan / totalHeight
+        let secondSpan = 200.0
+        let secondNormSpan = secondSpan / totalHeight
+
+        // Mount pod A at .topEdge (0.018) and pod B initially below
+        mount([
+            ("vitals", 0.018, topNormSpan),
+            ("notes", 0.55, secondNormSpan)
+        ], on: store, edge: .left)
+        store.setLiveRailEditingMode(true)
+
+        let sculptBefore = store.resolvedPhysicalLayout(for: .left, totalHeight: totalHeight)
+        let vitalsItem = try #require(sculptBefore.first(where: { $0.pod.id == "vitals" }))
+        let vitalsCluster = SculptRailCluster(id: "vitals", groupId: nil, items: [vitalsItem])
+
+        // Drag notes immediately below top-snapped vitals (y = 72 + 279 + 8 = 359)
+        let kissSnap = SculptMagneticSnapEngine.resolve(
+            proposedTopY: vitalsItem.startY + vitalsItem.spanH + 6.0,
+            spanH: secondSpan,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            otherClusters: [vitalsCluster],
+            isStackHovering: false
+        )
+        if case .neighborKiss(let cid, _) = kissSnap.kind {
+            #expect(cid == "vitals")
+        } else {
+            Issue.record("Expected neighborKiss below top-snapped vitals, got \(kissSnap.kind)")
+        }
+
+        let notesStart = SculptMagneticSnapEngine.normalizedStart(
+            for: kissSnap,
+            totalNormSpan: secondNormSpan,
+            safeHeight: totalHeight,
+            safeTop: safeTop,
+            safeBottom: safeBottom
+        )
+        let vitalsEnd = vitalsItem.pod.range.end
+        #expect((notesStart - vitalsEnd) <= 0.028, "Normalized gap after kissing a .topEdge cluster must stay <= 0.028 (never 56pt)")
+
+        store.updatePodRange(id: "notes", newRange: NormalizedRange(start: notesStart, length: secondNormSpan))
+
+        // Exit Sculptor -> Normal Mode must NOT introduce a 56pt phantom gap between vitals and notes
+        store.setLiveRailEditingMode(false)
+        let normalLayout = store.resolvedPhysicalLayout(for: .left, totalHeight: totalHeight)
+        let normalVitals = try #require(normalLayout.first(where: { $0.pod.id == "vitals" }))
+        let normalNotes = try #require(normalLayout.first(where: { $0.pod.id == "notes" }))
+        let visualGap = normalNotes.startY - (normalVitals.startY + normalVitals.spanH)
+        #expect(visualGap >= 7.5 && visualGap < 16.0, "Expected ~8-12pt gap on exiting Sculptor, got \(visualGap)pt")
+
+        // Verify .neighborKiss near bottom can reach >= 0.978 (not artificially capped at 0.976)
+        let anchorPod = SlotPod(
+            id: "shelf",
+            name: "Shelf",
+            systemIcon: "tray.fill",
+            edge: .left,
+            range: NormalizedRange(start: 0.50, length: 0.27), // ends at 0.77
+            ambientStyle: .ghostDot,
+            preferredZone: .goldenAction,
+            ergonomicWeight: 30,
+            minLength: 0.05
+        )
+        let anchorItem = ResolvedPodLayoutItem(
+            pod: anchorPod,
+            startY: 0.50 * totalHeight,
+            spanH: 0.27 * totalHeight,
+            drawerStartY: 0.50 * totalHeight,
+            drawerSpanH: 0.27 * totalHeight,
+            majorGroupId: nil
+        )
+        let anchorCluster = SculptRailCluster(id: "shelf", groupId: nil, items: [anchorItem])
+        let bottomKissNormSpan = 0.202 // 0.77 + 0.008 + 0.202 = 0.980 >= 0.978
+        let bottomKissSpan = bottomKissNormSpan * totalHeight
+        let bottomKissSnap = SculptMagneticSnapEngine.resolve(
+            proposedTopY: anchorItem.startY + anchorItem.spanH + 8.0,
+            spanH: bottomKissSpan,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            otherClusters: [anchorCluster],
+            isStackHovering: false
+        )
+        let bottomKissStart = SculptMagneticSnapEngine.normalizedStart(
+            for: bottomKissSnap,
+            totalNormSpan: bottomKissNormSpan,
+            safeHeight: totalHeight,
+            safeTop: safeTop,
+            safeBottom: safeBottom
+        )
+        #expect((bottomKissStart + bottomKissNormSpan) >= 0.978)
+    }
+
+    @Test("Self-healing: already-saved Sculptor-full Left rail (0.02...0.9387) stretches cleanly to 1066pt outside Sculptor, while short top-anchored rail stays short")
+    func alreadySavedSculptorFullRailSelfHealsWhileShortTopAnchoredRailStaysShort() throws {
+        let (store, isolated, suite) = makeIsolatedStore("self_heal_sculptor_full")
+        defer { isolated.removePersistentDomain(forName: suite) }
+
+        let totalHeight = 1082.0
+        store.overriddenScreenHeight = totalHeight
+
+        // 1. Persisted pre-fix Left rail: 279pt Vitals + 707pt 3-pod Stack packed from 0.02 -> ends at ~0.9387 < 0.978
+        let subGapNorm = 3.0 / totalHeight
+        let vitalsLen = 279.0 / totalHeight
+        let stackSubLen = (707.0 - 6.0) / 3.0 / totalHeight
+        let stackStart = 0.02 + vitalsLen + (8.0 / totalHeight)
+
+        mount([
+            ("vitals", 0.02, vitalsLen),
+            ("shelf", stackStart, stackSubLen),
+            ("clipboard", stackStart + stackSubLen + subGapNorm, stackSubLen),
+            ("notes", stackStart + 2 * (stackSubLen + subGapNorm), stackSubLen)
+        ], on: store, edge: .left)
+        for id in ["shelf", "clipboard", "notes"] {
+            if let idx = store.pods.firstIndex(where: { $0.id == id }) {
+                store.pods[idx].majorGroupId = "major_left_default"
+            }
+        }
+        store.invalidateLayoutCache()
+
+        let persistedLastEnd = store.pods
+            .filter { $0.edge == .left && $0.isEnabled }
+            .map(\.range.end)
+            .max() ?? 0.0
+        #expect(persistedLastEnd > 0.93 && persistedLastEnd < 0.945)
+
+        let healedLayout = store.resolvedPhysicalLayout(for: .left, totalHeight: totalHeight)
+        let healedFirst = try #require(healedLayout.first)
+        let healedLast = try #require(healedLayout.last)
+        #expect(abs(healedFirst.startY - 16.0) < 0.6)
+        #expect(abs((healedLast.startY + healedLast.spanH) - (totalHeight - 16.0)) < 0.6)
+
+        // 2. Intentional short top-anchored rail (200pt + 200pt on 1082pt) must NOT auto-fill
+        let shortLen = 200.0 / totalHeight
+        mount([
+            ("vitals", 0.02, shortLen),
+            ("notes", 0.02 + shortLen + (8.0 / totalHeight), shortLen)
+        ], on: store, edge: .left)
+
+        let shortLayout = store.resolvedPhysicalLayout(for: .left, totalHeight: totalHeight)
+        let shortFirst = try #require(shortLayout.first)
+        let shortLast = try #require(shortLayout.last)
+        #expect(abs(shortFirst.startY - 16.0) < 0.6)
+        #expect(abs(shortFirst.spanH - 200.0) < 0.6)
+        #expect(abs(shortLast.spanH - 200.0) < 0.6)
+        #expect((shortLast.startY + shortLast.spanH) < 460.0, "Short top-anchored rail must stay short instead of stretching to 1066pt")
     }
 }

@@ -476,11 +476,18 @@ extension PurahWorkspaceStore {
     /// decomposed pod with a single chip cannot fill more than one chip, and
     /// stretching it further would leave the chip floating at the top of a
     /// bar-sized pod.
-    /// Returns `true` only when a multi-cluster page is contiguous from top-snap
+    /// Returns `true` when a multi-cluster page is contiguous from top-snap
     /// (`<= 0.022`) to bottom-snap (`>= 0.978`) with no explicit sculpted inter-cluster
-    /// gap (`> 0.028`). Pages with user-sculpted whitespace preserve their exact
+    /// gap (`> 0.028`), OR when a top-snapped rail already fills 100% of Live Rail
+    /// Sculptor's usable track (`safeTop = 72`, `safeBottom = totalHeight - 16/48`)
+    /// so already-persisted Sculptor-full rails stretch cleanly to `safeBottom` in
+    /// Normal Mode. Pages with user-sculpted whitespace preserve their exact
     /// positions and spans in Normal Mode instead of being stretched to fill.
-    func shouldAutoFillClusterPage(_ clusters: [[SlotPod]]) -> Bool {
+    func shouldAutoFillClusterPage(
+        _ clusters: [[SlotPod]],
+        totalHeight: Double? = nil,
+        isPaged: Bool = false
+    ) -> Bool {
         guard clusters.count > 1,
               let firstPod = clusters.first?.first,
               let lastCluster = clusters.last,
@@ -488,16 +495,62 @@ extension PurahWorkspaceStore {
             return false
         }
         guard firstPod.range.start <= 0.022 else { return false }
+
         let lastEnd = lastCluster.map(\.range.end).max() ?? lastPod.range.end
-        guard lastEnd >= 0.978 else { return false }
-        for idx in 1..<clusters.count {
-            let prevEnd = clusters[idx - 1].map(\.range.end).max() ?? clusters[idx - 1].last!.range.end
-            let nextStart = clusters[idx][0].range.start
-            if (nextStart - prevEnd) > 0.028 {
-                return false
+        let hasNoExplicitInterClusterGap: Bool = {
+            for idx in 1..<clusters.count {
+                let prevEnd = clusters[idx - 1].map(\.range.end).max() ?? clusters[idx - 1].last!.range.end
+                let nextStart = clusters[idx][0].range.start
+                if (nextStart - prevEnd) > 0.028 {
+                    return false
+                }
+            }
+            return true
+        }()
+
+        if lastEnd >= 0.978 && hasNoExplicitInterClusterGap {
+            return true
+        }
+
+        // Self-heal rails sculpted to 100% of Live Rail Sculptor's usable track
+        // (`totalHeight - 88` single-page / `totalHeight - 120` multi-page) where
+        // Sculptor's 72pt top deck header left `lastEnd ≈ 0.938` (or a ~56pt
+        // normalized gap between top/bottom snaps) even though zero whitespace
+        // existed in Sculptor.
+        if let totalHeight, totalHeight > 0 {
+            let sculptSafeTop = 72.0
+            let sculptSafeBottom = isPaged ? (totalHeight - 48.0) : (totalHeight - 16.0)
+            let sculptAvailableH = max(sculptSafeBottom - sculptSafeTop, 160.0)
+            let clusterGap = 8.0
+            let subGap = 3.0
+            let totalClusterGaps = Double(clusters.count - 1) * clusterGap
+            let sculptedTotalH = clusters.reduce(totalClusterGaps) { acc, cluster in
+                if cluster.count == 1 {
+                    let pod = cluster[0]
+                    let isShortened = pod.minLength <= 0.06
+                        && (pod.range.length * totalHeight < Double(minimumDrawerHeight(for: pod.id)) - 1.0)
+                    let minFloor = isShortened
+                        ? standaloneMinimumRailHeight(for: pod.id)
+                        : Double(minimumDrawerHeight(for: pod.id))
+                    let maxVis = maxVisualHeight(for: pod.id, totalHeight: totalHeight)
+                    let span = min(max(pod.range.length * totalHeight, minFloor), max(maxVis, minFloor))
+                    return acc + span
+                } else {
+                    let totalSubGaps = Double(cluster.count - 1) * subGap
+                    let sumSubLengths = cluster.reduce(0.0) { $0 + max($1.range.length * totalHeight, 22.0) } + totalSubGaps
+                    let hasManualResize = cluster.contains(where: {
+                        $0.minLength <= 0.06 && ($0.range.length * totalHeight < Double(minimumDrawerHeight(for: $0.id)) - 1.0)
+                    })
+                    let clusterMinFloor = hasManualResize ? max(96.0, Double(cluster.count) * 24.0) : 155.0
+                    return acc + max(sumSubLengths, clusterMinFloor)
+                }
+            }
+            if sculptedTotalH >= (sculptAvailableH - 2.0) && (hasNoExplicitInterClusterGap || lastEnd >= 0.978) {
+                return true
             }
         }
-        return true
+
+        return false
     }
 
     private func growClustersProportionally(
@@ -890,7 +943,7 @@ extension PurahWorkspaceStore {
                     clusterStartYs[cIdx] = curY
                     curY += clusterSpans[cIdx] + clusterGap
                 }
-            } else if clusters.count > 1 && !isSculptingRails && shouldAutoFillClusterPage(clusters) {
+            } else if clusters.count > 1 && !isSculptingRails && shouldAutoFillClusterPage(clusters, totalHeight: totalHeight, isPaged: pages.count > 1) {
                 // Contiguous auto-laid-out rail (snapped to both top & bottom with no
                 // sculpted gaps): distribute residual slack proportionally so the rail
                 // fills `[safeTop, safeBottom]` edge-to-edge cleanly.

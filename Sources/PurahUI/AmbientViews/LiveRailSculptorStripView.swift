@@ -16,10 +16,28 @@ enum SculptSnapKind: Equatable, Sendable {
     case free
 }
 
+enum SculptNeighborEdge: Equatable, Sendable {
+    case belowNeighbor(neighborNormEnd: Double)
+    case aboveNeighbor(neighborNormStart: Double)
+}
+
 struct SculptMagneticSnapResult: Sendable {
     let snappedTopY: Double
     let snapGuideY: CGFloat?
     let kind: SculptSnapKind
+    let neighborEdge: SculptNeighborEdge?
+
+    init(
+        snappedTopY: Double,
+        snapGuideY: CGFloat?,
+        kind: SculptSnapKind,
+        neighborEdge: SculptNeighborEdge? = nil
+    ) {
+        self.snappedTopY = snappedTopY
+        self.snapGuideY = snapGuideY
+        self.kind = kind
+        self.neighborEdge = neighborEdge
+    }
 }
 
 enum SculptMagneticSnapEngine {
@@ -61,7 +79,7 @@ enum SculptMagneticSnapEngine {
         }
 
         // 3. Neighbor Kiss Magnetic Snap (within ±14pt of 8pt gap, including up to 6pt overlap)
-        var bestNeighbor: (dist: Double, topY: Double, guideY: Double, clusterId: String)? = nil
+        var bestNeighbor: (dist: Double, topY: Double, guideY: Double, clusterId: String, neighborEdge: SculptNeighborEdge?)? = nil
         for other in otherClusters {
             let otherTop = other.drawerStartY
             let otherBottom = other.drawerStartY + other.drawerSpanH
@@ -73,11 +91,13 @@ enum SculptMagneticSnapEngine {
                targetBelowTop >= safeTop - 1.0,
                targetBelowTop + spanH <= safeBottom + 1.0 {
                 if bestNeighbor == nil || distBelow < bestNeighbor!.dist {
+                    let otherNormEnd = other.items.map(\.pod.range.end).max()
                     bestNeighbor = (
                         dist: distBelow,
                         topY: min(max(targetBelowTop, safeTop), max(safeBottom - spanH, safeTop)),
                         guideY: otherBottom + (clusterGap * 0.5),
-                        clusterId: other.id
+                        clusterId: other.id,
+                        neighborEdge: otherNormEnd.map { .belowNeighbor(neighborNormEnd: $0) }
                     )
                 }
             }
@@ -89,11 +109,13 @@ enum SculptMagneticSnapEngine {
                targetAboveTop >= safeTop - 1.0,
                targetAboveTop + spanH <= safeBottom + 1.0 {
                 if bestNeighbor == nil || distAbove < bestNeighbor!.dist {
+                    let otherNormStart = other.items.map(\.pod.range.start).min()
                     bestNeighbor = (
                         dist: distAbove,
                         topY: min(max(targetAboveTop, safeTop), max(safeBottom - spanH, safeTop)),
                         guideY: otherTop - (clusterGap * 0.5),
-                        clusterId: other.id
+                        clusterId: other.id,
+                        neighborEdge: otherNormStart.map { .aboveNeighbor(neighborNormStart: $0) }
                     )
                 }
             }
@@ -103,7 +125,8 @@ enum SculptMagneticSnapEngine {
             return SculptMagneticSnapResult(
                 snappedTopY: match.topY,
                 snapGuideY: CGFloat(match.guideY),
-                kind: .neighborKiss(clusterId: match.clusterId, guideY: match.guideY)
+                kind: .neighborKiss(clusterId: match.clusterId, guideY: match.guideY),
+                neighborEdge: match.neighborEdge
             )
         }
 
@@ -116,20 +139,45 @@ enum SculptMagneticSnapEngine {
     }
 
     /// Converts a resolved visual snap/free placement into a normalized `start`
-    /// that matches `PurahWorkspaceStore.resolvedPhysicalLayout` sentinels and
-    /// `desired = firstPod.range.start * totalHeight` with zero post-drop jump.
+    /// that matches `PurahWorkspaceStore.resolvedPhysicalLayout` sentinels across
+    /// `[0.018 ... 0.982]` without leaking Sculptor's `72pt` top deck inset into
+    /// `.neighborKiss` gaps or blocking bottom-kiss ranges at `0.976`.
     static func normalizedStart(
         for snap: SculptMagneticSnapResult,
         totalNormSpan: Double,
-        safeHeight: Double
+        safeHeight: Double,
+        safeTop: Double = 72.0,
+        safeBottom: Double? = nil
     ) -> Double {
         let safeH = max(safeHeight, 1.0)
+        let resolvedBottom = safeBottom ?? (safeH - 16.0)
+        let usableTrack = max(resolvedBottom - safeTop, 1.0)
+        let normTop = 0.018
+        let normBottom = 0.982
+        let normTrack = normBottom - normTop // 0.964
+
         switch snap.kind {
         case .topEdge:
-            return 0.018
+            return normTop
         case .bottomEdge:
-            return max(0.982 - totalNormSpan, 0.018)
-        case .neighborKiss, .free:
+            return max(normBottom - totalNormSpan, normTop)
+        case .neighborKiss:
+            let maxSnapStart = max(normBottom - totalNormSpan, normTop)
+            let gapNorm = min(max((clusterGap / usableTrack) * normTrack, 0.008), 0.024)
+            if let neighborEdge = snap.neighborEdge {
+                switch neighborEdge {
+                case .belowNeighbor(let neighborNormEnd):
+                    let raw = neighborNormEnd + gapNorm
+                    return min(max(raw, normTop), maxSnapStart)
+                case .aboveNeighbor(let neighborNormStart):
+                    let raw = neighborNormStart - gapNorm - totalNormSpan
+                    return min(max(raw, normTop), maxSnapStart)
+                }
+            }
+            let trackRatio = min(max((snap.snappedTopY - safeTop) / usableTrack, 0.0), 1.0)
+            let raw = normTop + trackRatio * normTrack
+            return min(max(raw, normTop), maxSnapStart)
+        case .free:
             let raw = snap.snappedTopY / safeH
             let maxFreeStart = max(0.976 - totalNormSpan, 0.024)
             return min(max(raw, 0.024), maxFreeStart)
@@ -675,7 +723,9 @@ public struct LiveRailSculptorStripView: View {
         let newStart = SculptMagneticSnapEngine.normalizedStart(
             for: snapResult,
             totalNormSpan: currentLength,
-            safeHeight: safeHeight
+            safeHeight: safeHeight,
+            safeTop: safeTop,
+            safeBottom: safeBottom
         )
         withAnimation(PurahMotionPolicy.surface) {
             store.updatePodRange(
@@ -758,7 +808,9 @@ public struct LiveRailSculptorStripView: View {
         let newStartRatio = SculptMagneticSnapEngine.normalizedStart(
             for: snapResult,
             totalNormSpan: stackTotalNormSpan,
-            safeHeight: safeHeight
+            safeHeight: safeHeight,
+            safeTop: safeTop,
+            safeBottom: safeBottom
         )
         withAnimation(PurahMotionPolicy.surface) {
             store.moveMajorGroup(groupId: groupId, on: edge, newStartRatio: newStartRatio)

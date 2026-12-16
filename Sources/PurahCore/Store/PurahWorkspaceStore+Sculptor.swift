@@ -454,7 +454,7 @@ extension PurahWorkspaceStore {
               let rawDstClusterIdx = pageClusters.firstIndex(where: { cluster in cluster.contains(where: { $0.id == targetPodId }) }),
               srcClusterIdx != rawDstClusterIdx else { return }
 
-        let wasFullFill = shouldAutoFillClusterPage(pageClusters)
+        let wasFullFill = shouldAutoFillClusterPage(pageClusters, totalHeight: screenH, isPaged: pages.count > 1)
         let originalFirstStart = pageClusters.first?.first?.range.start ?? 0.018
 
         let movingCluster = pageClusters.remove(at: srcClusterIdx)
@@ -709,7 +709,66 @@ extension PurahWorkspaceStore {
             }
         }
 
-        if wasCrowded {
+        let sumNew = newSpans.reduce(0.0, +)
+        let isFullTrack = sumNew >= (netAvailable - 1.0)
+
+        if isFullTrack {
+            let baseStart = 0.02
+            let targetEnd = 0.98
+            let totalNormSpan = targetEnd - baseStart
+            let totalClusterGapNorm = Double(max(clusters.count - 1, 0)) * clusterGapRatio
+            let targetClusterNormSum = max(totalNormSpan - totalClusterGapNorm, 0.05)
+            let targetPtSum = targetClusterNormSum * safeTotalH
+
+            var writtenSpans = newSpans
+            if targetPtSum > sumNew + 0.01 && sumNew > 0 {
+                // Distribute Sculptor's top-deck height delta (`targetPtSum - sumNew`) so
+                // persisted ranges span `[0.02 ... 0.98]` while `resolvedPhysicalLayout`'s
+                // crowded compression inverts back to exact 1:1 `newSpans` inside Sculptor.
+                let sumMinRequired = clusters.reduce(0.0) { acc, cluster in
+                    if cluster.count == 1 {
+                        return acc + Double(minimumDrawerHeight(for: cluster[0].id))
+                    } else {
+                        let hasManualResize = isSculptingRails || cluster.contains(where: { $0.minLength <= 0.06 })
+                        return acc + (hasManualResize ? max(96.0, Double(cluster.count) * 24.0) : 155.0)
+                    }
+                }
+                let useExtraSpaceWeights = (sumMinRequired <= netAvailable)
+                var remaining = targetPtSum - sumNew
+                for _ in 0..<clusters.count where remaining > 0.01 {
+                    let growable = clusters.indices.filter { maxVisuals[$0] > writtenSpans[$0] + 0.01 }
+                    guard !growable.isEmpty else { break }
+                    let rawWeights = growable.map { idx -> Double in
+                        if useExtraSpaceWeights {
+                            return max(newSpans[idx] - effectiveMinFloors[idx], 0.0)
+                        }
+                        return max(newSpans[idx], 1.0)
+                    }
+                    let weightSum = rawWeights.reduce(0.0, +)
+                    let effectiveWeights: [Double] = (weightSum > 0.001)
+                        ? rawWeights
+                        : growable.map { max(newSpans[$0], 1.0) }
+                    let effectiveWeightSum = max(effectiveWeights.reduce(0.0, +), 0.0001)
+
+                    var granted = 0.0
+                    for (offset, idx) in growable.enumerated() {
+                        let share = remaining * (effectiveWeights[offset] / effectiveWeightSum)
+                        let room = max(maxVisuals[idx] - writtenSpans[idx], 0.0)
+                        let deltaPt = min(share, room)
+                        writtenSpans[idx] += deltaPt
+                        granted += deltaPt
+                    }
+                    if granted <= 0.001 { break }
+                    remaining -= granted
+                }
+            }
+
+            var curStart = baseStart
+            for cIdx in clusters.indices {
+                let endRatio = applyClusterSpan(clusters[cIdx], spanPt: writtenSpans[cIdx], startRatio: curStart)
+                curStart = endRatio + clusterGapRatio
+            }
+        } else if wasCrowded {
             let baseStart = min(max(clusters[0][0].range.start, 0.018), 0.02)
             var curStart = baseStart
             for cIdx in clusters.indices {
@@ -719,9 +778,20 @@ extension PurahWorkspaceStore {
         } else {
             var clusterStarts = clusters.map { $0[0].range.start }
             let targetSpanRatio = newSpans[targetIdx] / safeTotalH
-            let maxAllowedTargetStart = max(0.985 - targetSpanRatio, 0.015)
+            let maxAllowedTargetStart = max(0.982 - targetSpanRatio, 0.018)
             if clusterStarts[targetIdx] > maxAllowedTargetStart {
                 clusterStarts[targetIdx] = maxAllowedTargetStart
+            }
+            if targetIdx == clusters.count - 1 {
+                let visualStart = itemById[clusters[targetIdx][0].id].map {
+                    clusters[targetIdx].count >= 2 ? $0.drawerStartY : $0.startY
+                } ?? (clusterStarts[targetIdx] * safeTotalH)
+                if visualStart + newSpans[targetIdx] >= safeBottom - 1.0 {
+                    let minAllowedStart: Double = (targetIdx > 0)
+                        ? ((clusters[targetIdx - 1].map(\.range.end).max() ?? clusterStarts[targetIdx - 1]) + clusterGapRatio)
+                        : 0.018
+                    clusterStarts[targetIdx] = max(0.982 - targetSpanRatio, minAllowedStart)
+                }
             }
             _ = applyClusterSpan(clusters[targetIdx], spanPt: newSpans[targetIdx], startRatio: clusterStarts[targetIdx])
 
@@ -729,8 +799,27 @@ extension PurahWorkspaceStore {
             for cIdx in (targetIdx + 1)..<clusters.count {
                 let minStart = prevEnd + clusterGapRatio
                 let cSpanRatio = newSpans[cIdx] / safeTotalH
+                var needsApply = false
                 if clusterStarts[cIdx] < minStart {
                     clusterStarts[cIdx] = minStart
+                    needsApply = true
+                }
+                if cIdx == clusters.count - 1 {
+                    let visualStart = max(
+                        itemById[clusters[cIdx][0].id].map {
+                            clusters[cIdx].count >= 2 ? $0.drawerStartY : $0.startY
+                        } ?? (clusterStarts[cIdx] * safeTotalH),
+                        minStart * safeTotalH
+                    )
+                    if visualStart + newSpans[cIdx] >= safeBottom - 1.0 {
+                        let bottomSnapStart = max(0.982 - cSpanRatio, minStart)
+                        if abs(clusterStarts[cIdx] - bottomSnapStart) > 0.0001 {
+                            clusterStarts[cIdx] = bottomSnapStart
+                            needsApply = true
+                        }
+                    }
+                }
+                if needsApply {
                     _ = applyClusterSpan(clusters[cIdx], spanPt: newSpans[cIdx], startRatio: clusterStarts[cIdx])
                 }
                 prevEnd = clusterStarts[cIdx] + cSpanRatio
