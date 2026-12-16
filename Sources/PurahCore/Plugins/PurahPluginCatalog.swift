@@ -138,7 +138,7 @@ public struct PurahPluginCatalog: Codable, Sendable, Equatable {
     /// cannot say where its plugin comes from would install a pod whose drawer
     /// can never open.
     public var installableEntries: [PurahPluginManifest] {
-        entries.filter { $0.downloadUrl?.isEmpty == false }
+        entries.filter { ($0.downloadUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
     }
 
     /// Drops entries whose ids collide, keeping the first. A catalog is

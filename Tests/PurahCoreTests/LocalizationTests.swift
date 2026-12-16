@@ -200,7 +200,8 @@ struct LocalizationTests {
             // +19: Live Rail Sculptor dock preview/revert/tooltips, rail occupancy badge, localized page/rail labels, and pod context menu actions.
             // +154: 100% localization of OnboardingGuideStep (15), OnboardingWorkbenchView across all 5 acts (136), and Todo quick due-date menu (3).
             // +9: Clipboard opt-in password-manager exclusion and pause/resume recording controls.
-            .traditionalChinese: 1466
+            // +5: remote Market plugin install progress, success, and error toast strings.
+            .traditionalChinese: 1471
         ]
 
         for (language, expected) in pinnedCoverage {

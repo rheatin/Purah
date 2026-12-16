@@ -126,6 +126,12 @@ public final class PluginMarketManager: Sendable {
         return enabledPluginIds.contains(id)
     }
 
+    /// Whether a runnable plugin implementation is currently registered for `id`.
+    public func hasImplementation(for id: String) -> Bool {
+        let activeDelegate = lifecycleDelegate ?? Self.globalLifecycleDelegate
+        return activeDelegate?.hasImplementation(for: id) ?? false
+    }
+
     /// Installs a plugin that has a real implementation registered.
     ///
     /// A manifest alone is metadata; mounting a pod from one produced a rail
@@ -171,7 +177,8 @@ public final class PluginMarketManager: Sendable {
         return true
     }
 
-    public func install(pluginId: String) {
+    @discardableResult
+    public func install(pluginId: String) -> Bool {
         install(id: pluginId)
     }
 

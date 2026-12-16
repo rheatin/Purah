@@ -162,6 +162,10 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
     public var tags: [String]
     public var isCommunity: Bool
     public var downloadUrl: String?
+    /// Optional hex-encoded SHA-256 checksum for verifying remote catalog downloads.
+    public var sha256: String?
+    /// Optional runtime hint for remote catalog entries (`"js"` or `"swift"`).
+    public var runtime: String?
 
     /// Declared composite-drawer height bounds. `nil` means "let the host
     /// decide" (120pt floor, 1.5x preferred). The host always clamps a declared
@@ -239,7 +243,9 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         supportsAlerts: Bool = false,
         alertStyle: PluginAlertStyle? = nil,
         entry: String? = nil,
-        handoffTargets: [PurahHandoffTarget]? = nil
+        handoffTargets: [PurahHandoffTarget]? = nil,
+        sha256: String? = nil,
+        runtime: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -271,13 +277,15 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         self.alertStyle = alertStyle
         self.entry = entry
         self.handoffTargets = handoffTargets
+        self.sha256 = sha256
+        self.runtime = runtime
     }
 
     enum CodingKeys: String, CodingKey {
         case id, displayName, systemIcon, author, version, description
         case defaultEdge, preferredZone, ergonomicWeight, minLengthRatio, defaultColorHex
         case defaultDrawerWidth, minimumDrawerWidth, maximumDrawerWidth
-        case category, permissions, website, tags, isCommunity, downloadUrl
+        case category, permissions, website, tags, isCommunity, downloadUrl, sha256, runtime
         case minimumDrawerHeight, preferredDrawerHeight, defaultDecomposed, pollingInterval
         case usesAI, supportsAlerts, alertStyle, entry, handoffTargets
     }
@@ -320,6 +328,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
         isCommunity = try container.decodeIfPresent(Bool.self, forKey: .isCommunity) ?? false
         downloadUrl = try container.decodeIfPresent(String.self, forKey: .downloadUrl)
+        sha256 = try container.decodeIfPresent(String.self, forKey: .sha256)
+        runtime = try container.decodeIfPresent(String.self, forKey: .runtime)
         minimumDrawerHeight = try container.decodeIfPresent(Double.self, forKey: .minimumDrawerHeight)
         preferredDrawerHeight = try container.decodeIfPresent(Double.self, forKey: .preferredDrawerHeight)
         defaultDecomposed = try container.decodeIfPresent(Bool.self, forKey: .defaultDecomposed)
@@ -356,6 +366,8 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
         try container.encode(tags, forKey: .tags)
         try container.encode(isCommunity, forKey: .isCommunity)
         try container.encodeIfPresent(downloadUrl, forKey: .downloadUrl)
+        try container.encodeIfPresent(sha256, forKey: .sha256)
+        try container.encodeIfPresent(runtime, forKey: .runtime)
         try container.encodeIfPresent(minimumDrawerHeight, forKey: .minimumDrawerHeight)
         try container.encodeIfPresent(preferredDrawerHeight, forKey: .preferredDrawerHeight)
         try container.encodeIfPresent(defaultDecomposed, forKey: .defaultDecomposed)

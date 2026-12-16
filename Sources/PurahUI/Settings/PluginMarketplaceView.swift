@@ -34,6 +34,7 @@ public struct PluginMarketplaceView: View {
 
     private enum MarketActiveModal: Identifiable {
         case securityReview(PurahPluginManifest)
+        case remoteSecurityReview(StagedRemotePluginDownload)
         case stagedReview(StagedPluginReview)
         case gitInstall
         case scaffold
@@ -43,6 +44,7 @@ public struct PluginMarketplaceView: View {
         var id: String {
             switch self {
             case .securityReview(let m): return "security-\(m.id)"
+            case .remoteSecurityReview(let s): return "remote-security-\(s.id)"
             case .stagedReview(let s): return "staged-\(s.id)"
             case .gitInstall: return "git-install"
             case .scaffold: return "scaffold"
@@ -59,6 +61,9 @@ public struct PluginMarketplaceView: View {
     @State private var confirmingUninstallId: String? = nil
     @State private var uninstallArmTask: Task<Void, Never>? = nil
     @State private var feedbackBanner: String? = nil
+    @State private var feedbackIsError: Bool = false
+    @State private var installingRemotePluginId: String? = nil
+    @State private var remotePluginInstallTask: Task<Void, Never>? = nil
     @State private var sideloadError: String? = nil
     @State private var showSideloadAlert: Bool = false
     @State private var pendingRestartLoad: PendingExternalPluginLoad? = nil
@@ -72,6 +77,7 @@ public struct PluginMarketplaceView: View {
     /// Remote catalog index. Injected so previews and tests can supply a
     /// provider (or none) without touching the network.
     private let catalogService: PluginCatalogService
+    private let remotePluginInstaller: RemoteMarketPluginInstaller
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -98,12 +104,14 @@ public struct PluginMarketplaceView: View {
         store: PurahWorkspaceStore,
         marketManager: PluginMarketManager? = nil,
         catalogService: PluginCatalogService = .shared,
+        remotePluginInstaller: RemoteMarketPluginInstaller = RemoteMarketPluginInstaller(),
         segment: Binding<PurahMarketSegment>? = nil,
         onOpenGeneralThemes: (() -> Void)? = nil
     ) {
         self.store = store
         self.marketManager = marketManager ?? store.marketManager
         self.catalogService = catalogService
+        self.remotePluginInstaller = remotePluginInstaller
         self.externalSegment = segment
         self.onOpenGeneralThemes = onOpenGeneralThemes
     }
@@ -149,6 +157,9 @@ public struct PluginMarketplaceView: View {
         }
         .onDisappear {
             catalogService.cancel()
+            remotePluginInstallTask?.cancel()
+            remotePluginInstallTask = nil
+            installingRemotePluginId = nil
             remoteThemeInstallTask?.cancel()
             remoteThemeInstallTask = nil
             themeDeleteArmTask?.cancel()
@@ -157,6 +168,9 @@ public struct PluginMarketplaceView: View {
             uninstallArmTask = nil
         }
         .onChange(of: selectedSegment) { _, _ in
+            remotePluginInstallTask?.cancel()
+            remotePluginInstallTask = nil
+            installingRemotePluginId = nil
             remoteThemeInstallTask?.cancel()
             remoteThemeInstallTask = nil
             themeDeleteArmTask?.cancel()
@@ -168,12 +182,21 @@ public struct PluginMarketplaceView: View {
             switch modal {
             case .securityReview(let manifest):
                 SecurityConfirmationSheet(manifest: manifest, palette: palette) {
-                    withAnimation(PurahMotionPolicy.hoverSoft) {
-                        marketManager.install(id: manifest.id)
-                        feedbackBanner = "\(manifest.displayName) installed and added to rail."
-                    }
                     activeModal = nil
+                    installRegisteredPlugin(manifest)
                 } onCancel: {
+                    activeModal = nil
+                }
+
+            case .remoteSecurityReview(let staged):
+                SecurityConfirmationSheet(manifest: staged.reviewManifest, palette: palette) {
+                    activeModal = nil
+                    remotePluginInstallTask?.cancel()
+                    remotePluginInstallTask = Task {
+                        await completeRemotePluginInstall(staged)
+                    }
+                } onCancel: {
+                    remotePluginInstaller.discardStagedDownload(staged)
                     activeModal = nil
                 }
 
@@ -537,15 +560,20 @@ public struct PluginMarketplaceView: View {
 
             // 1. Optional Feedback Banner
             if let feedback = feedbackBanner {
+                let bannerAccent = feedbackIsError ? tokens.dangerAccent : tokens.successAccent
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(tokens.successAccent)
+                    Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundColor(bannerAccent)
                     Text(feedback)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(3)
                     Spacer()
                     Button {
-                        withAnimation { feedbackBanner = nil }
+                        withAnimation {
+                            feedbackBanner = nil
+                            feedbackIsError = false
+                        }
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
@@ -556,11 +584,11 @@ public struct PluginMarketplaceView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(tokens.successAccent.opacity(0.12))
+                .background(bannerAccent.opacity(0.12))
                 .cornerRadius(7)
                 .overlay(
                     RoundedRectangle(cornerRadius: 7)
-                        .stroke(tokens.successAccent.opacity(0.35), lineWidth: 1)
+                        .stroke(bannerAccent.opacity(0.35), lineWidth: 1)
                 )
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
@@ -1210,18 +1238,28 @@ public struct PluginMarketplaceView: View {
 
                     Spacer()
 
+                    let isInstallingThisPlugin = installingRemotePluginId == manifest.id
                     Button {
-                        if manifest.isCommunity {
-                            activeModal = .securityReview(manifest)
+                        if marketManager.hasImplementation(for: manifest.id) {
+                            if manifest.isCommunity {
+                                activeModal = .securityReview(manifest)
+                            } else {
+                                installRegisteredPlugin(manifest)
+                            }
                         } else {
-                            withAnimation(PurahMotionPolicy.hoverSoft) {
-                                marketManager.install(id: manifest.id)
-                                feedbackBanner = "\(manifest.displayName) installed successfully."
+                            remotePluginInstallTask?.cancel()
+                            remotePluginInstallTask = Task {
+                                await beginRemotePluginInstall(manifest)
                             }
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "arrow.down.circle.fill")
+                            if isInstallingThisPlugin {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.down.circle.fill")
+                            }
                             Text("marketplace.install".localized)
                         }
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1232,6 +1270,7 @@ public struct PluginMarketplaceView: View {
                         .cornerRadius(6)
                     }
                     .buttonStyle(.tactile)
+                    .disabled(installingRemotePluginId != nil || isCompiling)
                 }
             }
         }
@@ -1242,6 +1281,134 @@ public struct PluginMarketplaceView: View {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(palette.borderColor.opacity(0.4), lineWidth: 1)
         )
+    }
+
+    // MARK: - Remote Catalog Plugin Installation
+
+    @MainActor
+    private func showFeedback(_ message: String, isError: Bool) {
+        withAnimation(PurahMotionPolicy.hoverSoft) {
+            feedbackIsError = isError
+            feedbackBanner = message
+        }
+        if isError {
+            store.onCapacityWarningToast?(message)
+        }
+    }
+
+    @MainActor
+    private func installRegisteredPlugin(_ manifest: PurahPluginManifest) {
+        if marketManager.install(id: manifest.id) {
+            showFeedback(
+                String(format: "marketplace.remote.installed".localized, manifest.displayName),
+                isError: false
+            )
+            store.triggerControlHaptic(.alignment)
+        } else {
+            showFeedback(
+                String(format: "marketplace.remote.noImplementation".localized, manifest.displayName),
+                isError: true
+            )
+        }
+    }
+
+    @MainActor
+    private func beginRemotePluginInstall(_ manifest: PurahPluginManifest) async {
+        installingRemotePluginId = manifest.id
+        showFeedback(
+            String(format: "marketplace.remote.downloading".localized, manifest.displayName),
+            isError: false
+        )
+        defer {
+            if installingRemotePluginId == manifest.id {
+                installingRemotePluginId = nil
+            }
+        }
+
+        do {
+            let staged = try await remotePluginInstaller.downloadAndStage(manifest: manifest)
+            try Task.checkCancellation()
+            feedbackBanner = nil
+            feedbackIsError = false
+            activeModal = .remoteSecurityReview(staged)
+        } catch is CancellationError {
+            feedbackBanner = nil
+            feedbackIsError = false
+        } catch let error as URLError where error.code == .cancelled {
+            feedbackBanner = nil
+            feedbackIsError = false
+        } catch {
+            showFeedback(
+                String(format: "marketplace.remote.installFailed".localized, manifest.displayName, error.localizedDescription),
+                isError: true
+            )
+        }
+    }
+
+    @MainActor
+    private func completeRemotePluginInstall(_ staged: StagedRemotePluginDownload) async {
+        let displayName = staged.reviewManifest.displayName
+        installingRemotePluginId = staged.reviewManifest.id
+        if case .swiftPackage = staged.kind {
+            isCompiling = true
+            showFeedback(
+                String(format: "marketplace.remote.compiling".localized, displayName),
+                isError: false
+            )
+        }
+        defer {
+            if installingRemotePluginId == staged.reviewManifest.id {
+                installingRemotePluginId = nil
+            }
+            if case .swiftPackage = staged.kind {
+                isCompiling = false
+            }
+        }
+
+        do {
+            let installed = try await remotePluginInstaller.commitAndActivate(
+                staged,
+                store: store,
+                marketManager: marketManager
+            )
+            if case .swiftPackage = installed.kind {
+                activeDevPackageURL = installed.artifactURL
+            }
+            showFeedback(
+                String(format: "marketplace.remote.installed".localized, displayName),
+                isError: false
+            )
+            store.triggerControlHaptic(.alignment)
+        } catch is CancellationError {
+            remotePluginInstaller.discardStagedDownload(staged)
+            feedbackBanner = nil
+            feedbackIsError = false
+        } catch let err as PluginDynamicLoadError {
+            if case .restartRequired(let restartPath) = err {
+                let packagePath: String?
+                if case .swiftPackage = staged.kind {
+                    packagePath = remotePluginInstaller.packageInstaller.installedPluginsDirectory
+                        .appendingPathComponent(staged.reviewManifest.id, isDirectory: true).path
+                } else {
+                    packagePath = nil
+                }
+                pendingRestartLoad = PendingExternalPluginLoad(
+                    dylibPath: restartPath,
+                    packagePath: packagePath
+                )
+                sideloadError = err.localizedDescription
+                showSideloadAlert = true
+            }
+            showFeedback(
+                String(format: "marketplace.remote.installFailed".localized, displayName, err.localizedDescription),
+                isError: true
+            )
+        } catch {
+            showFeedback(
+                String(format: "marketplace.remote.installFailed".localized, displayName, error.localizedDescription),
+                isError: true
+            )
+        }
     }
 
     // MARK: - Local Plugin Development & Side-Loading
