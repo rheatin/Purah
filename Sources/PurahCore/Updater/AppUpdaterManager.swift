@@ -367,6 +367,7 @@ public final class AppUpdaterManager {
     public private(set) var isChecking = false
     public var lastCheckDate: Date?
     private let manifestProvider: (any UpdateManifestProviding)?
+    public let manifestVerifier: ManifestSignatureVerifier
     private let defaults: UserDefaults
 
     /// Whether Purah looks for a new release on its own at launch and every 24 hours.
@@ -524,6 +525,7 @@ public final class AppUpdaterManager {
     public init(
         currentVersion: String = PurahCore.version,
         manifestProvider: (any UpdateManifestProviding)? = nil,
+        manifestVerifier: ManifestSignatureVerifier = .defaultRelease,
         bundleURL: URL = Bundle.main.bundleURL,
         expectedTeamIdentifier: String? = nil,
         expectedCertificateFingerprint: String? = nil,
@@ -533,6 +535,7 @@ public final class AppUpdaterManager {
     ) {
         self.currentVersion = currentVersion
         self.manifestProvider = manifestProvider
+        self.manifestVerifier = manifestVerifier
         self.bundleURL = bundleURL
         self.explicitTeamIdentifier = expectedTeamIdentifier
         self.explicitCertificateFingerprint = expectedCertificateFingerprint
@@ -550,7 +553,8 @@ public final class AppUpdaterManager {
 
         // Never inherit another test's or the person's answer in a test run.
         if !PurahWorkspaceStore.isTestingEnvironment,
-           let data = defaults.data(forKey: Self.lastManifestDefaultsKey) {
+           let data = defaults.data(forKey: Self.lastManifestDefaultsKey),
+           (try? manifestVerifier.verify(manifestData: data)) != nil {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             if let cached = try? decoder.decode(AppReleaseInfo.self, from: data) {
@@ -789,6 +793,17 @@ public final class AppUpdaterManager {
                         ? "GitHub is limiting update checks right now. Try again in a little while."
                         : "Update check failed (HTTP \(statusCode))."
                 )
+                return
+            }
+
+            do {
+                try manifestVerifier.verify(manifestData: data)
+            } catch {
+                DiagnosticLogger.shared.error(
+                    "Updater",
+                    "Release manifest failed Ed25519 signature verification: \(error.localizedDescription)"
+                )
+                state = .failed(error: error.localizedDescription)
                 return
             }
 

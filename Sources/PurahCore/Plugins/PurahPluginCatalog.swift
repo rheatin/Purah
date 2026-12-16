@@ -171,6 +171,7 @@ public enum PluginCatalogError: LocalizedError, Sendable, Equatable {
     case network(String)
     case badStatus(Int)
     case malformed(String)
+    case invalidSignature(String)
 
     public var errorDescription: String? {
         switch self {
@@ -180,6 +181,8 @@ public enum PluginCatalogError: LocalizedError, Sendable, Equatable {
             return "The plugin catalog returned HTTP \(code)."
         case .malformed(let detail):
             return "The plugin catalog couldn't be read: \(detail)"
+        case .invalidSignature(let detail):
+            return "The plugin catalog signature is invalid: \(detail)"
         }
     }
 }
@@ -246,6 +249,7 @@ public final class PluginCatalogService: Sendable {
 
     /// `nil` disables remote fetching entirely (tests, offline builds).
     @ObservationIgnored private var provider: (any PluginCatalogProviding)?
+    @ObservationIgnored public var manifestVerifier: ManifestSignatureVerifier
     @ObservationIgnored private var inFlight: Task<Void, Never>?
 
     private static let cacheKey = "purah.market.remoteCatalog"
@@ -255,10 +259,12 @@ public final class PluginCatalogService: Sendable {
 
     public init(
         provider: (any PluginCatalogProviding)? = nil,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        manifestVerifier: ManifestSignatureVerifier = .defaultCatalog
     ) {
         self.provider = provider
         self.userDefaults = userDefaults
+        self.manifestVerifier = manifestVerifier
         restoreCachedEntries()
     }
 
@@ -292,10 +298,11 @@ public final class PluginCatalogService: Sendable {
         if !force, case .loading = state { return }
 
         state = .loading
+        let verifier = self.manifestVerifier
         let task = Task { [weak self] in
             do {
                 let data = try await provider.fetchCatalog()
-                let catalog = try Self.decode(data)
+                let catalog = try Self.decode(data, verifier: verifier)
                 self?.apply(catalog)
             } catch {
                 self?.fail(with: error)
@@ -316,7 +323,15 @@ public final class PluginCatalogService: Sendable {
         }
     }
 
-    public static func decode(_ data: Data) throws -> PurahPluginCatalog {
+    public static func decode(
+        _ data: Data,
+        verifier: ManifestSignatureVerifier = .defaultCatalog
+    ) throws -> PurahPluginCatalog {
+        do {
+            try verifier.verify(manifestData: data)
+        } catch {
+            throw PluginCatalogError.invalidSignature(error.localizedDescription)
+        }
         do {
             return try JSONDecoder().decode(PurahPluginCatalog.self, from: data)
         } catch {
