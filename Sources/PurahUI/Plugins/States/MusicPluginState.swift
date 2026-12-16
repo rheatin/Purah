@@ -143,6 +143,41 @@ public final class MusicPluginState: Sendable {
         syncService.activateSourcePlayer(for: activeTrack, store: targetStore)
     }
 
+    public func preferredLaunchTarget(store: PurahWorkspaceStore? = nil) -> MusicPlayerLaunchTarget {
+        let targetStore = store ?? boundStore
+        let lastBundle = !track.sourceBundleId.isEmpty
+            ? track.sourceBundleId
+            : (targetStore?._musicTrack.sourceBundleId ?? "")
+        let lastApp = (!track.sourceApp.isEmpty && track.sourceApp != "Media Player")
+            ? track.sourceApp
+            : (targetStore?._musicTrack.sourceApp ?? "")
+        if !lastBundle.isEmpty {
+            return SystemMusicSyncService.preferredPlayerLaunchTarget(
+                lastBundleId: lastBundle,
+                lastAppName: lastApp,
+                runningBundleChecker: syncService.runningPlayerChecker
+            )
+        }
+        return syncService.preferredPlayerLaunchTarget(store: targetStore)
+    }
+
+    public func launchPreferredPlayer(store: PurahWorkspaceStore? = nil) {
+        let target = preferredLaunchTarget(store: store)
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleId)
+            .first(where: { !$0.isTerminated }) {
+            _ = running.activate()
+        }
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleId) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config, completionHandler: nil)
+            return
+        }
+        if let schemeURL = target.schemeURL {
+            NSWorkspace.shared.open(schemeURL)
+        }
+    }
+
     public func update(from trackInfo: MusicTrackInfo) {
         self.track = trackInfo
         self.boundStore?._musicTrack = trackInfo

@@ -354,7 +354,60 @@ public final class SystemMediaRemoteBridge: @unchecked Sendable {
     private var lastSnapshotDate: Date = .distantPast
     private var pendingInfoCallbacks: [(DispatchQueue, ([String: Any]?) -> Void)] = []
 
-    public private(set) var isAvailable: Bool = false
+    private var _frameworkLoaded: Bool = false
+    private var _isAvailableOverride: Bool? = nil
+    private var _perlHelperAvailableOverride: Bool? = nil
+
+    /// Testable override that lets callers/tests force Perl-free fallback mode
+    /// without mutating global user defaults or touching the private framework.
+    public var isAvailableOverride: Bool? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _isAvailableOverride
+        }
+        set {
+            lock.lock()
+            _isAvailableOverride = newValue
+            lock.unlock()
+        }
+    }
+
+    /// Testable override for `/usr/bin/perl` availability checks.
+    public var perlHelperAvailableOverride: Bool? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _perlHelperAvailableOverride
+        }
+        set {
+            lock.lock()
+            _perlHelperAvailableOverride = newValue
+            lock.unlock()
+        }
+    }
+
+    public var isPerlHelperAvailable: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isPerlHelperAvailableLocked()
+    }
+
+    private func isPerlHelperAvailableLocked() -> Bool {
+        if let override = _perlHelperAvailableOverride {
+            return override
+        }
+        return FileManager.default.isExecutableFile(atPath: "/usr/bin/perl")
+    }
+
+    public var isAvailable: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if let override = _isAvailableOverride {
+            return override
+        }
+        return _frameworkLoaded
+    }
 
     public var hasActiveNowPlayingTrack: Bool {
         lock.lock()
@@ -400,7 +453,9 @@ public final class SystemMediaRemoteBridge: @unchecked Sendable {
             setElapsedTimeFunc = unsafeBitCast(seekSym, to: MRSetElapsedTimeFunc.self)
         }
 
-        isAvailable = (getInfoFunc != nil && sendCommandFunc != nil)
+        lock.lock()
+        _frameworkLoaded = (getInfoFunc != nil && sendCommandFunc != nil)
+        lock.unlock()
     }
 
     private static func resolveSelfImagePath() -> String? {
@@ -425,7 +480,8 @@ public final class SystemMediaRemoteBridge: @unchecked Sendable {
         cleanupHelperLocked()
 
         let perlPath = "/usr/bin/perl"
-        guard FileManager.default.isExecutableFile(atPath: perlPath),
+        guard isPerlHelperAvailableLocked(),
+              FileManager.default.isExecutableFile(atPath: perlPath),
               let imagePath = Self.resolveSelfImagePath() else {
             return false
         }

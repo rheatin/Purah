@@ -61,7 +61,9 @@ public struct MusicDrawerView: View {
     /// The drawer and the rail tell the same truth: no track means there is
     /// nothing to pause, so the transport is replaced by a door to the player.
     private var notPlayingView: some View {
-        VStack(spacing: 10) {
+        let launchTarget = state.preferredLaunchTarget(store: store)
+        let launchTitle = String(format: "music.openNamedPlayer".localized, launchTarget.displayName)
+        return VStack(spacing: 10) {
             Image(systemName: "music.note.list")
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundColor(musicColor.opacity(0.85))
@@ -71,15 +73,13 @@ public struct MusicDrawerView: View {
                 .foregroundColor(tokens.hudSecondaryInk)
 
             Button {
-                if let url = URL(string: "music://") {
-                    NSWorkspace.shared.open(url)
-                }
+                state.launchPreferredPlayer(store: store)
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.up.forward.app")
                         .font(.system(size: 10, weight: .bold))
-                    Text("music.openPlayer".localized)
-                .font(tokens.bodyFont(size: 10.5, weight: .bold))
+                    Text(launchTitle)
+                        .font(tokens.bodyFont(size: 10.5, weight: .bold))
                 }
                 .foregroundColor(musicColor.contrastingSolidInk)
                 .padding(.horizontal, 11)
@@ -88,6 +88,7 @@ public struct MusicDrawerView: View {
                 .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
             .buttonStyle(.tactile)
+            .help(launchTitle)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -121,6 +122,29 @@ public struct MusicDrawerView: View {
                     )
                 )
             }
+        }
+        .purahContextMenu(store: store) {
+            let activeTrack = !state.track.title.isEmpty ? state.track : store._musicTrack
+            guard let payload = MusicPlugin.handoffPayload(for: activeTrack) else { return [] }
+            var entries: [PurahDropdownEntry] = [
+                .item(PurahDropdownItem(
+                    id: "music-copy-track",
+                    title: "ai.action.copy".localized,
+                    systemImage: "doc.on.doc",
+                    showsCheckmark: false
+                ) {
+                    if let text = payload.text {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                    }
+                })
+            ]
+            if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(.separator("music-handoff-sep"))
+                entries.append(sendTo)
+            }
+            return entries
         }
     }
 

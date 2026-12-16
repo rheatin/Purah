@@ -24,6 +24,54 @@ public struct OnlineLyricsResult: Sendable {
     }
 }
 
+// MARK: - Perl-Free Scripted Player Fallback Models
+public struct ScriptedPlayerSnapshot: Equatable, Sendable {
+    public let sourceApp: String
+    public let sourceBundleId: String
+    public let isPlaying: Bool
+    public let title: String
+    public let artist: String
+    public let album: String
+    public let positionSeconds: Double
+    public let durationSeconds: Double
+    /// When the script answered, used as the playback time anchor.
+    public let queriedAt: Date
+
+    public init(
+        sourceApp: String,
+        sourceBundleId: String,
+        isPlaying: Bool,
+        title: String,
+        artist: String,
+        album: String,
+        positionSeconds: Double,
+        durationSeconds: Double,
+        queriedAt: Date = Date()
+    ) {
+        self.sourceApp = sourceApp
+        self.sourceBundleId = sourceBundleId
+        self.isPlaying = isPlaying
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.positionSeconds = positionSeconds
+        self.durationSeconds = durationSeconds
+        self.queriedAt = queriedAt
+    }
+}
+
+public struct MusicPlayerLaunchTarget: Equatable, Sendable {
+    public let bundleId: String
+    public let displayName: String
+    public let schemeURL: URL?
+
+    public init(bundleId: String, displayName: String, schemeURL: URL?) {
+        self.bundleId = bundleId
+        self.displayName = displayName
+        self.schemeURL = schemeURL
+    }
+}
+
 @Observable
 @MainActor
 public final class SystemMusicSyncService {
@@ -38,6 +86,14 @@ public final class SystemMusicSyncService {
     @ObservationIgnored private var appLaunchObserver: Any?
     @ObservationIgnored private weak var listeningStore: PurahWorkspaceStore?
     @ObservationIgnored var allowsStatusHeartbeatInTests: Bool = false
+    /// Testable seam enabling `pollCurrentPlayingState` inside unit tests.
+    @ObservationIgnored public var allowsFallbackPollingInTests: Bool = false
+    /// Testable seam for MediaRemote availability (defaults to `SystemMediaRemoteBridge.shared.isAvailable`).
+    @ObservationIgnored public var mediaRemoteAvailabilityChecker: (() -> Bool)?
+    /// Testable seam for per-bundle running-player checks (Apple Music, Spotify, etc.).
+    @ObservationIgnored public var runningPlayerChecker: ((String) -> Bool)?
+    /// Testable seam injecting a scripted fallback snapshot without running osascript/NSAppleScript.
+    @ObservationIgnored public var scriptedPlayerPollProvider: (@Sendable () async -> ScriptedPlayerSnapshot?)?
     /// Testable seam for checking whether any supported media player is running.
     @ObservationIgnored var supportedMediaPlayerRunningChecker: ((_ activeBundleId: String?) -> Bool)?
     @ObservationIgnored private var cachedArtworkKey: String?
@@ -201,7 +257,7 @@ public final class SystemMusicSyncService {
 
         // 3. MediaRemote observer (System-wide media: NetEase, QQ Music, Safari, Chrome, Bilibili, YouTube, Podcasts, VLC, IINA)
         let bridge = SystemMediaRemoteBridge.shared
-        if bridge.isAvailable {
+        if isMediaRemoteAvailable {
             bridge.registerForNotifications(queue: .main)
             let nc = NotificationCenter.default
             mediaRemoteObserver = nc.addObserver(
@@ -242,9 +298,8 @@ public final class SystemMusicSyncService {
             // AppleScript fallback below is needed.
             pendingStartupAppleScriptFallback = true
             handleMediaRemoteInfoUpdate(store: store)
-        } else if !Self.isTestingEnvironment {
-            // 4. MediaRemote cannot answer here, so preserve the old direct
-            // AppleScript startup query.
+        } else if !Self.isTestingEnvironment || allowsFallbackPollingInTests {
+            // 4. MediaRemote is unavailable (e.g. Perl-free fallback tier): poll Apple Music / Spotify directly.
             Task { [weak self, weak store] in
                 await self?.pollCurrentPlayingState(store: store)
             }
@@ -305,10 +360,10 @@ public final class SystemMusicSyncService {
         }
         let targetStore = store ?? listeningStore
         updateStatusHeartbeatState(store: targetStore)
-        if expanded, !Self.isTestingEnvironment {
-            if SystemMediaRemoteBridge.shared.isAvailable {
+        if expanded, (!Self.isTestingEnvironment || allowsFallbackPollingInTests) {
+            if isMediaRemoteAvailable {
                 handleMediaRemoteInfoUpdate(store: targetStore)
-            } else if isMusicAppRunning {
+            } else if isScriptedFallbackPlayerRunning || scriptedPlayerPollProvider != nil {
                 Task { [weak self, weak targetStore] in
                     await self?.pollCurrentPlayingState(store: targetStore)
                 }
@@ -354,10 +409,10 @@ public final class SystemMusicSyncService {
                     self.pauseStatusHeartbeat()
                     return
                 }
-                guard !Self.isTestingEnvironment else { return }
-                if SystemMediaRemoteBridge.shared.isAvailable {
+                guard !Self.isTestingEnvironment || self.allowsFallbackPollingInTests else { return }
+                if self.isMediaRemoteAvailable {
                     self.handleMediaRemoteInfoUpdate(store: store)
-                } else if self.isMusicAppRunning {
+                } else if self.isScriptedFallbackPlayerRunning || self.scriptedPlayerPollProvider != nil {
                     Task { [weak self, weak store] in
                         await self?.pollCurrentPlayingState(store: store)
                     }
@@ -375,8 +430,14 @@ public final class SystemMusicSyncService {
             || (!activeBundle.isEmpty && activeBundle.caseInsensitiveCompare(normalizedLaunched) == .orderedSame)
         guard isRelevantPlayer else { return }
         rearmStatusHeartbeatIfNeeded(store: targetStore)
-        if !Self.isTestingEnvironment, SystemMediaRemoteBridge.shared.isAvailable {
-            handleMediaRemoteInfoUpdate(store: targetStore)
+        if !Self.isTestingEnvironment {
+            if isMediaRemoteAvailable {
+                handleMediaRemoteInfoUpdate(store: targetStore)
+            } else if isScriptedFallbackPlayerRunning {
+                Task { [weak self, weak targetStore] in
+                    await self?.pollCurrentPlayingState(store: targetStore)
+                }
+            }
         }
     }
 
@@ -585,9 +646,13 @@ public final class SystemMusicSyncService {
     }
 
     // MARK: - MediaRemote System-wide Multimedia Processing
+    public var isMediaRemoteAvailable: Bool {
+        mediaRemoteAvailabilityChecker?() ?? SystemMediaRemoteBridge.shared.isAvailable
+    }
+
     public func handleMediaRemoteInfoUpdate(store: PurahWorkspaceStore?) {
         let bridge = SystemMediaRemoteBridge.shared
-        guard bridge.isAvailable else { return }
+        guard isMediaRemoteAvailable else { return }
 
         bridge.getNowPlayingInfo(queue: .main) { [weak self, weak store] dict in
             guard let dict else {
@@ -808,29 +873,52 @@ public final class SystemMusicSyncService {
     }
 
     public func pollCurrentPlayingState(store: PurahWorkspaceStore?) async {
-        guard !Self.isTestingEnvironment else { return }
-        guard isMusicAppRunning else { return }
-        guard let nowPlaying = await Self.fetchNowPlayingOffMain() else { return }
+        guard !Self.isTestingEnvironment || allowsFallbackPollingInTests else { return }
+
+        let nowPlaying: ScriptedPlayerSnapshot?
+        if let provider = scriptedPlayerPollProvider {
+            nowPlaying = await provider()
+        } else {
+            let musicRunning = isMusicAppRunning
+            let spotifyRunning = isSpotifyRunning
+            guard musicRunning || spotifyRunning else { return }
+
+            let appleSnapshot = musicRunning ? await Self.fetchAppleMusicNowPlayingOffMain() : nil
+            let spotifySnapshot = spotifyRunning ? await Self.fetchSpotifyNowPlayingOffMain() : nil
+            let preferredBundle = store?._musicTrack.sourceBundleId.isEmpty == false
+                ? store?._musicTrack.sourceBundleId
+                : (lastResolvedSourceBundleId.isEmpty ? nil : lastResolvedSourceBundleId)
+            nowPlaying = Self.resolveFallbackSnapshot(
+                appleMusic: appleSnapshot,
+                spotify: spotifySnapshot,
+                preferredBundleId: preferredBundle
+            )
+        }
+
+        guard let nowPlaying else { return }
 
         let isPlaying = nowPlaying.isPlaying
         let title = nowPlaying.title
         let artist = nowPlaying.artist
         let album = nowPlaying.album
-        let pos = nowPlaying.position
-        let dur = nowPlaying.duration
+        let pos = nowPlaying.positionSeconds
+        let dur = max(nowPlaying.durationSeconds, 1.0)
+        let sourceApp = nowPlaying.sourceApp
+        let sourceBundleId = nowPlaying.sourceBundleId
         let queryStartTime = nowPlaying.queriedAt
-        let progress = dur > 0 ? min(max(pos / dur, 0.0), 1.0) : 0.0
+        let progress = min(max(pos / dur, 0.0), 1.0)
 
         var needsLyricsFetch = false
         var needsArtworkFetch = false
 
         await MainActor.run {
             guard let store = store else { return }
-            // Do not overwrite an existing non-Apple-Music track with a paused Music.app track
+            // Do not overwrite an existing actively-playing track from another player
+            // with a paused track from a background player.
             if !isPlaying,
                !store._musicTrack.title.isEmpty,
                !store._musicTrack.sourceBundleId.isEmpty,
-               store._musicTrack.sourceBundleId != "com.apple.Music" {
+               store._musicTrack.sourceBundleId.caseInsensitiveCompare(sourceBundleId) != .orderedSame {
                 return
             }
             let isSameTrack = (store._musicTrack.title == title && store._musicTrack.artist == artist)
@@ -847,8 +935,8 @@ public final class SystemMusicSyncService {
             let existingSelectedCandidateId = isSameTrack ? store._musicTrack.selectedLyricsCandidateId : cachedLyr?.selectedCandidateId
             let existingCandidates = isSameTrack ? store._musicTrack.lyricsCandidates : (cachedLyr?.candidates ?? [])
 
-            lastResolvedSourceBundleId = "com.apple.Music"
-            lastResolvedSourceApp = "Apple Music"
+            lastResolvedSourceBundleId = Self.normalizeBundleIdentifier(sourceBundleId)
+            lastResolvedSourceApp = sourceApp
             store._musicTrack = MusicTrackInfo(
                 title: title,
                 artist: artist,
@@ -862,8 +950,8 @@ public final class SystemMusicSyncService {
                 artworkData: existingArtwork,
                 lyrics: existingLyrics,
                 syncedLyrics: existingSyncedLyrics,
-                sourceApp: "Apple Music",
-                sourceBundleId: "com.apple.Music",
+                sourceApp: sourceApp,
+                sourceBundleId: sourceBundleId,
                 lyricsOffsetSeconds: existingOffset,
                 isLyricsHidden: existingHidden,
                 selectedLyricsCandidateId: existingSelectedCandidateId,
@@ -903,7 +991,8 @@ public final class SystemMusicSyncService {
     private func runStartupAppleScriptFallbackIfNeeded(store: PurahWorkspaceStore?) {
         guard pendingStartupAppleScriptFallback else { return }
         pendingStartupAppleScriptFallback = false
-        guard !Self.isTestingEnvironment, isMusicAppRunning else { return }
+        guard (!Self.isTestingEnvironment || allowsFallbackPollingInTests),
+              (isScriptedFallbackPlayerRunning || scriptedPlayerPollProvider != nil) else { return }
         Task { [weak self, weak store] in
             await self?.pollCurrentPlayingState(store: store)
         }
@@ -944,9 +1033,9 @@ public final class SystemMusicSyncService {
                 tickCount += 1
                 if tickCount % 4 == 0 {
                     // Periodic 4-second ground-truth recalibration to prevent time-anchor drift
-                    if SystemMediaRemoteBridge.shared.isAvailable {
+                    if self?.isMediaRemoteAvailable == true {
                         self?.handleMediaRemoteInfoUpdate(store: store)
-                    } else if self?.isMusicAppRunning == true {
+                    } else if self?.isScriptedFallbackPlayerRunning == true || self?.scriptedPlayerPollProvider != nil {
                         Task { [weak self, weak store] in
                             await self?.pollCurrentPlayingState(store: store)
                         }
@@ -1427,21 +1516,9 @@ public final class SystemMusicSyncService {
         qos: .utility
     )
 
-    private struct AppleMusicNowPlaying: Sendable {
-        let isPlaying: Bool
-        let title: String
-        let artist: String
-        let album: String
-        let position: Double
-        let duration: Double
-        /// When the script answered. The time anchor must describe when the
-        /// position was read, and after awaiting the queue that moment is no
-        /// longer a few milliseconds after `queryStartTime`.
-        let queriedAt: Date
-    }
-
-    nonisolated private static func fetchNowPlayingOffMain() async -> AppleMusicNowPlaying? {
-        let script = """
+    /// AppleScript query for Apple Music (`Music.app`). Duration is reported in seconds.
+    nonisolated public static func appleMusicPollScript() -> String {
+        """
         tell application "Music"
             try
                 set pState to (player state is playing)
@@ -1456,6 +1533,68 @@ public final class SystemMusicSyncService {
             end try
         end tell
         """
+    }
+
+    /// AppleScript query for Spotify (`Spotify.app`). Spotify reports track duration in milliseconds.
+    nonisolated public static func spotifyPollScript() -> String {
+        """
+        tell application "Spotify"
+            try
+                set pState to (player state is playing)
+                set tName to name of current track
+                set tArtist to artist of current track
+                set tAlbum to album of current track
+                set tPos to player position
+                set tDur to duration of current track
+                return {pState, tName, tArtist, tAlbum, tPos, tDur}
+            on error
+                return {}
+            end try
+        end tell
+        """
+    }
+
+    /// Normalizes Spotify's AppleScript track duration (reported in milliseconds,
+    /// e.g. `215000` -> `215.0` seconds) while tolerating already-seconds values.
+    nonisolated public static func parseSpotifyDurationSeconds(_ rawDuration: Double) -> Double {
+        guard rawDuration.isFinite, rawDuration > 0 else { return 180.0 }
+        let seconds = rawDuration > 1_000.0 ? (rawDuration / 1000.0) : rawDuration
+        return max(seconds, 1.0)
+    }
+
+    /// Resolves which scripted fallback snapshot wins when both Apple Music and Spotify
+    /// are running: actively playing wins, then the preferred bundle ID, then Apple Music.
+    nonisolated public static func resolveFallbackSnapshot(
+        appleMusic: ScriptedPlayerSnapshot?,
+        spotify: ScriptedPlayerSnapshot?,
+        preferredBundleId: String? = nil
+    ) -> ScriptedPlayerSnapshot? {
+        switch (appleMusic, spotify) {
+        case (nil, nil):
+            return nil
+        case (let apple?, nil):
+            return apple
+        case (nil, let spot?):
+            return spot
+        case (let apple?, let spot?):
+            if apple.isPlaying != spot.isPlaying {
+                return apple.isPlaying ? apple : spot
+            }
+            if let preferred = preferredBundleId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !preferred.isEmpty {
+                if spot.sourceBundleId.caseInsensitiveCompare(preferred) == .orderedSame {
+                    return spot
+                }
+                if apple.sourceBundleId.caseInsensitiveCompare(preferred) == .orderedSame {
+                    return apple
+                }
+            }
+            return apple
+        }
+    }
+
+    nonisolated private static func fetchAppleMusicNowPlayingOffMain() async -> ScriptedPlayerSnapshot? {
+        let script = appleMusicPollScript()
         return await withCheckedContinuation { continuation in
             Self.appleScriptQueue.async {
                 guard let appleScript = NSAppleScript(source: script) else {
@@ -1469,13 +1608,56 @@ public final class SystemMusicSyncService {
                     continuation.resume(returning: nil)
                     return
                 }
-                continuation.resume(returning: AppleMusicNowPlaying(
+                let rawTitle = descriptor.atIndex(2)?.stringValue ?? ""
+                guard !rawTitle.isEmpty else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: ScriptedPlayerSnapshot(
+                    sourceApp: "Apple Music",
+                    sourceBundleId: "com.apple.Music",
                     isPlaying: descriptor.atIndex(1)?.booleanValue ?? false,
-                    title: descriptor.atIndex(2)?.stringValue ?? "Unknown Track",
+                    title: rawTitle,
                     artist: descriptor.atIndex(3)?.stringValue ?? "Apple Music",
                     album: descriptor.atIndex(4)?.stringValue ?? "",
-                    position: descriptor.atIndex(5)?.doubleValue ?? 0.0,
-                    duration: descriptor.atIndex(6)?.doubleValue ?? 180.0,
+                    positionSeconds: descriptor.atIndex(5)?.doubleValue ?? 0.0,
+                    durationSeconds: max(descriptor.atIndex(6)?.doubleValue ?? 180.0, 1.0),
+                    queriedAt: queriedAt
+                ))
+            }
+        }
+    }
+
+    nonisolated private static func fetchSpotifyNowPlayingOffMain() async -> ScriptedPlayerSnapshot? {
+        let script = spotifyPollScript()
+        return await withCheckedContinuation { continuation in
+            Self.appleScriptQueue.async {
+                guard let appleScript = NSAppleScript(source: script) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                var errorInfo: NSDictionary?
+                let descriptor = appleScript.executeAndReturnError(&errorInfo)
+                let queriedAt = Date()
+                guard errorInfo == nil, descriptor.numberOfItems >= 6 else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let rawTitle = descriptor.atIndex(2)?.stringValue ?? ""
+                guard !rawTitle.isEmpty else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let rawDuration = descriptor.atIndex(6)?.doubleValue ?? 0.0
+                continuation.resume(returning: ScriptedPlayerSnapshot(
+                    sourceApp: "Spotify",
+                    sourceBundleId: "com.spotify.client",
+                    isPlaying: descriptor.atIndex(1)?.booleanValue ?? false,
+                    title: rawTitle,
+                    artist: descriptor.atIndex(3)?.stringValue ?? "Spotify",
+                    album: descriptor.atIndex(4)?.stringValue ?? "",
+                    positionSeconds: descriptor.atIndex(5)?.doubleValue ?? 0.0,
+                    durationSeconds: parseSpotifyDurationSeconds(rawDuration),
                     queriedAt: queriedAt
                 ))
             }
@@ -1516,11 +1698,21 @@ public final class SystemMusicSyncService {
     }
 
     public var isMusicAppRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
+        if let checker = runningPlayerChecker {
+            return checker("com.apple.Music")
+        }
+        return !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
     }
 
     public var isSpotifyRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+        if let checker = runningPlayerChecker {
+            return checker("com.spotify.client")
+        }
+        return !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+    }
+
+    public var isScriptedFallbackPlayerRunning: Bool {
+        isMusicAppRunning || isSpotifyRunning
     }
 
     public func togglePlayPause(
@@ -1593,8 +1785,12 @@ public final class SystemMusicSyncService {
                     guard let self, let store else { return }
                     if !Self.isSourcePlayerRunning(for: store._musicTrack) {
                         self.haltPlaybackToPaused(store: store)
-                    } else if SystemMediaRemoteBridge.shared.isAvailable {
+                    } else if self.isMediaRemoteAvailable {
                         self.handleMediaRemoteInfoUpdate(store: store)
+                    } else if self.isScriptedFallbackPlayerRunning {
+                        Task { [weak self, weak store] in
+                            await self?.pollCurrentPlayingState(store: store)
+                        }
                     }
                 }
             }
@@ -2049,6 +2245,125 @@ public final class SystemMusicSyncService {
         }
 
         return (bundleId: bundleId, appName: appName)
+    }
+
+    /// Returns the URL scheme for well-known media players when available.
+    nonisolated public static func schemeURL(forBundleIdentifier bundleId: String) -> URL? {
+        let normalized = bundleId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "com.apple.music":
+            return URL(string: "music://")
+        case "com.spotify.client":
+            return URL(string: "spotify://")
+        case "com.apple.podcasts":
+            return URL(string: "podcasts://")
+        default:
+            return nil
+        }
+    }
+
+    /// Resolves the best player to launch from the empty-state Music drawer button:
+    /// 1) the last known source player (if running or installed),
+    /// 2) any currently running dedicated music player (Spotify, Apple Music, etc.),
+    /// 3) an installed dedicated music player,
+    /// 4) Apple Music as final fallback.
+    public static func preferredPlayerLaunchTarget(
+        lastBundleId: String? = nil,
+        lastAppName: String? = nil,
+        runningBundleChecker: ((String) -> Bool)? = nil,
+        installedBundleChecker: ((String) -> Bool)? = nil
+    ) -> MusicPlayerLaunchTarget {
+        let isRunning: (String) -> Bool = runningBundleChecker ?? { bundleId in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+                .contains(where: { !$0.isTerminated })
+        }
+        let isInstalled: (String) -> Bool = installedBundleChecker ?? { bundleId in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) != nil
+        }
+
+        let dedicatedPlayers = [
+            "com.spotify.client",
+            "com.apple.Music",
+            "com.netease.163music",
+            "com.tencent.QQMusicMac",
+            "app.neiro.ui"
+        ]
+
+        func makeTarget(bundleId: String, fallbackName: String? = nil) -> MusicPlayerLaunchTarget {
+            let normalized = normalizeBundleIdentifier(bundleId)
+            let name: String = {
+                if let known = knownDisplayName(for: normalized) { return known }
+                if let fallbackName, !fallbackName.isEmpty, fallbackName != "Media Player" {
+                    return fallbackName
+                }
+                if let installed = installedAppDisplayName(forBundleIdentifier: normalized) {
+                    return installed
+                }
+                return "Apple Music"
+            }()
+            return MusicPlayerLaunchTarget(
+                bundleId: normalized,
+                displayName: name,
+                schemeURL: schemeURL(forBundleIdentifier: normalized)
+            )
+        }
+
+        // 1. Honor the last known player when it is still running or installed.
+        if let rawLast = lastBundleId {
+            let normalizedLast = normalizeBundleIdentifier(rawLast)
+            if !normalizedLast.isEmpty, (isRunning(normalizedLast) || isInstalled(normalizedLast)) {
+                return makeTarget(bundleId: normalizedLast, fallbackName: lastAppName)
+            }
+        }
+
+        // 2. Prefer an actively running dedicated music player (Spotify, Apple Music, etc.).
+        for bundleId in dedicatedPlayers where isRunning(bundleId) {
+            return makeTarget(bundleId: bundleId)
+        }
+
+        // 3. Otherwise pick an installed dedicated music player (Apple Music first by default, then Spotify, etc.).
+        let installOrder = [
+            "com.apple.Music",
+            "com.spotify.client",
+            "com.netease.163music",
+            "com.tencent.QQMusicMac",
+            "app.neiro.ui"
+        ]
+        for bundleId in installOrder where isInstalled(bundleId) {
+            return makeTarget(bundleId: bundleId)
+        }
+
+        // 4. Final safe fallback.
+        return makeTarget(bundleId: "com.apple.Music", fallbackName: "Apple Music")
+    }
+
+    public func preferredPlayerLaunchTarget(store: PurahWorkspaceStore? = nil) -> MusicPlayerLaunchTarget {
+        let storeBundle = store?._musicTrack.sourceBundleId ?? ""
+        let storeApp = store?._musicTrack.sourceApp ?? ""
+        let candidateBundle = !storeBundle.isEmpty ? storeBundle : lastResolvedSourceBundleId
+        let candidateApp = (!storeApp.isEmpty && storeApp != "Media Player") ? storeApp : lastResolvedSourceApp
+        return Self.preferredPlayerLaunchTarget(
+            lastBundleId: candidateBundle.isEmpty ? nil : candidateBundle,
+            lastAppName: candidateApp.isEmpty ? nil : candidateApp,
+            runningBundleChecker: runningPlayerChecker
+        )
+    }
+
+    public func launchPreferredPlayer(store: PurahWorkspaceStore? = nil) {
+        let target = preferredPlayerLaunchTarget(store: store)
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleId)
+            .first(where: { !$0.isTerminated }) {
+            _ = running.activate()
+        }
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleId) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config, completionHandler: nil)
+            return
+        }
+        if let schemeURL = target.schemeURL {
+            NSWorkspace.shared.open(schemeURL)
+        }
     }
 
     public func activateSourcePlayer(for track: MusicTrackInfo? = nil, store: PurahWorkspaceStore? = nil) {
