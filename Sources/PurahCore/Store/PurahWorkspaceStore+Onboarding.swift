@@ -10,6 +10,138 @@ import Observation
 /// through public state. Split out so the primary file stays about the rail.
 
 extension PurahWorkspaceStore {
+    public typealias OnboardingGateTelemetryState = PurahOnboardingStore.GateTelemetryState
+
+    // MARK: - Onboarding State Forwarding Properties
+
+    public var isOnboardingGuideActive: Bool {
+        get { onboarding.isGuideActive }
+        set { onboarding.isGuideActive = newValue }
+    }
+
+    public var onboardingStep: OnboardingGuideStep {
+        get { onboarding.step }
+        set { onboarding.step = newValue }
+    }
+
+    public var onboardingActiveGrammarSubstep: String {
+        get { onboarding.activeGrammarSubstep }
+        set { onboarding.activeGrammarSubstep = newValue }
+    }
+
+    public var isRehearsingBreathingInSculptor: Bool {
+        get { onboarding.isRehearsingBreathingInSculptor }
+        set {
+            onboarding.isRehearsingBreathingInSculptor = newValue
+            invalidateLayoutCache()
+        }
+    }
+
+    var onboardingRehearsalTask: Task<Void, Never>? {
+        get { onboarding.rehearsalTask }
+        set { onboarding.rehearsalTask = newValue }
+    }
+
+    var userPodsSnapshotBeforeRehearsal: [SlotPod]? {
+        get { onboarding.userPodsSnapshotBeforeRehearsal }
+        set { onboarding.userPodsSnapshotBeforeRehearsal = newValue }
+    }
+
+    var userDynamicFlagBeforeRehearsal: Bool? {
+        get { onboarding.userDynamicFlagBeforeRehearsal }
+        set { onboarding.userDynamicFlagBeforeRehearsal = newValue }
+    }
+
+    public var isUsingTemporaryDemoSandbox: Bool {
+        get { onboarding.isUsingTemporaryDemoSandbox }
+        set { onboarding.isUsingTemporaryDemoSandbox = newValue }
+    }
+
+    public var isInteractionSettingsTelemetryActive: Bool {
+        get { onboarding.isInteractionSettingsTelemetryActive }
+        set { onboarding.isInteractionSettingsTelemetryActive = newValue }
+    }
+
+    public var isGateTelemetryTrackingEnabled: Bool {
+        onboarding.isGateTelemetryTrackingEnabled
+    }
+
+    public var isOnboardingGuideShowingAmbientRail: Bool {
+        onboarding.isShowingAmbientRail
+    }
+
+    public var onboardingDidCreateStack: Bool {
+        get { onboarding.didCreateStack }
+        set { onboarding.didCreateStack = newValue }
+    }
+
+    public var onboardingDidCreatePage: Bool {
+        get { onboarding.didCreatePage }
+        set { onboarding.didCreatePage = newValue }
+    }
+
+    public var onboardingDidSwitchPage: Bool {
+        get { onboarding.didSwitchPage }
+        set { onboarding.didSwitchPage = newValue }
+    }
+
+    public var onboardingBreathingHoveredPods: Set<String> {
+        get { onboarding.breathingHoveredPods }
+        set { onboarding.breathingHoveredPods = newValue }
+    }
+
+    public var onboardingDidSwitchTriggerMode: Bool {
+        get { onboarding.didSwitchTriggerMode }
+        set { onboarding.didSwitchTriggerMode = newValue }
+    }
+
+    public var onboardingDidTriggerEdgeDrawer: Bool {
+        get { onboarding.didTriggerEdgeDrawer }
+        set { onboarding.didTriggerEdgeDrawer = newValue }
+    }
+
+    public var onboardingGateState: OnboardingGateTelemetryState {
+        get { onboarding.gateState }
+        set { onboarding.gateState = newValue }
+    }
+
+    public var onboardingGateProgress: Double {
+        get { onboarding.gateProgress }
+        set { onboarding.gateProgress = newValue }
+    }
+
+    public var onboardingGateCurrentValue: Int {
+        get { onboarding.gateCurrentValue }
+        set { onboarding.gateCurrentValue = newValue }
+    }
+
+    public var onboardingGateTargetValue: Int {
+        get { onboarding.gateTargetValue }
+        set { onboarding.gateTargetValue = newValue }
+    }
+
+    public var isCurrentOnboardingMissionCompleted: Bool {
+        switch onboardingStep {
+        case .feelTheEdge:
+            return onboardingDidTriggerEdgeDrawer
+        case .pickOrCustomRig:
+            return pods.contains { $0.edge == .left && $0.isEnabled } && pods.contains { $0.edge == .right && $0.isEnabled }
+        case .coreGrammar:
+            return true
+        case .appContextSwitch:
+            return true
+        case .permissions:
+            // Nothing to do is a completed mission: the step exists to offer a
+            // choice, not to extract a grant.
+            return true
+        }
+    }
+
+    public var hasCompletedOnboarding: Bool {
+        get { userDefaults.bool(forKey: "purah.hasCompletedOnboarding") }
+        set { userDefaults.set(newValue, forKey: "purah.hasCompletedOnboarding") }
+    }
+
     // MARK: - Interactive Onboarding Guide & Live Rehearsal Engine
 
     public func saveUserLayoutSnapshotIfNeeded() {
