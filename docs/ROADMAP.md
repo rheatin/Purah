@@ -140,35 +140,31 @@ Last reviewed: 2026-12-16 (v0.10.9)
 
 Shipped as incremental `0.10.x` patch releases (no major user-visible surface churn):
 
-- [ ] **4.1 Pre-consent plugin/theme loading & backup allowlist** — require a
-      static `manifest.json` before running `swift build` or `dlopen` so
-      `SecurityConfirmationSheet` gates native Pod loading, Track 2 Theme
-      imports, and permission-escalating rebuilds; apply immutable SHA-256
-      `0444` dylib staging to `PluginDynamicLoader` (matching
-      `ThemeDynamicLoader`); convert `PurahConfigBackupManager` from blocklist
-      to an explicit non-executable allowlist.
-- [ ] **4.2 `PurahSMCHelper` hardening (Apple Silicon)** — extract a shared
-      `PurahSMCProtocol` target linked by both `PurahCore` and
-      `PurahSMCHelper`; switch XPC peer verification from `kSecGuestAttributePid`
-      to `audit_token_t` + SHA-256 (fail-closed in Release); add XPC reply
-      timeouts, fan manual-mode rollback on `F*Tg` write failure, fail-safe
-      thermal fuse when sensors go unreadable, and honest `CHWA` 80%-only
-      capability reporting.
-- [ ] **4.3 Broken ecosystem flows** — fix duplicate
+- [x] **4.1 Pre-consent plugin/theme loading & backup allowlist** — completed:
+      added static `manifest.json` pre-consent before `swift build` or `dlopen`
+      (`ExternalPluginWorkflowCoordinator`, `PluginJITCompiler`,
+      `PluginDynamicLoader`, `ThemeManager`, `PluginMarketplaceView`), immutable
+      SHA-256 `0444` dylib staging in `PluginDynamicLoader`, and fail-closed
+      explicit preference allowlist in `PurahConfigBackupManager`.
+- [x] **4.2 `PurahSMCHelper` hardening (Apple Silicon)** — completed: extracted
+      shared `PurahSMCProtocol` target, upgraded XPC peer auth to
+      `audit_token_t` + SHA-256 (fail-closed in Release), added 5s XPC reply
+      timeouts and explicit malformed-request error replies, added fan
+      manual-mode rollback on `F*Tg` failure, fail-safe thermal fuse on
+      unreadable sensors, honest `CHWA` 80%-only reporting, and CI unit tests.
+- [x] **4.3 Broken ecosystem flows** — completed: removed duplicate
       `@_cdecl("purahSetHostActionBridge")` in `PurahPluginScaffoldGenerator`
-      (plus a CI compile test); wire `PluginMarketplaceView` remote plugin
-      **Install** to actually download, verify `SHA-256`, review, and install
-      from `manifest.downloadUrl`.
-- [ ] **4.4 High-ROI daily-driver fixes** — localize all 128 hardcoded
-      Simplified Chinese strings and Light Mode ink in
-      `OnboardingWorkbenchView`; wire EventKit write-back for Todo
-      rename/due-date/delete/handoff and restore `.composite` in
-      `TodoPlugin.supportedDrawerModes`; render pasted `![Image](...)` inline
-      in Notes with UUID filenames; queue cold-start `TerminalPlugin` handoffs
-      until the terminal view mounts; add an opt-in Clipboard exclusion toggle
-      (`TransientType` + password managers, without blocking normal macOS
-      copy/paste); update `release.sh` release-note copy to **Apple Silicon
-      only** and fix stale `README`/`OWNER_ACTIONS` commands.
+      with real `swift build` CI compile test, fixed `xcrun` fallback, and wired
+      remote Market plugin download + `SHA-256` verification + consent install.
+- [x] **4.4 High-ROI daily-driver fixes** — completed: localized all 128
+      hardcoded Simplified Chinese strings & Light Mode tokens in
+      `OnboardingWorkbenchView` (plus `OnboardingGuideStep` and Todo due-date
+      menus, with a zero-CJK CI guard); wired EventKit write-back for Todo
+      rename/due-date/delete/handoff and enabled `.composite` mode; added UUID
+      filenames and safe inline local image rendering in Notes; added cold-start
+      handoff queueing in `TerminalManager`; added opt-in Clipboard
+      password-manager exclusion & pause toggle; updated `release.sh` and docs
+      to Apple Silicon only + accurate binary/signing/Homebrew 5 guidance.
 
 ## Phase 5 (`v0.10.x`) — Native Desktop Polish & Engineering Hardening
 
