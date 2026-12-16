@@ -10,12 +10,16 @@ public final class PluginJITCompiler {
 
     private init() {}
 
-    /// Locates the active swift CLI tool
-    nonisolated private static func swiftExecutableURL() -> URL {
-        if FileManager.default.isExecutableFile(atPath: "/usr/bin/swift") {
-            return URL(fileURLWithPath: "/usr/bin/swift")
+    /// Resolves the active `swift` CLI invocation, prefixing `"swift"` when
+    /// falling back to `/usr/bin/xcrun`.
+    nonisolated static func swiftInvocation(
+        arguments: [String],
+        isExecutableFile: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> (executableURL: URL, arguments: [String]) {
+        if isExecutableFile("/usr/bin/swift") {
+            return (URL(fileURLWithPath: "/usr/bin/swift"), arguments)
         }
-        return URL(fileURLWithPath: "/usr/bin/xcrun")
+        return (URL(fileURLWithPath: "/usr/bin/xcrun"), ["swift"] + arguments)
     }
 
     nonisolated private static func runProcessOffMainThread(
@@ -127,16 +131,17 @@ public final class PluginJITCompiler {
             throw PluginDynamicLoadError.fileNotFound(packageSwiftPath)
         }
 
+        let buildCommand = Self.swiftInvocation(arguments: [
+            "build",
+            "-c", configuration
+        ])
         let buildResult = try await Self.runProcessOffMainThread(
-            executableURL: Self.swiftExecutableURL(),
+            executableURL: buildCommand.executableURL,
             // SwiftPM's own sandbox stays on. It costs a legitimate plugin
             // nothing (a plain dynamic library builds inside it) and it is the
             // only thing standing between a package's manifest or prebuild
             // plugin and this user's files.
-            arguments: [
-                "build",
-                "-c", configuration
-            ],
+            arguments: buildCommand.arguments,
             currentDirectoryURL: packageDir
         )
 
@@ -145,13 +150,14 @@ public final class PluginJITCompiler {
         }
 
         // Resolve built binary directory
+        let binPathCommand = Self.swiftInvocation(arguments: [
+            "build",
+            "-c", configuration,
+            "--show-bin-path"
+        ])
         let binPathResult = try await Self.runProcessOffMainThread(
-            executableURL: Self.swiftExecutableURL(),
-            arguments: [
-                "build",
-                "-c", configuration,
-                "--show-bin-path"
-            ],
+            executableURL: binPathCommand.executableURL,
+            arguments: binPathCommand.arguments,
             currentDirectoryURL: packageDir
         )
 

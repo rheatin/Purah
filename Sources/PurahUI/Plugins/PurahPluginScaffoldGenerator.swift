@@ -234,11 +234,7 @@ public enum PurahPluginScaffoldGenerator {
             return PurahCStringPool.internStatic(manifestJSON)
         }
 
-        @MainActor
-        @_cdecl("purahSetHostActionBridge")
-        public func purahSetHostActionBridge(callback: PurahABIHostActionCallback) {
-            PurahHostBridge.shared.registerCallback(callback)
-        }
+        // Note: `purahSetHostActionBridge` is already exported by PurahExternalPluginSDK.swift.
 
         @MainActor
         @_cdecl("purahRailBarStateJSON")
@@ -292,7 +288,7 @@ public enum PurahPluginScaffoldGenerator {
 
         @MainActor
         @_cdecl("purahCreateDrawerViewWithContext")
-        public func purahCreateDrawerViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
+        public func purahCreateDrawerViewWithContext(contextJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer {
             if let ctx = PurahExternalContext.decode(from: contextJSON) {
                 \(moduleName)State.shared.latestContext = ctx
             }

@@ -1311,9 +1311,19 @@ struct PluginArchitectureTests {
     @Test("Dynamic Plugin Loader loads compiled example dynamic library and integrates seamlessly")
     func testPluginDynamicLoaderWithExamplePlugin() throws {
         let store = PurahWorkspaceStore()
-        let exampleDylibPath = "/Users/char/Repos/Purah/Examples/PurahExamplePlugin/.build/out/Products/Debug/libPurahExamplePlugin.dylib"
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let examplePackageRoot = repoRoot.appendingPathComponent("Examples/PurahExamplePlugin", isDirectory: true)
+        let candidatePaths = [
+            examplePackageRoot.appendingPathComponent(".build/out/Products/Debug/libPurahExamplePlugin.dylib").path,
+            examplePackageRoot.appendingPathComponent(".build/debug/libPurahExamplePlugin.dylib").path,
+            examplePackageRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/libPurahExamplePlugin.dylib").path,
+            examplePackageRoot.appendingPathComponent(".build/release/libPurahExamplePlugin.dylib").path
+        ]
 
-        guard FileManager.default.fileExists(atPath: exampleDylibPath) else {
+        guard let exampleDylibPath = candidatePaths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
             return
         }
 
