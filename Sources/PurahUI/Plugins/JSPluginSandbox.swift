@@ -45,6 +45,7 @@ public final class JSPluginSandbox {
     public nonisolated let secretStore: any SecretStore
     public nonisolated let allowedDomains: [String]
     public nonisolated let allowedURLSchemes: [String]
+    public nonisolated let diagnosticConsole: PluginDiagnosticConsole
     public nonisolated let executionQueueLabel: String
 
     /// Quotas enforced at the JS boundary.
@@ -97,13 +98,15 @@ public final class JSPluginSandbox {
         userDefaults: UserDefaults = .standard,
         secretStore: any SecretStore = FileSecretStore(),
         allowedDomains: [String] = [],
-        allowedURLSchemes: [String] = []
+        allowedURLSchemes: [String] = [],
+        diagnosticConsole: PluginDiagnosticConsole = .shared
     ) {
         self.pluginId = pluginId
         self.storage = ScopedPluginStorage(pluginId: pluginId, defaults: userDefaults)
         self.secretStore = secretStore
         self.allowedDomains = allowedDomains
         self.allowedURLSchemes = allowedURLSchemes
+        self.diagnosticConsole = diagnosticConsole
         self.executionQueueLabel = "com.purah.js-plugin.\(pluginId)"
         self.executionQueue = DispatchQueue(
             label: self.executionQueueLabel,
@@ -113,7 +116,8 @@ public final class JSPluginSandbox {
             pluginId: pluginId,
             storage: self.storage,
             secretStore: secretStore,
-            allowedURLSchemes: allowedURLSchemes
+            allowedURLSchemes: allowedURLSchemes,
+            diagnosticConsole: diagnosticConsole
         )
 
         let bootOutcome = runOffMainThreadSync { [runtime] in
@@ -554,6 +558,7 @@ private final class JSRuntimeState: @unchecked Sendable {
     private let storage: ScopedPluginStorage
     private let secretStore: any SecretStore
     private let allowedURLSchemes: [String]
+    private let diagnosticConsole: PluginDiagnosticConsole
     private let logLimiter = JSLogLimiter()
 
     private var virtualMachine: JSVirtualMachine?
@@ -578,12 +583,14 @@ private final class JSRuntimeState: @unchecked Sendable {
         pluginId: String,
         storage: ScopedPluginStorage,
         secretStore: any SecretStore,
-        allowedURLSchemes: [String]
+        allowedURLSchemes: [String],
+        diagnosticConsole: PluginDiagnosticConsole
     ) {
         self.pluginId = pluginId
         self.storage = storage
         self.secretStore = secretStore
         self.allowedURLSchemes = allowedURLSchemes
+        self.diagnosticConsole = diagnosticConsole
     }
 
     func boot(source: String, sourceURL: URL?) -> JSExecutionOutcome {
@@ -761,6 +768,12 @@ private final class JSRuntimeState: @unchecked Sendable {
         lastError = resolved
         errorRevision &+= 1
         DiagnosticLogger.shared.warn("JSPlugin", "[\(pluginId)] \(resolved)")
+        diagnosticConsole.record(
+            pluginId: pluginId,
+            level: .error,
+            source: "js.runtime",
+            message: resolved
+        )
     }
 
     private func snapshotOutcome() -> JSExecutionOutcome {
@@ -828,6 +841,7 @@ private final class JSRuntimeState: @unchecked Sendable {
         let secretStore = self.secretStore
         let pluginId = self.pluginId
         let allowedURLSchemes = self.allowedURLSchemes
+        let diagnosticConsole = self.diagnosticConsole
         let logLimiter = self.logLimiter
 
         let storageGetRaw: @convention(block) (String) -> Any = { key in
@@ -923,7 +937,14 @@ private final class JSRuntimeState: @unchecked Sendable {
                 self?.pendingSideEffects.append(.openURL(validURL))
                 return true
             case .failure(let error):
-                DiagnosticLogger.shared.warn("JSPlugin.\(pluginId)", "Blocked openURL: \(error.localizedDescription)")
+                let detail = "Blocked openURL: \(error.localizedDescription)"
+                DiagnosticLogger.shared.warn("JSPlugin.\(pluginId)", detail)
+                diagnosticConsole.record(
+                    pluginId: pluginId,
+                    level: .warning,
+                    source: "js.capability",
+                    message: detail
+                )
                 return false
             }
         }
@@ -936,14 +957,39 @@ private final class JSRuntimeState: @unchecked Sendable {
         let logBlock: @convention(block) (String) -> Void = { message in
             guard logLimiter.consume() else {
                 if logLimiter.consumeSuppressionNotice() {
+                    let notice = "Log rate limit reached; further messages from this plugin are suppressed for this minute."
                     DiagnosticLogger.shared.warn(
                         "JSPlugin.\(pluginId)",
-                        "Log rate limit reached; further messages from this plugin are suppressed for this minute."
+                        notice
+                    )
+                    diagnosticConsole.record(
+                        pluginId: pluginId,
+                        level: .warning,
+                        source: "js.console",
+                        message: notice
                     )
                 }
                 return
             }
             DiagnosticLogger.shared.info("JSPlugin.\(pluginId)", message)
+            let level: PluginDiagnosticLevel
+            let consoleMessage: String
+            if message.hasPrefix("[warn] ") {
+                level = .warning
+                consoleMessage = String(message.dropFirst("[warn] ".count))
+            } else if message.hasPrefix("[error] ") {
+                level = .error
+                consoleMessage = String(message.dropFirst("[error] ".count))
+            } else {
+                level = .info
+                consoleMessage = message
+            }
+            diagnosticConsole.record(
+                pluginId: pluginId,
+                level: level,
+                source: "js.console",
+                message: consoleMessage
+            )
         }
 
         ctx.setObject(unsafeBitCast(storageGetRaw, to: AnyObject.self), forKeyedSubscript: "__purahStorageGetRaw" as NSString)

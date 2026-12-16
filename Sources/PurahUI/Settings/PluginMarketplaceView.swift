@@ -206,17 +206,32 @@ public struct PluginMarketplaceView: View {
 
             case .stagedReview(let staged):
                 SecurityConfirmationSheet(manifest: staged.manifest, palette: palette) {
-                    ExternalPluginWorkflowCoordinator.shared.activateReviewedPlugin(staged, store: store)
-                    if let pkg = staged.packageDir {
-                        activeDevPackageURL = pkg
+                    let activated = ExternalPluginWorkflowCoordinator.shared.activateReviewedPlugin(
+                        staged,
+                        store: store,
+                        packageInstaller: remotePluginInstaller.packageInstaller
+                    )
+                    if activated {
+                        if let pkg = staged.packageDir {
+                            activeDevPackageURL = pkg
+                        }
+                        withAnimation(PurahMotionPolicy.hoverSoft) {
+                            feedbackIsError = false
+                            feedbackBanner = "\(staged.manifest.displayName) installed and added to rail."
+                        }
+                        store.triggerControlHaptic(.alignment)
+                    } else {
+                        withAnimation(PurahMotionPolicy.hoverSoft) {
+                            feedbackIsError = true
+                            feedbackBanner = "Failed to install \(staged.manifest.displayName)."
+                        }
                     }
-                    withAnimation(PurahMotionPolicy.hoverSoft) {
-                        feedbackBanner = "\(staged.manifest.displayName) installed and added to rail."
-                    }
-                    store.triggerControlHaptic(.alignment)
                     activeModal = nil
                 } onCancel: {
-                    ExternalPluginWorkflowCoordinator.shared.cancelStagedReview(staged)
+                    ExternalPluginWorkflowCoordinator.shared.cancelStagedReview(
+                        staged,
+                        packageInstaller: remotePluginInstaller.packageInstaller
+                    )
                     activeModal = nil
                 }
 
@@ -1446,7 +1461,7 @@ public struct PluginMarketplaceView: View {
     @MainActor
     private func loadLocalPlugin() {
         let panel = NSOpenPanel()
-        panel.title = "Select Local Plugin (JS folder, Swift Package, or built .dylib)"
+        panel.title = "Select Local Plugin (.purahplugin, JS folder, Swift Package, or built .dylib)"
         panel.prompt = "Load Plugin"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -1464,6 +1479,7 @@ public struct PluginMarketplaceView: View {
         let isPackage = FileManager.default.fileExists(atPath: packageSwift.path)
         let isDylib = selectedURL.pathExtension == "dylib"
         let isJSFolder = JSPluginLoader.isJSPluginDirectory(selectedURL)
+        let isPurahPluginArchive = JSPluginLoader.isPurahPluginArchive(selectedURL)
         let hasThemeJSON = FileManager.default.fileExists(atPath: themeJSON.path)
 
         if hasThemeJSON && !isPackage && !isJSFolder {
@@ -1485,16 +1501,74 @@ public struct PluginMarketplaceView: View {
             return
         }
 
-        guard isPackage || isDylib || isJSFolder else {
+        guard isPackage || isDylib || isJSFolder || isPurahPluginArchive else {
             // A bare manifest has no code behind it, so accepting one used to
             // mount a pod that could only render its own description.
             sideloadError = """
             '\(selectedURL.lastPathComponent)' contains no plugin code.
 
-            Select a JavaScript plugin folder (manifest.json + main.js), a Swift \
-            Package folder with Package.swift, or a built .dylib.
+            Select a .purahplugin archive, a JavaScript plugin folder (manifest.json + main.js), \
+            a Swift Package folder with Package.swift, or a built .dylib.
             """
             showSideloadAlert = true
+            return
+        }
+
+        if isPurahPluginArchive {
+            let packageInstaller = remotePluginInstaller.packageInstaller
+            Task { @MainActor in
+                do {
+                    let staged = try await packageInstaller.stageLocalArchive(at: selectedURL)
+                    let pluginId = staged.reviewManifest.id
+                    if JSPluginLoader.shared.isJSPlugin(id: pluginId) {
+                        do {
+                            let installed = try packageInstaller.commitStagedInstall(staged)
+                            JSPluginLoader.shared.rememberInstalled(
+                                folderPath: installed.artifactURL.path,
+                                for: pluginId
+                            )
+                            let reloaded = try JSPluginLoader.shared.reloadPlugin(id: pluginId, store: store)
+                            pendingRestartLoad = nil
+                            feedbackIsError = false
+                            feedbackBanner = "Hot-reloaded \(reloaded.manifest.displayName) (no restart required)."
+                            store.triggerControlHaptic(.alignment)
+                            store.onToast?("Hot-reloaded \(reloaded.manifest.displayName)", "sparkles")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                feedbackBanner = nil
+                            }
+                        } catch {
+                            packageInstaller.discardStagedDownload(staged)
+                            throw error
+                        }
+                    } else {
+                        do {
+                            let plugin = try JSPluginLoader.shared.loadPlugin(
+                                from: staged.artifactURL,
+                                allowReplaceExisting: false,
+                                registry: PluginRegistry.shared
+                            )
+                            pendingRestartLoad = nil
+                            feedbackBanner = nil
+                            activeModal = .stagedReview(
+                                StagedPluginReview(
+                                    plugin: plugin,
+                                    dylibURL: nil,
+                                    packageDir: nil,
+                                    isJavaScriptPlugin: true,
+                                    stagedArchiveInstall: staged
+                                )
+                            )
+                        } catch {
+                            packageInstaller.discardStagedDownload(staged)
+                            throw error
+                        }
+                    }
+                } catch {
+                    pendingRestartLoad = nil
+                    sideloadError = "Failed to load .purahplugin archive:\n\(error.localizedDescription)"
+                    showSideloadAlert = true
+                }
+            }
             return
         }
 

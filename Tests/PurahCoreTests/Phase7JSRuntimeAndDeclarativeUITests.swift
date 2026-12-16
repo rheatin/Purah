@@ -918,6 +918,266 @@ struct Phase7JSRuntimeAndDeclarativeUITests {
         failProc.waitUntilExit()
         #expect(failProc.terminationStatus != 0)
     }
+
+    // MARK: - 10. Track 1 Wiring: Diagnostics Console, Watcher Lifecycle, Local .purahplugin Review
+
+    @Test("JSPluginSandbox and JSBackedPodPlugin forward console logs, runtime exceptions, openURL blocks, HTTP rejections, and askAI blocks to PluginDiagnosticConsole")
+    func testJSRuntimeDiagnosticsForwardedToConsole() async throws {
+        let workDir = try makeTempDir(prefix: "p7-diag")
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let pluginId = "com.test.p7.diagnostics"
+        let manifest = makeManifest(
+            id: pluginId,
+            displayName: "DiagJS",
+            allowedDomains: ["api.allowed.example"],
+            allowedURLSchemes: ["https"],
+            entry: "index.js"
+        )
+        try JSONEncoder().encode(manifest).write(to: workDir.appendingPathComponent("manifest.json"))
+
+        let script = """
+        module.exports = {
+            renderDrawer: function(ctx) {
+                return { type: "text", text: "Diag" };
+            },
+            onAction: function(actionId, ctx) {
+                if (actionId === "logs") {
+                    purah.log("hello purah log");
+                    console.log("hello console log");
+                    console.warn("careful warning");
+                    console.error("fatal console error");
+                } else if (actionId === "throw-err") {
+                    throw new Error("boom diagnostic exception");
+                } else if (actionId === "bad-url") {
+                    purah.openURL("file:///etc/passwd");
+                } else if (actionId === "bad-fetch") {
+                    purah.http.fetch("https://blocked.example.com/secret");
+                } else if (actionId === "bad-ai") {
+                    purah.askAI("summarize workspace");
+                }
+            }
+        };
+        """
+        try script.write(to: workDir.appendingPathComponent("index.js"), atomically: true, encoding: .utf8)
+
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("p7_diag"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let console = PluginDiagnosticConsole()
+        let loader = JSPluginLoader(
+            userDefaults: defaults,
+            secretStore: InMemorySecretStore(),
+            diagnosticConsole: console
+        )
+        let plugin = try loader.loadPlugin(from: workDir)
+        defer { loader.unloadPlugin(id: pluginId) }
+        plugin.bindStore(store)
+        let ctx = makeContext(for: plugin, store: store)
+
+        // 1. purah.log / console.log / console.warn / console.error
+        plugin.performAction("logs", context: ctx)
+
+        // 2. Runtime exception
+        plugin.performAction("throw-err", context: ctx)
+        plugin.retryAfterError()
+
+        // 3. openURL scheme blocks (JS sandbox + JSBackedPodPlugin.openExternalURL)
+        plugin.performAction("bad-url", context: ctx)
+        let blockedDirect = plugin.openExternalURL(try #require(URL(string: "javascript:alert(1)")))
+        #expect(!blockedDirect)
+
+        // 4. http.fetch allowlist block (async detached task)
+        plugin.performAction("bad-fetch", context: ctx)
+
+        // 5. askAI capability block (!manifest.usesAI)
+        plugin.performAction("bad-ai", context: ctx)
+
+        // Wait up to 2s for async http.fetch allowlist warning to land
+        let deadline = Date().addingTimeInterval(2.0)
+        while !console.events(for: pluginId).contains(where: { $0.source == "js.http" }) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        let events = console.events(for: pluginId)
+        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .info && $0.message.contains("hello purah log") }))
+        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .info && $0.message.contains("hello console log") }))
+        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .warning && $0.message.contains("careful warning") }))
+        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .error && $0.message.contains("fatal console error") }))
+        #expect(events.contains(where: { $0.source == "js.runtime" && $0.level == .error && $0.message.contains("boom diagnostic exception") }))
+
+        let openURLWarnings = events.filter {
+            $0.source == "js.capability" && $0.level == .warning && $0.message.contains("Blocked openURL")
+        }
+        #expect(openURLWarnings.count == 2)
+
+        #expect(events.contains(where: { $0.source == "js.http" && $0.level == .warning }))
+        #expect(events.contains(where: {
+            $0.source == "js.capability"
+                && $0.level == .warning
+                && $0.message.contains("did not declare AI use")
+        }))
+    }
+
+    @Test("activateReviewedPlugin and restoreInstalledPlugins start hot-reload watchers and stopAllWatchers/forgetInstalled clean them up")
+    func testWatcherLifecycleWiredIntoActivateRestoreAndShutdown() throws {
+        let workDir = try makeTempDir(prefix: "p7-watch-lifecycle")
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let pluginId = "com.test.p7.watchlifecycle"
+        let manifest = makeManifest(id: pluginId, displayName: "WatchLifecycleJS", entry: "index.js")
+        try JSONEncoder().encode(manifest).write(to: workDir.appendingPathComponent("manifest.json"))
+        let script = """
+        module.exports = {
+            renderDrawer: function(ctx) {
+                return { type: "text", text: "Watching" };
+            }
+        };
+        """
+        try script.write(to: workDir.appendingPathComponent("index.js"), atomically: true, encoding: .utf8)
+
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("p7_watch_life"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let registry = PluginRegistry()
+        let loader = JSPluginLoader(userDefaults: defaults, secretStore: InMemorySecretStore())
+        defer {
+            loader.stopAllWatchers()
+            loader.unloadPlugin(id: pluginId)
+        }
+
+        let loaded = try loader.loadPlugin(from: workDir, registry: registry)
+        #expect(!loader.isWatching(pluginId: pluginId))
+
+        loader.activateReviewedPlugin(loaded, store: store, registry: registry)
+        #expect(loader.isWatching(pluginId: pluginId))
+
+        loader.stopAllWatchers()
+        #expect(!loader.isWatching(pluginId: pluginId))
+
+        // Restore into a fresh loader backed by the same isolated defaults
+        let relaunchedStore = PurahWorkspaceStore(userDefaults: defaults)
+        let relaunchedRegistry = PluginRegistry()
+        let relaunchedLoader = JSPluginLoader(userDefaults: defaults, secretStore: InMemorySecretStore())
+        defer {
+            relaunchedLoader.stopAllWatchers()
+            relaunchedLoader.unloadPlugin(id: pluginId)
+        }
+
+        relaunchedLoader.restoreInstalledPlugins(into: relaunchedStore, registry: relaunchedRegistry)
+        #expect(relaunchedLoader.isWatching(pluginId: pluginId))
+
+        relaunchedLoader.forgetInstalled(pluginId: pluginId)
+        #expect(!relaunchedLoader.isWatching(pluginId: pluginId))
+    }
+
+    @Test(".purahplugin staged review commits into isolated installedPluginsDirectory on confirm and cleans up staging without installing on cancel")
+    func testPurahPluginArchiveStagedReviewCommitAndCancel() async throws {
+        let workDir = try makeTempDir(prefix: "p7-archive-review")
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let srcDir = workDir.appendingPathComponent("archive-src", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+
+        let pluginId = "com.test.p7.archivereview"
+        let manifest = makeManifest(id: pluginId, displayName: "ArchiveReviewJS", entry: "index.js")
+        try JSONEncoder().encode(manifest).write(to: srcDir.appendingPathComponent("manifest.json"))
+        let script = """
+        module.exports = {
+            renderDrawer: function(ctx) {
+                return { type: "text", text: "Archive Review V1" };
+            }
+        };
+        """
+        try script.write(to: srcDir.appendingPathComponent("index.js"), atomically: true, encoding: .utf8)
+
+        let archiveURL = workDir.appendingPathComponent("review.purahplugin")
+        try zipDirectory(srcDir, to: archiveURL)
+        #expect(JSPluginLoader.isPurahPluginArchive(archiveURL))
+
+        let installedDir = workDir.appendingPathComponent("installed", isDirectory: true)
+        let stagingRoot = workDir.appendingPathComponent("staging", isDirectory: true)
+        let installer = RemotePluginPackageInstaller(
+            installedPluginsDirectory: installedDir,
+            stagingRootDirectory: stagingRoot
+        )
+        let expectedCommittedDir = installedDir.appendingPathComponent(pluginId, isDirectory: true)
+
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("p7_archive_review"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let registry = PluginRegistry()
+        let loader = JSPluginLoader(userDefaults: defaults, secretStore: InMemorySecretStore())
+        let coordinator = ExternalPluginWorkflowCoordinator()
+        defer {
+            loader.stopAllWatchers()
+            loader.unloadPlugin(id: pluginId)
+        }
+
+        // A. Cancel path: staging dir is cleaned up and nothing is written to installedPluginsDirectory
+        let stagedCancel = try await installer.stageLocalArchive(at: archiveURL)
+        #expect(FileManager.default.fileExists(atPath: stagedCancel.stagingDirectory.path))
+        #expect(!FileManager.default.fileExists(atPath: expectedCommittedDir.path))
+
+        let previewCancel = try loader.loadPlugin(
+            from: stagedCancel.artifactURL,
+            allowReplaceExisting: false,
+            registry: registry
+        )
+        let cancelReview = StagedPluginReview(
+            plugin: previewCancel,
+            dylibURL: nil,
+            packageDir: nil,
+            isJavaScriptPlugin: true,
+            stagedArchiveInstall: stagedCancel
+        )
+        coordinator.cancelStagedReview(cancelReview, jsLoader: loader, packageInstaller: installer)
+
+        #expect(loader.loadedPlugin(for: pluginId) == nil)
+        #expect(!FileManager.default.fileExists(atPath: stagedCancel.stagingDirectory.path))
+        #expect(!FileManager.default.fileExists(atPath: expectedCommittedDir.path))
+        #expect(loader.installedFolderPath(for: pluginId) == nil)
+        #expect(!loader.isWatching(pluginId: pluginId))
+
+        // B. Commit path: installs into isolated installedPluginsDirectory, replaces staged preview, and activates
+        let stagedCommit = try await installer.stageLocalArchive(at: archiveURL)
+        #expect(FileManager.default.fileExists(atPath: stagedCommit.stagingDirectory.path))
+        #expect(!FileManager.default.fileExists(atPath: expectedCommittedDir.path))
+
+        let previewCommit = try loader.loadPlugin(
+            from: stagedCommit.artifactURL,
+            allowReplaceExisting: false,
+            registry: registry
+        )
+        let commitReview = StagedPluginReview(
+            plugin: previewCommit,
+            dylibURL: nil,
+            packageDir: nil,
+            isJavaScriptPlugin: true,
+            stagedArchiveInstall: stagedCommit
+        )
+        let didActivate = coordinator.activateReviewedPlugin(
+            commitReview,
+            store: store,
+            jsLoader: loader,
+            registry: registry,
+            packageInstaller: installer
+        )
+        #expect(didActivate)
+
+        #expect(!FileManager.default.fileExists(atPath: stagedCommit.stagingDirectory.path))
+        #expect(FileManager.default.fileExists(atPath: expectedCommittedDir.appendingPathComponent("index.js").path))
+
+        let rememberedPath = try #require(loader.installedFolderPath(for: pluginId))
+        let canonicalCommittedPath = expectedCommittedDir.standardizedFileURL.resolvingSymlinksInPath().path
+        #expect(rememberedPath == canonicalCommittedPath)
+        #expect(!rememberedPath.hasPrefix(stagingRoot.standardizedFileURL.resolvingSymlinksInPath().path))
+
+        let activePlugin = try #require(registry.plugin(for: pluginId) as? JSBackedPodPlugin)
+        #expect(activePlugin !== previewCommit)
+        #expect(activePlugin.packageURL.standardizedFileURL.resolvingSymlinksInPath().path == canonicalCommittedPath)
+        #expect(loader.isWatching(pluginId: pluginId))
+
+        let payload = PurahABIContextPayload.from(store: store, pluginId: pluginId)
+        #expect(activePlugin.sandbox.renderNode("renderDrawer", contextPayload: payload) == .text(text: "Archive Review V1"))
+    }
 }
 
 private struct StaticMockRemoteFetcher: RemotePluginDataFetching {

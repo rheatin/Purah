@@ -57,6 +57,7 @@ public struct StagedPluginReview: Identifiable {
     public let dylibURL: URL?
     public let packageDir: URL?
     public let isJavaScriptPlugin: Bool
+    public let stagedArchiveInstall: StagedRemotePluginDownload?
 
     public var manifest: PurahPluginManifest { plugin.manifest }
 
@@ -64,11 +65,13 @@ public struct StagedPluginReview: Identifiable {
         plugin: any PurahPodPlugin,
         dylibURL: URL? = nil,
         packageDir: URL?,
-        isJavaScriptPlugin: Bool = false
+        isJavaScriptPlugin: Bool = false,
+        stagedArchiveInstall: StagedRemotePluginDownload? = nil
     ) {
         self.plugin = plugin
         self.dylibURL = dylibURL
         self.packageDir = packageDir
         self.isJavaScriptPlugin = isJavaScriptPlugin
+        self.stagedArchiveInstall = stagedArchiveInstall
     }
 }

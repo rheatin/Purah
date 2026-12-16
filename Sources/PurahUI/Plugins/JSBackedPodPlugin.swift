@@ -20,6 +20,7 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public nonisolated let packageURL: URL
 
     @ObservationIgnored public let sandbox: JSPluginSandbox
+    @ObservationIgnored public let diagnosticConsole: PluginDiagnosticConsole
     /// Optional injectable handler for host-mediated `purah.askAI(...)` calls
     /// (used by isolated tests; production routes through `PurahAIService.ask`).
     @ObservationIgnored public var aiAskHandler: (@MainActor (PurahABIAIRequest) async throws -> String)?
@@ -146,11 +147,13 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public init(
         manifest: PurahPluginManifest,
         packageURL: URL,
-        sandbox: JSPluginSandbox
+        sandbox: JSPluginSandbox,
+        diagnosticConsole: PluginDiagnosticConsole? = nil
     ) {
         self.manifest = manifest
         self.packageURL = packageURL
         self.sandbox = sandbox
+        self.diagnosticConsole = diagnosticConsole ?? sandbox.diagnosticConsole
 
         if sandbox.hasExport("decomposedPolicy"),
            let json = sandbox.callJSON("decomposedPolicy", contextPayload: PurahABIContextPayload.forLoadTime(pluginId: manifest.id)) {
@@ -253,11 +256,18 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         // Host capability gate: a JS plugin must declare `"usesAI": true` in its manifest
         // before it is allowed to invoke Purah's AI Assistant.
         guard manifest.usesAI else {
+            let errorMessage = "\(manifest.displayName) did not declare AI use in its manifest."
+            diagnosticConsole.record(
+                pluginId: manifest.id,
+                level: .warning,
+                source: "js.capability",
+                message: errorMessage
+            )
             Task { @MainActor [weak self] in
                 await self?.sandbox.deliverAIResponseAsync(
                     requestId: request.id,
                     answer: nil,
-                    error: "\(self?.manifest.displayName ?? "Plugin") did not declare AI use in its manifest."
+                    error: errorMessage
                 )
             }
             return
@@ -292,6 +302,8 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
         let allowedDomains = manifest.allowedDomains ?? sandbox.allowedDomains
         let activeFetcher = httpFetcher
         let timeoutSeconds = request.timeoutMs.map { $0 / 1000.0 }
+        let pluginId = manifest.id
+        let console = diagnosticConsole
 
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
@@ -304,52 +316,68 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                     allowedDomains: allowedDomains,
                     fetcher: activeFetcher
                 )
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        await self.sandbox.deliverHTTPResponseAsync(
-                            requestId: request.id,
-                            response: response,
-                            error: nil
-                        )
-                        self.bumpRenderRevision()
-                    }
-                }
+                await self?.deliverHTTPFetchOutcome(
+                    requestId: request.id,
+                    response: response,
+                    error: nil
+                )
             } catch {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        await self.sandbox.deliverHTTPResponseAsync(
-                            requestId: request.id,
-                            response: nil,
-                            error: message
-                        )
-                        self.bumpRenderRevision()
-                    }
-                }
+                let level: PluginDiagnosticLevel = (error is PurahJSCapabilityError) ? .warning : .error
+                console.record(
+                    pluginId: pluginId,
+                    level: level,
+                    source: "js.http",
+                    message: message
+                )
+                await self?.deliverHTTPFetchOutcome(
+                    requestId: request.id,
+                    response: nil,
+                    error: message
+                )
             }
         }
+    }
+
+    private func deliverHTTPFetchOutcome(
+        requestId: String,
+        response: PurahJSHTTPResponse?,
+        error: String?
+    ) async {
+        await sandbox.deliverHTTPResponseAsync(
+            requestId: requestId,
+            response: response,
+            error: error
+        )
+        bumpRenderRevision()
     }
 
     @discardableResult
     public func openExternalURL(_ url: URL) -> Bool {
         let allowedSchemes = manifest.allowedURLSchemes ?? sandbox.allowedURLSchemes
-        guard case .success(let validated) = PurahJSCapabilityPolicy.validateOpenURL(
+        switch PurahJSCapabilityPolicy.validateOpenURL(
             url.absoluteString,
             allowedURLSchemes: allowedSchemes
-        ) else {
+        ) {
+        case .success(let validated):
+            if let urlOpener {
+                return urlOpener(validated)
+            }
+            if PurahWorkspaceStore.isTestingEnvironment {
+                return true
+            }
+            return NSWorkspace.shared.open(validated)
+        case .failure(let error):
+            let detail = "Blocked openURL: \(error.localizedDescription)"
+            DiagnosticLogger.shared.warn("JSPlugin.\(manifest.id)", detail)
+            diagnosticConsole.record(
+                pluginId: manifest.id,
+                level: .warning,
+                source: "js.capability",
+                message: detail
+            )
             return false
         }
-        if let urlOpener {
-            return urlOpener(validated)
-        }
-        if PurahWorkspaceStore.isTestingEnvironment {
-            return true
-        }
-        return NSWorkspace.shared.open(validated)
     }
 
     private func handleSetAlert(title: String, severity: PurahPluginAlertSeverity) {

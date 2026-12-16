@@ -407,26 +407,62 @@ public final class ExternalPluginWorkflowCoordinator {
         )
     }
 
+    @discardableResult
     public func activateReviewedPlugin(
         _ staged: StagedPluginReview,
-        store: PurahWorkspaceStore
-    ) {
+        store: PurahWorkspaceStore,
+        jsLoader: JSPluginLoader = .shared,
+        registry: PluginRegistry = .shared,
+        packageInstaller: RemotePluginPackageInstaller = RemotePluginPackageInstaller()
+    ) -> Bool {
         if staged.isJavaScriptPlugin, let jsPlugin = staged.plugin as? JSBackedPodPlugin {
-            JSPluginLoader.shared.activateReviewedPlugin(jsPlugin, store: store)
-            return
+            if let stagedArchive = staged.stagedArchiveInstall {
+                do {
+                    let installed = try packageInstaller.commitStagedInstall(stagedArchive)
+                    let committedPlugin = try jsLoader.loadPlugin(
+                        from: installed.artifactURL,
+                        allowReplaceExisting: true,
+                        registry: registry
+                    )
+                    jsLoader.activateReviewedPlugin(
+                        committedPlugin,
+                        store: store,
+                        registry: registry
+                    )
+                    return true
+                } catch {
+                    jsLoader.unloadPlugin(id: jsPlugin.manifest.id)
+                    packageInstaller.discardStagedDownload(stagedArchive)
+                    DiagnosticLogger.shared.warn(
+                        "JSPlugin",
+                        "Failed to commit staged .purahplugin archive '\(jsPlugin.manifest.id)': \(error.localizedDescription)"
+                    )
+                    return false
+                }
+            }
+            jsLoader.activateReviewedPlugin(jsPlugin, store: store, registry: registry)
+            return true
         }
-        guard let dylibURL = staged.dylibURL else { return }
+        guard let dylibURL = staged.dylibURL else { return false }
         PluginJITCompiler.shared.activateReviewedPlugin(
             staged.plugin,
             dylibURL: dylibURL,
             packageDir: staged.packageDir,
             store: store
         )
+        return true
     }
 
-    public func cancelStagedReview(_ staged: StagedPluginReview) {
+    public func cancelStagedReview(
+        _ staged: StagedPluginReview,
+        jsLoader: JSPluginLoader = .shared,
+        packageInstaller: RemotePluginPackageInstaller = RemotePluginPackageInstaller()
+    ) {
         if staged.isJavaScriptPlugin {
-            JSPluginLoader.shared.unloadPlugin(id: staged.manifest.id)
+            jsLoader.unloadPlugin(id: staged.manifest.id)
+            if let stagedArchive = staged.stagedArchiveInstall {
+                packageInstaller.discardStagedDownload(stagedArchive)
+            }
         } else {
             PluginDynamicLoader.shared.unloadPlugin(id: staged.manifest.id)
         }

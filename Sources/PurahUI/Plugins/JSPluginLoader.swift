@@ -67,6 +67,7 @@ public final class JSPluginLoader {
     private let userDefaults: UserDefaults
     private let pluginStorageDefaults: UserDefaults
     private let secretStore: any SecretStore
+    private let diagnosticConsole: PluginDiagnosticConsole
 
     private var installedFolderPaths: [String: String] = [:]
     private var loadedPlugins: [String: JSBackedPodPlugin] = [:]
@@ -82,11 +83,13 @@ public final class JSPluginLoader {
     public init(
         userDefaults: UserDefaults = .standard,
         pluginStorageDefaults: UserDefaults? = nil,
-        secretStore: any SecretStore = FileSecretStore()
+        secretStore: any SecretStore = FileSecretStore(),
+        diagnosticConsole: PluginDiagnosticConsole = .shared
     ) {
         self.userDefaults = userDefaults
         self.pluginStorageDefaults = pluginStorageDefaults ?? userDefaults
         self.secretStore = secretStore
+        self.diagnosticConsole = diagnosticConsole
         self.installedFolderPaths = userDefaults.dictionary(forKey: installedPathsKey) as? [String: String] ?? [:]
     }
 
@@ -241,12 +244,14 @@ public final class JSPluginLoader {
             userDefaults: pluginStorageDefaults,
             secretStore: secretStore,
             allowedDomains: package.manifest.allowedDomains ?? [],
-            allowedURLSchemes: package.manifest.allowedURLSchemes ?? []
+            allowedURLSchemes: package.manifest.allowedURLSchemes ?? [],
+            diagnosticConsole: diagnosticConsole
         )
         let plugin = JSBackedPodPlugin(
             manifest: package.manifest,
             packageURL: package.directoryURL,
-            sandbox: sandbox
+            sandbox: sandbox,
+            diagnosticConsole: diagnosticConsole
         )
         loadedPlugins[id] = plugin
         return plugin
@@ -291,6 +296,7 @@ public final class JSPluginLoader {
         if !store.marketManager.isInstalled(id: plugin.manifest.id) {
             store.marketManager.install(id: plugin.manifest.id)
         }
+        try? startWatching(pluginId: plugin.manifest.id, store: store, registry: registry)
         store.autoLayoutAll()
     }
 
@@ -370,11 +376,23 @@ public final class JSPluginLoader {
                         store: store,
                         registry: targetRegistry
                     )
+                    self.diagnosticConsole.record(
+                        pluginId: pluginId,
+                        level: .info,
+                        source: "js.hotreload",
+                        message: "Hot-reloaded '\(reloaded.manifest.displayName)' from disk."
+                    )
                     self.onHotReload?(pluginId, .success(reloaded))
                 } catch {
                     DiagnosticLogger.shared.warn(
                         "JSPlugin",
                         "Hot-reload failed for '\(pluginId)': \(error.localizedDescription)"
+                    )
+                    self.diagnosticConsole.record(
+                        pluginId: pluginId,
+                        level: .error,
+                        source: "js.hotreload",
+                        message: "Hot-reload failed: \(error.localizedDescription)"
                     )
                     self.onHotReload?(pluginId, .failure(error))
                 }
@@ -456,6 +474,7 @@ public final class JSPluginLoader {
                 if !store.marketManager.isInstalled(id: plugin.manifest.id) {
                     store.marketManager.install(id: plugin.manifest.id)
                 }
+                try? startWatching(pluginId: plugin.manifest.id, store: store, registry: registry)
                 didRestore = true
                 DiagnosticLogger.shared.info("JSPlugin", "Restored JS plugin: \(plugin.manifest.id)")
             } catch {
