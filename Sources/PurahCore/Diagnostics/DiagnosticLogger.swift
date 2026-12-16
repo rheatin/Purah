@@ -30,14 +30,12 @@ public struct DiagnosticLogEntry: Identifiable, Sendable, Codable {
         self.message = message
     }
 
-    private nonisolated(unsafe) static let timeFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withTime, .withColonSeparatorInTime]
-        return formatter
-    }()
+    private static let timeFormatStyle = Date.ISO8601FormatStyle(timeZone: .gmt)
+        .time(includingFractionalSeconds: false)
+        .timeSeparator(.colon)
 
     public var formattedLine: String {
-        let timeStr = Self.timeFormatter.string(from: timestamp)
+        let timeStr = timestamp.formatted(Self.timeFormatStyle)
         return "[\(timeStr)] [\(level.rawValue)] [\(category)] \(message)"
     }
 }
@@ -53,12 +51,12 @@ public final class DiagnosticLogger: Sendable {
     private let watchdogTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private let maxEntries = 1000
 
+    public var isWatchdogRunning: Bool {
+        watchdogTask.withLock { $0 != nil }
+    }
+
     public var mainThreadStallsCount: Int {
-        // Reading the metric is what asks for it: the diagnostics page calls
-        // this first, so the meter runs while someone can see it and not for
-        // the whole life of an ambient background app.
-        startWatchdog()
-        return stats.withLock { $0.stalls }
+        stats.withLock { $0.stalls }
     }
 
     private init() {
@@ -150,11 +148,20 @@ public final class DiagnosticLogger: Sendable {
 
     // MARK: - Diagnostic Report Generation
     @MainActor
-    public func generateReport(store: PurahWorkspaceStore? = nil) -> String {
-        // A report is the other consumer of the stall meter: start it so the
-        // numbers on the page are real even if this is the first read.
-        startWatchdog()
+    public func generateReport(
+        store: PurahWorkspaceStore? = nil,
+        runway: ScriptRunwayService? = nil
+    ) -> String {
+        let isPurahBundle = Bundle.main.bundleIdentifier?.lowercased().contains("purah") == true
+        let appVersion = (isPurahBundle
+            ? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+            : nil) ?? PurahCore.version
+        let appBuild = (isPurahBundle
+            ? Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+            : nil) ?? "dev"
+
         var report = "=== PROJECT PURAH DIAGNOSTIC REPORT ===\n"
+        report += "App Version: Purah v\(appVersion) (build \(appBuild))\n"
         report += "Generated: \(Date().description(with: .current))\n\n"
 
         // 1. Host System
@@ -164,11 +171,19 @@ public final class DiagnosticLogger: Sendable {
         report += "Processors: \(ProcessInfo.processInfo.processorCount) cores (active: \(ProcessInfo.processInfo.activeProcessorCount))\n\n"
 
         // 2. MainActor Watchdog
+        // Do not start the 1Hz watchdog here: report generation can be called
+        // from tests or one-off exports when DiagnosticReportView is not open,
+        // and starting it here would leave a 1Hz main-actor timer running forever.
         let (stalls, maxStall) = stats.withLock { ($0.stalls, $0.maxStallMs) }
+        let watchdogActive = isWatchdogRunning
+        let watchdogStatus: String = {
+            if stalls > 0 { return "Stalls Encountered" }
+            return watchdogActive ? "Healthy (Active, No Stalls)" : "Idle (No Stalls Recorded)"
+        }()
         report += "-- [MAIN THREAD HEALTH] --\n"
         report += "Total MainActor Stalls: \(stalls)\n"
         report += "Max Stall Duration: \(String(format: "%.1f", maxStall))ms\n"
-        report += "Watchdog Status: \(stalls > 0 ? "Stalls Encountered" : "Healthy (No Stalls)")\n\n"
+        report += "Watchdog Status: \(watchdogStatus)\n\n"
 
         // 3. Telemetry Snapshot
         let vitals = HardwareVitalsService.shared.metrics
@@ -183,24 +198,26 @@ public final class DiagnosticLogger: Sendable {
         // 4. Scripts Runway
         //
         // Names and shapes only. This report is meant to be pasted into an
-        // issue, and a script is the one setting likely to hold a token
-        // (`curl -H "Authorization: Bearer …"`); quoting it turns a bug report
-        // into a leak.
-        let runway = ScriptRunwayService.shared
+        // issue, and both a script and its stdout can hold secrets or tokens
+        // (`curl -H "Authorization: Bearer …"`); quoting either turns a bug
+        // report into a leak.
+        let activeRunway = runway ?? ScriptRunwayService.shared
         report += "-- [SCRIPT RUNWAY ACTIONS] --\n"
-        report += "Action Count: \(runway.actions.count)\n"
-        for (idx, a) in runway.actions.enumerated() {
+        report += "Action Count: \(activeRunway.actions.count)\n"
+        for (idx, a) in activeRunway.actions.enumerated() {
             let lineCount = a.scriptContent.components(separatedBy: .newlines).count
             report += "[\(idx + 1)] \(a.name) (\(a.commandType.rawValue.uppercased())), \(lineCount) line(s), body withheld\n"
         }
-        if let lastOutput = runway.lastOutput {
-            report += "Last Output: \(lastOutput)\n"
+        if let lastOutput = activeRunway.lastOutput {
+            let lineCount = lastOutput.isEmpty ? 0 : lastOutput.components(separatedBy: .newlines).count
+            report += "Last Output: \(lastOutput.count) char(s), \(lineCount) line(s), output withheld\n"
         }
         report += "\n"
 
         // 5. Recent Diagnostic Logs
-        report += "-- [RECENT EVENT LOGS (\(recentEntries(limit: 100).count) entries)] --\n"
-        for entry in recentEntries(limit: 200) {
+        let recent = recentEntries(limit: 200)
+        report += "-- [RECENT EVENT LOGS (\(recent.count) entries)] --\n"
+        for entry in recent {
             report += "\(entry.formattedLine)\n"
         }
 

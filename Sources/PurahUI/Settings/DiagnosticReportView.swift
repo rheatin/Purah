@@ -72,6 +72,7 @@ public struct DiagnosticReportView: View {
             }
             .frame(minHeight: 560)
             .onAppear {
+                DiagnosticLogger.shared.startWatchdog()
                 refreshLogs()
                 focusStoragePod(using: proxy)
             }
