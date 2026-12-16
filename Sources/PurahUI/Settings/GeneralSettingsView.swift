@@ -227,6 +227,26 @@ public struct GeneralSettingsView: View {
 
                         HStack(spacing: 10) {
                             Button {
+                                exportPortableBackup()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "archivebox.fill")
+                                    Text("general.config.exportArchive".localized)
+                                }
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(palette.primaryAccent.opacity(0.14))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                                .cornerRadius(8)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(palette.primaryAccent.opacity(0.45), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.tactile)
+
+                            Button {
                                 exportConfig()
                             } label: {
                                 HStack(spacing: 6) {
@@ -327,6 +347,41 @@ public struct GeneralSettingsView: View {
         }
     }
 
+    private static var portableBackupUTType: UTType {
+        UTType(filenameExtension: PurahConfigBackupManager.archiveFileExtension) ?? .zip
+    }
+
+    private func exportPortableBackup() {
+        let savePanel = NSSavePanel()
+        savePanel.allowedContentTypes = [Self.portableBackupUTType]
+        PurahExportPathManager.configureSavePanel(
+            savePanel,
+            suggestedFileName: "Purah-Backup.\(PurahConfigBackupManager.archiveFileExtension)"
+        )
+
+        let response = savePanel.runModal()
+        guard response == .OK, let url = savePanel.url else { return }
+
+        PurahExportPathManager.updateLastDirectory(from: url)
+
+        do {
+            _ = try PurahConfigBackupManager.exportPortableArchive(
+                to: url,
+                from: store,
+                themeStore: ThemeManager.shared.packStore
+            )
+            withAnimation {
+                isErrorMessage = false
+                statusMessage = "Portable backup exported successfully to \(url.lastPathComponent)"
+            }
+        } catch {
+            withAnimation {
+                isErrorMessage = true
+                statusMessage = "Export failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func exportConfig() {
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.json]
@@ -357,7 +412,7 @@ public struct GeneralSettingsView: View {
 
     private func importConfig() {
         let openPanel = NSOpenPanel()
-        openPanel.allowedContentTypes = [.json]
+        openPanel.allowedContentTypes = [Self.portableBackupUTType, .json]
         openPanel.canChooseFiles = true
         openPanel.canChooseDirectories = false
         openPanel.allowsMultipleSelection = false
@@ -369,13 +424,14 @@ public struct GeneralSettingsView: View {
         PurahExportPathManager.updateLastDirectory(from: url)
 
         do {
-            let data = try Data(contentsOf: url)
-            try PurahConfigBackupManager.importBackupData(
-                data,
+            _ = try PurahConfigBackupManager.importBackupFile(
+                from: url,
                 into: store,
-                themeStore: ThemeManager.shared.packStore
+                themeStore: ThemeManager.shared.packStore,
+                onRestoreCompleted: {
+                    ThemeManager.shared.reloadFromDefaults()
+                }
             )
-            ThemeManager.shared.reloadFromDefaults()
             withAnimation {
                 isErrorMessage = false
                 statusMessage = "Configuration successfully imported from \(url.lastPathComponent)"
