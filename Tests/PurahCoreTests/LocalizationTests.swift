@@ -201,7 +201,8 @@ struct LocalizationTests {
             // +154: 100% localization of OnboardingGuideStep (15), OnboardingWorkbenchView across all 5 acts (136), and Todo quick due-date menu (3).
             // +9: Clipboard opt-in password-manager exclusion and pause/resume recording controls.
             // +5: remote Market plugin install progress, success, and error toast strings.
-            .traditionalChinese: 1471
+            // +3: Pre-consent native code warning title and Trust & Compile / Trust & Load actions in SecurityConfirmationSheet.
+            .traditionalChinese: 1474
         ]
 
         for (language, expected) in pinnedCoverage {
