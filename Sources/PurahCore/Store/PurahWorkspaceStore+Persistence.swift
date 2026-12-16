@@ -52,6 +52,27 @@ extension PurahWorkspaceStore {
 
         if let data = defaults.data(forKey: "purah.pods") {
             let restored = Self.decodeSavedPods(from: data)
+            if restored.droppedCount > 0 {
+                // Partial or total element decode failure: quarantine the raw
+                // payload before any subsequent save overwrites `purah.pods`,
+                // while keeping any entries that still decoded cleanly.
+                defaults.set(data, forKey: "purah.pods.corrupt")
+                DiagnosticLogger.shared.warn(
+                    "Workspace",
+                    "purah.pods dropped \(restored.droppedCount) undecodable entries; the original is kept under purah.pods.corrupt"
+                )
+            } else if restored.pods == nil {
+                // Undecodable, as opposed to an empty-but-valid list. Keep the
+                // bytes: the next save writes the default pods over this key,
+                // so one added field would otherwise erase a hand-sculpted
+                // layout with nothing left to recover from.
+                defaults.set(data, forKey: "purah.pods.corrupt")
+                DiagnosticLogger.shared.warn(
+                    "Workspace",
+                    "purah.pods could not be decoded; the original is kept under purah.pods.corrupt"
+                )
+            }
+
             if let savedPods = restored.pods, !savedPods.isEmpty {
                 var merged = savedPods
                 let savedIds = Set(savedPods.map(\.id))
@@ -68,25 +89,6 @@ extension PurahWorkspaceStore {
                 // duplicate traps the process on the next reflow.
                 var seenIds: Set<String> = []
                 self.pods = merged.filter { seenIds.insert($0.id).inserted }
-            } else if restored.pods == nil {
-                // Undecodable, as opposed to an empty-but-valid list. Keep the
-                // bytes: the next save writes the default pods over this key,
-                // so one added field would otherwise erase a hand-sculpted
-                // layout with nothing left to recover from.
-                defaults.set(data, forKey: "purah.pods.corrupt")
-                DiagnosticLogger.shared.warn(
-                    "Workspace",
-                    "purah.pods could not be decoded; the original is kept under purah.pods.corrupt"
-                )
-            } else if restored.droppedCount > 0 {
-                // Some entries still decode: the rest of the layout survives
-                // instead of being replaced by the defaults the next save
-                // would have written over it.
-                defaults.set(data, forKey: "purah.pods.corrupt")
-                DiagnosticLogger.shared.warn(
-                    "Workspace",
-                    "purah.pods dropped \(restored.droppedCount) undecodable entries; the original is kept under purah.pods.corrupt"
-                )
             }
         }
 
