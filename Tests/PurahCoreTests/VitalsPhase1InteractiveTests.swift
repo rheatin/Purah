@@ -391,7 +391,7 @@ struct VitalsPhase1UITests {
             if case .item(let item) = entry { return item }
             return nil
         }
-        #expect(pid1Items.count == 2)
+        #expect(pid1Items.map(\.id) == ["proc-copy-1", "proc-reveal-1", "handoff-send-to"])
         #expect(pid1Items.allSatisfy { !$0.isDestructive })
 
         let xcodeEntries = drawer.processRowContextMenuEntries(for: sample[1])
@@ -399,7 +399,13 @@ struct VitalsPhase1UITests {
             if case .item(let item) = entry { return item }
             return nil
         }
-        #expect(xcodeItems.count == 4)
+        #expect(xcodeItems.map(\.id) == [
+            "proc-copy-4210",
+            "proc-reveal-4210",
+            "handoff-send-to",
+            "proc-sigterm-4210",
+            "proc-sigkill-4210"
+        ])
         #expect(xcodeItems.last?.isDestructive == true)
     }
 
