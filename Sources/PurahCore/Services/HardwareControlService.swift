@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import os
+import PurahSMCProtocol
 import ServiceManagement
 @preconcurrency import XPC
 
@@ -89,8 +91,10 @@ public struct SMCHelperXPCTransport: Sendable {
         self.disconnect = disconnect
     }
 
-    public static func live() -> SMCHelperXPCTransport {
-        let client = LiveSMCHelperXPCClient()
+    public static func live(
+        replyTimeoutSeconds: TimeInterval = SMCHelperConstants.xpcReplyTimeoutSeconds
+    ) -> SMCHelperXPCTransport {
+        let client = LiveSMCHelperXPCClient(replyTimeoutSeconds: replyTimeoutSeconds)
         return SMCHelperXPCTransport(
             send: { command in
                 await client.send(command)
@@ -102,9 +106,42 @@ public struct SMCHelperXPCTransport: Sendable {
     }
 }
 
-private final class LiveSMCHelperXPCClient: @unchecked Sendable {
+private final class OnceContinuation<Value: Sendable>: Sendable {
+    private let state: OSAllocatedUnfairLock<CheckedContinuation<Value, Never>?>
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.state = OSAllocatedUnfairLock(initialState: continuation)
+    }
+
+    var isCompleted: Bool {
+        state.withLock { $0 == nil }
+    }
+
+    @discardableResult
+    func resume(returning value: Value) -> Bool {
+        let continuation = state.withLock { current -> CheckedContinuation<Value, Never>? in
+            let next = current
+            current = nil
+            return next
+        }
+        continuation?.resume(returning: value)
+        return continuation != nil
+    }
+}
+
+private struct CancelableDispatchWorkItem: @unchecked Sendable {
+    let item: DispatchWorkItem
+    func cancel() { item.cancel() }
+}
+
+final class LiveSMCHelperXPCClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.rheatin.purah.smc-helper.xpc-client")
+    private let replyTimeoutSeconds: TimeInterval
     private var connection: xpc_connection_t?
+
+    init(replyTimeoutSeconds: TimeInterval = SMCHelperConstants.xpcReplyTimeoutSeconds) {
+        self.replyTimeoutSeconds = max(replyTimeoutSeconds, 0.05)
+    }
 
     private func ensureConnection() -> xpc_connection_t {
         if let existing = connection {
@@ -117,7 +154,9 @@ private final class LiveSMCHelperXPCClient: @unchecked Sendable {
         )
         xpc_connection_set_event_handler(conn) { [weak self] event in
             if xpc_get_type(event) == XPC_TYPE_ERROR {
-                self?.connection = nil
+                if let self, let current = self.connection, current === conn {
+                    self.connection = nil
+                }
             }
         }
         xpc_connection_resume(conn)
@@ -126,34 +165,62 @@ private final class LiveSMCHelperXPCClient: @unchecked Sendable {
     }
 
     func send(_ command: SMCHelperCommand) async -> SMCHelperStatus? {
-        guard let encoded = try? JSONEncoder().encode(command) else { return nil }
+        guard let encoded = try? SMCHelperWireCodec.encodeCommand(command) else { return nil }
+        let timeout = replyTimeoutSeconds
         return await withCheckedContinuation { continuation in
+            let gate = OnceContinuation<SMCHelperStatus?>(continuation)
             queue.async { [weak self] in
                 guard let self else {
-                    continuation.resume(returning: nil)
+                    gate.resume(returning: nil)
                     return
                 }
                 let conn = self.ensureConnection()
                 let message = xpc_dictionary_create(nil, nil, 0)
                 encoded.withUnsafeBytes { rawBuffer in
                     if let base = rawBuffer.baseAddress {
-                        xpc_dictionary_set_data(message, "payload", base, rawBuffer.count)
+                        xpc_dictionary_set_data(
+                            message,
+                            SMCHelperConstants.xpcPayloadKey,
+                            base,
+                            rawBuffer.count
+                        )
                     }
                 }
-                xpc_connection_send_message_with_reply(conn, message, self.queue) { reply in
-                    if xpc_get_type(reply) == XPC_TYPE_ERROR {
+
+                let timeoutWorkItem = CancelableDispatchWorkItem(item: DispatchWorkItem { [weak self] in
+                    guard gate.resume(returning: nil) else { return }
+                    if let self, let current = self.connection, current === conn {
+                        xpc_connection_cancel(current)
                         self.connection = nil
-                        continuation.resume(returning: nil)
+                    } else {
+                        xpc_connection_cancel(conn)
+                    }
+                })
+                self.queue.asyncAfter(deadline: .now() + timeout, execute: timeoutWorkItem.item)
+
+                xpc_connection_send_message_with_reply(conn, message, self.queue) { [weak self] reply in
+                    timeoutWorkItem.cancel()
+                    if xpc_get_type(reply) == XPC_TYPE_ERROR {
+                        if let self, let current = self.connection, current === conn {
+                            self.connection = nil
+                        }
+                        gate.resume(returning: nil)
                         return
                     }
                     var length: Int = 0
-                    guard let bytes = xpc_dictionary_get_data(reply, "payload", &length), length > 0 else {
-                        continuation.resume(returning: nil)
+                    if let bytes = xpc_dictionary_get_data(reply, SMCHelperConstants.xpcPayloadKey, &length),
+                       length > 0 {
+                        let data = Data(bytes: bytes, count: length)
+                        let decoded = try? SMCHelperWireCodec.decodeStatus(from: data)
+                        gate.resume(returning: decoded)
                         return
                     }
-                    let data = Data(bytes: bytes, count: length)
-                    let decoded = try? JSONDecoder().decode(SMCHelperStatus.self, from: data)
-                    continuation.resume(returning: decoded)
+                    if let rawError = xpc_dictionary_get_string(reply, SMCHelperConstants.xpcErrorKey) {
+                        let message = String(cString: rawError)
+                        gate.resume(returning: SMCHelperStatus(isConnected: true, lastError: message))
+                        return
+                    }
+                    gate.resume(returning: nil)
                 }
             }
         }
@@ -181,6 +248,8 @@ public final class HardwareControlService {
     private let transport: SMCHelperXPCTransport
     private let hardwareChargeLimitReader: @Sendable () -> Int?
     private let chargeControlSupportReader: @Sendable () -> Bool
+    private let chargeControlCapabilityReader: @Sendable () -> SMCChargeControlCapability
+    private let replyTimeoutSeconds: TimeInterval
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var inFlightRefreshTask: Task<SMCHelperStatus, Never>?
     @ObservationIgnored private var hasDisarmedUnsupportedChargeMode = false
@@ -193,6 +262,14 @@ public final class HardwareControlService {
         chargeControlSupportReader() && (status.isConnected ? status.supportedChargeControl : true)
     }
 
+    public var chargeControlCapability: SMCChargeControlCapability {
+        guard supportsChargeControl else { return .unsupported }
+        if status.isConnected {
+            return status.chargeControlCapability
+        }
+        return chargeControlCapabilityReader()
+    }
+
     public init(
         daemonController: SMCDaemonController = .live,
         transport: SMCHelperXPCTransport = .live(),
@@ -201,12 +278,18 @@ public final class HardwareControlService {
         },
         chargeControlSupportReader: @escaping @Sendable () -> Bool = {
             HardwareSMCReader.supportsWritableChargeControl()
-        }
+        },
+        chargeControlCapabilityReader: @escaping @Sendable () -> SMCChargeControlCapability = {
+            HardwareSMCReader.chargeControlCapability()
+        },
+        replyTimeoutSeconds: TimeInterval = SMCHelperConstants.xpcReplyTimeoutSeconds
     ) {
         self.daemonController = daemonController
         self.transport = transport
         self.hardwareChargeLimitReader = hardwareChargeLimitReader
         self.chargeControlSupportReader = chargeControlSupportReader
+        self.chargeControlCapabilityReader = chargeControlCapabilityReader
+        self.replyTimeoutSeconds = max(replyTimeoutSeconds, 0.01)
         self.registrationStatus = daemonController.status()
         if self.registrationStatus == .enabled {
             Task { [weak self] in
@@ -216,8 +299,24 @@ public final class HardwareControlService {
     }
 
     public func effectiveChargeMode(fallbackHardwareLimit: Int? = nil) -> SMCChargeControlMode {
-        if status.isConnected && status.chargeMode != .systemDefault {
-            return status.chargeMode
+        if status.isConnected {
+            if status.chargeControlCapability == .fixed80PercentOnly {
+                let hwLimit = status.activeHardwareLimitPercent
+                    ?? fallbackHardwareLimit
+                    ?? hardwareChargeLimitReader()
+                if let hwLimit {
+                    return hwLimit == SMCHelperConstants.chwaFixedLimitPercent
+                        ? .chargeLimit(percent: SMCHelperConstants.chwaFixedLimitPercent)
+                        : .systemDefault
+                }
+                if case .chargeLimit = status.chargeMode {
+                    return .chargeLimit(percent: SMCHelperConstants.chwaFixedLimitPercent)
+                }
+                return .systemDefault
+            }
+            if status.chargeMode != .systemDefault {
+                return status.chargeMode
+            }
         }
         let hwLimit = status.activeHardwareLimitPercent
             ?? fallbackHardwareLimit
@@ -279,7 +378,7 @@ public final class HardwareControlService {
     public func uninstallHelper() async -> Bool {
         stopHeartbeat()
         if registrationStatus == .enabled {
-            _ = await transport.send(.restoreAllDefaults)
+            _ = await sendWithTimeout(.restoreAllDefaults)
         }
         transport.disconnect()
         do {
@@ -345,10 +444,50 @@ public final class HardwareControlService {
         return await send(.restoreAllDefaults)
     }
 
+    private func sendWithTimeout(_ command: SMCHelperCommand) async -> (reply: SMCHelperStatus?, timedOut: Bool) {
+        let transport = self.transport
+        let timeoutSeconds = self.replyTimeoutSeconds
+        return await withCheckedContinuation { continuation in
+            let gate = OnceContinuation<(reply: SMCHelperStatus?, timedOut: Bool)>(continuation)
+            let timerBox = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+            let operationTask = Task {
+                let result = await transport.send(command)
+                let timer = timerBox.withLock { current -> Task<Void, Never>? in
+                    let t = current
+                    current = nil
+                    return t
+                }
+                timer?.cancel()
+                gate.resume(returning: (result, false))
+            }
+
+            let timerTask = Task {
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+                guard !Task.isCancelled else { return }
+                if gate.resume(returning: (nil, true)) {
+                    operationTask.cancel()
+                    transport.disconnect()
+                }
+            }
+
+            timerBox.withLock { current in
+                if gate.isCompleted {
+                    timerTask.cancel()
+                } else {
+                    current = timerTask
+                }
+            }
+        }
+    }
+
     private func send(_ command: SMCHelperCommand) async -> SMCHelperStatus {
-        guard var reply = await transport.send(command) else {
+        let outcome = await sendWithTimeout(command)
+        guard var reply = outcome.reply else {
             status.isConnected = false
-            status.lastError = "Unable to reach PurahSMCHelper daemon."
+            status.lastError = outcome.timedOut
+                ? "PurahSMCHelper daemon timed out waiting for XPC reply."
+                : "Unable to reach PurahSMCHelper daemon."
             return status
         }
 
@@ -359,7 +498,8 @@ public final class HardwareControlService {
            command != .setChargeMode(.systemDefault),
            command != .restoreAllDefaults {
             hasDisarmedUnsupportedChargeMode = true
-            if let disarmedReply = await transport.send(.setChargeMode(.systemDefault)) {
+            let disarmOutcome = await sendWithTimeout(.setChargeMode(.systemDefault))
+            if let disarmedReply = disarmOutcome.reply {
                 reply = disarmedReply
             }
         }
