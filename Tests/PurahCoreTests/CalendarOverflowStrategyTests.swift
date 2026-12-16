@@ -46,7 +46,7 @@ struct CalendarOverflowStrategyTests {
         state.overflowStrategy = .continuousStream
         state.isDecomposed = false
         let plugin = CalendarPlugin(state: state)
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendaroverflowstrategytests")
         store.resetMajorGroups(for: .right)
 
         #expect(plugin.isDecomposed(store: store) == false)
@@ -82,7 +82,7 @@ struct CalendarOverflowStrategyTests {
         }
         state.events = testEvents
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendaroverflowstrategytests")
         store._calendarEvents = []
         let calPod = store.pods.first(where: { $0.id == "calendar" })!
         let plugin = CalendarPlugin(state: state)
@@ -114,7 +114,7 @@ struct CalendarOverflowStrategyTests {
     @Test("TodoPlugin smart fold more_items support")
     @MainActor
     func testTodoPluginSmartFoldMoreItemsSupport() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendaroverflowstrategytests")
         let plugin = TodoPlugin()
         #expect(plugin.ownsSubItemId("todo_more_items", store: store) == true)
 
@@ -145,7 +145,7 @@ struct CalendarOverflowStrategyTests {
     @MainActor
     func testCalendarPluginSettingsView() {
         let state = CalendarPluginState(storage: ScopedPluginStorage(pluginId: "cal_isolated_\(UUID().uuidString)"))
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendaroverflowstrategytests")
         let view = CalendarPluginSettingsView(state: state, store: store)
         #expect(view.state.overflowStrategy == .continuousStream)
     }
@@ -274,7 +274,7 @@ struct CalendarOverflowStrategyTests {
 
         state.events = [pastEvent, ongoingEvent, imminentEvent]
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendaroverflowstrategytests")
         store._calendarEvents = []
         let calPod = store.pods.first(where: { $0.id == "calendar" })!
         let plugin = CalendarPlugin(state: state)
@@ -312,7 +312,7 @@ struct CalendarOverflowStrategyTests {
     @Test("PurahWorkspaceStore calendarAlertLeadTime persists and defaults to fifteenMinutes")
     @MainActor
     func testStoreCalendarAlertLeadTime() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendaroverflowstrategytests")
         #expect(store.calendarAlertLeadTime == .fifteenMinutes)
         store.calendarAlertLeadTime = .thirtyMinutes
         #expect(store.calendarAlertLeadTime == .thirtyMinutes)

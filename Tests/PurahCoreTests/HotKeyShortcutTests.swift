@@ -23,7 +23,7 @@ struct HotKeyShortcutTests {
     @Test("WorkspaceStore toggles freeze state and persists")
     @MainActor
     func testWorkspaceStoreFreezeToggle() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("hotkey_freeze")
         #expect(store.isRailsFrozen == false)
         store.toggleFreezeRails()
         #expect(store.isRailsFrozen == true)
@@ -34,12 +34,13 @@ struct HotKeyShortcutTests {
     @Test("HotKeyShortcut persistence in PurahWorkspaceStore")
     @MainActor
     func testHotKeyPersistence() {
-        let store = PurahWorkspaceStore()
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("hotkey_persistence"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         let custom = HotKeyShortcut(keyCode: 9, modifiers: 0x0100) // ⌘V
         store.hotKeyShortcut = custom
         store.savePersistentState()
 
-        let store2 = PurahWorkspaceStore()
+        let store2 = PurahWorkspaceStore(userDefaults: defaults)
         store2.loadPersistentState()
         #expect(store2.hotKeyShortcut == custom)
 
@@ -51,14 +52,15 @@ struct HotKeyShortcutTests {
     @Test("Sculptor HotKeyShortcut persistence in PurahWorkspaceStore")
     @MainActor
     func testSculptorHotKeyPersistence() {
-        let store = PurahWorkspaceStore()
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("sculptor_hotkey_persistence"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         #expect(store.sculptorHotKeyShortcut == .defaultSculptorShortcut)
 
         let custom = HotKeyShortcut(keyCode: 12, modifiers: 0x1000 | 0x0100) // ⌃⌘Q
         store.sculptorHotKeyShortcut = custom
         store.savePersistentState()
 
-        let store2 = PurahWorkspaceStore()
+        let store2 = PurahWorkspaceStore(userDefaults: defaults)
         store2.loadPersistentState()
         #expect(store2.sculptorHotKeyShortcut == custom)
 

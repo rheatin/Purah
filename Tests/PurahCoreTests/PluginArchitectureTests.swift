@@ -71,7 +71,7 @@ struct PluginArchitectureTests {
     func testDefaultContextMenuHasNoDuplicatePin() throws {
         let registry = PluginRegistry.shared
         let plugin = try #require(registry.plugin(for: "vitals"))
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let pod = store.pods.first { $0.id == "vitals" } ?? store.pods[0]
         let context = PurahPluginContext(
             pod: pod,
@@ -128,7 +128,7 @@ struct PluginArchitectureTests {
             }
         }
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let registry = PluginRegistry.shared
         let mockPlugin = MockCustomPlugin()
 
@@ -143,7 +143,7 @@ struct PluginArchitectureTests {
 
     @Test("PurahPluginContext passes layout geometry, state, and actions properly")
     func testPluginContextInteraction() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let pod = SlotPod(
             id: "test-pod",
             name: "Test Pod",
@@ -281,7 +281,7 @@ struct PluginArchitectureTests {
 
     @Test("PurahPluginContext supports sub-item pinning, expand/dismiss, alert ack, and layout refresh")
     func testPluginContextSubItemCapabilities() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let pod = SlotPod(
             id: "calendar",
             name: "Calendar",
@@ -344,7 +344,7 @@ struct PluginArchitectureTests {
 
     @Test("Built-in plugins makeRailBarView and makeDrawerView produce non-nil AnyViews")
     func testBuiltInPluginViews() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let registry = PluginRegistry.shared
 
         for plugin in registry.allPlugins {
@@ -384,7 +384,7 @@ struct PluginArchitectureTests {
 
     @Test("Plugins implement makeSteppedDrawerView for decomposed sub-items with generic fallback")
     func testSteppedDrawerViews() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let vitalsPlugin = HardwareVitalsPlugin()
         let scriptsPlugin = ScriptRunwayPlugin()
         let todoPlugin = TodoPlugin()
@@ -442,7 +442,7 @@ struct PluginArchitectureTests {
 
     @Test("Plugin capability models and default protocol extensions")
     func testPluginCapabilities() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let vitalsPlugin = HardwareVitalsPlugin()
         let scriptsPlugin = ScriptRunwayPlugin()
         let todoPlugin = TodoPlugin()
@@ -538,7 +538,7 @@ struct PluginArchitectureTests {
             func makeDrawerView(context: PurahPluginContext) -> AnyView { AnyView(EmptyView()) }
         }
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let plugin = DynamicPodPlugin()
         let dynamicPod = SlotPod(
             id: "com.test.dynamic-pod",
@@ -563,7 +563,7 @@ struct PluginArchitectureTests {
     @Test("Autonomous adaptive drawer width resolution across built-in plugins with base fallback")
     @MainActor
     func testAutonomousAdaptiveDrawerWidth() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
 
         let music = MusicPlugin()
         let shelf = DropShelfPlugin()
@@ -833,7 +833,7 @@ struct PluginArchitectureTests {
         #expect(musicState.track.playbackProgress == unboundProgress)
 
         // Test togglePlayPause with store synchronization (avoid double-toggle)
-        let testMusicStore = PurahWorkspaceStore()
+        let testMusicStore = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         testMusicStore._musicTrack = MusicTrackInfo(title: "Song B", artist: "Artist C", isPlaying: false)
         musicState.togglePlayPause(store: testMusicStore)
         #expect(testMusicStore._musicTrack.isPlaying == true)
@@ -882,7 +882,7 @@ struct PluginArchitectureTests {
     @Test("Drawer views instantiate seamlessly with both state container and legacy store initializers")
     @MainActor
     func testDrawerPanelsAcceptStateContainers() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
 
         let calState = CalendarPluginState(storage: ScopedPluginStorage(pluginId: "cal_isolated_\(UUID().uuidString)"))
         let calDrawerWithState = CalendarDrawerView(state: calState, store: store)
@@ -1127,7 +1127,7 @@ struct PluginArchitectureTests {
     @Test("PluginMarketplaceView instantiates and PreferencesView selects marketplace")
     @MainActor
     func testPluginMarketplaceViewInstantiation() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let marketView = PluginMarketplaceView(store: store)
         #expect(marketView.marketManager.availableCatalog.count >= 8)
 
@@ -1295,7 +1295,7 @@ struct PluginArchitectureTests {
 
     @Test("Todo capability provider bounds minimum height dynamically by todoMaxRailTasks and compact chip height")
     func testTodoCapabilityProviderDynamicHeight() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         store.splitPodFromMajorGroup(id: "todo")
         store.todoMaxRailTasks = 5
         let minH = store.minimumDrawerHeight(for: "todo")
@@ -1310,7 +1310,7 @@ struct PluginArchitectureTests {
 
     @Test("Dynamic Plugin Loader loads compiled example dynamic library and integrates seamlessly")
     func testPluginDynamicLoaderWithExamplePlugin() throws {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -1410,7 +1410,7 @@ struct PluginArchitectureTests {
             #expect(otherStorage.string(forKey: testKey) == nil, "Plugin storage must be strictly isolated")
 
             // 3. View decoupling: makeRailBarView and makeDrawerView produce valid AnyViews without crashing
-            let dummyStore = PurahWorkspaceStore()
+            let dummyStore = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
             let dummyPod = manifest.makeDefaultSlotPod()
             let context = PurahPluginContext(
                 pod: dummyPod,
@@ -1477,7 +1477,7 @@ struct PluginArchitectureTests {
             }
         }
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let registry = PluginRegistry.shared
         let spy = LifecycleSpyPlugin()
 
@@ -1513,7 +1513,7 @@ struct PluginArchitectureTests {
 
     @Test("Preferred drawer height autonomously delegates to capability providers")
     func testPreferredDrawerHeightDelegation() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
 
         #expect(store.preferredDrawerHeight(for: "notes") == 280.0)
         #expect(store.preferredDrawerHeight(for: "terminal") == 280.0)
@@ -1540,7 +1540,7 @@ struct PluginArchitectureTests {
         #expect(notes.usesAdaptiveTelemetryColor == false)
 
         let calendar = CalendarPlugin()
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let pod = store.pods.first(where: { $0.id == "calendar" })!
         let context = PurahPluginContext(
             pod: pod,
@@ -1562,7 +1562,7 @@ struct PluginArchitectureTests {
 
     @Test("PurahABIContextPayload serialization and Host Action bridge routing")
     func testPurahABIContextPayloadAndHostActionBridge() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         PluginDynamicLoader.shared.markLoadedForTesting(id: "com.test.sdk")
         PluginDynamicLoader.shared.registerStore(store, for: "com.test.sdk")
 
@@ -1699,7 +1699,7 @@ struct PluginArchitectureTests {
     /// a system sheet would be the first anyone heard of it.
     @Test("requestCapability refuses what the manifest did not declare")
     func testRequestCapabilityUndeclared() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginarchitecturetests")
         let pod = SlotPod(
             id: "test-pod",
             name: "Test Pod",

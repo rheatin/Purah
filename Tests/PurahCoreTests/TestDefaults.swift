@@ -1,5 +1,6 @@
 import Foundation
 import os
+@testable import PurahCore
 
 /// Throwaway `UserDefaults` domains for tests, named so a run reuses the same
 /// small set of domains instead of minting a fresh one per call.
@@ -45,5 +46,19 @@ enum TestDefaults {
             _ = defaults.synchronize()
         }
         return defaults
+    }
+
+    /// Creates an isolated `PurahWorkspaceStore` backed by a fresh `TestDefaults`
+    /// domain so tests never read or mutate `UserDefaults.standard`.
+    @MainActor
+    static func makeWorkspaceStore(_ prefix: String = "workspace") -> PurahWorkspaceStore {
+        PurahWorkspaceStore(userDefaults: make(uniqueName(prefix)))
+    }
+
+    /// Creates an isolated `LocalizationManager` backed by a fresh `TestDefaults`
+    /// domain so tests never read or mutate `UserDefaults.standard`.
+    @MainActor
+    static func makeLocalizationManager(_ prefix: String = "localization") -> LocalizationManager {
+        LocalizationManager(userDefaults: make(uniqueName(prefix)))
     }
 }

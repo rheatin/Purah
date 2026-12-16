@@ -137,7 +137,7 @@ struct AdaptiveTierAndGaugeTests {
     @Test("Every registered plugin declares a real min → preferred range")
     func testEveryPluginHasAdaptiveRange() throws {
         let registry = PluginRegistry.shared
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("adaptivetierandgaugetests")
         let plugins = registry.allPlugins
         var checked = 0
 
@@ -171,7 +171,7 @@ struct AdaptiveTierAndGaugeTests {
 
     @Test("Vitals composite drawer can reach every one of its tiers")
     func testVitalsTiersAreReachable() throws {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("adaptivetierandgaugetests")
         store._isVitalsDecomposed = false
         let plugin = try #require(PluginRegistry.shared.plugin(for: "vitals") as? HardwareVitalsPlugin)
         store.registerCapabilityProvider(plugin)

@@ -571,7 +571,16 @@ struct VitalsAndScriptTests {
         let elapsed = Date().timeIntervalSince(started)
 
         #expect(!result.success)
-        #expect(result.message == String(format: "runway.timeoutNotice".localized, 1))
+        let validTimeoutNotices = Set(
+            AppLanguage.allCases
+                .filter { $0 != .system }
+                .map { lang -> String in
+                    let loc = TestDefaults.makeLocalizationManager("runway_timeout_notice")
+                    loc.currentLanguage = lang
+                    return String(format: loc.localized("runway.timeoutNotice"), 1)
+                }
+        )
+        #expect(validTimeoutNotices.contains(result.message), "Unexpected timeout notice: \(result.message)")
         #expect(elapsed < 4, "A 1-second limit must stop long before the 5-second command ends")
         #expect(!service.isRunning)
         #expect(service.lastOutput == result.message)
@@ -694,7 +703,8 @@ struct VitalsAndScriptTests {
     @Test("Vitals metric decomposition settings and sub-metric models")
     @MainActor
     func testVitalsMetricDecompositionSettings() {
-        let store = PurahWorkspaceStore()
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("vitals_decomp"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         #expect(VitalsMetricType.allCases.count == 6)
         #expect(VitalsMetricType.cpu.displayName == "CPU Load")
 
@@ -702,7 +712,7 @@ struct VitalsAndScriptTests {
         store._vitalsEnabledMetrics = [.cpu, .ram]
         store.savePersistentState()
 
-        let reloaded = PurahWorkspaceStore()
+        let reloaded = PurahWorkspaceStore(userDefaults: defaults)
         #expect(reloaded._isVitalsDecomposed == true)
         #expect(reloaded._vitalsEnabledMetrics.contains(.cpu))
         #expect(reloaded._vitalsEnabledMetrics.contains(.ram))
@@ -715,7 +725,8 @@ struct VitalsAndScriptTests {
 
     @Test("PurahWorkspaceStore scripts decomposition state and dynamic height")
     func testScriptsDecompositionState() {
-        let store = PurahWorkspaceStore()
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("scripts_decomp"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         store.splitPodFromMajorGroup(id: "scripts")
         store._isScriptsDecomposed = true
         store._scriptsEnabledActionIds = ["a1", "a2", "a3"]
@@ -727,7 +738,7 @@ struct VitalsAndScriptTests {
 
         // Test persistence roundtrip
         store.savePersistentState()
-        let reloaded = PurahWorkspaceStore()
+        let reloaded = PurahWorkspaceStore(userDefaults: defaults)
         reloaded.splitPodFromMajorGroup(id: "scripts")
         #expect(reloaded._isScriptsDecomposed == true)
         #expect(reloaded._scriptsEnabledActionIds == ["a1", "a2", "a3"])
@@ -747,12 +758,13 @@ struct VitalsAndScriptTests {
         #expect(thresholds.ramDanger == 0.85)
 
         thresholds.cpuWarning = 0.60
-        let store = PurahWorkspaceStore()
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("vitals_thresholds"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         store._vitalsThresholds = thresholds
         store.savePersistentState()
         #expect(store._vitalsThresholds.cpuWarning == 0.60)
 
-        let reloaded = PurahWorkspaceStore()
+        let reloaded = PurahWorkspaceStore(userDefaults: defaults)
         #expect(reloaded._vitalsThresholds.cpuWarning == 0.60)
 
         // Reset
@@ -861,7 +873,7 @@ struct VitalsAndScriptTests {
 
     @Test("ThemePalette podColor for vitals ignores static custom color and uses dynamic resolution")
     func testVitalsIgnoresStaticCustomColor() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("vitalsandscripttests")
         store.setPodColorHex(podId: "vitals", hex: "#FF0000") // Red hex
         let palette = ThemePalette.palette(for: .native)
 
@@ -880,7 +892,7 @@ struct VitalsAndScriptTests {
 
     @Test("ScriptItemDrawerView initializes with valid co-planar height and 3-row layout properties")
     func testScriptItemDrawerView() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("vitalsandscripttests")
         let action = ScriptActionItem(
             id: "test-script",
             name: "Purge Inactive Memory",
@@ -922,7 +934,7 @@ struct VitalsAndScriptTests {
 
     @Test("Decomposed script rail chips enforce minimum 56pt height per action")
     func testDecomposedScriptsHeightCalculation() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("vitalsandscripttests")
         store.splitPodFromMajorGroup(id: "scripts")
         store._isScriptsDecomposed = true
 
@@ -1059,7 +1071,8 @@ struct VitalsAndScriptTests {
 
     @Test("ScriptsPluginSettingsView initialization, decomposition toggle, multi-select minimum guard, and in-place action editing")
     func testScriptsPluginSettingsView() {
-        let store = PurahWorkspaceStore()
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("scripts_settings_view"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
         let runway = ScriptRunwayService.shared
 
         // Ensure actions exist
@@ -1075,7 +1088,7 @@ struct VitalsAndScriptTests {
         store.savePersistentState()
         #expect(store._isScriptsDecomposed == true)
 
-        let reloaded = PurahWorkspaceStore()
+        let reloaded = PurahWorkspaceStore(userDefaults: defaults)
         #expect(reloaded._isScriptsDecomposed == true)
 
         // Test scriptsEnabledActionIds multi-select behavior
@@ -1126,7 +1139,8 @@ struct VitalsAndScriptTests {
 
     @Test("VitalsPluginSettingsView initialization, all 7 metric types, threshold sliders, and reset to defaults")
     func testVitalsPluginSettingsView() {
-        let store = PurahWorkspaceStore()
+        let defaults = TestDefaults.make(TestDefaults.uniqueName("vitals_settings_view"))
+        let store = PurahWorkspaceStore(userDefaults: defaults)
 
         // Verify settings view instantiates and renders body
         let settingsView = VitalsPluginSettingsView(store: store)
@@ -1157,7 +1171,7 @@ struct VitalsAndScriptTests {
         store._vitalsThresholds = custom
         store.savePersistentState()
 
-        let reloaded = PurahWorkspaceStore()
+        let reloaded = PurahWorkspaceStore(userDefaults: defaults)
         #expect(reloaded._vitalsThresholds.cpuWarning == 0.65)
         #expect(reloaded._vitalsThresholds.cpuDanger == 0.90)
         #expect(reloaded._vitalsThresholds.gpuWarning == 0.55)
@@ -1172,7 +1186,7 @@ struct VitalsAndScriptTests {
         store._vitalsThresholds = VitalsColorThresholds()
         store.savePersistentState()
 
-        let resetReloaded = PurahWorkspaceStore()
+        let resetReloaded = PurahWorkspaceStore(userDefaults: defaults)
         #expect(resetReloaded._vitalsThresholds.cpuWarning == 0.50)
         #expect(resetReloaded._vitalsThresholds.cpuDanger == 0.80)
         #expect(resetReloaded._vitalsThresholds.batteryLow == 0.20)
@@ -1251,7 +1265,7 @@ struct VitalsAndScriptTests {
         #expect(!bat.source.isEmpty)
 
         // 4. HardwareVitalsDrawerView and VitalsFocusedColumnBand across all height tiers
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("vitalsandscripttests")
         let vitalsPluginState = (PluginRegistry.shared.plugin(for: "vitals") as? HardwareVitalsPlugin)?.state ?? VitalsPluginState()
 
         let compositeDrawer = HardwareVitalsDrawerView(state: vitalsPluginState, store: store)

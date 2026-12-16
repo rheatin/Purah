@@ -426,7 +426,7 @@ struct OnboardingAndLaunchAtLoginTests {
 
     @Test("EdgeMouseMonitor responds to live edge hover during onboarding rehearsals (Step 5 & Step 6)")
     func testEdgeMouseMonitorDuringOnboardingRehearsals() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahconfigbackuptests")
         store.startInteractiveOnboarding(clearAllPods: false)
         #expect(store.isOnboardingGuideActive == true)
         #expect(store.isLiveRailEditingMode == true)
@@ -461,7 +461,7 @@ struct OnboardingAndLaunchAtLoginTests {
 
     @Test("Non-destructive onboarding preserves user's mounted pods when navigating to Step 5 breathingDemo")
     func testOnboardingPreservesUserPodsInBreathingDemo() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahconfigbackuptests")
         store.startInteractiveOnboarding(clearAllPods: true)
 
         // User mounts custom pods in Step 1
@@ -484,7 +484,7 @@ struct OnboardingAndLaunchAtLoginTests {
 
     @Test("toggleTemporaryBreathingSandbox snapshots user pods and restores exact layout")
     func testTemporaryBreathingSandboxSnapshotAndRestore() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahconfigbackuptests")
         store.startInteractiveOnboarding(clearAllPods: true)
 
         store.mountPod(id: "terminal", to: .left)
@@ -524,7 +524,7 @@ struct OnboardingAndLaunchAtLoginTests {
 
     @Test("isGateTelemetryTrackingEnabled evaluates onboarding calibration and interaction settings telemetry")
     func testGateTelemetryTrackingEvaluation() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahconfigbackuptests")
         store.isOnboardingGuideActive = false
         store.isInteractionSettingsTelemetryActive = false
         #expect(store.isGateTelemetryTrackingEnabled == false)

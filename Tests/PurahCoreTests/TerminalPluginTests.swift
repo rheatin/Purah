@@ -143,7 +143,7 @@ struct TerminalPluginTests {
         #expect(plugin.manifest.ergonomicWeight == 35.0)
         #expect(plugin.manifest.minLengthRatio == 0.20)
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("terminalplugintests")
         #expect(plugin.minimumDrawerHeight(store: store) == 120.0)
         #expect(store.minimumDrawerHeight(for: "terminal") == 120.0)
 
@@ -273,7 +273,7 @@ struct TerminalPluginTests {
 
     @Test("PersistentTerminalDrawerView instantiates and binds to store")
     func testTerminalDrawerViewInstantiation() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("terminalplugintests")
         let view = PersistentTerminalDrawerView(store: store)
         _ = view.body
     }
@@ -292,7 +292,7 @@ struct TerminalPluginTests {
     @Test("Terminal drawer frame spans full 520pt width within 580pt canvas ensuring far-edge controls hit-test successfully")
     @MainActor
     func testTerminalDrawerCardFrameSpansFullWidth() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("terminalplugintests")
         let termPod = SlotPod(
             id: "terminal",
             name: "Terminal",
@@ -593,7 +593,7 @@ struct TerminalPluginTests {
         #expect(matchaMatches.count == 1)
         #expect(matchaMatches.first?.title == "Grocery List")
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("terminalplugintests")
         #expect(store.preferredDrawerHeight(for: "music") == 295.0)
 
         let rawLrc = "[00:05.00] First line\n[00:12.00] Second active line\n[00:20.00] Third line"

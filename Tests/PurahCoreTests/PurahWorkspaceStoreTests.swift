@@ -334,7 +334,7 @@ struct PurahWorkspaceStoreTests {
 
     @Test("SystemCalendarSyncService and SystemRemindersSyncService bind store weakly")
     func testSyncServiceStoreBinding() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahworkspacestoretests")
         SystemCalendarSyncService.shared.boundStore = store
         #expect(SystemCalendarSyncService.shared.boundStore === store)
 
@@ -381,7 +381,7 @@ struct PurahWorkspaceStoreTests {
             }
         }
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahworkspacestoretests")
         let customPod = SlotPod(
             id: "test.custom.pod",
             name: "Custom Testing Pod",
@@ -430,7 +430,7 @@ struct PurahWorkspaceStoreTests {
 
     @Test("defaultColorHex resolves from SlotPod and defaults to cyan without hardcoded switch")
     func testGenericDefaultColorHex() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahworkspacestoretests")
 
         #expect(store.defaultColorHex(for: "calendar") == "#FF5A60")
         #expect(store.defaultColorHex(for: "todo") == "#FF9E0A")
@@ -459,7 +459,7 @@ struct PurahWorkspaceStoreTests {
 
     @Test("togglePodEnabled triggers onPodEnabledChanged and triggers window rebuild")
     func testTogglePodEnabledLifecycleAndServices() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("purahworkspacestoretests")
         var changedId: String?
         var changedState: Bool?
         var rebuildTriggered = false

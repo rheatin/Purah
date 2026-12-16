@@ -1041,7 +1041,7 @@ struct QuickNotesTests {
 
         // 5. Batch export to destination folder copies files and removes non-starred items while preserving starred item2
         let destFolder = tempDir.appendingPathComponent("ExportedFolder", isDirectory: true)
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("quicknotestests")
         state.updateMarqueeSelection(intersectingIds: ["f1", "f2", "f3"])
         let exported = DropShelfDrawerView.exportFiles(
             state.filesForBatchExport(),

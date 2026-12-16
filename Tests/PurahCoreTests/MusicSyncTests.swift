@@ -11,7 +11,7 @@ import AppKit
 struct MusicSyncTests {
     @Test("Processes Music.app notification userInfo correctly")
     func testNotificationParsing() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         let userInfo: [String: Any] = [
@@ -37,7 +37,7 @@ struct MusicSyncTests {
 
     @Test("Fresh install starts with empty track, not sample placeholder")
     func testFreshInstallHasEmptyTrack() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         #expect(store._musicTrack.title.isEmpty)
         #expect(store._musicTrack.artist.isEmpty)
         #expect(store._musicTrack.isPlaying == false)
@@ -63,7 +63,7 @@ struct MusicSyncTests {
 
     @Test("Toggles play pause in-memory fallback")
     func testPlayPauseFallback() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
         let originalState = store._musicTrack.isPlaying
 
@@ -130,7 +130,7 @@ struct MusicSyncTests {
 
     @Test("Pausing music preserves elapsed playback position without resetting or scrambling")
     func testPlayPausePreservesElapsedTime() async throws {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         // 1. Simulate track playing from 20 seconds ago starting at position 40.0s
@@ -172,7 +172,7 @@ struct MusicSyncTests {
 
     @Test("Pause notification with missing or zero position does not wipe out current playback position")
     func testPauseNotificationRetainsCurrentPosition() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         // Simulate active track at 88 seconds
@@ -224,7 +224,7 @@ struct MusicSyncTests {
 
     @Test("Processes MediaRemote multimedia dictionary correctly for system-wide players")
     func testProcessMediaRemoteData() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         let dummyArtwork = "test-art-bytes".data(using: .utf8)
@@ -270,7 +270,7 @@ struct MusicSyncTests {
 
     @Test("Preserves lyrics and syncedLyrics across 2s heartbeat updates in MediaRemote, Apple Music, and Spotify")
     func testLyricsPreservedAcrossHeartbeatUpdates() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService.shared
         let state = MusicPluginState(storage: ScopedPluginStorage(pluginId: "music_test_\(UUID().uuidString)"))
         state.mount(store: store)
@@ -374,7 +374,7 @@ struct MusicSyncTests {
         #expect(defaultMidnight.lyrics != nil)
         #expect(defaultMidnight.syncedLyrics != nil)
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let state = MusicPluginState(storage: ScopedPluginStorage(pluginId: "music_flat_test_\(UUID().uuidString)"))
         let ultraFlatHosting = NSHostingView(
             rootView: MusicDrawerView(state: state, store: store)
@@ -421,7 +421,7 @@ struct MusicSyncTests {
 
     @Test("A heartbeat that reports the same paused track does not replace it")
     func testUnchangedHeartbeatLeavesTrackAlone() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
         let dict: [String: Any] = [
             "kMRMediaRemoteNowPlayingInfoTitle": "Quiet Hours",
@@ -582,7 +582,7 @@ struct MusicSyncTests {
         let defaults = TestDefaults.make(suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let state = MusicPluginState(
             storage: ScopedPluginStorage(pluginId: "music", defaults: defaults)
         )
@@ -650,7 +650,7 @@ struct MusicSyncTests {
 
     @Test("processMediaRemoteData resolves client bundle ID and display name for Chrome, Spotify, and accessory apps")
     func testMediaRemoteClientBundleResolution() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         let neiroDict: [String: Any] = [
@@ -685,7 +685,7 @@ struct MusicSyncTests {
 
     @Test("Paused background player notification does not hijack an actively playing third-party media session")
     func testPausedBackgroundPlayerDoesNotHijackActiveSession() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         // Active playback in Chrome
@@ -738,7 +738,7 @@ struct MusicSyncTests {
 
     @Test("Closed player (Apple Music or Neiro) never fakes playback, progress advancement, or seek")
     func testClosedPlayerNeverFakesPlaybackOrSeek() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         store._musicTrack = MusicTrackInfo(
@@ -788,7 +788,7 @@ struct MusicSyncTests {
 
     @Test("Quitting source player preserves its bundle ID so clicking album cover re-opens that exact player instead of Apple Music")
     func testClosedPlayerArtworkJumpPreservesOriginalApp() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicsynctests")
         let service = SystemMusicSyncService()
 
         // 1. Neiro is playing a song

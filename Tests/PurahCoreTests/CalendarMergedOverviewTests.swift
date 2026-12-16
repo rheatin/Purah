@@ -68,7 +68,7 @@ struct CalendarMergedOverviewTests {
         // existential calls statically dispatched to `nil` and +N drawers
         // fell back to the generic chip. The requirement must win.
         let plugin: any PurahPodPlugin = CalendarPlugin()
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendarmergedoverviewtests")
         let context = PurahPluginContext(
             pod: store.pods.first(where: { $0.id == "calendar" })!,
             edge: .right,

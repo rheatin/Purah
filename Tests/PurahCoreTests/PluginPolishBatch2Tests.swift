@@ -159,7 +159,7 @@ struct PluginPolishBatch2Tests {
     @Test("CalendarPlugin and TodoPlugin handle more_items in ownsSubItemId and makeSteppedDrawerView")
     @MainActor
     func testMoreItemsSteppedDrawerSupport() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginpolishbatch2tests")
 
         // 1. Calendar Plugin
         let calPlugin = CalendarPlugin()
@@ -215,7 +215,7 @@ struct PluginPolishBatch2Tests {
     @Test("TodoPluginState and CalendarPluginState trigger layout invalidation and window rebuild on mutations")
     @MainActor
     func testLiveLayoutRecalculationOnItemChanges() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("pluginpolishbatch2tests")
         var rebuildCount = 0
         store.onWindowsRebuildNeeded = {
             rebuildCount += 1

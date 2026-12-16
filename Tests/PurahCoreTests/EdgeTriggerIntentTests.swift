@@ -45,7 +45,7 @@ struct EdgeTriggerIntentTests {
     @Test("Edge push force breakthrough triggers drawer immediately without dwell delay")
     @MainActor
     func testPushForceBreakthroughImmediateTrigger() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .pushForce // Mutually exclusive Push Force mode
@@ -78,7 +78,7 @@ struct EdgeTriggerIntentTests {
     @Test("Hover Dwell mode does not trigger on push force without dwelling")
     @MainActor
     func testHoverDwellModeIgnoresPushForce() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell // Mutually exclusive Hover Dwell mode
@@ -105,7 +105,7 @@ struct EdgeTriggerIntentTests {
     @Test("Low inward velocity does not trigger push force breakthrough immediately")
     @MainActor
     func testLowVelocityDoesNotTriggerImmediately() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .pushForce
@@ -132,7 +132,7 @@ struct EdgeTriggerIntentTests {
     @Test("Excessive vertical velocity suppresses push force breakthrough")
     @MainActor
     func testVerticalFlingSuppressesPushForceBreakthrough() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerSensitivity = .balanced
@@ -158,7 +158,7 @@ struct EdgeTriggerIntentTests {
     @Test("Initial hover dwell timer triggers drawer after dwell duration")
     @MainActor
     func testHoverDwellTimerTriggersDrawer() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -193,7 +193,7 @@ struct EdgeTriggerIntentTests {
     @Test("Exiting edge before dwell duration cancels initial dwell task")
     @MainActor
     func testExitingEdgeCancelsDwell() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -229,7 +229,7 @@ struct EdgeTriggerIntentTests {
     @Test("Moving between pods cancels previous dwell and starts new candidate dwell")
     @MainActor
     func testMovingBetweenPodsReschedulesDwell() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -270,7 +270,7 @@ struct EdgeTriggerIntentTests {
     @Test("Frozen state suppresses both push force and dwell triggers")
     @MainActor
     func testFrozenSuppression() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerSensitivity = .balanced
@@ -303,7 +303,7 @@ struct EdgeTriggerIntentTests {
     @Test("Push force mode ignores stationary hover dwell without pushing")
     @MainActor
     func testPushForceModeIgnoresHoverDwell() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .pushForce // Mutually exclusive Push Force
@@ -333,7 +333,7 @@ struct EdgeTriggerIntentTests {
     @Test("Attention alert acknowledgment state and reset")
     @MainActor
     func testAttentionAlertAcknowledgment() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         let eventId = "meeting-123"
 
         #expect(store.isAlertAcknowledged(id: eventId) == false)
@@ -348,7 +348,7 @@ struct EdgeTriggerIntentTests {
     @Test("Agile mode triggers 0ms instant popup on hover without dwell wait")
     @MainActor
     func testAgileModeInstantHoverTrigger() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -372,7 +372,7 @@ struct EdgeTriggerIntentTests {
     @Test("Push force mode triggers instantly on high inward velocity of 1500 pt/s")
     @MainActor
     func testPushForceHighVelocityThrust() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .pushForce
@@ -401,7 +401,7 @@ struct EdgeTriggerIntentTests {
     @Test("Empty gap between pods does not trigger accidental drawer popup")
     @MainActor
     func testGapBetweenPodsDoesNotTrigger() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -430,7 +430,7 @@ struct EdgeTriggerIntentTests {
     @Test("Menu bar and screen corners 100% suppress drawer popup and do not snap")
     @MainActor
     func testMenuBarAndCornerSuppression() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -489,7 +489,7 @@ struct EdgeTriggerIntentTests {
     @Test("Strict 8pt edge anti-accidental touch band triggers on pod and strictly suppresses beyond 8pt")
     @MainActor
     func testStrict8ptEdgeBandTriggerAndSuppression() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.railBarWidth = 8.0
@@ -597,7 +597,7 @@ struct EdgeTriggerIntentTests {
     @Test("Alert delivery fires on the toast channel and deduplicates")
     @MainActor
     func testEventToastAlertNotification() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         var toastReceived: String?
         store.onAlertToast = { message, _ in toastReceived = message }
         store.isAlertMasterEnabled = true
@@ -648,7 +648,7 @@ struct EdgeTriggerIntentTests {
     @Test("Seamless re-entry after retraction: multiple successive entries and exits work repeatedly without locking out")
     @MainActor
     func testSeamlessReentryAfterRetractionCycle() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -696,7 +696,7 @@ struct EdgeTriggerIntentTests {
     @Test("Swipe across pod (shorter than configured dwell) is strictly rejected without opening drawer")
     @MainActor
     func testSwipeAcrossPodDoesNotTriggerDrawer() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -735,7 +735,7 @@ struct EdgeTriggerIntentTests {
     @Test("Hover resting on pod exceeding configured dwell opens drawer reliably")
     @MainActor
     func testHoverRestingOnPodExceedingDwellOpensDrawer() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell
@@ -766,7 +766,7 @@ struct EdgeTriggerIntentTests {
     @Test("Push force mode requires post-arrival outward pushing against bezel to open drawer")
     @MainActor
     func testPushForceModeRequiresPostArrivalOutwardPush() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .pushForce
@@ -801,7 +801,7 @@ struct EdgeTriggerIntentTests {
     @Test("Inflight approach towards edge strictly holds pushAccumulator at 0 without premature triggering")
     @MainActor
     func testInflightApproachDoesNotAccumulatePushForce() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .pushForce
@@ -844,7 +844,7 @@ struct EdgeTriggerIntentTests {
     @Test("Cursor in empty space below decomposed chips strictly rejects triggering drawer")
     @MainActor
     func testEmptySpaceBelowDecomposedChipsDoesNotTriggerDrawer() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("edgetriggerintenttests")
         store.activeDrawerPodId = nil
         store.activeDrawerItemId = nil
         store.edgeTriggerMode = .hoverDwell

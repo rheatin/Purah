@@ -242,7 +242,7 @@ struct VitalsPluginStatePersistenceTests {
 
         let state = VitalsPluginState(storage: storage)
         let plugin = HardwareVitalsPlugin(state: state)
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("vitalspluginstatepersistencetests")
         let pod = store.pods.first { $0.id == "vitals" } ?? store.pods[0]
         let context = PurahPluginContext(
             pod: pod,

@@ -13,7 +13,7 @@ struct DrawerInteractionUITests {
     @Test("Canonical window coordinate math covers all 7 pods on default rails")
     @MainActor
     func testAllPodsHitCoverage() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let totalH = 1023.0
 
         for pod in store.pods {
@@ -46,7 +46,7 @@ struct DrawerInteractionUITests {
     @Test("Simulate Todo item completion toggle and title inline editing")
     @MainActor
     func testTodoInteraction() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         guard let firstTodo = store._todos.first else { return }
         let initialCompleted = firstTodo.isCompleted
 
@@ -92,7 +92,7 @@ struct DrawerInteractionUITests {
     @Test("Verify Pin Isolation: unpinned items can be dismissed even when another item is pinned")
     @MainActor
     func testPinIsolation() throws {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         
         // Pin the shelf drawer
         store.togglePinItem(id: "shelf")
@@ -130,7 +130,7 @@ struct DrawerInteractionUITests {
     @Test("Pinned pod maintains interactive hit-test coverage even when activePod is nil")
     @MainActor
     func testPinnedPodHitTestCoverage() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         store.togglePinItem(id: "notes")
         #expect(store.isItemPinned(id: "notes") == true)
 
@@ -158,7 +158,7 @@ struct DrawerInteractionUITests {
     @Test("Calendar adaptive drawer expands width appropriately when Join button is present")
     @MainActor
     func testCalendarAdaptiveJoinWidth() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
 
         let standardWidth = store.effectiveDrawerWidth(for: "Quick Sync", baseWidth: 280.0)
         let meetingWithJoinWidth = store.effectiveDrawerWidth(for: "Quick Sync", baseWidth: 310.0)
@@ -169,7 +169,7 @@ struct DrawerInteractionUITests {
     @Test("Music waveform scrubber updates playback progress on seek gesture")
     @MainActor
     func testMusicScrubberSeek() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         store._musicTrack.durationSeconds = 200.0
         store._musicTrack.playbackProgress = 0.25
         #expect(store._musicTrack.playbackProgress == 0.25)
@@ -183,7 +183,7 @@ struct DrawerInteractionUITests {
     @Test("Pin isolation allows both same-rail and opposite-rail drawers to retract properly")
     @MainActor
     func testPinIsolationAllowsSameRailAndOppositeRailToDismiss() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         // 1. Pin Quick Notes on left rail
         store.togglePinItem(id: "notes")
         #expect(store.isItemPinned(id: "notes") == true)
@@ -418,7 +418,7 @@ struct DrawerInteractionUITests {
     @Test("EdgeMouseMonitor preserves active drawer when store.isDraggingFromDrawer is true")
     @MainActor
     func testEdgeMouseMonitorPreservesDrawerDuringDrag() async {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         store.edgeTriggerMode = .hoverDwell
         store.edgeTriggerSensitivity = .agile
 
@@ -564,7 +564,7 @@ struct DrawerInteractionUITests {
     @Test("Music playback time does not drift quadratically after seeking")
     @MainActor
     func testMusicPlaybackNoDriftAfterSeek() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         store._musicTrack.durationSeconds = 300.0
         store._musicTrack.isPlaying = true
         store._musicTrack.playbackRate = 1.0
@@ -630,7 +630,7 @@ struct DrawerInteractionUITests {
     @Test("Music seek callback updates track position and progress")
     @MainActor
     func testMusicSeekCallback() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         store._musicTrack.durationSeconds = 200.0
         SystemMusicSyncService.shared.seek(to: 0.50, store: store)
         #expect(store._musicTrack.playbackProgress == 0.50)
@@ -712,7 +712,7 @@ struct DrawerInteractionUITests {
     @Test("All registered plugins provide isolated modular settings views")
     @MainActor
     func testPluginSettingsViews() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         for plugin in PluginRegistry.shared.allPlugins {
             let settingsView = plugin.makeSettingsView(store: store)
             #expect(settingsView != nil, "Plugin \(plugin.manifest.id) must provide an isolated settings view")
@@ -737,7 +737,7 @@ struct DrawerInteractionUITests {
     @Test("Hovering Todo or Calendar item immediately dismisses active Music drawer on same rail")
     @MainActor
     func testHoveringTodoDismissesMusicDrawer() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
 
         // 1. Open Music on right rail
         store.activateDrawer(podId: "music")
@@ -766,7 +766,7 @@ struct DrawerInteractionUITests {
     @Test("Hardware vitals minimum height covers full process list for scrolling")
     @MainActor
     func testHardwareVitalsPhysicalCardHeight() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let vitalsMinH = store.minimumDrawerHeight(for: "vitals")
         // Composite is the fresh-install mode: 140pt is the compact floor and
         // the process list scrolls inside it. The expanded drawer still opens
@@ -778,7 +778,7 @@ struct DrawerInteractionUITests {
     @Test("Decomposed vitals sub-bar height guarantees at least 56pt per metric")
     @MainActor
     func testDecomposedVitalsSubBarHeight() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         store._isVitalsDecomposed = true
         store._vitalsEnabledMetrics = [.cpu, .ram, .power, .disk]
         let h = store.minimumDrawerHeight(for: "vitals")
@@ -805,7 +805,7 @@ struct DrawerInteractionUITests {
     @Test("KeyboardShortcutRecorderView applyShortcut and resetToDefault update store and re-register hotkey")
     @MainActor
     func testKeyboardShortcutRecorderApplyAndReset() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let view = KeyboardShortcutRecorderView(store: store)
 
         let custom = HotKeyShortcut(keyCode: 9, modifiers: 0x0100) // ⌘V
@@ -821,7 +821,7 @@ struct DrawerInteractionUITests {
     @Test("KeyboardShortcutRecorderView captures valid key combination and dismisses recording mode")
     @MainActor
     func testKeyboardShortcutRecorderKeyDownCapture() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let view = KeyboardShortcutRecorderView(store: store)
         view.startRecording()
         #expect(view.isRecording == true)
@@ -854,7 +854,7 @@ struct DrawerInteractionUITests {
     @Test("KeyboardShortcutRecorderView with sculptor target applies and resets sculptor hotkey")
     @MainActor
     func testSculptorShortcutRecorderApplyAndReset() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let view = KeyboardShortcutRecorderView(store: store, target: .sculptor)
 
         let custom = HotKeyShortcut(keyCode: 14, modifiers: 0x1000 | 0x0800) // ⌃⌥E
@@ -874,7 +874,7 @@ struct DrawerInteractionUITests {
     @Test("KeyboardShortcutRecorderView cancels recording on Escape without modifying shortcut")
     @MainActor
     func testKeyboardShortcutRecorderEscapeCancels() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let initial = store.hotKeyShortcut
         let view = KeyboardShortcutRecorderView(store: store)
         view.startRecording()
@@ -903,7 +903,7 @@ struct DrawerInteractionUITests {
     @Test("KeyboardShortcutRecorderView ignores bare key press without modifiers")
     @MainActor
     func testKeyboardShortcutRecorderIgnoresBareKey() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let initial = store.hotKeyShortcut
         let view = KeyboardShortcutRecorderView(store: store)
         view.startRecording()
@@ -935,7 +935,7 @@ struct DrawerInteractionUITests {
     @Test("VisualLayoutSimulatorView initializes with KeyboardShortcutRecorderView and hotkey card")
     @MainActor
     func testVisualLayoutSimulatorViewHotkeysCard() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let view = VisualLayoutSimulatorView(store: store)
         #expect(view.store.hotKeyShortcut == .defaultShortcut)
     }
@@ -943,7 +943,7 @@ struct DrawerInteractionUITests {
     @Test("GeneralSettingsView and InteractionSettingsView instantiate cleanly")
     @MainActor
     func testGeneralAndInteractionSettingsViews() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let generalView = GeneralSettingsView(store: store)
         #expect(generalView.store === store)
         let interactionView = InteractionSettingsView(store: store)
@@ -953,7 +953,7 @@ struct DrawerInteractionUITests {
     @Test("MusicDrawerView instantiates properly across all 3 height tiers without fatal errors")
     @MainActor
     func testMusicDrawerViewTiers() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let isolatedState = MusicPluginState()
         let view = MusicDrawerView(state: isolatedState, store: store)
 
@@ -977,7 +977,7 @@ struct DrawerInteractionUITests {
     @Test("MusicDrawerView instantiates properly across all critical height gradients without clipping")
     @MainActor
     func testMusicDrawerViewCriticalHeightGradients() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let view = MusicDrawerView(store: store)
         let testHeights: [CGFloat] = [100, 120, 140, 144, 145, 180, 220, 235, 240, 250, 264, 265, 300, 360, 450]
 
@@ -991,7 +991,7 @@ struct DrawerInteractionUITests {
     @Test("SteppedRailContainerView renders dynamic sub-item chips cleanly")
     @MainActor
     func testSteppedRailContainerViewRendering() throws {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         guard let todoPod = store.pods.first(where: { $0.id == "todo" }) else {
             Issue.record("Todo pod not found")
             return
@@ -1121,7 +1121,7 @@ struct DrawerInteractionUITests {
     @Test("Calendar stepped body lays out across the body-height range")
     @MainActor
     func testCalendarSteppedBodyTiers() throws {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let event = CalendarEventItem(
             title: "Project Strategy Review",
             location: "Room 402",
@@ -1280,7 +1280,7 @@ struct DrawerInteractionUITests {
         _ = compatScrubber
 
         // 4. Test MusicPlugin makeHeaderAccessoryView
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         let musicPlugin = MusicPlugin()
         musicPlugin.state.track.title = "Song A"
         musicPlugin.state.track.sourceApp = "NetEase Music"
@@ -1315,7 +1315,7 @@ struct DrawerInteractionUITests {
     @Test("AmbientRailWindow intercepts standard editing key equivalents (Cmd+C, Cmd+V, Cmd+X, Cmd+A, Cmd+Z, Shift+Cmd+Z)")
     @MainActor
     func testAmbientRailWindowKeyEquivalents() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("drawerinteractionuitests")
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let window = AmbientRailWindow(edge: .left, screen: screen, store: store)
 

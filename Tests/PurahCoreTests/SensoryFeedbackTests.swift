@@ -152,7 +152,7 @@ struct SensoryFeedbackTests {
     @Test("PurahWorkspaceStore sensory gating and preview helpers")
     @MainActor
     func testWorkspaceStoreSensoryGating() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("sensoryfeedbacktests")
         let service = SensoryFeedbackService.shared
         service.resetForTesting()
 
@@ -256,7 +256,7 @@ struct SensoryFeedbackTests {
     @Test("EdgeMouseMonitor triggers edge pop haptics on drawer activation from docked state")
     @MainActor
     func testEdgeMouseMonitorPopHapticTrigger() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("sensoryfeedbacktests")
         let service = SensoryFeedbackService.shared
         service.resetForTesting()
 
@@ -327,7 +327,7 @@ struct SensoryFeedbackTests {
     @Test("PurahPluginContext accurately reflects store sensory state properties")
     @MainActor
     func testPurahPluginContextSensoryStateReflection() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("sensoryfeedbacktests")
         guard let pod = store.pods.first else {
             Issue.record("No default pod in store")
             return
@@ -422,7 +422,7 @@ struct SensoryFeedbackTests {
     @Test("PurahPluginContext playSound triggers configured sound and respects gating")
     @MainActor
     func testPurahPluginContextPlaySound() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("sensoryfeedbacktests")
         let service = SensoryFeedbackService.shared
         service.resetForTesting()
 
@@ -477,7 +477,7 @@ struct SensoryFeedbackTests {
     @Test("PurahPluginContext and SensoryFeedbackService control haptic gating")
     @MainActor
     func testControlHapticGating() {
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("sensoryfeedbacktests")
         let service = SensoryFeedbackService.shared
         service.resetForTesting()
 

@@ -24,7 +24,7 @@ struct DecomposedHeightFloorTests {
     @Test("Todo floor picks the decomposed minimum when it exceeds the composite floor")
     func testTodoDecomposedExceedsComposite() {
         let plugin = TodoPlugin(state: makeState((0..<6).map { todo("t\($0)") }))
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("decomposedheightfloortests")
         store.splitPodFromMajorGroup(id: "todo")
         plugin.setDecomposed(true, store: store)
 
@@ -36,7 +36,7 @@ struct DecomposedHeightFloorTests {
     @Test("Todo floor keeps the composite minimum when few todos are on rail")
     func testTodoCompositeWinsWhenFew() {
         let plugin = TodoPlugin(state: makeState([todo("a"), todo("b")]))
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("decomposedheightfloortests")
 
         // 2 × 48 + 2.5 = 98.5 < composite 130 → composite floor wins.
         #expect(plugin.minimumDrawerHeight(store: store) == 130.0)
@@ -49,7 +49,7 @@ struct DecomposedHeightFloorTests {
             todo("d1", completed: true), todo("d2", completed: true), todo("d3", completed: true),
             todo("a"), todo("b"),
         ]))
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("decomposedheightfloortests")
 
         #expect(plugin.minimumDrawerHeight(store: store) == 130.0)
     }
@@ -77,7 +77,7 @@ struct DecomposedHeightFloorTests {
         }
 
         let plugin = CalendarPlugin(state: state)
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("decomposedheightfloortests")
         store.splitPodFromMajorGroup(id: "calendar")
         plugin.onMount(store: store)
 

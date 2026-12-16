@@ -354,6 +354,30 @@ struct ArchitectureGuardrailTests {
         )
     }
 
+    @Test("No test files instantiate bare PurahWorkspaceStore() or LocalizationManager() without isolated defaults")
+    func testNoBareUnisolatedStoreCallsInTests() throws {
+        // Explicit test-infrastructure files that reference the pattern or are
+        // concurrently isolated in a parallel branch (`MultiDisplayTests.swift`).
+        let allowedFiles: Set<String> = [
+            "ArchitectureGuardrailTests.swift",
+            "MultiDisplayTests.swift"
+        ]
+        let regex = try NSRegularExpression(pattern: #"\b(PurahWorkspaceStore|LocalizationManager)\s*\(\s*\)"#)
+        var offenders: [String] = []
+        for (url, codeOnly) in try Self.swiftSources(under: "Tests/PurahCoreTests") {
+            let name = url.lastPathComponent
+            if allowedFiles.contains(name) { continue }
+            let range = NSRange(codeOnly.startIndex..<codeOnly.endIndex, in: codeOnly)
+            if regex.numberOfMatches(in: codeOnly, range: range) > 0 {
+                offenders.append(name)
+            }
+        }
+        #expect(
+            offenders.isEmpty,
+            "Tests must inject isolated TestDefaults (e.g. TestDefaults.makeWorkspaceStore(...) / PurahWorkspaceStore(userDefaults:)) instead of bare PurahWorkspaceStore() or LocalizationManager(): \(offenders.sorted())"
+        )
+    }
+
     @Test("DynamicABIPodPlugin never calls layoutSubtreeIfNeeded on nested plugin NSHostingViews")
     func testDynamicPluginHostAvoidsReentrantSubtreeLayout() throws {
         let file = Self.repoRoot.appendingPathComponent("Sources/PurahUI/Plugins/DynamicABIPodPlugin.swift")

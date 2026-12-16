@@ -62,7 +62,7 @@ struct CalendarSyncTests {
         #expect(occurrence1.id != occurrence3.id)
 
         // Verify activating occurrence1 does not activate occurrence2
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("calendarsynctests")
         store._calendarEvents = [occurrence1, occurrence2, occurrence3]
         store.activateDrawer(podId: "calendar", itemId: occurrence1.id)
 

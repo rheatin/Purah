@@ -21,7 +21,7 @@ struct MusicStopSignalTests {
 
     @Test func emptyNowPlayingPayloadPausesStuckTrack() {
         let service = SystemMusicSyncService.shared
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicstopsignaltests")
         store._musicTrack = makePlayingTrack()
 
         service.processMediaRemoteData(dict: [:], pid: 0, store: store)
@@ -33,7 +33,7 @@ struct MusicStopSignalTests {
 
     @Test func stopSignalPreservesTrackIdentityAndAnchor() {
         let service = SystemMusicSyncService.shared
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicstopsignaltests")
         store._musicTrack = makePlayingTrack()
         let anchor = store._musicTrack.currentPositionSeconds
 
@@ -50,7 +50,7 @@ struct MusicStopSignalTests {
 
     @Test func repeatedEmptyPayloadsAreIdempotent() {
         let service = SystemMusicSyncService.shared
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicstopsignaltests")
         store._musicTrack = makePlayingTrack()
 
         service.processMediaRemoteData(dict: [:], pid: 0, store: store)
@@ -66,7 +66,7 @@ struct MusicStopSignalTests {
 
     @Test func payloadWithNonEmptyTitleStillWins() {
         let service = SystemMusicSyncService.shared
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("musicstopsignaltests")
         store._musicTrack = makePlayingTrack()
 
         var dict: [String: Any] = [:]

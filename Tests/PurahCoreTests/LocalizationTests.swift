@@ -9,7 +9,7 @@ struct LocalizationTests {
     @Test("Translates keys to English correctly")
     @MainActor
     func testTranslation() {
-        let loc = LocalizationManager()
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
 
         loc.currentLanguage = .english
         #expect(loc.localized("app.name") == "Purah Pad")
@@ -19,7 +19,7 @@ struct LocalizationTests {
     @Test("Legacy PodPreset strings are gone; the key itself falls through")
     @MainActor
     func testLegacyPresetKeysRemoved() {
-        let loc = LocalizationManager()
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
         loc.currentLanguage = .english
         // `PodPreset` was sunset in favour of Live Rail Sculptor and Magic
         // Auto-Layout. The leftover strings must not creep back in.
@@ -30,16 +30,14 @@ struct LocalizationTests {
     @Test("Fallbacks to key when missing")
     @MainActor
     func testFallback() {
-        let loc = LocalizationManager()
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
         #expect(loc.localized("unknown.key") == "unknown.key")
     }
 
     @Test("Translates notes.tips.table across all supported languages")
     @MainActor
     func testTableTipsLocalization() {
-        let loc = LocalizationManager()
-        let savedLanguage = LocalizationManager.shared.currentLanguage
-        defer { LocalizationManager.shared.currentLanguage = savedLanguage }
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
 
         loc.currentLanguage = .english
         #expect(loc.localized("notes.tips.table") == "Table")
@@ -53,9 +51,7 @@ struct LocalizationTests {
 
     @Test("Every language table is a subset of English, never a superset")
     func testNoOrphanTranslations() {
-        let loc = LocalizationManager()
-        let savedLanguage = LocalizationManager.shared.currentLanguage
-        defer { LocalizationManager.shared.currentLanguage = savedLanguage }
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
         // The fallback chain is target language → English → the key itself, so
         // a key that exists only in a non-English table is unreachable dead
         // weight: nothing can ever ask for it in a language that lacks it.
@@ -225,9 +221,7 @@ struct LocalizationTests {
 
     @Test("The AI settings strings resolve in every language, not as raw keys")
     func testAISettingsKeysResolve() {
-        let loc = LocalizationManager()
-        let savedLanguage = LocalizationManager.shared.currentLanguage
-        defer { LocalizationManager.shared.currentLanguage = savedLanguage }
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
         // These were literal `Text("...")` calls with no table entry at all, so
         // they read as English in every language. A missing key returns the
         // key itself, which is the failure this catches.
@@ -273,9 +267,7 @@ struct LocalizationTests {
             #expect(missing.isEmpty, "\(language.rawValue) is missing alert strings: \(missing.sorted())")
         }
 
-        let loc = LocalizationManager()
-        let savedLanguage = LocalizationManager.shared.currentLanguage
-        defer { LocalizationManager.shared.currentLanguage = savedLanguage }
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
         for language in AppLanguage.allCases where language != .system {
             loc.currentLanguage = language
             for key in keys {
@@ -290,7 +282,7 @@ struct LocalizationTests {
         // so clicking the menu bar item answered in English under every
         // language. Pinning the Chinese values catches the other failure too: a
         // mistyped key falls back to English and looks identical to the bug.
-        let loc = LocalizationManager()
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
         let saved = loc.currentLanguage
         defer { loc.currentLanguage = saved }
 
@@ -309,7 +301,7 @@ struct LocalizationTests {
 
     /// The English text for a key, for comparing across languages.
     private func EnglishFor(_ key: String) -> String {
-        let loc = LocalizationManager()
+        let loc = TestDefaults.makeLocalizationManager("localizationtests")
         loc.currentLanguage = .english
         return loc.localized(key)
     }

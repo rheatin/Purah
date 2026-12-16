@@ -346,7 +346,7 @@ struct ExternalPluginABITests {
         #expect(plugin.manifest.displayName == "Zen Counter")
         #expect(plugin.manifest.defaultEdge == .right)
 
-        let store = PurahWorkspaceStore()
+        let store = TestDefaults.makeWorkspaceStore("externalpluginabitests")
         let pod = plugin.manifest.makeDefaultSlotPod(isEnabled: true)
         store.pods.append(pod)
         PluginDynamicLoader.shared.registerStore(store, for: plugin.manifest.id)
