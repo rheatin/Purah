@@ -214,16 +214,13 @@ extension PurahWorkspaceStore {
             return max(overriddenScreenHeight, 400.0)
         }
         let screens = NSScreen.screens
-        let targetScreen: NSScreen? = {
-            switch displayTargetMode {
-            case .primaryOnly:
-                return screens.first
-            case .externalOnly:
-                return screens.dropFirst().first ?? screens.first
-            case .followCursor:
-                return NSScreen.main ?? screens.first
-            }
-        }()
+        let targetScreen = DisplaySelector.selectScreen(
+            from: screens,
+            mode: displayTargetMode,
+            cursorPoint: nil,
+            activeDisplayID: nil,
+            mainScreen: NSScreen.main
+        )
         guard let screen = targetScreen else { return 980.0 }
         return max(screen.visibleFrame.height, 600.0)
     }

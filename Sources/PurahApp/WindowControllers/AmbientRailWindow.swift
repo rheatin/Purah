@@ -20,20 +20,24 @@ public final class AmbientRailWindow: NSPanel {
     }
 
     private let edge: MountEdge
-    private var targetScreen: NSScreen
+    private weak var targetScreen: NSScreen?
+    public private(set) var targetDisplayID: CGDirectDisplayID
+    private var lastKnownVisibleRect: NSRect
     private let store: PurahWorkspaceStore
     public private(set) var isExpanded: Bool = false
 
     public init(edge: MountEdge, screen: NSScreen, store: PurahWorkspaceStore) {
         self.edge = edge
         self.targetScreen = screen
+        self.targetDisplayID = DisplaySelector.displayID(for: screen)
+        let visibleRect = screen.visibleFrame
+        self.lastKnownVisibleRect = visibleRect
         self.store = store
 
         // Coordinate positioning:
         // Starts in the smallest canvas the current alert state needs. A quiet
         // docked rail stays at 28pt; an already-alerting rail gets the halo
         // budget from its first frame.
-        let visibleRect = screen.visibleFrame
         let initialWidth = PurahRailCanvas.width(
             isExpanded: false,
             isAlerting: store.isAnyRailAlerting(on: edge)
@@ -55,7 +59,7 @@ public final class AmbientRailWindow: NSPanel {
         self.hidesOnDeactivate = false
         self.ignoresMouseEvents = true // Pass-through by default when docked
         self.acceptsMouseMovedEvents = true // Enable local .mouseMoved event dispatch for edge tracking
-        self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        self.collectionBehavior = store.overlayCollectionBehavior
 
         let rootView = AmbientRailStripView(edge: edge, store: store)
             .ignoresSafeArea()
@@ -76,8 +80,23 @@ public final class AmbientRailWindow: NSPanel {
         }
     }
 
+    public func applyCollectionBehavior() {
+        let target = store.overlayCollectionBehavior
+        if self.collectionBehavior != target {
+            self.collectionBehavior = target
+        }
+    }
+
     public func updateFrame(display: Bool = true) {
-        let visibleRect = targetScreen.visibleFrame
+        let resolvedScreen: NSScreen? = targetScreen
+            ?? (targetDisplayID != 0
+                ? NSScreen.screens.first(where: { DisplaySelector.displayID(for: $0) == targetDisplayID })
+                : nil)
+        if let resolvedScreen {
+            targetScreen = resolvedScreen
+            lastKnownVisibleRect = resolvedScreen.visibleFrame
+        }
+        let visibleRect = resolvedScreen?.visibleFrame ?? lastKnownVisibleRect
         let targetWidth = PurahRailCanvas.width(
             isExpanded: isExpanded,
             isAlerting: store.isAnyRailAlerting(on: edge)
@@ -177,6 +196,9 @@ public final class AmbientRailWindow: NSPanel {
 
     public func relocate(to screen: NSScreen) {
         self.targetScreen = screen
+        self.targetDisplayID = DisplaySelector.displayID(for: screen)
+        self.lastKnownVisibleRect = screen.visibleFrame
+        applyCollectionBehavior()
         updateFrame(display: true)
     }
 }

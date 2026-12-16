@@ -50,6 +50,8 @@ extension LocalizationTables {
         "general.display.card": "显示器与多屏幕",
         "general.display.title": "边缘轨宿主屏幕",
         "general.display.subtitle": "在多显示器环境下选择边缘导轨的激活屏幕",
+        "general.display.fullScreenSpaces.title": "在全屏空间中显示",
+        "general.display.fullScreenSpaces.subtitle": "在全屏应用之上保持边缘轨与悬浮面板可见",
         "general.config.card": "配置管理与数据备份",
         "general.config.subtitle": "将工作区布局、侧轨插槽、全局快捷键与插件偏好设置导出为 JSON 备份、从备份导入或恢复出厂默认值。",
         "general.config.export": "导出配置...",

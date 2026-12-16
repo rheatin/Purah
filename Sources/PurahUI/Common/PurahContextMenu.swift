@@ -234,6 +234,7 @@ internal final class PurahContextMenuSession {
 public final class PurahContextMenuController {
     public static let shared = PurahContextMenuController()
 
+    public weak var store: PurahWorkspaceStore?
     private var panel: NSPanel?
     private weak var boundStore: PurahWorkspaceStore?
     private weak var ownerView: NSView?
@@ -242,8 +243,41 @@ public final class PurahContextMenuController {
     private var clickMonitor: Any?
     private var globalMonitor: Any?
     private var keyMonitor: Any?
+    nonisolated(unsafe) private var fullScreenObserver: (any NSObjectProtocol)?
 
-    private init() {}
+    private init() {
+        fullScreenObserver = NotificationCenter.default.addObserver(
+            forName: PurahWorkspaceStore.showInFullScreenSpacesDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let changedStore = note.object as? PurahWorkspaceStore
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let targetStore = self.boundStore ?? self.store
+                if let targetStore, let changedStore, changedStore !== targetStore {
+                    return
+                }
+                let show = (targetStore ?? changedStore)?.showInFullScreenSpaces ?? true
+                self.applyCollectionBehavior(showInFullScreenSpaces: show)
+            }
+        }
+    }
+
+    deinit {
+        if let observer = fullScreenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public func applyCollectionBehavior(showInFullScreenSpaces: Bool? = nil) {
+        let enabled = showInFullScreenSpaces ?? (boundStore ?? store)?.showInFullScreenSpaces ?? true
+        panel?.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(showInFullScreenSpaces: enabled)
+    }
+
+    internal var currentPanelCollectionBehavior: NSWindow.CollectionBehavior? {
+        panel?.collectionBehavior
+    }
 
     public var isVisible: Bool {
         panel?.isVisible == true
@@ -307,6 +341,9 @@ public final class PurahContextMenuController {
         size.height = ceil(size.height)
 
         let panel = getOrCreatePanel()
+        panel.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+            showInFullScreenSpaces: (store ?? self.store)?.showInFullScreenSpaces ?? true
+        )
         panel.appearance = NSAppearance(named: tokens.isDark ? .darkAqua : .aqua)
         panel.contentView = hosting
         panel.setFrame(NSRect(origin: .zero, size: size), display: false)
@@ -507,7 +544,9 @@ public final class PurahContextMenuController {
         created.backgroundColor = .clear
         created.hasShadow = true
         created.becomesKeyOnlyIfNeeded = true
-        created.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        created.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+            showInFullScreenSpaces: (boundStore ?? store)?.showInFullScreenSpaces ?? true
+        )
         created.hidesOnDeactivate = false
         created.isReleasedWhenClosed = false
         panel = created

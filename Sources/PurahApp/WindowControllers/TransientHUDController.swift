@@ -68,6 +68,7 @@ public final class TransientHUDController {
     public private(set) var isFrozen: Bool = false
     public private(set) var currentText: String = ""
     private var fadeTask: Task<Void, Never>?
+    nonisolated(unsafe) private var fullScreenObserver: (any NSObjectProtocol)?
 
     /// Pointer-hover probe used to keep a visible toast open while hovered.
     /// Checking `NSEvent.mouseLocation` against `panel.frame` preserves
@@ -84,7 +85,34 @@ public final class TransientHUDController {
     /// Poll cadence while a toast is on screen. Stops as soon as it dismisses.
     var hoverPollIntervalSeconds: Double = 0.08
 
-    internal init() {}
+    internal init() {
+        fullScreenObserver = NotificationCenter.default.addObserver(
+            forName: PurahWorkspaceStore.showInFullScreenSpacesDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let changedStore = note.object as? PurahWorkspaceStore
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let boundStore = self.store, let changedStore, changedStore !== boundStore {
+                    return
+                }
+                let show = (self.store ?? changedStore)?.showInFullScreenSpaces ?? true
+                self.applyCollectionBehavior(showInFullScreenSpaces: show)
+            }
+        }
+    }
+
+    deinit {
+        if let observer = fullScreenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public func applyCollectionBehavior(showInFullScreenSpaces: Bool? = nil) {
+        let enabled = showInFullScreenSpaces ?? store?.showInFullScreenSpaces ?? true
+        panel?.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(showInFullScreenSpaces: enabled)
+    }
 
     public func showWarning(
         message: String,
@@ -102,6 +130,9 @@ public final class TransientHUDController {
         fadeTask = nil
 
         let panel = getOrCreatePanel()
+        panel.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+            showInFullScreenSpaces: store?.showInFullScreenSpaces ?? true
+        )
         let hudView = TransientHUDCapsuleView(text: message, icon: icon)
         let hostingView = NSHostingView(rootView: hudView)
         hostingView.sizingOptions = [.intrinsicContentSize]
@@ -137,6 +168,9 @@ public final class TransientHUDController {
         fadeTask = nil
 
         let panel = getOrCreatePanel()
+        panel.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+            showInFullScreenSpaces: store?.showInFullScreenSpaces ?? true
+        )
         let hudView = TransientHUDCapsuleView(text: message)
         let hostingView = NSHostingView(rootView: hudView)
         hostingView.sizingOptions = [.intrinsicContentSize]
@@ -287,7 +321,9 @@ public final class TransientHUDController {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.ignoresMouseEvents = true
-        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        p.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+            showInFullScreenSpaces: store?.showInFullScreenSpaces ?? true
+        )
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
 

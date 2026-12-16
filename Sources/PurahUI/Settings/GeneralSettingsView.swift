@@ -102,27 +102,54 @@ public struct GeneralSettingsView: View {
 
                 // 2. Display & Multi-Monitor Card
                 PurahSettingsCard(title: "general.display.card".localized, icon: "display.2", usesNeutralIcon: true) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("general.display.title".localized)
-                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                                .foregroundColor(tokens.hudPrimaryInk)
-                            Text("general.display.subtitle".localized)
-                                .font(.caption2)
-                                .foregroundColor(tokens.hudSecondaryInk)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("general.display.title".localized)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
+                                Text("general.display.subtitle".localized)
+                                    .font(.caption2)
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                            }
+                            Spacer()
+                            PurahThemedMenuPicker(
+                                options: DisplayTargetMode.allCases,
+                                selection: Binding(
+                                    get: { store.displayTargetMode },
+                                    set: {
+                                        store.displayTargetMode = $0
+                                        store.savePersistentState()
+                                        store.onWindowsRebuildNeeded?()
+                                    }
+                                ),
+                                titleForOption: { $0.localizedDisplayName }
+                            )
                         }
-                        Spacer()
-                        PurahThemedMenuPicker(
-                            options: DisplayTargetMode.allCases,
-                            selection: Binding(
-                                get: { store.displayTargetMode },
-                                set: {
-                                    store.displayTargetMode = $0
-                                    store.savePersistentState()
-                                }
-                            ),
-                            titleForOption: { $0.localizedDisplayName }
-                        )
+
+                        Divider()
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("general.display.fullScreenSpaces.title".localized)
+                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(tokens.hudPrimaryInk)
+                                Text("general.display.fullScreenSpaces.subtitle".localized)
+                                    .font(.caption2)
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { store.showInFullScreenSpaces },
+                                set: { store.showInFullScreenSpaces = $0 }
+                            ))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .purahRowAccessibility(
+                                "general.display.fullScreenSpaces.title".localized,
+                                detail: "general.display.fullScreenSpaces.subtitle".localized
+                            )
+                        }
                     }
                 }
 

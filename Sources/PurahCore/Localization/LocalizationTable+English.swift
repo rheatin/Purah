@@ -50,6 +50,8 @@ extension LocalizationTables {
         "general.display.card": "Display & Multi-Monitor",
         "general.display.title": "Multi-Display Target",
         "general.display.subtitle": "Choose which display hosts edge rails in multi-monitor setups",
+        "general.display.fullScreenSpaces.title": "Show in Full-Screen Spaces",
+        "general.display.fullScreenSpaces.subtitle": "Keep Purah rails and floating panels visible over full-screen apps",
         "general.config.card": "Configuration & Backup",
         "general.config.subtitle": "Export workspace layout, rail pods, shortcuts, and plugin preferences to JSON, or restore factory defaults.",
         "general.config.export": "Export Config...",

@@ -138,8 +138,13 @@ enum InDrawerDropdownFrameMath {
     }
 }
 
-enum PurahDropdownCoordinator {
-    static let didOpenNotification = Notification.Name("PurahDropdown.didOpen")
+public enum PurahDropdownCoordinator {
+    public static let didOpenNotification = Notification.Name("PurahDropdown.didOpen")
+
+    @MainActor
+    public static func dismissAll() {
+        NotificationCenter.default.post(name: didOpenNotification, object: nil)
+    }
 }
 
 /// Pure keyboard reducer shared by `PurahDropdown` and `PurahContextMenu`.

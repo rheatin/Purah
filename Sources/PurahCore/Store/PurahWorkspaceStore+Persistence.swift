@@ -411,6 +411,7 @@ extension PurahWorkspaceStore {
         defaults.set(Int(sculptorHotKeyShortcut.keyCode), forKey: "purah.sculptorHotkey.keyCode")
         defaults.set(Int(sculptorHotKeyShortcut.modifiers), forKey: "purah.sculptorHotkey.modifiers")
         defaults.set(displayTargetMode.rawValue, forKey: "purah.displayTargetMode")
+        defaults.set(showInFullScreenSpaces, forKey: Self.showInFullScreenSpacesDefaultsKey)
         defaults.set(edgeTriggerMode.rawValue, forKey: "purah.edgeTriggerMode")
         if let alertStyleOverride {
             defaults.set(alertStyleOverride.rawValue, forKey: "purah.alertStyleOverride")
@@ -486,6 +487,7 @@ extension PurahWorkspaceStore {
         hotKeyShortcut = .defaultShortcut
         sculptorHotKeyShortcut = .defaultSculptorShortcut
         displayTargetMode = .followCursor
+        showInFullScreenSpaces = true
         edgeTriggerMode = .hoverDwell
         alertStyle = .breathingBeacon
         alertStyleOverride = nil

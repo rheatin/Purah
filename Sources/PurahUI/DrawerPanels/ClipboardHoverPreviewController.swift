@@ -655,6 +655,7 @@ public final class ClipboardHoverPreviewController {
     public static let shared = ClipboardHoverPreviewController()
 
     public private(set) var pinnedItemId: String? = nil
+    @ObservationIgnored public weak var store: PurahWorkspaceStore? = nil
     private weak var boundStore: PurahWorkspaceStore? = nil
 
     @ObservationIgnored private var panel: NSPanel?
@@ -662,8 +663,41 @@ public final class ClipboardHoverPreviewController {
     @ObservationIgnored private var pendingItemId: String?
     @ObservationIgnored private var showWorkItem: DispatchWorkItem?
     @ObservationIgnored private var hideWorkItem: DispatchWorkItem?
+    @ObservationIgnored nonisolated(unsafe) private var fullScreenObserver: (any NSObjectProtocol)?
 
-    private init() {}
+    private init() {
+        fullScreenObserver = NotificationCenter.default.addObserver(
+            forName: PurahWorkspaceStore.showInFullScreenSpacesDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let changedStore = note.object as? PurahWorkspaceStore
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let targetStore = self.boundStore ?? self.store
+                if let targetStore, let changedStore, changedStore !== targetStore {
+                    return
+                }
+                let show = (targetStore ?? changedStore)?.showInFullScreenSpaces ?? true
+                self.applyCollectionBehavior(showInFullScreenSpaces: show)
+            }
+        }
+    }
+
+    deinit {
+        if let observer = fullScreenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public func applyCollectionBehavior(showInFullScreenSpaces: Bool? = nil) {
+        let enabled = showInFullScreenSpaces ?? (boundStore ?? store)?.showInFullScreenSpaces ?? true
+        panel?.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(showInFullScreenSpaces: enabled)
+    }
+
+    internal var currentPanelCollectionBehavior: NSWindow.CollectionBehavior? {
+        panel?.collectionBehavior
+    }
 
     public func isPinned(id: String) -> Bool {
         pinnedItemId == id
@@ -897,6 +931,9 @@ public final class ClipboardHoverPreviewController {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
 
         let targetPanel = getOrCreatePanel()
+        targetPanel.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+            showInFullScreenSpaces: (boundStore ?? store)?.showInFullScreenSpaces ?? true
+        )
         targetPanel.ignoresMouseEvents = !isInteractive
         targetPanel.appearance = ThemeManager.shared.resolvedNSAppearance
 
@@ -1012,7 +1049,9 @@ public final class ClipboardHoverPreviewController {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.ignoresMouseEvents = true // Zero mouse hijacking, clicks pass through or stay with parent
-        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        p.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+            showInFullScreenSpaces: (boundStore ?? store)?.showInFullScreenSpaces ?? true
+        )
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
 

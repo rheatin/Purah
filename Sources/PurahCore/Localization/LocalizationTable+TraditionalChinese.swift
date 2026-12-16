@@ -945,6 +945,8 @@ extension LocalizationTables {
         "general.display.card": "顯示器與多螢幕",
         "general.display.title": "多螢幕目標",
         "general.display.subtitle": "在多螢幕環境中選擇哪個顯示器承載邊緣軌",
+        "general.display.fullScreenSpaces.title": "在全螢幕空間中顯示",
+        "general.display.fullScreenSpaces.subtitle": "在全螢幕應用程式之上保持邊緣軌與懸浮面板可見",
         "general.config.card": "設定與備份",
         "general.config.subtitle": "將工作區布局、邊緣軌 Pod、快捷鍵與外掛偏好匯出為 JSON，或還原為出廠預設。",
         "general.config.export": "匯出設定…",

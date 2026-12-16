@@ -21,7 +21,14 @@ private final class SculptorDockPanel: NSPanel {
         self.backgroundColor = .clear
         self.hasShadow = true
         self.hidesOnDeactivate = false
-        self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        self.collectionBehavior = store.overlayCollectionBehavior
+    }
+
+    func applyCollectionBehavior() {
+        let target = store.overlayCollectionBehavior
+        if self.collectionBehavior != target {
+            self.collectionBehavior = target
+        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -45,11 +52,22 @@ public final class ScreenEdgeCoordinator {
     private var sculptorDockMeasuredHeight: CGFloat = 0
     private var sculptorDockWasOnboarding: Bool = false
     public private(set) var activeScreen: NSScreen?
+    public private(set) var activeDisplayID: CGDirectDisplayID?
     public private(set) var isFrozen: Bool = false
     private var isDismissingEdge: [MountEdge: Bool] = [:]
     private var collapseTasks: [MountEdge: Task<Void, Never>] = [:]
     nonisolated(unsafe) private var screenChangeObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var fullScreenPreferenceObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var activeSpaceObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var wakeObserver: (any NSObjectProtocol)?
     private var cachedScreens: [NSScreen] = []
+
+    /// Test hook allowing headless unit tests to inspect collection behavior
+    /// of active rail and sculptor panels without exposing private storage.
+    internal var panelCollectionBehaviors: [NSWindow.CollectionBehavior] {
+        [leftRailWindow?.collectionBehavior, rightRailWindow?.collectionBehavior, sculptorDockWindow?.collectionBehavior]
+            .compactMap { $0 }
+    }
 
     public init(store: PurahWorkspaceStore) {
         self.store = store
@@ -62,6 +80,15 @@ public final class ScreenEdgeCoordinator {
         if let observer = screenChangeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = fullScreenPreferenceObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = activeSpaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        if let observer = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
     }
 
     private func setupScreenNotifications() {
@@ -71,11 +98,110 @@ public final class ScreenEdgeCoordinator {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                EdgeMouseMonitor.updateCachedScreenEdges()
-                self?.cachedScreens = NSScreen.screens
-                self?.rebuildWindows()
+                self?.handleScreenTopologyChanged(screens: NSScreen.screens)
             }
         }
+
+        fullScreenPreferenceObserver = NotificationCenter.default.addObserver(
+            forName: PurahWorkspaceStore.showInFullScreenSpacesDidChangeNotification,
+            object: store,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.applyCollectionBehavior()
+            }
+        }
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        activeSpaceObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleActiveSpaceDidChange()
+            }
+        }
+
+        wakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleSystemDidWake()
+            }
+        }
+    }
+
+    public func applyCollectionBehavior() {
+        leftRailWindow?.applyCollectionBehavior()
+        rightRailWindow?.applyCollectionBehavior()
+        (sculptorDockWindow as? SculptorDockPanel)?.applyCollectionBehavior()
+    }
+
+    internal func handleScreenTopologyChanged(screens: [NSScreen]) {
+        EdgeMouseMonitor.updateCachedScreenEdges()
+        cachedScreens = screens
+        if screens.isEmpty {
+            teardownWindowsForZeroScreens()
+            return
+        }
+        rebuildWindows()
+    }
+
+    internal func handleActiveSpaceDidChange() {
+        EdgeMouseMonitor.updateCachedScreenEdges()
+        cachedScreens = NSScreen.screens
+        guard !cachedScreens.isEmpty else {
+            teardownWindowsForZeroScreens()
+            return
+        }
+        applyCollectionBehavior()
+        leftRailWindow?.updateFrame(display: true)
+        rightRailWindow?.updateFrame(display: true)
+        rebuildWindows()
+    }
+
+    internal func handleSystemDidWake() {
+        EdgeMouseMonitor.updateCachedScreenEdges()
+        EdgeMouseMonitor.shared?.resetEdgeStateIfBound(to: self)
+        cachedScreens = NSScreen.screens
+        store.invalidateLayoutCache()
+        guard !cachedScreens.isEmpty else {
+            teardownWindowsForZeroScreens()
+            return
+        }
+        rebuildWindows()
+    }
+
+    internal func teardownWindowsForZeroScreens() {
+        for task in collapseTasks.values {
+            task.cancel()
+        }
+        collapseTasks.removeAll()
+        isDismissingEdge.removeAll()
+        dismissFloatingOverlaysAndInvalidateLayout()
+        activeScreen = nil
+        activeDisplayID = nil
+        leftRailWindow?.close()
+        leftRailWindow = nil
+        rightRailWindow?.close()
+        rightRailWindow = nil
+        sculptorDockWindow?.orderOut(nil)
+        sculptorDockWindow = nil
+        sculptorDockMeasuredHeight = 0
+        sculptorDockWasOnboarding = false
+    }
+
+    internal func dismissFloatingOverlaysAndInvalidateLayout() {
+        store.onDismissPreviewPanel?()
+        store.onDismissContextMenu?()
+        PurahDropdownCoordinator.dismissAll()
+        store.activePreviewScreenFrame = nil
+        store.activeDropdownScreenFrame = nil
+        store.activeContextMenuScreenFrame = nil
+        store.invalidateLayoutCache()
     }
 
     public func targetScreen(for point: NSPoint? = nil) -> NSScreen? {
@@ -85,32 +211,58 @@ public final class ScreenEdgeCoordinator {
         let all = cachedScreens
         guard !all.isEmpty else { return nil }
 
-        switch store.displayTargetMode {
-        case .followCursor:
-            if let point = point {
-                return all.first { $0.frame.contains(point) } ?? all.first { $0.frame.insetBy(dx: -2, dy: -2).contains(point) } ?? activeScreen ?? NSScreen.main ?? all.first
-            } else {
-                let loc = EdgeMouseMonitor.isTestingEnvironment ? (all.first?.frame.origin ?? .zero) : NSEvent.mouseLocation
-                return all.first { $0.frame.contains(loc) } ?? all.first { $0.frame.insetBy(dx: -2, dy: -2).contains(loc) } ?? activeScreen ?? NSScreen.main ?? all.first
-            }
-        case .primaryOnly:
-            return all.first
-        case .externalOnly:
-            return all.count > 1 ? all[1] : all.first
-        }
+        let resolvedPoint: NSPoint? = {
+            if let point { return point }
+            guard store.displayTargetMode == .followCursor else { return nil }
+            return EdgeMouseMonitor.isTestingEnvironment
+                ? (all.first?.frame.origin ?? .zero)
+                : NSEvent.mouseLocation
+        }()
+
+        return DisplaySelector.selectScreen(
+            from: all,
+            mode: store.displayTargetMode,
+            cursorPoint: resolvedPoint,
+            activeDisplayID: activeDisplayID,
+            mainScreen: NSScreen.main
+        )
     }
 
     public func updateActiveScreenIfNeeded(for point: NSPoint) {
         guard store.displayTargetMode == .followCursor else { return }
-        guard let newScreen = targetScreen(for: point), newScreen != activeScreen else { return }
+        guard let newScreen = targetScreen(for: point) else { return }
+        let newID = DisplaySelector.displayID(for: newScreen)
+        let isSameScreen: Bool = if let activeDisplayID, activeDisplayID != 0, newID != 0 {
+            activeDisplayID == newID
+        } else {
+            newScreen === activeScreen || newScreen.frame == activeScreen?.frame
+        }
+        guard !isSameScreen else { return }
         relocateToScreen(newScreen)
     }
 
     public func relocateToScreen(_ screen: NSScreen) {
+        let newDisplayID = DisplaySelector.displayID(for: screen)
+        let didChangeDisplay: Bool = {
+            if let prevID = activeDisplayID, prevID != 0, newDisplayID != 0 {
+                return prevID != newDisplayID
+            }
+            if let prevScreen = activeScreen {
+                return prevScreen !== screen && prevScreen.frame != screen.frame
+            }
+            return false
+        }()
+
+        if didChangeDisplay {
+            dismissFloatingOverlaysAndInvalidateLayout()
+        }
+
         self.activeScreen = screen
+        self.activeDisplayID = newDisplayID != 0 ? newDisplayID : nil
         leftRailWindow?.relocate(to: screen)
         rightRailWindow?.relocate(to: screen)
         if let panel = sculptorDockWindow, store.isLiveRailEditingMode {
+            (panel as? SculptorDockPanel)?.applyCollectionBehavior()
             let targetHeight = sculptorDockMeasuredHeight > 0
                 ? clampedSculptorDockHeight(sculptorDockMeasuredHeight, visibleRect: screen.visibleFrame)
                 : panel.frame.height
@@ -119,8 +271,18 @@ public final class ScreenEdgeCoordinator {
     }
 
     public func rebuildWindows() {
-        guard let screen = targetScreen() ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let currentScreens = cachedScreens.isEmpty ? NSScreen.screens : cachedScreens
+        guard !currentScreens.isEmpty,
+              let screen = targetScreen() ?? NSScreen.main ?? currentScreens.first else {
+            teardownWindowsForZeroScreens()
+            return
+        }
+        let resolvedDisplayID = DisplaySelector.displayID(for: screen)
+        if let prevID = activeDisplayID, prevID != 0, resolvedDisplayID != 0, prevID != resolvedDisplayID {
+            dismissFloatingOverlaysAndInvalidateLayout()
+        }
         self.activeScreen = screen
+        self.activeDisplayID = resolvedDisplayID != 0 ? resolvedDisplayID : nil
 
         let isLiveEditing = store.isLiveRailEditingMode
         let isSculptingRails = isLiveEditing
@@ -189,6 +351,7 @@ public final class ScreenEdgeCoordinator {
             let dockFrame = sculptorDockFrame(for: screen, height: dockHeight)
 
             if let existingDock = sculptorDockWindow {
+                (existingDock as? SculptorDockPanel)?.applyCollectionBehavior()
                 existingDock.setFrame(dockFrame, display: true)
             } else {
                 let panel = SculptorDockPanel(contentRect: dockFrame, store: store)
@@ -362,7 +525,7 @@ public final class ScreenEdgeCoordinator {
             }
             // Reset window to pass-through after drawer retraction so clicks pass directly to underlying apps
             setInteractive(false, for: targetEdge)
-            EdgeMouseMonitor.shared?.resetEdgeState()
+            EdgeMouseMonitor.shared?.resetEdgeStateIfBound(to: self)
 
             // Smoothly collapse window canvas back to compact 28pt width once drawer is 100% tucked inside bezel (~160ms animation + 140ms safe buffer = 300ms)
             collapseTasks[targetEdge]?.cancel()
