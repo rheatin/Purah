@@ -12,14 +12,14 @@ Last reviewed: 2026-12-16 (v0.10.9)
 
 | Area | State |
 |---|---|
-| Features | 10 built-in plugins (`Vitals` + `PurahSMCHelper` SMC battery/fan controls, `Notes` with editable Markdown tables, `Music`, `Shelf`, `Scripts`, `Calendar`, `Todos`, `Terminal`, `Clipboard`, `AI`), 4 built-in themes (`Liquid Native`, `Sheikah Slate`, `Daylight Paper`, `Tactile Studio`), 3-zone Sculptor snapping & per-pod drawer widths, Cross-Pod Handoff, themed context menus, mouse-first Profile & Theme quick-switchers, `purah://` URL scheme, and native macOS `AppIntents` |
-| Quality | 1,677 tests across 178 suites, Swift 6 strict concurrency with warnings-as-errors, source-level guards for tooltips, header anatomy, inward drawer dropdowns, and motion tokens, 2x Retina theme visual acceptance tests, and an isolated CI `phys_footprint` + idle CPU budget gate. Next focus: removing 156 unisolated test calls (`--no-parallel`), testing `PurahSMCProtocol` in CI, and offloading `HardwareVitalsService` probes from `@MainActor` |
-| Distribution | Apple Silicon only. Pinned self-signed certificate (`SigningIdentity.lock`), distributed via self-hosted Homebrew tap (`rheatin/tap/purah`). Grants survive updates and `brew` installs cleanly; `release-info.json` publishes `signingCertFingerprint` to detect certificate changes before download. Long-term no Apple Developer ID ($99/yr) |
-| Ecosystem | C-ABI `1` (`1...1`) Swift & JS plugin SDKs (`Examples/PurahExamplePlugin`, `Examples/PurahExampleJSPlugin`, `PurahExternalThemeSDK.swift`) with additive `handoff.receive` / `handoff.send` support plus bilingual developer guides. `PluginCatalogService.catalogURL` is live at [`rheatin/Purah-Market`](https://github.com/rheatin/Purah-Market) (`catalog.json`, hosting **Obsidian Mono**). Known v0.10.9 gaps queued in `v0.10.x`: wiring remote Market plugin downloads and fixing duplicate `@_cdecl` in `PurahPluginScaffoldGenerator` |
-| Trust | Permission matrix, risk classification, checksums, Track 2 Theme SHA-256 staging, AI workspace traversal & backup secret redaction, and `SecurityConfirmationSheet`. Known v0.10.9 gaps queued in `v0.10.x`: static `manifest.json` pre-consent before `swift build`/`dlopen`, SHA-256 staging for Pod `.dylib`s, Track 2 Theme/Rebuild consent, backup allowlist, and `audit_token_t` auth in `PurahSMCHelper` |
-| Localization | `en`, `zh-Hans`, and `zh-Hant` (1,303 keys each) locked in sync by `LocalizationTests`. Known v0.10.9 gap queued in `v0.10.x`: localizing 128 hardcoded Chinese strings in `OnboardingWorkbenchView` |
-| Resources | ~33–46 MB physical footprint idle (`phys_footprint`), ~1.1–1.2% idle CPU. Music visualizer uses pure Core Animation + ProMotion `CADisplayLink` with power-gated audio tap; O(1) revision-keyed `PurahSurfaceTokens` & layout caching. Next focus (`v0.10.x`): moving 1Hz Vitals IOKit/SMC/CoreWLAN probes off `@MainActor` and pausing Music heartbeat when idle |
-| Diagnostics | An async-signal-safe local crash reporter (`crash-log.txt`, never uploaded), launch-health and update-install markers, and an exportable diagnostic log. No telemetry and no remote reporting |
+| Features | 10 built-in plugins (`Vitals` + hardened `PurahSMCHelper` via shared `PurahSMCProtocol`, folder-backed `Notes` with editable Markdown tables & inline images, Perl-free fallback `Music`, `Shelf`, login-shell/concurrent `Scripts`, writable `Calendar` with per-calendar filters, full-CRUD `Todos`, shortcut/OSC-7/Bash+Fish `Terminal`, opt-in privacy `Clipboard`, personal-assistant `AI` with multi-turn Apple Intelligence, named HTTP profiles & open `PurahPluginAIBridge`), 4 built-in themes, 3-zone Sculptor snapping, full 10-pod Cross-Pod Handoff with rail drag badges, configurable `.fullScreenAuxiliary` Spaces, `purah://` URL scheme, and native `AppIntents` |
+| Quality | 1,800+ tests across 190+ suites, Swift 6 strict concurrency with warnings-as-errors, zero-exemption test isolation guardrail (all 156 bare store calls eliminated), `PurahWorkspaceStore.swift` decomposed from 4,617 LOC to 391 LOC (-91.5%), `PurahSMCProtocol` & mock multi-display CI tests, and live-service CI `PerformanceBudgetTests` (+0.10% idle CPU, 0.05ms median MainActor hop) |
+| Distribution | Apple Silicon only. Pinned self-signed certificate (`SigningIdentity.lock`), distributed via self-hosted Homebrew tap (`rheatin/tap/purah`). Ed25519 `ManifestSignatureVerifier` supports signed `release-info.json` & `catalog.json`. Long-term no Apple Developer ID ($99/yr) |
+| Ecosystem | Versioned zero-dependency SwiftPM SDK (`Packages/PurahPluginSDK`), Track 1 off-MainActor JS runtime (domain-allowlisted `fetch`, scheme-allowlisted `openURL`, `setAlert`, `secretField`, 7 rich declarative UI primitives, `.purahplugin` packaging, hot-reload watcher, 5 curated starter JS plugins + `scripts/validate_market_catalog.py`), Track 2 out-of-process `PurahPluginHost` crash/privilege isolation, multi-track scaffold generator, wired remote Market plugin installer, and per-plugin Developer Console |
+| Trust | Static `manifest.json` pre-consent before any `swift build`/`dlopen` (Pods, Track 2 Themes, Rebuilds), immutable SHA-256 `0444` dylib staging in both `PluginDynamicLoader` & `ThemeDynamicLoader`, fail-closed explicit preference allowlist in `PurahConfigBackupManager` + portable `.purahbackup` archive, `audit_token_t` + SHA-256 auth in `PurahSMCHelper`, and Ed25519 manifest signature verification |
+| Localization | `en`, `zh-Hans`, and `zh-Hant` (1,593 keys each) 100% synced and pinned by `LocalizationTests`, including all 5 acts of `OnboardingWorkbenchView` (guarded against hardcoded CJK) |
+| Resources | ~33–46 MB idle `phys_footprint`, +0.10% live-service idle CPU, 0.05ms median MainActor hop. `HardwareVitalsService` 1Hz IOKit/SMC/CoreWLAN probes offloaded to non-main actor `VitalsHardwareProbeWorker`; idle Music 2s heartbeat paused when no player runs; ScriptRunway `TimelineView` capped at 30Hz |
+| Diagnostics | Async-signal-safe local crash reporter with UTC timestamps & size rotation (`crash-log.txt`, never uploaded), surfaced directly in `DiagnosticReportView` with Clear / Reveal `.ips` / 1-click Report on GitHub, actionable `LaunchHealthMarker` alerts, per-plugin `PluginDiagnosticConsole`, and `runway.lastOutput` redaction |
 
 ---
 
@@ -235,20 +235,25 @@ Three parallel product tracks elevating daily retention:
 
 ## Phase 7 (`v0.11.x`) — Dual-Track Plugin Ecosystem
 
-- [ ] **7.1 Track 1 JS as the zero-compile 90% runtime** — move JS execution
-      onto a dedicated background queue; add manifest-declared, consent-gated
-      async capabilities (domain-allowlisted `purah.http.fetch`, `openURL`,
-      `askAI`, `setAlert`, `contextMenu`, Keychain-backed `secretField`);
-      expand `PurahDeclarativeNode` with `textField`, `toggle`, `slider`,
-      `picker`, `image`, `markdown`, and `link`; ship `.purahplugin` archive
-      packaging, `FSEvents` auto-reload, and 5–8 official curated JS plugins +
-      bundled themes in `Purah-Market` with automated PR CI validation.
-- [ ] **7.2 Track 2 Swift SDK & out-of-process isolation** — publish a tiny
-      versioned SwiftPM SDK package (replacing copy-pasted 2,836-line SDK
-      files); introduce an XPC out-of-process plugin host for native Track 2
-      plugins so plugin crashes cannot bring down the edge rail and untrusted
-      dylibs cannot inherit Purah's `SecCode` access to `PurahSMCHelper` or
-      TCC; add a per-plugin Console/JSON-error inspector in Settings.
+- [x] **7.1 Track 1 JS as the zero-compile 90% runtime** — completed: moved JS
+      execution off `@MainActor` onto a dedicated background queue; added
+      manifest-declared, consent-gated capabilities (`PurahJSCapabilityPolicy`
+      domain-allowlisted `purah.http.fetch`, scheme-allowlisted `openURL`,
+      `setAlert`/`clearAlert`, `contextMenu`, `SecretStore`-backed
+      `secretField`); added 7 rich `PurahDeclarativeNode` primitives
+      (`textField`, `toggle`, `slider`, `picker`, `image`, `markdown`, `link`);
+      added `.purahplugin` archive support, JS dev hot-reload watcher, 5
+      curated Track 1 JS starter plugins (`Examples/PurahMarketStarterPlugins`),
+      and `scripts/validate_market_catalog.py`.
+- [x] **7.2 Track 2 Swift SDK & out-of-process isolation** — completed:
+      published versioned zero-dependency SwiftPM SDK (`Packages/PurahPluginSDK`
+      exporting `PurahPluginSDK` & `PurahThemeSDK`) + `Examples/PurahExampleThemePlugin`
+      and multi-track scaffold templates (JS, Swift, JSON/Swift Themes); closed
+      Track 2 bridge gaps (`requestCapability`, `playSound`, `togglePin`,
+      `dismiss`); shipped out-of-process `PurahPluginHost` +
+      `PurahPluginHostProtocol` + crash-isolating `OutOfProcessPluginHostClient`
+      (requiring no Developer ID); added per-plugin `PluginDiagnosticConsole` &
+      `PluginConsoleView` in Settings.
 
 ---
 
