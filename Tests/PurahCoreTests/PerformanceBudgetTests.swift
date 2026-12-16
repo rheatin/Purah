@@ -158,6 +158,92 @@ struct PerformanceBudgetTests {
         print("Docked idle CPU delta: +\(String(format: "%.2f", addedCPUPercent))% (baseline \(String(format: "%.2f", baselineCPUPercent))%, windows \(String(format: "%.2f", sample1))% / \(String(format: "%.2f", sample2))%)")
     }
 
+    @Test("Live background services stay low-CPU and keep MainActor responsive at idle")
+    @MainActor
+    func testLiveServicesIdleEnergyAndResponsivenessBudget() async throws {
+        let suiteName = TestDefaults.uniqueName("test_live_services_idle_budget")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let vitalsDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-live-budget-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: vitalsDir) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let vitals = HardwareVitalsService(storageDirectory: vitalsDir)
+        let (clipboard, cleanupClipboard) = SystemClipboardSyncService.createIsolatedTestService()
+        let alertMonitor = AlertDeliveryMonitor(store: store)
+        defer {
+            vitals.stopMonitoring()
+            clipboard.stopListening()
+            alertMonitor.stop()
+            cleanupClipboard()
+        }
+
+        let baselineCPUPercent = try await Self.sampleProcessCPUPercent(over: .milliseconds(300))
+
+        // Start all three live ambient background services simultaneously.
+        vitals.startMonitoring(interval: 1.0)
+        clipboard.startListening()
+        alertMonitor.start()
+        #expect(vitals.isMonitoring)
+        #expect(clipboard.isListening)
+
+        // Probe MainActor hop responsiveness from a background task across a
+        // full 1.2s window covering at least one 1Hz Vitals off-main probe,
+        // two 500ms Clipboard ticks, and one 1Hz AlertDeliveryMonitor tick.
+        let hopSamplesMs: [Double] = try await Task.detached(priority: .utility) {
+            var samples: [Double] = []
+            samples.reserveCapacity(12)
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(100))
+                let start = DispatchTime.now().uptimeNanoseconds
+                await MainActor.run { _ = store.pods.count }
+                let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
+                samples.append(elapsedMs)
+            }
+            return samples
+        }.value
+
+        let sortedHops = hopSamplesMs.sorted()
+        let medianMainActorHopMs = sortedHops[sortedHops.count / 2]
+        let maxMainActorHopMs = sortedHops.last ?? 0.0
+
+        let liveCPUPercent = try await Self.sampleProcessCPUPercent(over: .milliseconds(1_000))
+        let addedCPUPercent = max(liveCPUPercent - baselineCPUPercent, 0.0)
+
+        let isDedicatedGate = ProcessInfo.processInfo.environment["PURAH_IDLE_CPU_GATE"] == "1"
+
+        // Offloading Vitals IOKit/SMC/CoreWLAN probes off MainActor keeps UI
+        // turn-around crisp even during live 1Hz telemetry ticks. In a shared
+        // parallel multi-suite run, use median hop latency to ignore one-off
+        // stalls caused by unrelated suites; enforce strict peak latency in the
+        // dedicated CI gate (`PURAH_IDLE_CPU_GATE=1`).
+        #expect(
+            medianMainActorHopMs < 100.0,
+            "Median MainActor hop latency was \(String(format: "%.2f", medianMainActorHopMs))ms while live services ran (budget is 100ms)"
+        )
+        if isDedicatedGate {
+            #expect(
+                maxMainActorHopMs < 100.0,
+                "Peak MainActor hop latency was \(String(format: "%.2f", maxMainActorHopMs))ms in dedicated idle gate (budget is 100ms)"
+            )
+        }
+
+        let cpuCeiling = isDedicatedGate ? 12.0 : 40.0
+        #expect(
+            addedCPUPercent < cpuCeiling,
+            "Live idle services added \(String(format: "%.2f", addedCPUPercent))% CPU (baseline \(String(format: "%.2f", baselineCPUPercent))%, live \(String(format: "%.2f", liveCPUPercent))%), budget is \(cpuCeiling)%"
+        )
+
+        vitals.stopMonitoring()
+        clipboard.stopListening()
+        alertMonitor.stop()
+        #expect(!vitals.isMonitoring)
+        #expect(!clipboard.isListening)
+        print("Live services idle: medianMainActorHop=\(String(format: "%.2f", medianMainActorHopMs))ms, maxMainActorHop=\(String(format: "%.2f", maxMainActorHopMs))ms, cpuDelta=+\(String(format: "%.2f", addedCPUPercent))%")
+    }
+
     @Test("Revision-keyed PurahSurfaceTokens cache stays O(1) across 1,000 hot-path lookups")
     @MainActor
     func testSurfaceTokenCacheHotPathBudget() {

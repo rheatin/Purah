@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 @testable import PurahCore
 
 @MainActor
@@ -194,5 +195,35 @@ struct VitalsServiceStateMachineTests {
 
         #expect(!service.metrics.batteryIsPresent)
         #expect(service.batteryStatePoints.isEmpty)
+    }
+
+    @Test("Off-main hardware probe worker executes strictly off MainActor during async refresh and 1Hz monitoring")
+    func hardwareProbesExecuteOffMainActor() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let probeMainThreadFlags = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+        let service = HardwareVitalsService(
+            storageDirectory: directory,
+            processNetworkSampler: ProcessNetworkSampler(runner: { nil }),
+            onProbeExecution: {
+                probeMainThreadFlags.withLock { $0.append(Thread.isMainThread) }
+            }
+        )
+        defer { service.stopMonitoring() }
+
+        // 1. Explicit async refresh runs on VitalsHardwareProbeWorker off MainActor.
+        await service.refreshMetricsAsync(includeProcesses: false)
+
+        // 2. Live 1Hz monitor loop also executes its hardware probe off MainActor.
+        service.startMonitoring(interval: 1.0)
+        try await Task.sleep(for: .milliseconds(250))
+        service.stopMonitoring()
+
+        let recorded = probeMainThreadFlags.withLock { $0 }
+        #expect(recorded.count >= 2, "Expected both refreshMetricsAsync and startMonitoring to run worker probes (got \(recorded.count))")
+        #expect(recorded.allSatisfy { !$0 }, "Every VitalsHardwareProbeWorker probe must execute off MainActor (flags: \(recorded))")
+        #expect(service.metrics.memoryTotalGB > 0)
+        #expect(service.metrics.diskTotalGB > 0)
     }
 }

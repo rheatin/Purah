@@ -835,5 +835,67 @@ struct MusicSyncTests {
         #expect(inferredNeiro.bundleId == "app.neiro.ui")
         #expect(inferredNeiro.appName == "Neiro")
     }
+
+    @Test("Status heartbeat pauses when idle and re-arms on supported player launch, media notification, or drawer expansion")
+    func testStatusHeartbeatPausesWhenIdleAndRearmsOnDemand() {
+        let suiteName = TestDefaults.uniqueName("test_music_heartbeat_idle")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let service = SystemMusicSyncService()
+        defer { service.stopListening() }
+
+        var isSupportedPlayerRunning = false
+        service.allowsStatusHeartbeatInTests = true
+        service.supportedMediaPlayerRunningChecker = { _ in isSupportedPlayerRunning }
+
+        // 1. No supported player running, nothing playing, drawer collapsed -> heartbeat stays paused.
+        service.startListening(into: store)
+        #expect(service.isListening)
+        #expect(!service.isStatusHeartbeatActive, "2.0s heartbeat must stay paused when no supported player is running and nothing is playing")
+
+        // 2. Unrelated app launch must not wake the heartbeat.
+        service.handleApplicationLaunched(bundleIdentifier: "com.apple.TextEdit", store: store)
+        #expect(!service.isStatusHeartbeatActive)
+
+        // 3. Supported media player launches -> heartbeat automatically re-arms.
+        isSupportedPlayerRunning = true
+        service.handleApplicationLaunched(bundleIdentifier: "com.spotify.client", store: store)
+        #expect(service.isStatusHeartbeatActive, "Launching a supported media player must re-arm the heartbeat")
+
+        // 4. Supported player terminates and nothing is playing -> heartbeat pauses again.
+        isSupportedPlayerRunning = false
+        service.handleApplicationTerminated(bundleIdentifier: "com.spotify.client", store: store)
+        #expect(!service.isStatusHeartbeatActive, "Quitting the last supported player while idle must pause the heartbeat")
+
+        // 5. Media notification arrives with active playback -> heartbeat re-arms.
+        let playNotif = Notification(
+            name: Notification.Name("com.apple.Music.playerInfo"),
+            object: nil,
+            userInfo: [
+                "Player State": "Playing",
+                "Name": "Kass's Theme",
+                "Artist": "Manaka Kataoka",
+                "Total Time": 180000.0,
+                "Player Position": 10.0
+            ]
+        )
+        service.handleAppleMusicInfo(notification: playNotif, store: store)
+        #expect(store._musicTrack.isPlaying)
+        #expect(service.isStatusHeartbeatActive, "Incoming playback notification must re-arm the heartbeat")
+
+        // 6. Playback halts while no player runs -> heartbeat pauses again.
+        service.haltPlaybackToPaused(store: store)
+        #expect(!store._musicTrack.isPlaying)
+        #expect(!service.isStatusHeartbeatActive, "Halting playback with no supported player running must pause the heartbeat")
+
+        // 7. Music drawer expands -> heartbeat re-arms; collapsing pauses it again.
+        service.setDrawerExpanded(true, store: store)
+        #expect(service.isStatusHeartbeatActive, "Expanding the Music drawer must re-arm the heartbeat")
+
+        service.setDrawerExpanded(false, store: store)
+        #expect(!service.isStatusHeartbeatActive, "Collapsing the Music drawer while idle must pause the heartbeat")
+    }
 }
 

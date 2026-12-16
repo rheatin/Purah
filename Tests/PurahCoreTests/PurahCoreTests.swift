@@ -173,66 +173,105 @@ struct MemoryFootprintTests {
         #expect(creepDeltaMB < 35.0, "Sustained execution must not leak or creep memory over time (creep was \(creepDeltaMB) MB, baseline: \(baselineMB) MB, sustained: \(sustainedMB) MB)")
     }
 
-    @Test("Verifies physical memory drops upon plugin unmounting and single-rail sleep")
+    @Test("Verifies physical memory stays bounded and services stop cleanly upon plugin unmount")
     func testPluginUnmountMemoryDrop() async {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let store = makeIsolatedMemoryStore()
+        let vitalsDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-mem-unmount-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: vitalsDir) }
 
-        // 1. Stage 1: Full Load (Both left and right rail windows active + in-memory payload)
-        var leftWin: AmbientRailWindow? = AmbientRailWindow(edge: .left, screen: screen, store: store)
-        var rightWin: AmbientRailWindow? = AmbientRailWindow(edge: .right, screen: screen, store: store)
+        let vitals = HardwareVitalsService(storageDirectory: vitalsDir)
+        let (clipboard, cleanupClipboard) = SystemClipboardSyncService.createIsolatedTestService()
+        let music = SystemMusicSyncService()
+        defer {
+            vitals.stopMonitoring()
+            clipboard.stopListening()
+            music.stopListening()
+            cleanupClipboard()
+        }
 
-        // Inject simulated in-memory artwork, lyrics, notes, and shelf items
-        store._musicTrack.artworkData = Data(repeating: 0xAB, count: 4 * 1024 * 1024) // 4MB image
-        store._musicTrack.lyrics = String(repeating: "Line of synced lyrics\n", count: 1000)
-        store._quickNote.text = String(repeating: "Lots of active notes text content.\n", count: 500)
+        // 1. Stage 1: Full Load (Both rail windows + live isolated services + in-memory payloads)
+        var leftWin: AmbientRailWindow?
+        var rightWin: AmbientRailWindow?
+        autoreleasepool {
+            leftWin = AmbientRailWindow(edge: .left, screen: screen, store: store)
+            rightWin = AmbientRailWindow(edge: .right, screen: screen, store: store)
 
-        // Allow initial window allocation and runloop to stabilize before taking baseline
-        try? await Task.sleep(nanoseconds: 50_000_000)
+            vitals.startMonitoring(interval: 1.0)
+            clipboard.startListening()
+            music.startListening(into: store)
 
+            store._musicTrack.artworkData = Data(repeating: 0xAB, count: 4 * 1024 * 1024) // 4MB image
+            store._musicTrack.lyrics = String(repeating: "Line of synced lyrics\n", count: 1000)
+            store._quickNote.text = String(repeating: "Lots of active notes text content.\n", count: 500)
+        }
+        #expect(vitals.isMonitoring)
+        #expect(clipboard.isListening)
+        #expect(music.isListening)
+
+        try? await Task.sleep(nanoseconds: 80_000_000)
         let fullMountedMB = currentFootprintMB()
 
-        // 2. Stage 2: Unmount Left Rail Plugins + Single-Rail Sleep
-        store._quickNote.text = ""
-        leftWin?.close()
-        leftWin = nil
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        // 2. Stage 2: Unmount Left Rail + stop background services + release payloads
+        autoreleasepool {
+            store._quickNote.text = ""
+            leftWin?.close()
+            leftWin = nil
+        }
+        try? await Task.sleep(nanoseconds: 40_000_000)
 
-        let leftUnmountedMB = currentFootprintMB()
+        // 3. Stage 3: Unmount Right Rail + stop all mounted services
+        autoreleasepool {
+            store._musicTrack.artworkData = nil
+            store._musicTrack.lyrics = nil
+            music.clearArtworkCache()
+            music.stopListening()
+            clipboard.stopListening()
+            vitals.stopMonitoring()
+            rightWin?.close()
+            rightWin = nil
+        }
+        try? await Task.sleep(nanoseconds: 100_000_000)
 
-        // 3. Stage 3: Unmount Right Rail Plugins (Music, Calendar, Todo) + Both Rails Closed
-        store._musicTrack.artworkData = nil
-        store._musicTrack.lyrics = nil
-        SystemMusicSyncService.shared.clearArtworkCache()
-        rightWin?.close()
-        rightWin = nil
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        #expect(!vitals.isMonitoring)
+        #expect(!clipboard.isListening)
+        #expect(!music.isListening)
+        #expect(!music.isStatusHeartbeatActive)
+        #expect(store._musicTrack.artworkData == nil)
+        #expect(store._musicTrack.lyrics == nil)
 
         let allUnmountedMB = currentFootprintMB()
 
-        // 4. Stage 4: Remount All Plugins
-        var leftWinRestored: AmbientRailWindow? = AmbientRailWindow(edge: .left, screen: screen, store: store)
-        var rightWinRestored: AmbientRailWindow? = AmbientRailWindow(edge: .right, screen: screen, store: store)
-
+        // 4. Stage 4: Remount and unmount a second cycle to verify zero monotonic leak
+        var leftWinRestored: AmbientRailWindow?
+        var rightWinRestored: AmbientRailWindow?
+        autoreleasepool {
+            leftWinRestored = AmbientRailWindow(edge: .left, screen: screen, store: store)
+            rightWinRestored = AmbientRailWindow(edge: .right, screen: screen, store: store)
+        }
         let remountedMB = currentFootprintMB()
-        leftWinRestored?.close()
-        rightWinRestored?.close()
-        leftWinRestored = nil
-        rightWinRestored = nil
 
-        let summary = """
-        ========================================================
-        📊 PLUGIN UNMOUNT & SINGLE-RAIL SLEEP MEMORY TELEMETRY
-        ========================================================
-        1. All Plugins Mounted + Dual Rail Windows: \(String(format: "%.2f", fullMountedMB)) MB
-        2. Left Rail Unmounted (Single-Rail Sleep):  \(String(format: "%.2f", leftUnmountedMB)) MB (Saved \(String(format: "%.2f", fullMountedMB - leftUnmountedMB)) MB)
-        3. All Rails Unmounted (Zero Rail Windows): \(String(format: "%.2f", allUnmountedMB)) MB (Saved \(String(format: "%.2f", fullMountedMB - allUnmountedMB)) MB)
-        4. Remounted All Plugins (Full Recovery):   \(String(format: "%.2f", remountedMB)) MB
-        ========================================================
-        """
-        try? summary.write(toFile: "/tmp/unmount_telemetry.txt", atomically: true, encoding: .utf8)
+        autoreleasepool {
+            leftWinRestored?.close()
+            rightWinRestored?.close()
+            leftWinRestored = nil
+            rightWinRestored = nil
+        }
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        let secondUnmountedMB = currentFootprintMB()
 
-        #expect(allUnmountedMB <= fullMountedMB + 20.0, "All unmounted state must not exhibit runaway memory expansion")
-        #expect(remountedMB <= fullMountedMB + 25.0, "Remounting must not cause permanent runaway memory leak")
+        #expect(
+            allUnmountedMB <= fullMountedMB + 8.0,
+            "Unmounted state must stay bounded without memory growth (full: \(String(format: "%.2f", fullMountedMB)) MB, unmounted: \(String(format: "%.2f", allUnmountedMB)) MB)"
+        )
+        #expect(
+            remountedMB <= fullMountedMB + 12.0,
+            "Remounting must not cause runaway memory expansion (full: \(String(format: "%.2f", fullMountedMB)) MB, remounted: \(String(format: "%.2f", remountedMB)) MB)"
+        )
+        #expect(
+            secondUnmountedMB <= allUnmountedMB + 8.0,
+            "Repeated mount/unmount cycles must not monotonically grow footprint (first unmounted: \(String(format: "%.2f", allUnmountedMB)) MB, second unmounted: \(String(format: "%.2f", secondUnmountedMB)) MB)"
+        )
     }
 }
