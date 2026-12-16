@@ -35,6 +35,11 @@ public final class SystemMusicSyncService {
     @ObservationIgnored private var mediaRemoteAppObserver: Any?
     @ObservationIgnored private var mediaRemotePlayingObserver: Any?
     @ObservationIgnored private var appTerminationObserver: Any?
+    @ObservationIgnored private var appLaunchObserver: Any?
+    @ObservationIgnored private weak var listeningStore: PurahWorkspaceStore?
+    @ObservationIgnored var allowsStatusHeartbeatInTests: Bool = false
+    /// Testable seam for checking whether any supported media player is running.
+    @ObservationIgnored var supportedMediaPlayerRunningChecker: ((_ activeBundleId: String?) -> Bool)?
     @ObservationIgnored private var cachedArtworkKey: String?
     @ObservationIgnored private var cachedArtworkData: Data?
     @ObservationIgnored private var cachedLyricsKey: String?
@@ -58,7 +63,9 @@ public final class SystemMusicSyncService {
 
     public private(set) var isMusicAppConnected: Bool = false
     public private(set) var lastNotificationDate: Date?
+    public private(set) var isDrawerExpanded: Bool = false
     public var isListening: Bool { musicObserver != nil || spotifyObserver != nil || mediaRemoteObserver != nil }
+    public var isStatusHeartbeatActive: Bool { statusHeartbeatTimer != nil }
     public var onTrackChanged: ((MusicTrackInfo) -> Void)?
 
     nonisolated public static var isTestingEnvironment: Bool {
@@ -104,6 +111,11 @@ public final class SystemMusicSyncService {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             appTerminationObserver = nil
         }
+        if let obs = appLaunchObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            appLaunchObserver = nil
+        }
+        listeningStore = nil
         SystemMediaRemoteBridge.shared.unregisterForNotifications()
         // No `clearArtworkCache()` here: `startListening()` calls this first, so
         // every drawer open wiped the "already tried this track" memory and the
@@ -123,6 +135,7 @@ public final class SystemMusicSyncService {
 
     public func startListening(into store: PurahWorkspaceStore? = nil) {
         stopListening()
+        listeningStore = store
         let center = DistributedNotificationCenter.default()
 
         // 1. Apple Music observer
@@ -152,6 +165,7 @@ public final class SystemMusicSyncService {
         }
 
         // 2b. App termination observer: immediately halt playback if the active source player quits
+        //     and pause the 2.0s idle heartbeat if no supported media players remain running.
         appTerminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: nil,
@@ -159,17 +173,29 @@ public final class SystemMusicSyncService {
         ) { [weak self, weak store] notification in
             nonisolated(unsafe) let notif = notification
             MainActor.assumeIsolated {
-                guard let self, let store else { return }
-                if let terminatedApp = notif.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                   let termBundle = terminatedApp.bundleIdentifier {
-                    let activeBundle = Self.normalizeBundleIdentifier(store._musicTrack.sourceBundleId)
-                    let termNorm = Self.normalizeBundleIdentifier(termBundle)
-                    if !activeBundle.isEmpty && activeBundle.caseInsensitiveCompare(termNorm) == .orderedSame {
-                        self.haltPlaybackToPaused(store: store)
-                    }
-                } else if !Self.isSourcePlayerRunning(for: store._musicTrack) {
-                    self.haltPlaybackToPaused(store: store)
-                }
+                guard let self else { return }
+                let terminatedApp = notif.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                self.handleApplicationTerminated(
+                    bundleIdentifier: terminatedApp?.bundleIdentifier,
+                    store: store ?? self.listeningStore
+                )
+            }
+        }
+
+        // 2c. App launch observer: automatically re-arm the heartbeat when a supported media player launches.
+        appLaunchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self, weak store] notification in
+            nonisolated(unsafe) let notif = notification
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let launchedApp = notif.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                self.handleApplicationLaunched(
+                    bundleIdentifier: launchedApp?.bundleIdentifier,
+                    store: store ?? self.listeningStore
+                )
             }
         }
 
@@ -184,7 +210,9 @@ public final class SystemMusicSyncService {
                 queue: .main
             ) { [weak self, weak store] _ in
                 MainActor.assumeIsolated {
-                    self?.handleMediaRemoteInfoUpdate(store: store)
+                    guard let self else { return }
+                    self.rearmStatusHeartbeatIfNeeded(store: store ?? self.listeningStore)
+                    self.handleMediaRemoteInfoUpdate(store: store)
                 }
             }
             mediaRemoteAppObserver = nc.addObserver(
@@ -193,7 +221,9 @@ public final class SystemMusicSyncService {
                 queue: .main
             ) { [weak self, weak store] _ in
                 MainActor.assumeIsolated {
-                    self?.handleMediaRemoteInfoUpdate(store: store)
+                    guard let self else { return }
+                    self.rearmStatusHeartbeatIfNeeded(store: store ?? self.listeningStore)
+                    self.handleMediaRemoteInfoUpdate(store: store)
                 }
             }
             mediaRemotePlayingObserver = nc.addObserver(
@@ -202,7 +232,9 @@ public final class SystemMusicSyncService {
                 queue: .main
             ) { [weak self, weak store] _ in
                 MainActor.assumeIsolated {
-                    self?.handleMediaRemoteInfoUpdate(store: store)
+                    guard let self else { return }
+                    self.rearmStatusHeartbeatIfNeeded(store: store ?? self.listeningStore)
+                    self.handleMediaRemoteInfoUpdate(store: store)
                 }
             }
 
@@ -218,26 +250,150 @@ public final class SystemMusicSyncService {
             }
         }
 
-        // 5. Periodic 2.0s heartbeat to guarantee continuous real-time state sync across all players
+        // 5. Demand-driven 2.0s heartbeat: only runs while a supported media player is running,
+        //    playback is active, or the Music drawer is expanded. Sleeps completely when idle.
+        updateStatusHeartbeatState(store: store)
+    }
+
+    // MARK: - Demand-Driven Status Heartbeat Lifecycle
+
+    public static let supportedMediaPlayerBundleIds: Set<String> = Set(
+        knownMediaAppBundleIds + ["com.apple.podcasts"]
+    )
+
+    public static func isSupportedMediaPlayerBundle(_ bundleId: String) -> Bool {
+        let normalized = normalizeBundleIdentifier(bundleId)
+        guard !normalized.isEmpty else { return false }
+        return supportedMediaPlayerBundleIds.contains {
+            $0.caseInsensitiveCompare(normalized) == .orderedSame
+        }
+    }
+
+    public func isAnySupportedMediaPlayerRunning(activeTrack: MusicTrackInfo? = nil) -> Bool {
+        let rawActiveBundle = activeTrack.map { Self.normalizeBundleIdentifier($0.sourceBundleId) }
+        let activeBundleId = (rawActiveBundle?.isEmpty == false) ? rawActiveBundle : nil
+        if let checker = supportedMediaPlayerRunningChecker {
+            return checker(activeBundleId)
+        }
+        if let activeBundleId {
+            if NSRunningApplication.runningApplications(withBundleIdentifier: activeBundleId)
+                .contains(where: { !$0.isTerminated }) {
+                return true
+            }
+        }
+        for bundleId in Self.supportedMediaPlayerBundleIds {
+            if NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+                .contains(where: { !$0.isTerminated }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    public func shouldRunStatusHeartbeat(store: PurahWorkspaceStore? = nil) -> Bool {
+        guard isListening else { return false }
+        let targetStore = store ?? listeningStore
+        if isDrawerExpanded { return true }
+        if targetStore?._musicTrack.isPlaying == true { return true }
+        return isAnySupportedMediaPlayerRunning(activeTrack: targetStore?._musicTrack)
+    }
+
+    public func setDrawerExpanded(_ expanded: Bool, store: PurahWorkspaceStore? = nil) {
+        isDrawerExpanded = expanded
+        if let store {
+            listeningStore = store
+        }
+        let targetStore = store ?? listeningStore
+        updateStatusHeartbeatState(store: targetStore)
+        if expanded, !Self.isTestingEnvironment {
+            if SystemMediaRemoteBridge.shared.isAvailable {
+                handleMediaRemoteInfoUpdate(store: targetStore)
+            } else if isMusicAppRunning {
+                Task { [weak self, weak targetStore] in
+                    await self?.pollCurrentPlayingState(store: targetStore)
+                }
+            }
+        }
+    }
+
+    public func updateStatusHeartbeatState(store: PurahWorkspaceStore? = nil) {
+        let targetStore = store ?? listeningStore
+        guard !Self.isTestingEnvironment || allowsStatusHeartbeatInTests else {
+            pauseStatusHeartbeat()
+            return
+        }
+        if shouldRunStatusHeartbeat(store: targetStore) {
+            rearmStatusHeartbeatIfNeeded(store: targetStore)
+        } else {
+            pauseStatusHeartbeat()
+        }
+    }
+
+    private func pauseStatusHeartbeat() {
         statusHeartbeatTimer?.invalidate()
-        if !Self.isTestingEnvironment {
-            statusHeartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self, weak store] _ in
-                MainActor.assumeIsolated {
-                    guard let self = self, let store = store else { return }
-                    guard !store.isRailsFrozen else { return }
-                    if store._musicTrack.isPlaying && !Self.isSourcePlayerRunning(for: store._musicTrack) {
-                        self.haltPlaybackToPaused(store: store)
-                    }
-                    if SystemMediaRemoteBridge.shared.isAvailable {
-                        self.handleMediaRemoteInfoUpdate(store: store)
-                    } else if self.isMusicAppRunning {
-                        Task { [weak self, weak store] in
-                            await self?.pollCurrentPlayingState(store: store)
-                        }
+        statusHeartbeatTimer = nil
+    }
+
+    private func rearmStatusHeartbeatIfNeeded(store: PurahWorkspaceStore?) {
+        guard isListening, !Self.isTestingEnvironment || allowsStatusHeartbeatInTests else { return }
+        guard statusHeartbeatTimer == nil else { return }
+        let targetStore = store ?? listeningStore
+        statusHeartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self, weak targetStore] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let activeStore = targetStore ?? self.listeningStore
+                guard self.shouldRunStatusHeartbeat(store: activeStore) else {
+                    self.pauseStatusHeartbeat()
+                    return
+                }
+                guard let store = activeStore, !store.isRailsFrozen else { return }
+                if store._musicTrack.isPlaying && !Self.isSourcePlayerRunning(for: store._musicTrack) {
+                    self.haltPlaybackToPaused(store: store)
+                }
+                guard self.shouldRunStatusHeartbeat(store: store) else {
+                    self.pauseStatusHeartbeat()
+                    return
+                }
+                guard !Self.isTestingEnvironment else { return }
+                if SystemMediaRemoteBridge.shared.isAvailable {
+                    self.handleMediaRemoteInfoUpdate(store: store)
+                } else if self.isMusicAppRunning {
+                    Task { [weak self, weak store] in
+                        await self?.pollCurrentPlayingState(store: store)
                     }
                 }
             }
         }
+    }
+
+    func handleApplicationLaunched(bundleIdentifier: String?, store: PurahWorkspaceStore?) {
+        guard let bundleIdentifier else { return }
+        let targetStore = store ?? listeningStore
+        let normalizedLaunched = Self.normalizeBundleIdentifier(bundleIdentifier)
+        let activeBundle = targetStore.map { Self.normalizeBundleIdentifier($0._musicTrack.sourceBundleId) } ?? ""
+        let isRelevantPlayer = Self.isSupportedMediaPlayerBundle(normalizedLaunched)
+            || (!activeBundle.isEmpty && activeBundle.caseInsensitiveCompare(normalizedLaunched) == .orderedSame)
+        guard isRelevantPlayer else { return }
+        rearmStatusHeartbeatIfNeeded(store: targetStore)
+        if !Self.isTestingEnvironment, SystemMediaRemoteBridge.shared.isAvailable {
+            handleMediaRemoteInfoUpdate(store: targetStore)
+        }
+    }
+
+    func handleApplicationTerminated(bundleIdentifier: String?, store: PurahWorkspaceStore?) {
+        let targetStore = store ?? listeningStore
+        if let store = targetStore {
+            if let termBundle = bundleIdentifier {
+                let activeBundle = Self.normalizeBundleIdentifier(store._musicTrack.sourceBundleId)
+                let termNorm = Self.normalizeBundleIdentifier(termBundle)
+                if !activeBundle.isEmpty && activeBundle.caseInsensitiveCompare(termNorm) == .orderedSame {
+                    haltPlaybackToPaused(store: store)
+                }
+            } else if !Self.isSourcePlayerRunning(for: store._musicTrack) {
+                haltPlaybackToPaused(store: store)
+            }
+        }
+        updateStatusHeartbeatState(store: targetStore)
     }
 
     public func handlePlayerInfo(notification: Notification, store: PurahWorkspaceStore?) {
@@ -356,7 +512,10 @@ public final class SystemMusicSyncService {
                 lyricsCandidates: existingCandidates
             )
             updatePlaybackTimer(store: store, isPlaying: isPlaying)
+            updateStatusHeartbeatState(store: store)
             onTrackChanged?(store._musicTrack)
+        } else {
+            updateStatusHeartbeatState(store: nil)
         }
 
         let artworkKey = "\(title)|\(artist)"
@@ -457,6 +616,7 @@ public final class SystemMusicSyncService {
         store._musicTrack.lastUpdated = Date()
         store._musicTrack.waveformSamples = [Double](repeating: 0.15, count: max(store._musicTrack.waveformSamples.count, 5))
         updatePlaybackTimer(store: store, isPlaying: false)
+        updateStatusHeartbeatState(store: store)
         onTrackChanged?(store._musicTrack)
     }
 
@@ -602,6 +762,9 @@ public final class SystemMusicSyncService {
                 updatePlaybackTimer(store: store, isPlaying: isPlaying)
                 onTrackChanged?(store._musicTrack)
             }
+            updateStatusHeartbeatState(store: store)
+        } else {
+            updateStatusHeartbeatState(store: nil)
         }
 
         let artworkKey = "\(title)|\(resolvedArtist)"
@@ -707,6 +870,7 @@ public final class SystemMusicSyncService {
                 lyricsCandidates: existingCandidates
             )
             updatePlaybackTimer(store: store, isPlaying: isPlaying)
+            updateStatusHeartbeatState(store: store)
             onTrackChanged?(store._musicTrack)
         }
 
@@ -1400,6 +1564,7 @@ public final class SystemMusicSyncService {
         store._musicTrack.playbackRate = nowPlaying ? 1.0 : 0.0
         store._musicTrack.lastUpdated = Date()
         updatePlaybackTimer(store: store, isPlaying: nowPlaying)
+        updateStatusHeartbeatState(store: store)
         onTrackChanged?(store._musicTrack)
 
         guard isPlayerRunning else { return }

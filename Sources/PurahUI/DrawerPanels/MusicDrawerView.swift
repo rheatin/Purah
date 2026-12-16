@@ -47,6 +47,10 @@ public struct MusicDrawerView: View {
         }
         .onAppear {
             state.mount(store: store)
+            state.syncService.setDrawerExpanded(true, store: store)
+        }
+        .onDisappear {
+            state.syncService.setDrawerExpanded(false, store: store)
         }
     }
 

@@ -360,7 +360,7 @@ private struct ScriptRunwaySweep: View {
             if reduceMotion {
                 Rectangle().fill(color.opacity(0.18))
             } else {
-                TimelineView(.animation(paused: reduceMotion)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
                     let period: Double = 1.4
                     let phase = context.date.timeIntervalSinceReferenceDate
                         .truncatingRemainder(dividingBy: period) / period
