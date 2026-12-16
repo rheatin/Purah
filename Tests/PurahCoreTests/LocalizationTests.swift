@@ -198,7 +198,8 @@ struct LocalizationTests {
             // +12: Quick Notes Markdown table micro-toolbar & context menu actions (row/column insert, delete, alignment, new column header).
             // +2: pinned hover preview MD/RAW toggle tooltips (clipboard.preview.showMarkdown, clipboard.preview.showRaw).
             // +19: Live Rail Sculptor dock preview/revert/tooltips, rail occupancy badge, localized page/rail labels, and pod context menu actions.
-            .traditionalChinese: 1303
+            // +154: 100% localization of OnboardingGuideStep (15), OnboardingWorkbenchView across all 5 acts (136), and Todo quick due-date menu (3).
+            .traditionalChinese: 1457
         ]
 
         for (language, expected) in pinnedCoverage {
@@ -533,5 +534,67 @@ struct LocalizationTests {
 
         NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         #expect(loc.localeRevision == before + 1)
+    }
+
+    @Test("OnboardingWorkbenchView contains zero hardcoded CJK characters")
+    func testOnboardingWorkbenchContainsZeroHardcodedCJK() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/PurahUI/Settings/OnboardingWorkbenchView.swift")
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let isCJK: (Unicode.Scalar) -> Bool = { scalar in
+            switch scalar.value {
+            case 0x3000...0x303F, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xFF00...0xFFEF:
+                return true
+            default:
+                return false
+            }
+        }
+        var offenders: [String] = []
+        for (index, line) in source.components(separatedBy: .newlines).enumerated() {
+            if line.unicodeScalars.contains(where: isCJK) {
+                offenders.append("L\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        #expect(
+            offenders.isEmpty,
+            "OnboardingWorkbenchView.swift must route all strings through LocalizationManager (zero hardcoded CJK): \(offenders.prefix(10))"
+        )
+    }
+
+    @Test("OnboardingGuideStep and Todo quick due-date strings resolve across en, zh-Hans, and zh-Hant")
+    @MainActor
+    func testOnboardingAndTodoDueDateLocalization() {
+        let saved = LocalizationManager.shared.currentLanguage
+        defer { LocalizationManager.shared.currentLanguage = saved }
+
+        let dueKeys = ["todo.due.today18", "todo.due.tomorrow09", "todo.due.clear"]
+        for language in [AppLanguage.english, .chinese, .traditionalChinese] {
+            LocalizationManager.shared.currentLanguage = language
+            for step in OnboardingGuideStep.allCases {
+                #expect(!step.shortTitle.isEmpty && !step.shortTitle.hasPrefix("onboarding.step."))
+                #expect(!step.title.isEmpty && !step.title.hasPrefix("onboarding.step."))
+                #expect(!step.subtitle.isEmpty && !step.subtitle.hasPrefix("onboarding.step."))
+                #expect(!step.badge.isEmpty && !step.badge.hasPrefix("onboarding."))
+            }
+            for key in dueKeys {
+                let value = LocalizationManager.shared.localized(key)
+                #expect(value != key, "\(key) missing in \(language.rawValue)")
+            }
+        }
+
+        LocalizationManager.shared.currentLanguage = .english
+        #expect(OnboardingGuideStep.feelTheEdge.shortTitle == "1. Feel the Edge")
+        #expect(LocalizationManager.shared.localized("todo.due.today18") == "Due Today (18:00)")
+
+        LocalizationManager.shared.currentLanguage = .chinese
+        #expect(OnboardingGuideStep.feelTheEdge.shortTitle == "1. 边缘唤醒")
+        #expect(LocalizationManager.shared.localized("todo.due.today18") == "今天截止 (18:00)")
+
+        LocalizationManager.shared.currentLanguage = .traditionalChinese
+        #expect(OnboardingGuideStep.feelTheEdge.shortTitle == "1. 邊緣喚醒")
+        #expect(LocalizationManager.shared.localized("todo.due.clear") == "清除截止日期")
     }
 }
