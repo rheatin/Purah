@@ -393,7 +393,6 @@ public struct CalendarDrawerView: View {
                 store.acknowledgeAlert(id: event.id)
             }
         }
-        .purahContextMenu(eventContextEntries(for: event), store: store)
     }
 
     @ViewBuilder

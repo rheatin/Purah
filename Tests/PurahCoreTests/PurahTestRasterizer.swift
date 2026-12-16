@@ -36,6 +36,7 @@ enum PurahTestRasterizer {
     ) throws -> NSBitmapImageRep {
         let rootView = view
             .environment(\.colorScheme, isDark ? .dark : .light)
+            .environment(\.purahContextMenuEnabled, false)
             .frame(width: size.width, height: size.height)
 
         let renderer = ImageRenderer(content: rootView)

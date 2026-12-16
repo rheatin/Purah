@@ -10,11 +10,27 @@ import PurahCore
 /// card but never the menu behind it. This control owns the list the same way
 /// `PurahDropdown` does: one panel built from `PurahSurfaceTokens`, hosted in
 /// its own non-activating window so it can extend past a clipped drawer card.
+private struct PurahContextMenuEnabledKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
+public extension EnvironmentValues {
+    /// Controls whether `.purahContextMenu(...)` installs its transparent AppKit
+    /// right-click catcher overlay. Defaults to `true` in live windows; headless
+    /// `ImageRenderer` rasterizers set this to `false` because SwiftUI's
+    /// `ImageRenderer` paints an opaque placeholder over `NSViewRepresentable`.
+    var purahContextMenuEnabled: Bool {
+        get { self[PurahContextMenuEnabledKey.self] }
+        set { self[PurahContextMenuEnabledKey.self] = newValue }
+    }
+}
+
 public struct PurahContextMenuModifier: ViewModifier {
     let entries: [PurahDropdownEntry]?
     let entriesProvider: (@MainActor () -> [PurahDropdownEntry])?
     let store: PurahWorkspaceStore?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.purahContextMenuEnabled) private var contextMenuEnabled
 
     public init(entries: [PurahDropdownEntry], store: PurahWorkspaceStore?) {
         self.entries = entries
@@ -32,14 +48,18 @@ public struct PurahContextMenuModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        content.overlay(
-            PurahContextMenuInstaller(
-                entries: entries,
-                entriesProvider: entriesProvider,
-                store: store,
-                colorScheme: colorScheme
+        if contextMenuEnabled {
+            content.overlay(
+                PurahContextMenuInstaller(
+                    entries: entries,
+                    entriesProvider: entriesProvider,
+                    store: store,
+                    colorScheme: colorScheme
+                )
             )
-        )
+        } else {
+            content
+        }
     }
 }
 
