@@ -235,7 +235,7 @@ Three parallel product tracks elevating daily retention:
       graceful AppleScript/JXA/Spotify fallback for Music that does not depend
       on `/usr/bin/perl` `DynaLoader`.
 
-## Phase 7 (`v1.0`) — Dual-Track Plugin Ecosystem
+## Phase 7 (`v0.11.x`) — Dual-Track Plugin Ecosystem
 
 - [ ] **7.1 Track 1 JS as the zero-compile 90% runtime** — move JS execution
       onto a dedicated background queue; add manifest-declared, consent-gated
