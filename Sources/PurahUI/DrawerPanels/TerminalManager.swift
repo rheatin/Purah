@@ -387,10 +387,60 @@ public final class TerminalManager: ObservableObject {
     private var lastAppliedThemeKeyByView: [ObjectIdentifier: String] = [:]
     public weak var workspaceStore: PurahWorkspaceStore?
     private var recycledViews: [PurahTerminalView] = []
+    /// FIFO queue for handoff payloads delivered before the terminal view has mounted
+    /// and started its shell (cold start). Flushed automatically on attach/start.
+    public private(set) var pendingHandoffCommands: [String] = []
+    /// Optional delivery intercept for deterministic unit tests without spawning a PTY.
+    public var handoffDeliveryHandler: ((String) -> Void)?
 
-    private init() {
+    public init() {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         self.shellName = URL(fileURLWithPath: shell).lastPathComponent
+    }
+
+    private var canDeliverHandoffImmediately: Bool {
+        guard terminalView != nil else { return false }
+        return isProcessRunning || PurahWorkspaceStore.isTestingEnvironment
+    }
+
+    private func deliverHandoffCommand(_ command: String, to view: PurahTerminalView) {
+        if let handler = handoffDeliveryHandler {
+            handler(command)
+            return
+        }
+        if view.process.running || !PurahWorkspaceStore.isTestingEnvironment {
+            view.send(txt: command)
+        }
+    }
+
+    /// Sends a formatted handoff payload immediately if the terminal view is mounted and
+    /// ready, or enqueues it to be flushed in FIFO order as soon as the terminal attaches.
+    public func sendOrEnqueueHandoff(_ text: String) {
+        guard !text.isEmpty else { return }
+        if canDeliverHandoffImmediately, let view = terminalView {
+            deliverHandoffCommand(text, to: view)
+        } else {
+            pendingHandoffCommands.append(text)
+        }
+    }
+
+    /// Flushes any queued cold-start handoff payloads once the active terminal view is ready.
+    public func flushPendingHandoffCommands() {
+        guard !pendingHandoffCommands.isEmpty,
+              canDeliverHandoffImmediately,
+              let view = terminalView else {
+            return
+        }
+        let queued = pendingHandoffCommands
+        pendingHandoffCommands.removeAll()
+        for command in queued {
+            deliverHandoffCommand(command, to: view)
+        }
+    }
+
+    /// Drops any queued handoff commands (used for test teardown / explicit reset).
+    public func clearPendingHandoffCommands() {
+        pendingHandoffCommands.removeAll()
     }
 
     @discardableResult
@@ -490,6 +540,7 @@ public final class TerminalManager: ObservableObject {
         if focus {
             focusTerminal()
         }
+        flushPendingHandoffCommands()
     }
 
     public static func shellEscapedPath(_ path: String) -> String {
@@ -550,6 +601,7 @@ public final class TerminalManager: ObservableObject {
                 containerView.addSubview(active)
                 containerView.syncChildTerminalFrames()
             }
+            flushPendingHandoffCommands()
         }
     }
 
@@ -608,6 +660,7 @@ public final class TerminalManager: ObservableObject {
         tabs[idx].isRunning = true
         if targetId == activeTabId {
             isProcessRunning = true
+            flushPendingHandoffCommands()
         }
         // Push one deferred TIOCSWINSZ after SwiftUI/AppKit settles the drawer layout.
         DispatchQueue.main.async { [weak view, weak containerView] in

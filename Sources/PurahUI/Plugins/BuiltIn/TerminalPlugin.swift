@@ -23,9 +23,14 @@ public struct TerminalPlugin: PurahPodPlugin {
     )
 
     public let state: TerminalPluginState
+    public let terminalManager: TerminalManager
 
-    public init(state: TerminalPluginState = TerminalPluginState()) {
+    public init(
+        state: TerminalPluginState = TerminalPluginState(),
+        terminalManager: TerminalManager = .shared
+    ) {
         self.state = state
+        self.terminalManager = terminalManager
     }
 
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {
@@ -154,7 +159,7 @@ public struct TerminalPlugin: PurahPodPlugin {
               let formatted = Self.formattedHandoffCommand(for: payload) else {
             return false
         }
-        TerminalManager.shared.terminalView?.send(txt: formatted)
+        terminalManager.sendOrEnqueueHandoff(formatted)
         return true
     }
 }
