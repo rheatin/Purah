@@ -143,16 +143,26 @@ public struct ClipboardPlugin: PurahPodPlugin {
 
     // 3. Header Accessory & Trailing Tools (Directly integrated into Card Header Row 1)
     public func headerAccessory(context: PurahPluginContext) -> PurahHeaderAccessoryDescriptor? {
-        .badge("\(state.items.count)", colorHex: "#FF9F0A")
+        if state.isPaused {
+            return .badge("clipboard.pausedBadge".localized, colorHex: "#FF9F0A")
+        }
+        return .badge("\(state.items.count)", colorHex: "#FF9F0A")
     }
 
     public func makeHeaderTrailingView(context: PurahPluginContext) -> AnyView? {
-        guard !state.items.isEmpty else { return nil }
         return AnyView(
             PurahHeaderGroup {
-                ClipboardSearchButton(state: state, accentColor: ThemeManager.shared.palette.warningAccent)
+                ClipboardPauseButton(
+                    state: state,
+                    accentColor: ThemeManager.shared.palette.warningAccent,
+                    context: context
+                )
 
-                ClipboardClearHistoryButton(state: state, context: context)
+                if !state.items.isEmpty {
+                    ClipboardSearchButton(state: state, accentColor: ThemeManager.shared.palette.warningAccent)
+
+                    ClipboardClearHistoryButton(state: state, context: context)
+                }
             }
         )
     }
@@ -1578,7 +1588,61 @@ public struct ClipboardPluginSettingsView: View {
                 }
             }
 
-            // Card 2: Storage Policy Section
+            // Card 2: Privacy & Recording Controls
+            PurahPluginSettingsCard(
+                title: "clipboard.privacy.title".localized,
+                subtitle: "clipboard.privacy.subtitle".localized,
+                icon: "hand.raised.fill",
+                iconColor: tokens.warningAccent
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("clipboard.pauseRecording.title".localized)
+                                .font(tokens.bodyFont(size: 11, weight: .semibold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                            Text("clipboard.pauseRecording.desc".localized)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { state.isPaused },
+                            set: { state.setPaused($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .accessibilityLabel("clipboard.pauseRecording.title".localized)
+                    }
+
+                    Divider()
+                        .opacity(0.3)
+
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("clipboard.excludePasswordManagers.title".localized)
+                                .font(tokens.bodyFont(size: 11, weight: .semibold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                            Text("clipboard.excludePasswordManagers.desc".localized)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { state.excludePasswordManagers },
+                            set: { state.updateExcludePasswordManagers($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .accessibilityLabel("clipboard.excludePasswordManagers.title".localized)
+                    }
+                }
+            }
+
+            // Card 3: Storage Policy Section
             PurahStoragePolicySection(
                 retention: Binding(
                     get: { state.retentionPeriod },
@@ -1609,7 +1673,28 @@ public struct ClipboardPluginSettingsView: View {
 }
 
 
-// MARK: - Header Search
+// MARK: - Header Pause & Search
+
+struct ClipboardPauseButton: View {
+    let state: ClipboardPluginState
+    let accentColor: Color
+    let context: PurahPluginContext
+
+    var body: some View {
+        let helpText = state.isPaused
+            ? "clipboard.resumeRecording.help".localized
+            : "clipboard.pauseRecording.help".localized
+        PurahHeaderButton(
+            systemImage: state.isPaused ? "play.fill" : "pause.fill",
+            help: helpText,
+            tint: accentColor,
+            isActive: state.isPaused
+        ) {
+            state.togglePaused()
+            context.performHaptic(.alignment)
+        }
+    }
+}
 
 /// Deleting the whole unpinned history is bulk and irreversible, so the
 /// trash arms on the first click and acts on the second.

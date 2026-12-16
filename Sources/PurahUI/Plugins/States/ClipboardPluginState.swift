@@ -33,6 +33,8 @@ public final class ClipboardPluginState: Sendable {
     public var retentionPeriod: ClipboardRetentionPeriod
     public var diskQuota: ClipboardDiskQuota
     public var autoPruneOnQuota: Bool
+    public var excludePasswordManagers: Bool
+    public var isPaused: Bool = false
     public var items: [ClipboardItem] {
         didSet {
             itemsRevision &+= 1
@@ -141,16 +143,23 @@ public final class ClipboardPluginState: Sendable {
         let retention = storage.codable(forKey: "retentionPeriod", as: ClipboardRetentionPeriod.self) ?? .sevenDays
         let quota = storage.codable(forKey: "diskQuota", as: ClipboardDiskQuota.self) ?? .mb500
         let autoPrune = storage.string(forKey: "autoPruneOnQuota") != nil ? storage.bool(forKey: "autoPruneOnQuota") : true
+        let excludePasswordManagers = storage.string(forKey: "excludePasswordManagers") != nil
+            ? storage.bool(forKey: "excludePasswordManagers")
+            : false
 
         self.retentionPeriod = retention
         self.diskQuota = quota
         self.autoPruneOnQuota = autoPrune
+        self.excludePasswordManagers = excludePasswordManagers
+        self.isPaused = false
         self.items = service.history
 
         // Configure underlying service with user preferences
         service.retentionPeriod = retention
         service.diskQuota = quota
         service.autoPruneOnQuota = autoPrune
+        service.excludePasswordManagers = excludePasswordManagers
+        service.isPaused = false
 
         // Purge legacy bloated JSON history from UserDefaults to release resident process memory
         storage.removeObject(forKey: "history")
@@ -163,6 +172,8 @@ public final class ClipboardPluginState: Sendable {
         service.retentionPeriod = self.retentionPeriod
         service.diskQuota = self.diskQuota
         service.autoPruneOnQuota = self.autoPruneOnQuota
+        service.excludePasswordManagers = self.excludePasswordManagers
+        service.isPaused = self.isPaused
         service.onQuotaWarning = { [weak store] msg in
             store?.onCapacityWarningToast?(msg)
         }
@@ -227,16 +238,32 @@ public final class ClipboardPluginState: Sendable {
         }
     }
 
+    public func updateExcludePasswordManagers(_ exclude: Bool) {
+        excludePasswordManagers = exclude
+        save()
+    }
+
+    public func setPaused(_ paused: Bool, pasteboard: NSPasteboard = .general) {
+        isPaused = paused
+        service.setPaused(paused, pasteboard: pasteboard)
+    }
+
+    public func togglePaused(pasteboard: NSPasteboard = .general) {
+        setPaused(!isPaused, pasteboard: pasteboard)
+    }
+
     public func save() {
         storage.set(isDecomposed, forKey: "isDecomposed")
         storage.set(maxRailItems, forKey: "maxRailItems")
         storage.setCodable(retentionPeriod, forKey: "retentionPeriod")
         storage.setCodable(diskQuota, forKey: "diskQuota")
         storage.set(autoPruneOnQuota, forKey: "autoPruneOnQuota")
+        storage.set(excludePasswordManagers, forKey: "excludePasswordManagers")
 
         service.retentionPeriod = self.retentionPeriod
         service.diskQuota = self.diskQuota
         service.autoPruneOnQuota = self.autoPruneOnQuota
+        service.excludePasswordManagers = self.excludePasswordManagers
     }
 
     public func toggleFavorite(id: String) {
