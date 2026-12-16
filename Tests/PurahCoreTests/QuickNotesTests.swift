@@ -12,8 +12,8 @@ struct QuickNotesTests {
     func testNoteDocumentModel() {
         let md = "# System Architecture Design\n- Verify liquid physics\n- Test checklist"
         let title = NoteDocument.deriveTitle(from: md)
-        #expect(title == "System Architect")
-        #expect(title.count <= 16)
+        #expect(title == "System Architecture Design")
+        #expect(title.count <= NoteDocument.maxDerivedTitleLength)
 
         let doc = NoteDocument(
             id: "test-note-1",
@@ -23,23 +23,23 @@ struct QuickNotesTests {
             isFavorite: false
         )
 
-        #expect(doc.wordCount == 11)
+        #expect(doc.wordCount == 8)
         #expect(doc.characterCount == md.count)
         #expect(doc.tag == "Work")
         #expect(!doc.isFavorite)
     }
 
-    @Test("NoteDocument derives title from markdown with strict 16-character cap and strips leading '#' without space")
+    @Test("NoteDocument derives title from markdown with 48-character cap and strips leading '#' without space")
     func testNoteDocumentTitleCapping() {
-        let longHeading = "# This is a very long heading that has more than twenty characters and would previously blow up the toolbar"
+        let longHeading = "# This is a very long heading that has more than forty eight characters and would previously blow up the toolbar"
         let title = NoteDocument.deriveTitle(from: longHeading)
-        #expect(title.count <= 16)
-        #expect(title == "This is a very l")
+        #expect(title.count <= 48)
+        #expect(title == "This is a very long heading that has more than f")
 
         let noSpaceHeading = "##Testing persistence functionality"
         let strippedTitle = NoteDocument.deriveTitle(from: noSpaceHeading)
         #expect(!strippedTitle.hasPrefix("#"))
-        #expect(strippedTitle == "Testing persiste")
+        #expect(strippedTitle == "Testing persistence functionality")
     }
 
     @Test("Renaming a note's heading moves its Markdown file instead of leaving a copy")

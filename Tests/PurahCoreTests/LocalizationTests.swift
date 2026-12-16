@@ -200,7 +200,8 @@ struct LocalizationTests {
             // +3: Pre-consent native code warning title and Trust & Compile / Trust & Load actions in SecurityConfirmationSheet.
             // +12: Portable .purahbackup export button, actionable unclean-exit alert, and crash-log diagnostics actions.
             // +2: general.display.fullScreenSpaces.title and .subtitle for configurable Full-Screen Spaces overlay support.
-            .traditionalChinese: 1488
+            // +41: Phase 6.2 external Markdown folder (11), writable calendar & visibility filters (21), and Todos search / custom due date / list picker (9).
+            .traditionalChinese: 1529
         ]
 
         for (language, expected) in pinnedCoverage {
