@@ -767,11 +767,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-宿主公布 20 项能力名：`context.live`、`context.themeTokens`、
+宿主公布 22 项能力名：`context.live`、`context.themeTokens`、
 `context.grantedPermissions`、`drawer.composite`、`drawer.stepped`、
 `drawer.overview`、`header.accessory`、`header.trailing`、
 `settings.schema`、`rail.state`、`rail.dynamicColor`、`rail.activity`、`rail.refresh`、`polling.hostTimer`、
-`ai.ask`、`alerts.edge`、`alerts.pod`、`contextMenu.custom`、`handoff.receive`、`handoff.send`。唯一权威列表在 `PurahPluginABI.capabilities`；
+`ai.ask`、`ai.context`、`ai.actions`、`alerts.edge`、`alerts.pod`、`contextMenu.custom`、`handoff.receive`、`handoff.send`。唯一权威列表在 `PurahPluginABI.capabilities`；
 SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 
 ### 5.1 C-ABI 导出符号全表（`PluginDynamicLoader` 通过 `dlsym` 发现）
@@ -804,6 +804,9 @@ SDK 中的 `PurahExternalPluginABI.capabilities` 只是编译期词表。
 | `purahAcknowledgeAllAlerts` | `() -> Void` | 可选 | 用户在轨条上确认/消除本插件告警时的通知回调 |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | 可选 | 宿主代管定时回调（配合清单 `pollingInterval` 使用；禁止插件私自创建 `Timer`） |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | 可选 | `(requestId, answer, error)` — 接收 `PurahHostBridge.shared.askAI` 的异步回复 |
+| `purahGetAIContext` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `PurahExternalAIContextContribution` JSON，向 AI 个人助手贡献本插件实时只读上下文（JS 插件对应导出 `getAIContext(ctx)`） |
+| `purahGetAIActions` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalAIActionDescriptor]` JSON，声明本插件可供 AI 提议并经用户审批执行的动作（JS 插件对应导出 `getAIActions(ctx)`） |
+| `purahExecuteAIAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | `(contextJSON, actionId, parametersJSON)` — 执行用户确认后的插件 AI 动作并返回 `PurahExternalAIActionExecutionResult` JSON（JS 插件对应导出 `executeAIAction(actionId, params, ctx)`） |
 | `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | 可选 | 返回 `[PurahExternalHandoffTarget]` JSON，声明本插件可接收的跨模块联动目标（自动接入右键「发送到…」与边缘轨条拖放） |
 | `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | 可选 | `(contextJSON, targetId, payloadJSON)` — 接收跨模块联动载荷；返回非零 (`1`) 表示已处理 |
 

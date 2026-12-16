@@ -239,6 +239,22 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         state.isDecomposed ? state.enabledMetrics.count : 0
     }
 
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let metrics = HardwareVitalsService.shared.metrics
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "System vitals",
+            summary: "CPU \(Int(metrics.cpuUsage * 100))%, RAM \(Int(metrics.memoryUsage * 100))%",
+            items: [
+                "CPU \(Int(metrics.cpuUsage * 100))%, memory \(Int(metrics.memoryUsage * 100))% (\(String(format: "%.1f", metrics.memoryUsedGB)) of \(String(format: "%.1f", metrics.memoryTotalGB)) GB)",
+                "Disk free \(String(format: "%.1f", metrics.diskFreeGB)) GB of \(String(format: "%.1f", metrics.diskTotalGB)) GB",
+                "Battery \(metrics.batteryLevel)% \(metrics.isCharging ? "charging" : metrics.powerSource)"
+            ]
+        )
+    }
+
     public var subItemTitles: [String] {
         state.isDecomposed ? state.enabledMetrics.map(\.shortName) : []
     }

@@ -85,6 +85,97 @@ public struct QuickNotesPlugin: PurahPodPlugin {
         _ = state.createNote(title: payload.title, content: content)
         return true
     }
+
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let items = state.documents.prefix(5).map(AIContextFormatter.noteLine)
+        guard !items.isEmpty else { return nil }
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Recent notes",
+            summary: "\(state.documents.count) note(s)",
+            items: Array(items)
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "create_note",
+                podId: manifest.id,
+                title: "Create Note",
+                description: "Create a new Markdown note in Quick Notes",
+                parameters: [
+                    PurahAIActionParameter(name: "title", type: "string", description: "Note title", required: true),
+                    PurahAIActionParameter(name: "content", type: "string", description: "Markdown body", required: false),
+                    PurahAIActionParameter(name: "tag", type: "string", description: "Optional tag name", required: false)
+                ],
+                parametersHint: "title (required), content (markdown), tag (optional)",
+                requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "append_to_note",
+                podId: manifest.id,
+                title: "Append to Note",
+                description: "Append Markdown text to an existing note or the currently open note",
+                parameters: [
+                    PurahAIActionParameter(name: "content", type: "string", description: "Text to append", required: true),
+                    PurahAIActionParameter(name: "title", type: "string", description: "Optional target note title", required: false)
+                ],
+                parametersHint: "content (required), title (optional note title)",
+                requiresApproval: true
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        switch actionId {
+        case "create_note":
+            let title = parameters["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let content = parameters["content"] ?? parameters["notes"] ?? ""
+            guard !title.isEmpty || !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .failure("Note requires a title or content.")
+            }
+            let tag = parameters["tag"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let created = state.createNote(title: title.isEmpty ? nil : title, tag: tag, content: content)
+            return .success("Created note \"\(created.title)\".")
+
+        case "append_to_note":
+            let addition = (parameters["content"] ?? parameters["text"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !addition.isEmpty else {
+                return .failure("Nothing to append to note.")
+            }
+            let requestedTitle = parameters["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let targetDoc: NoteDocument?
+            if !requestedTitle.isEmpty {
+                targetDoc = state.documents.first(where: {
+                    $0.title.localizedCaseInsensitiveCompare(requestedTitle) == .orderedSame
+                }) ?? state.documents.first(where: {
+                    $0.title.localizedCaseInsensitiveContains(requestedTitle)
+                })
+            } else {
+                targetDoc = state.currentDocument ?? state.documents.first
+            }
+            guard let doc = targetDoc else {
+                let created = state.createNote(title: requestedTitle.isEmpty ? nil : requestedTitle, content: addition)
+                return .success("Created note \"\(created.title)\".")
+            }
+            let updatedBody = doc.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? addition
+                : doc.content + "\n\n" + addition
+            state.updateNoteContent(id: doc.id, content: updatedBody)
+            return .success("Appended to note \"\(doc.title)\".")
+
+        default:
+            return .failure("Unknown Notes action '\(actionId)'.")
+        }
+    }
 }
 
 // MARK: - Header: which note is open

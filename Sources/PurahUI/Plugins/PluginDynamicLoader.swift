@@ -743,6 +743,11 @@ public final class PluginDynamicLoader {
         typealias AIResponseFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
         let aiResponseFn = dlsym(handle, PurahPluginABISymbols.handleAIResponse).map { unsafeBitCast($0, to: AIResponseFunc.self) }
 
+        typealias ExecuteAIActionFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?
+        let getAIContextFn = dlsym(handle, PurahPluginABISymbols.getAIContext).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let getAIActionsFn = dlsym(handle, PurahPluginABISymbols.getAIActions).map { unsafeBitCast($0, to: JSONOutFunc.self) }
+        let executeAIActionFn = dlsym(handle, PurahPluginABISymbols.executeAIAction).map { unsafeBitCast($0, to: ExecuteAIActionFunc.self) }
+
         typealias ReceiveHandoffFunc = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
         let handoffTargetsFn = dlsym(handle, PurahPluginABISymbols.handoffTargets).map { unsafeBitCast($0, to: JSONOutFunc.self) }
         let receiveHandoffFn = dlsym(handle, PurahPluginABISymbols.receiveHandoff).map { unsafeBitCast($0, to: ReceiveHandoffFunc.self) }
@@ -794,6 +799,9 @@ public final class PluginDynamicLoader {
             onRailTapWithContextFn: tapWithContextFn,
             onPollingTickFn: pollingFn,
             aiResponseFn: aiResponseFn,
+            getAIContextFn: getAIContextFn,
+            getAIActionsFn: getAIActionsFn,
+            executeAIActionFn: executeAIActionFn,
             handoffTargetsFn: handoffTargetsFn,
             receiveHandoffFn: receiveHandoffFn,
             declaredHandoffTargets: declaredHandoffTargets,

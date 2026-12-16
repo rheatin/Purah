@@ -870,6 +870,11 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     /// and the bridge itself is fire-and-forget, so this is the return leg.
     @ObservationIgnored private let aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
 
+    /// Optional additive C-ABI hooks for the Open Plugin <-> AI Capability Bridge.
+    @ObservationIgnored private let getAIContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let getAIActionsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+    @ObservationIgnored private let executeAIActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
+
     /// `purahHandoffTargetsJSON(contextJSON) -> JSON` — optional dynamic handoff targets.
     @ObservationIgnored private let handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)?
     /// `purahReceiveHandoff(contextJSON, targetId, payloadJSON) -> Int32` — non-zero means handled.
@@ -909,6 +914,9 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         onRailTapWithContextFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)? = nil,
         onPollingTickFn: (@convention(c) (UnsafePointer<CChar>) -> Void)? = nil,
         aiResponseFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)? = nil,
+        getAIContextFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
+        getAIActionsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
+        executeAIActionFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
         handoffTargetsFn: (@convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?)? = nil,
         receiveHandoffFn: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32)? = nil,
         declaredHandoffTargets: [PurahHandoffTarget]? = nil,
@@ -941,6 +949,9 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         self.onRailTapWithContextFn = onRailTapWithContextFn
         self.onPollingTickFn = onPollingTickFn
         self.aiResponseFn = aiResponseFn
+        self.getAIContextFn = getAIContextFn
+        self.getAIActionsFn = getAIActionsFn
+        self.executeAIActionFn = executeAIActionFn
         self.handoffTargetsFn = handoffTargetsFn
         self.receiveHandoffFn = receiveHandoffFn
         self.declaredHandoffTargets = declaredHandoffTargets
@@ -1541,6 +1552,81 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
                 }
             }
         } ?? false
+    }
+
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        guard let getAIContextFn else { return nil }
+        hostBridge.registerStore(store, for: manifest.id)
+        let payload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        guard let json = payload.withJSONCString({ cStr -> String? in
+            guard let out = getAIContextFn(cStr) else { return nil }
+            return autoreleasepool { String(cString: out) }
+        }) ?? nil,
+              let data = json.data(using: .utf8),
+              let decoded = try? PurahABIJSON.decoder.decode(PurahAIContextContribution.self, from: data) else {
+            return nil
+        }
+        let normalized = decoded.normalized(podId: manifest.id, displayTitle: manifest.displayName)
+        return normalized.isEmpty ? nil : normalized
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        guard let getAIActionsFn else { return [] }
+        let payload = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+        guard let json = payload.withJSONCString({ cStr -> String? in
+            guard let out = getAIActionsFn(cStr) else { return nil }
+            return autoreleasepool { String(cString: out) }
+        }) ?? nil,
+              let data = json.data(using: .utf8),
+              let decoded = try? PurahABIJSON.decoder.decode([PurahAIActionDescriptor].self, from: data) else {
+            return []
+        }
+        return decoded.map { $0.normalized(podId: manifest.id) }
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        guard let executeAIActionFn else {
+            return .failure("Action '\(actionId)' is not supported by pod '\(manifest.id)'.")
+        }
+        hostBridge.registerStore(store, for: manifest.id)
+        let ctxPayload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        let paramsJSON: String
+        if let data = try? PurahABIJSON.sortedEncoder.encode(parameters),
+           let encoded = String(data: data, encoding: .utf8) {
+            paramsJSON = encoded
+        } else {
+            paramsJSON = "{}"
+        }
+        let rawResult: String? = ctxPayload.withJSONCString { ctxPtr -> String? in
+            actionId.withCString { actionPtr in
+                paramsJSON.withCString { paramsPtr in
+                    guard let out = executeAIActionFn(ctxPtr, actionPtr, paramsPtr) else { return nil }
+                    return autoreleasepool { String(cString: out) }
+                }
+            }
+        } ?? nil
+
+        guard let rawResult, !rawResult.isEmpty else {
+            return .failure("Plugin '\(manifest.displayName)' returned no result for action '\(actionId)'.")
+        }
+        let result: PurahAIActionExecutionResult
+        if let data = rawResult.data(using: .utf8),
+           let decoded = try? PurahABIJSON.decoder.decode(PurahAIActionExecutionResult.self, from: data) {
+            result = decoded
+        } else {
+            result = .success(rawResult)
+        }
+        if result.succeeded {
+            bumpRenderRevision()
+            store.invalidateLayoutCache()
+        }
+        return result
     }
 }
 

@@ -761,11 +761,11 @@ guard PurahExternalPluginABI.host(context, supports: "context.themeTokens") else
 }
 ```
 
-The 20 advertised capability names are `context.live`,
+The 22 advertised capability names are `context.live`,
 `context.themeTokens`, `context.grantedPermissions`, `drawer.composite`,
 `drawer.stepped`, `drawer.overview`, `header.accessory`, `header.trailing`,
 `settings.schema`, `rail.state`, `rail.dynamicColor`, `rail.activity`, `rail.refresh`, `polling.hostTimer`,
-`ai.ask`, `alerts.edge`, `alerts.pod`, `contextMenu.custom`, `handoff.receive`, and `handoff.send`. They are the single list in
+`ai.ask`, `ai.context`, `ai.actions`, `alerts.edge`, `alerts.pod`, `contextMenu.custom`, `handoff.receive`, and `handoff.send`. They are the single list in
 `PurahPluginABI.capabilities`; the SDK's `PurahExternalPluginABI.capabilities`
 is only the compile-time vocabulary.
 
@@ -799,6 +799,9 @@ is only the compile-time vocabulary.
 | `purahAcknowledgeAllAlerts` | `() -> Void` | Optional | Notifies the plugin when the user acknowledges all alerts on its pod |
 | `purahOnPollingTick` | `(UnsafePointer<CChar>) -> Void` | Optional | Host-managed timer tick (requires `pollingInterval` in manifest; never spawn private `Timer`s) |
 | `purahHandleAIResponse` | `(UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void` | Optional | `(requestId, answer, error)` return leg for `PurahHostBridge.shared.askAI` |
+| `purahGetAIContext` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `PurahExternalAIContextContribution` JSON contributing read-only workspace context to the Personal Assistant AI (JS equivalent: `getAIContext(ctx)`) |
+| `purahGetAIActions` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalAIActionDescriptor]` JSON declaring user-approved assistant actions (JS equivalent: `getAIActions(ctx)`) |
+| `purahExecuteAIAction` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | `(contextJSON, actionId, parametersJSON)` executes a user-approved plugin AI action and returns `PurahExternalAIActionExecutionResult` JSON (JS equivalent: `executeAIAction(actionId, params, ctx)`) |
 | `purahHandoffTargetsJSON` | `(UnsafePointer<CChar>) -> UnsafePointer<CChar>?` | Optional | Returns `[PurahExternalHandoffTarget]` JSON declaring cross-pod handoff targets (automatically exposed in "Send to…" submenus and rail drops) |
 | `purahReceiveHandoff` | `(UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32` | Optional | `(contextJSON, targetId, payloadJSON)` receives a validated cross-pod handoff payload; return `1` if handled |
 

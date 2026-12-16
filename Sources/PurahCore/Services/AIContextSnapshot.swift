@@ -33,6 +33,20 @@ public struct AIContextSnapshot: Sendable, Equatable {
             case .vitals: return "gauge.with.dots.needle.67percent"
             }
         }
+
+        public var podId: String {
+            switch self {
+            case .calendar: return "calendar"
+            case .reminders: return "todo"
+            case .clipboard: return "clipboard"
+            case .notes: return "notes"
+            case .vitals: return "vitals"
+            }
+        }
+
+        public static func from(podId: String) -> Source? {
+            allCases.first(where: { $0.podId == podId })
+        }
     }
 
     public struct Section: Sendable, Equatable {
@@ -48,26 +62,43 @@ public struct AIContextSnapshot: Sendable, Equatable {
     }
 
     public let sections: [Section]
+    public let pluginContributions: [PurahAIContextContribution]
     public let generatedAt: Date
 
-    public init(sections: [Section], generatedAt: Date = Date()) {
+    public init(
+        sections: [Section],
+        pluginContributions: [PurahAIContextContribution] = [],
+        generatedAt: Date = Date()
+    ) {
         self.sections = sections
+        self.pluginContributions = pluginContributions
         self.generatedAt = generatedAt
     }
 
     public var isEmpty: Bool {
         sections.allSatisfy { $0.lines.isEmpty }
+            && pluginContributions.allSatisfy { $0.isEmpty }
     }
 
     /// The prompt block. Empty when nothing was enabled, so a request is
     /// byte-identical to one sent before this feature existed.
     public func promptBlock() -> String {
         let filled = sections.filter { !$0.lines.isEmpty }
-        guard !filled.isEmpty else { return "" }
+        let filledPlugins = pluginContributions.filter { !$0.isEmpty }
+        guard !filled.isEmpty || !filledPlugins.isEmpty else { return "" }
         var out = "[Workspace context, read-only, gathered just now]"
         for section in filled {
             out += "\n\n\(section.heading)"
             for line in section.lines {
+                out += "\n- \(line)"
+            }
+        }
+        for contribution in filledPlugins {
+            let lines = AIContextFormatter.pluginContributionLines(contribution)
+            guard !lines.isEmpty else { continue }
+            let heading = contribution.displayTitle.isEmpty ? contribution.podId : contribution.displayTitle
+            out += "\n\n\(heading) [\(contribution.podId)]"
+            for line in lines {
                 out += "\n- \(line)"
             }
         }
@@ -117,6 +148,62 @@ public enum AIContextFormatter {
         return "\(note.title)\(tag): \(body)"
     }
 
+    /// Converts a plugin's `PurahAIContextContribution` into sanitized, prompt-safe lines.
+    public static func pluginContributionLines(_ contribution: PurahAIContextContribution) -> [String] {
+        var lines: [String] = []
+        let summary = collapsed(contribution.summary, limit: AIContextBuilder.maxLineLength)
+        if !summary.isEmpty {
+            lines.append("Summary: \(summary)")
+        }
+        for item in contribution.items.prefix(AIContextBuilder.maxLinesPerSection) {
+            let cleaned = collapsed(item, limit: AIContextBuilder.maxLineLength)
+            if !cleaned.isEmpty {
+                lines.append(cleaned)
+            }
+        }
+        return lines
+    }
+
+    /// Formats plugin context contributions directly into a prompt block respecting `characterBudget`.
+    public static func pluginContextBlock(
+        _ contributions: [PurahAIContextContribution],
+        characterBudget: Int = 6_000
+    ) -> String {
+        let prefs = AIContextPreferences(
+            enabledSources: [],
+            enabledPluginIds: Set(contributions.map(\.podId)),
+            characterBudget: characterBudget
+        )
+        return AIContextBuilder.build(
+            preferences: prefs,
+            pluginContributions: contributions
+        ).promptBlock()
+    }
+
+    /// Formats all plugin-declared AI actions into concise, structured prompt documentation
+    /// so the model can propose `plugin_action` drafts for any mounted built-in, C-ABI, or JS pod.
+    public static func pluginActionsPromptBlock(_ actions: [PurahAIActionDescriptor]) -> String {
+        guard !actions.isEmpty else { return "" }
+        var lines: [String] = [
+            "Installed plugin actions (propose via kind \"plugin_action\" when the user asks for them):"
+        ]
+        for action in actions {
+            let pod = collapsed(action.podId, limit: 64)
+            let act = collapsed(action.actionId, limit: 64)
+            let title = collapsed(action.title, limit: 80)
+            let desc = collapsed(action.description, limit: 160)
+            let params = collapsed(action.resolvedParametersHint, limit: 180)
+            let approvalTag = action.requiresApproval ? "requires user approval" : "auto-ready"
+            var entry = "- podId=\"\(pod)\", actionId=\"\(act)\" (\(title)): \(desc)"
+            if !params.isEmpty && params != "{}" {
+                entry += " | parameters: \(params)"
+            }
+            entry += " [\(approvalTag)]"
+            lines.append(entry)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     static func collapsed(_ text: String, limit: Int) -> String {
         let maxSampleBytes = max(limit * 8, 1_024)
         let wasTruncated = text.utf8.count > maxSampleBytes
@@ -150,14 +237,18 @@ public enum AIContextInjection {
 /// Which sources the person allowed, and how much of each to send.
 public struct AIContextPreferences: Codable, Sendable, Equatable {
     public var enabledSources: Set<AIContextSnapshot.Source>
+    /// Additional pod IDs (external C-ABI / JS plugins or custom pods) opted into AI context.
+    public var enabledPluginIds: Set<String>
     /// Total characters the workspace block may occupy in a prompt.
     public var characterBudget: Int
 
     public init(
         enabledSources: Set<AIContextSnapshot.Source> = [],
+        enabledPluginIds: Set<String> = [],
         characterBudget: Int = 6_000
     ) {
         self.enabledSources = enabledSources
+        self.enabledPluginIds = enabledPluginIds
         self.characterBudget = max(500, characterBudget)
     }
 
@@ -173,14 +264,50 @@ public struct AIContextPreferences: Codable, Sendable, Equatable {
         }
     }
 
+    public func isPluginEnabled(_ podId: String) -> Bool {
+        if let builtInSource = AIContextSnapshot.Source.from(podId: podId) {
+            return enabledSources.contains(builtInSource) || enabledPluginIds.contains(podId)
+        }
+        return enabledPluginIds.contains(podId)
+    }
+
+    public mutating func setPluginEnabled(_ enabled: Bool, for podId: String) {
+        if let builtInSource = AIContextSnapshot.Source.from(podId: podId) {
+            setEnabled(enabled, for: builtInSource)
+            if !enabled {
+                enabledPluginIds.remove(podId)
+            }
+            return
+        }
+        if enabled {
+            enabledPluginIds.insert(podId)
+        } else {
+            enabledPluginIds.remove(podId)
+        }
+    }
+
+    public var allEnabledPodIds: Set<String> {
+        var ids = enabledPluginIds
+        for source in enabledSources {
+            ids.insert(source.podId)
+        }
+        return ids
+    }
+
+    public var hasAnyEnabledSource: Bool {
+        !enabledSources.isEmpty || !enabledPluginIds.isEmpty
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case enabledSources, characterBudget
+        case enabledSources, enabledPluginIds, characterBudget
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let raw = try container.decodeIfPresent([String].self, forKey: .enabledSources) ?? []
         self.enabledSources = Set(raw.compactMap(AIContextSnapshot.Source.init(rawValue:)))
+        let rawPlugins = try container.decodeIfPresent([String].self, forKey: .enabledPluginIds) ?? []
+        self.enabledPluginIds = Set(rawPlugins.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         let budget = try container.decodeIfPresent(Int.self, forKey: .characterBudget) ?? 6_000
         self.characterBudget = max(500, budget)
     }
@@ -188,6 +315,9 @@ public struct AIContextPreferences: Codable, Sendable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(enabledSources.map(\.rawValue).sorted(), forKey: .enabledSources)
+        if !enabledPluginIds.isEmpty {
+            try container.encode(enabledPluginIds.sorted(), forKey: .enabledPluginIds)
+        }
         try container.encode(characterBudget, forKey: .characterBudget)
     }
 }
@@ -208,6 +338,7 @@ public enum AIContextBuilder {
         clipboard: [String]? = nil,
         notes: [String]? = nil,
         vitals: [String]? = nil,
+        pluginContributions: [PurahAIContextContribution] = [],
         now: Date = Date()
     ) -> AIContextSnapshot {
         var sections: [AIContextSnapshot.Section] = []
@@ -229,8 +360,37 @@ public enum AIContextBuilder {
         add(.notes, heading: "Recent notes", lines: notes)
         add(.vitals, heading: "System vitals", lines: vitals)
 
-        let trimmed = trim(sections: sections, to: preferences.characterBudget)
-        return AIContextSnapshot(sections: trimmed, generatedAt: now)
+        var sanitizedPlugins: [PurahAIContextContribution] = []
+        for contribution in pluginContributions where preferences.isPluginEnabled(contribution.podId) {
+            let cleanedSummary = sanitizeLine(contribution.summary)
+            let cleanedItems = Array(
+                contribution.items
+                    .map { sanitizeLine($0) }
+                    .filter { !$0.isEmpty }
+                    .prefix(maxLinesPerSection)
+            )
+            let sanitized = PurahAIContextContribution(
+                podId: contribution.podId,
+                displayTitle: sanitizeLine(contribution.displayTitle.isEmpty ? contribution.podId : contribution.displayTitle),
+                summary: cleanedSummary,
+                items: cleanedItems,
+                updatedAt: contribution.updatedAt
+            )
+            if !sanitized.isEmpty {
+                sanitizedPlugins.append(sanitized)
+            }
+        }
+
+        let (trimmedSections, trimmedPlugins) = trim(
+            sections: sections,
+            pluginContributions: sanitizedPlugins,
+            to: preferences.characterBudget
+        )
+        return AIContextSnapshot(
+            sections: trimmedSections,
+            pluginContributions: trimmedPlugins,
+            generatedAt: now
+        )
     }
 
     static func sanitizeLine(_ line: String) -> String {
@@ -248,18 +408,30 @@ public enum AIContextBuilder {
     }
 
     /// Drops lines from the end of each section until the whole block fits.
-    /// Later sections give way first, so the calendar the person opened the
-    /// drawer for is the last thing to disappear.
+    /// Plugin sections and later built-in sections give way first, so the
+    /// primary schedule context is the last thing to disappear.
     static func trim(
         sections: [AIContextSnapshot.Section],
+        pluginContributions: [PurahAIContextContribution] = [],
         to budget: Int
-    ) -> [AIContextSnapshot.Section] {
-        var working = sections
-        while promptLength(working) > budget {
-            guard let lastIndex = working.lastIndex(where: { !$0.lines.isEmpty }) else {
+    ) -> ([AIContextSnapshot.Section], [PurahAIContextContribution]) {
+        var workingSections = sections
+        var workingPlugins = pluginContributions
+        while promptLength(workingSections, pluginContributions: workingPlugins) > budget {
+            if let lastPluginIndex = workingPlugins.lastIndex(where: { !$0.items.isEmpty || !$0.summary.isEmpty }) {
+                var plugin = workingPlugins[lastPluginIndex]
+                if !plugin.items.isEmpty {
+                    plugin.items.removeLast()
+                } else {
+                    plugin.summary = ""
+                }
+                workingPlugins[lastPluginIndex] = plugin
+                continue
+            }
+            guard let lastIndex = workingSections.lastIndex(where: { !$0.lines.isEmpty }) else {
                 break
             }
-            var section = working[lastIndex]
+            var section = workingSections[lastIndex]
             var lines = section.lines
             lines.removeLast()
             section = AIContextSnapshot.Section(
@@ -267,12 +439,18 @@ public enum AIContextBuilder {
                 heading: section.heading,
                 lines: lines
             )
-            working[lastIndex] = section
+            workingSections[lastIndex] = section
         }
-        return working
+        return (workingSections, workingPlugins.filter { !$0.isEmpty })
     }
 
-    static func promptLength(_ sections: [AIContextSnapshot.Section]) -> Int {
-        AIContextSnapshot(sections: sections).promptBlock().count
+    static func promptLength(
+        _ sections: [AIContextSnapshot.Section],
+        pluginContributions: [PurahAIContextContribution] = []
+    ) -> Int {
+        AIContextSnapshot(
+            sections: sections,
+            pluginContributions: pluginContributions
+        ).promptBlock().count
     }
 }

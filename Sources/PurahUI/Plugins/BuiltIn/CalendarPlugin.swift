@@ -260,6 +260,101 @@ public struct CalendarPlugin: PurahPodPlugin {
         if decomposed { store.ensurePodFitsDecomposedChips(podId: manifest.id) }
     }
 
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let now = Date()
+        let (upcoming, _) = CalendarOrdering.splitByNow(state.events, now: now)
+        let lines = upcoming.prefix(8).map { event in
+            "\(event.startTime.formatted(date: .abbreviated, time: .shortened)) \(event.title) (\(event.calendarTitle))"
+        }
+        guard !lines.isEmpty else { return nil }
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Calendar, next events",
+            summary: "\(upcoming.count) upcoming event(s)",
+            items: Array(lines),
+            updatedAt: now
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "create_event",
+                podId: manifest.id,
+                title: "Create Calendar Event",
+                description: "Schedule a calendar event in Apple Calendar",
+                parameters: [
+                    PurahAIActionParameter(name: "title", type: "string", description: "Event title", required: true),
+                    PurahAIActionParameter(name: "start", type: "string", description: "ISO-8601 start timestamp", required: true),
+                    PurahAIActionParameter(name: "end", type: "string", description: "Optional ISO-8601 end timestamp", required: false),
+                    PurahAIActionParameter(name: "allDay", type: "boolean", description: "Whether event is all-day", required: false),
+                    PurahAIActionParameter(name: "notes", type: "string", description: "Optional event notes", required: false),
+                    PurahAIActionParameter(name: "calendar", type: "string", description: "Optional calendar name", required: false)
+                ],
+                parametersHint: "title (required), start (ISO-8601 required), end (optional), allDay (optional), notes (optional), calendar (optional)",
+                requiresApproval: true
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        guard actionId == "create_event" else {
+            return .failure("Unknown Calendar action '\(actionId)'.")
+        }
+        let title = parameters["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty else {
+            return .failure("Calendar event requires a title.")
+        }
+        guard let startRaw = parameters["start"],
+              let start = try? AIActionDraftParser.parseDate(startRaw) else {
+            return .failure("Calendar event requires a valid ISO-8601 start time.")
+        }
+        let allDay = (parameters["allDay"]?.lowercased() == "true") || (parameters["allDay"] == "1")
+        let end: Date
+        if let endRaw = parameters["end"], !endRaw.isEmpty,
+           let parsedEnd = try? AIActionDraftParser.parseDate(endRaw) {
+            end = parsedEnd
+        } else {
+            end = start.addingTimeInterval(allDay ? 86_400 : 3600)
+        }
+        let notes = parameters["notes"]
+        let calendarTitle = parameters["calendar"] ?? parameters["container"]
+
+        if PurahWorkspaceStore.isTestingEnvironment {
+            let localEvent = CalendarEventItem(
+                id: "local-ai-\(UUID().uuidString)",
+                title: title,
+                calendarTitle: calendarTitle ?? "Calendar",
+                notes: notes,
+                startTime: start,
+                endTime: end,
+                isAllDay: allDay
+            )
+            state.events.append(localEvent)
+            return .success("Scheduled \"\(title)\".")
+        }
+
+        do {
+            try SystemCalendarSyncService.shared.createEvent(
+                title: title,
+                start: start,
+                end: end,
+                allDay: allDay,
+                notes: notes,
+                calendarTitle: calendarTitle
+            )
+            return .success("Scheduled \"\(title)\".")
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+
     private func resolvedSubItemHeaders(store: PurahWorkspaceStore) -> [(id: String, title: String)] {
         guard state.isDecomposed else { return [] }
         let currentTime = CACurrentMediaTime()

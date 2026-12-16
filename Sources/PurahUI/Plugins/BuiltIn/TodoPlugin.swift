@@ -144,6 +144,123 @@ public struct TodoPlugin: PurahPodPlugin {
         return true
     }
 
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let openTodos = state.incompleteTodos
+        let lines = openTodos.prefix(10).map { todo in
+            if let due = todo.dueDate {
+                return "\(todo.title) due \(due.formatted(date: .abbreviated, time: .shortened)) [\(todo.listTitle)]"
+            }
+            return "\(todo.title) [\(todo.listTitle)]"
+        }
+        guard !lines.isEmpty else { return nil }
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Reminders, still open",
+            summary: "\(openTodos.count) open reminder(s)",
+            items: Array(lines)
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "create_task",
+                podId: manifest.id,
+                title: "Create Reminder",
+                description: "Add a new task or reminder to Todos",
+                parameters: [
+                    PurahAIActionParameter(name: "title", type: "string", description: "Task title", required: true),
+                    PurahAIActionParameter(name: "due", type: "string", description: "Optional ISO-8601 due date", required: false),
+                    PurahAIActionParameter(name: "notes", type: "string", description: "Optional task notes", required: false),
+                    PurahAIActionParameter(name: "list", type: "string", description: "Optional reminder list name", required: false)
+                ],
+                parametersHint: "title (required), due (ISO-8601 optional), notes (optional), list (optional)",
+                requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "complete_task",
+                podId: manifest.id,
+                title: "Complete Reminder",
+                description: "Mark an open task or reminder as completed",
+                parameters: [
+                    PurahAIActionParameter(name: "title", type: "string", description: "Title of the open task", required: true)
+                ],
+                parametersHint: "title (required)",
+                requiresApproval: true
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        switch actionId {
+        case "create_task":
+            let title = parameters["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty else {
+                return .failure("Task requires a title.")
+            }
+            let dueRaw = parameters["due"] ?? parameters["start"]
+            let dueDate = dueRaw.flatMap { try? AIActionDraftParser.parseDate($0) }
+            let notes = parameters["notes"]
+            let list = parameters["list"] ?? parameters["container"]
+
+            if PurahWorkspaceStore.isTestingEnvironment {
+                let item = TodoItem(
+                    id: TodoItem.localIdPrefix + UUID().uuidString,
+                    title: title,
+                    listTitle: list ?? "Reminders",
+                    dueDate: dueDate,
+                    isCompleted: false
+                )
+                state.add(todo: item, store: store)
+                return .success("Added task \"\(title)\".")
+            }
+
+            do {
+                try SystemRemindersSyncService.shared.createReminder(
+                    title: title,
+                    dueDate: dueDate,
+                    notes: notes,
+                    listTitle: list
+                )
+                return .success("Added task \"\(title)\".")
+            } catch {
+                return .failure(error.localizedDescription)
+            }
+
+        case "complete_task":
+            let title = parameters["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty else {
+                return .failure("Specify which task to complete.")
+            }
+            guard let target = state.incompleteTodos.first(where: {
+                $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+            }) ?? state.incompleteTodos.first(where: {
+                $0.title.localizedCaseInsensitiveContains(title)
+            }) else {
+                return .failure("No open task matching \"\(title)\".")
+            }
+            if let idx = state.todos.firstIndex(where: { $0.id == target.id }) {
+                state.todos[idx].isCompleted = true
+                state.save()
+            }
+            if !PurahWorkspaceStore.isTestingEnvironment {
+                Task { @MainActor in
+                    await state.toggleCompletion(id: target.id, store: store)
+                }
+            }
+            return .success("Completed task \"\(target.title)\".")
+
+        default:
+            return .failure("Unknown Todos action '\(actionId)'.")
+        }
+    }
+
     private func effectiveTodos(store: PurahWorkspaceStore) -> [TodoItem] {
         var combined = state.todos
         for t in store._todos {

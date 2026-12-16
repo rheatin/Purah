@@ -36,6 +36,7 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
         let id = plugin.manifest.id
         catalogPlugins[id] = plugin
         registeredPlugins[id] = plugin
+        PurahPluginAIBridge.shared.register(plugin)
         if let store {
             self.boundStore = store
             // A registered implementation has to be reachable by the market
@@ -71,8 +72,10 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
                     mountPlugin(id: id, store: store)
                 } else {
                     unmountPlugin(id: id, store: store)
+                    PurahPluginAIBridge.shared.unregister(podId: id)
                 }
             } else {
+                PurahPluginAIBridge.shared.unregister(podId: id)
                 if let _ = registeredPlugins.removeValue(forKey: id) {
                     store.unregisterCapabilityProvider(for: id)
                     unmountPlugin(id: id, store: store)
@@ -94,6 +97,7 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
     public func mountPlugin(id: String, store: PurahWorkspaceStore) {
         guard !mountedPluginIds.contains(id), let plugin = registeredPlugins[id] else { return }
         mountedPluginIds.insert(id)
+        PurahPluginAIBridge.shared.register(plugin)
         plugin.onMount(store: store)
         if let plugin = plugins[id] {
             startPollingIfNeeded(for: plugin, store: store)
@@ -104,6 +108,7 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
     public func unmountPlugin(id: String, store: PurahWorkspaceStore) {
         guard mountedPluginIds.contains(id), let plugin = registeredPlugins[id] ?? catalogPlugins[id] else { return }
         mountedPluginIds.remove(id)
+        PurahPluginAIBridge.shared.unregister(podId: id)
         pollingTasks[id]?.cancel()
         pollingTasks.removeValue(forKey: id)
         stopPolling(for: id)
@@ -119,6 +124,7 @@ public final class PluginRegistry: PluginMarketLifecycleDelegate, Sendable {
         let isDynamicallyLoaded = PluginDynamicLoader.shared.isDynamicallyLoaded(id: id)
         let isJSPlugin = JSPluginLoader.shared.isJSPlugin(id: id)
         stopPolling(for: id)
+        PurahPluginAIBridge.shared.unregister(podId: id)
         PluginDynamicLoader.shared.forgetInstalled(pluginId: id)
         PluginDynamicLoader.shared.unloadPlugin(id: id)
         if let _ = registeredPlugins.removeValue(forKey: id) {

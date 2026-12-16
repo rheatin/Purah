@@ -124,7 +124,7 @@ public struct PurahHostRailBarView: View {
 }
 
 @MainActor
-public protocol PurahPodPlugin: PurahPodCapabilityProvider, Identifiable, Sendable {
+public protocol PurahPodPlugin: PurahPodCapabilityProvider, PurahPluginAICapabilityProvider, Identifiable, Sendable {
     nonisolated var manifest: PurahPluginManifest { get }
     func alertStyle(store: PurahWorkspaceStore) -> PluginAlertStyle?
 
@@ -210,11 +210,22 @@ public protocol PurahPodPlugin: PurahPodCapabilityProvider, Identifiable, Sendab
     // 12. Cross-Pod Handoff (Send to… & Rail Drop)
     var handoffTargets: [PurahHandoffTarget] { get }
     func receiveHandoff(_ payload: PurahHandoffPayload, targetId: String, context: PurahPluginContext) -> Bool
+
+    // 13. Open Plugin <-> AI Capability Bridge
+    func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution?
+    func declaredAIActions() -> [PurahAIActionDescriptor]
+    func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult
 }
 
 public extension PurahPodPlugin {
     nonisolated var id: String { manifest.id }
     var podId: String { manifest.id }
+    var aiDisplayName: String { manifest.displayName }
+    var aiSystemIcon: String { manifest.systemIcon }
     func alertStyle(store: PurahWorkspaceStore) -> PluginAlertStyle? { manifest.alertStyle }
 
     func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {
@@ -336,5 +347,21 @@ public extension PurahPodPlugin {
 
     func receiveHandoff(_ payload: PurahHandoffPayload, targetId: String, context: PurahPluginContext) -> Bool {
         false
+    }
+
+    func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        nil
+    }
+
+    func declaredAIActions() -> [PurahAIActionDescriptor] {
+        []
+    }
+
+    func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        .failure("Action '\(actionId)' is not supported by pod '\(manifest.id)'.")
     }
 }

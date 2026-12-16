@@ -42,6 +42,8 @@ public enum PurahPluginABI {
         "rail.refresh",
         "polling.hostTimer",
         "ai.ask",
+        "ai.context",
+        "ai.actions",
         "alerts.edge",
         "alerts.pod",
         "contextMenu.custom",
@@ -125,6 +127,9 @@ public enum PurahPluginABISymbols {
     public static let acknowledgeAllAlerts = "purahAcknowledgeAllAlerts"
     public static let onPollingTick = "purahOnPollingTick"
     public static let handleAIResponse = "purahHandleAIResponse"
+    public static let getAIContext = "purahGetAIContext"
+    public static let getAIActions = "purahGetAIActions"
+    public static let executeAIAction = "purahExecuteAIAction"
     public static let handoffTargets = "purahHandoffTargetsJSON"
     public static let receiveHandoff = "purahReceiveHandoff"
 
@@ -157,6 +162,9 @@ public enum PurahPluginABISymbols {
         .init(name: acknowledgeAllAlerts, requirement: .optional, exampleExports: false),
         .init(name: onPollingTick, requirement: .optional, exampleExports: true),
         .init(name: handleAIResponse, requirement: .optional, exampleExports: false),
+        .init(name: getAIContext, requirement: .optional, exampleExports: false),
+        .init(name: getAIActions, requirement: .optional, exampleExports: false),
+        .init(name: executeAIAction, requirement: .optional, exampleExports: false),
         .init(name: handoffTargets, requirement: .optional, exampleExports: true),
         .init(name: receiveHandoff, requirement: .optional, exampleExports: true)
     ]

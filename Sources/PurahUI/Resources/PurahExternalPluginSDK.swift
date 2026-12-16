@@ -31,6 +31,8 @@ public enum PurahExternalPluginABI {
         "rail.refresh",
         "polling.hostTimer",
         "ai.ask",
+        "ai.context",
+        "ai.actions",
         "alerts.edge",
         "alerts.pod",
         "contextMenu.custom",
@@ -2797,6 +2799,117 @@ public struct PurahExternalTwoTapConfirmButton: View {
         disarmTask?.cancel()
         disarmTask = nil
         isArmed = false
+    }
+}
+
+// MARK: - Open Plugin <-> AI Capability Bridge Models
+
+/// Read-only context snapshot returned by `@_cdecl("purahGetAIContext")`.
+public struct PurahExternalAIContextContribution: Codable, Equatable, Sendable {
+    public var podId: String
+    public var displayTitle: String
+    public var summary: String
+    public var items: [String]
+    public var updatedAt: Date
+
+    public init(
+        podId: String,
+        displayTitle: String,
+        summary: String = "",
+        items: [String] = [],
+        updatedAt: Date = Date()
+    ) {
+        self.podId = podId
+        self.displayTitle = displayTitle
+        self.summary = summary
+        self.items = items
+        self.updatedAt = updatedAt
+    }
+
+    public func toCString() -> UnsafePointer<CChar>? {
+        guard let data = try? JSONEncoder().encode(self),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return PurahCStringPool.publishTransient(json)
+    }
+}
+
+/// Structured parameter hint for an AI action declared by `@_cdecl("purahGetAIActions")`.
+public struct PurahExternalAIActionParameter: Codable, Equatable, Sendable {
+    public var name: String
+    public var type: String
+    public var description: String
+    public var required: Bool
+
+    public init(
+        name: String,
+        type: String = "string",
+        description: String = "",
+        required: Bool = false
+    ) {
+        self.name = name
+        self.type = type
+        self.description = description
+        self.required = required
+    }
+}
+
+/// Declares an assistant action returned by `@_cdecl("purahGetAIActions")`.
+public struct PurahExternalAIActionDescriptor: Codable, Equatable, Sendable {
+    public var actionId: String
+    public var podId: String
+    public var title: String
+    public var description: String
+    public var parameters: [PurahExternalAIActionParameter]
+    public var parametersHint: String
+    public var requiresApproval: Bool
+
+    public init(
+        actionId: String,
+        podId: String,
+        title: String,
+        description: String,
+        parameters: [PurahExternalAIActionParameter] = [],
+        parametersHint: String = "",
+        requiresApproval: Bool = true
+    ) {
+        self.actionId = actionId
+        self.podId = podId
+        self.title = title
+        self.description = description
+        self.parameters = parameters
+        self.parametersHint = parametersHint
+        self.requiresApproval = requiresApproval
+    }
+
+    public static func encodeListToCString(_ actions: [PurahExternalAIActionDescriptor]) -> UnsafePointer<CChar>? {
+        guard let data = try? JSONEncoder().encode(actions),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return PurahCStringPool.publishTransient(json)
+    }
+}
+
+/// Execution outcome returned by `@_cdecl("purahExecuteAIAction")`.
+public struct PurahExternalAIActionExecutionResult: Codable, Equatable, Sendable {
+    public var succeeded: Bool
+    public var message: String
+
+    public init(succeeded: Bool, message: String) {
+        self.succeeded = succeeded
+        self.message = message
+    }
+
+    public static func success(_ message: String) -> PurahExternalAIActionExecutionResult {
+        PurahExternalAIActionExecutionResult(succeeded: true, message: message)
+    }
+
+    public static func failure(_ message: String) -> PurahExternalAIActionExecutionResult {
+        PurahExternalAIActionExecutionResult(succeeded: false, message: message)
+    }
+
+    public func toCString() -> UnsafePointer<CChar>? {
+        guard let data = try? JSONEncoder().encode(self),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return PurahCStringPool.publishTransient(json)
     }
 }
 

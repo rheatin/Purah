@@ -16,6 +16,9 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
     public nonisolated let packageURL: URL
 
     @ObservationIgnored public let sandbox: JSPluginSandbox
+    /// Optional injectable handler for host-mediated `purah.askAI(...)` calls
+    /// (used by isolated tests; production routes through `PurahAIService.ask`).
+    @ObservationIgnored public var aiAskHandler: (@MainActor (PurahABIAIRequest) async throws -> String)?
     @ObservationIgnored private let declaredDecomposedPolicy: PurahDecomposedPolicy?
     @ObservationIgnored private var cachedSteppedItems: [PurahPluginSubItem] = []
     @ObservationIgnored private weak var boundStore: PurahWorkspaceStore?
@@ -165,6 +168,50 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
                 isUserInitiated: false,
                 store: store
             )
+        }
+        sandbox.onAskAI = { [weak self] requestJSON in
+            self?.handleAskAIRequest(requestJSON)
+        }
+    }
+
+    private func handleAskAIRequest(_ requestJSON: String) {
+        guard let data = requestJSON.data(using: .utf8),
+              let request = try? JSONDecoder().decode(PurahABIAIRequest.self, from: data),
+              !request.id.isEmpty else {
+            return
+        }
+        // Host capability gate: a JS plugin must declare `"usesAI": true` in its manifest
+        // before it is allowed to invoke Purah's AI Assistant.
+        guard manifest.usesAI else {
+            sandbox.deliverAIResponse(
+                requestId: request.id,
+                answer: nil,
+                error: "\(manifest.displayName) did not declare AI use in its manifest."
+            )
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let answer: String
+                if let customHandler = self.aiAskHandler {
+                    answer = try await customHandler(request)
+                } else {
+                    answer = try await PurahAIService.ask(
+                        request.prompt,
+                        system: request.system,
+                        privacy: request.privacyMode
+                    )
+                }
+                self.sandbox.deliverAIResponse(requestId: request.id, answer: answer, error: nil)
+                self.bumpRenderRevision()
+            } catch {
+                self.sandbox.deliverAIResponse(
+                    requestId: request.id,
+                    answer: nil,
+                    error: error.localizedDescription
+                )
+            }
         }
     }
 
@@ -570,6 +617,73 @@ public final class JSBackedPodPlugin: PurahPodPlugin {
             context.store.invalidateLayoutCache()
         }
         return accepted
+    }
+
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        boundStore = store
+        guard sandbox.hasExport("getAIContext") else { return nil }
+        let ctxPayload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        guard let json = sandbox.callJSON("getAIContext", contextPayload: ctxPayload),
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(PurahAIContextContribution.self, from: data) else {
+            return nil
+        }
+        let normalized = decoded.normalized(podId: manifest.id, displayTitle: manifest.displayName)
+        return normalized.isEmpty ? nil : normalized
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        guard sandbox.hasExport("getAIActions") else { return [] }
+        let ctxPayload = PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
+        guard let json = sandbox.callJSON("getAIActions", contextPayload: ctxPayload),
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([PurahAIActionDescriptor].self, from: data) else {
+            return []
+        }
+        return decoded.map { $0.normalized(podId: manifest.id) }
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        boundStore = store
+        guard sandbox.hasExport("executeAIAction") else {
+            return .failure("Action '\(actionId)' is not supported by pod '\(manifest.id)'.")
+        }
+        let ctxPayload = PurahABIContextPayload.from(store: store, pluginId: manifest.id)
+        guard let raw = sandbox.callJSON(
+            "executeAIAction",
+            extraArgs: [actionId, parameters],
+            contextPayload: ctxPayload
+        ) else {
+            if let err = sandbox.lastError {
+                return .failure(err)
+            }
+            return .failure("Plugin '\(manifest.displayName)' returned no result for action '\(actionId)'.")
+        }
+
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result: PurahAIActionExecutionResult
+        if let data = trimmed.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(PurahAIActionExecutionResult.self, from: data) {
+            result = decoded
+        } else if trimmed.lowercased() == "true" {
+            result = .success("Executed \(actionId).")
+        } else if trimmed.lowercased() == "false" {
+            result = .failure("Action '\(actionId)' failed.")
+        } else {
+            result = .success(trimmed)
+        }
+
+        if result.succeeded {
+            bumpRenderRevision()
+            store.invalidateLayoutCache()
+        }
+        return result
     }
 }
 

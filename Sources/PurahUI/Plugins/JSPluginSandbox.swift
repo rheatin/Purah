@@ -43,11 +43,13 @@ public final class JSPluginSandbox {
     public var onOpenSettings: (@MainActor () -> Void)?
     public var onDismiss: (@MainActor () -> Void)?
     public var onHandoffSend: (@MainActor (String) -> Bool)?
+    public var onAskAI: (@MainActor (String) -> Void)?
 
     private var virtualMachine: JSVirtualMachine?
     private var context: JSContext?
     private var cachedCallJSONInvoker: JSValue?
     private var cachedHasExportInvoker: JSValue?
+    private var cachedDeliverAIInvoker: JSValue?
     private var exportAvailability: [String: Bool] = [:]
     private var isInvalidated: Bool = false
 
@@ -86,6 +88,7 @@ public final class JSPluginSandbox {
         } else {
             cachedCallJSONInvoker = ctx.objectForKeyedSubscript("__purahCallJSON")
             cachedHasExportInvoker = ctx.objectForKeyedSubscript("__purahHas")
+            cachedDeliverAIInvoker = ctx.objectForKeyedSubscript("__purahDeliverAIResponse")
         }
     }
 
@@ -120,6 +123,7 @@ public final class JSPluginSandbox {
         onOpenSettings = nil
         onDismiss = nil
         onHandoffSend = nil
+        onAskAI = nil
 
         if let ctx = context {
             ctx.exceptionHandler = nil
@@ -133,11 +137,13 @@ public final class JSPluginSandbox {
             ctx.setObject(nil, forKeyedSubscript: "__purahOpenSettings" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "__purahDismiss" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "__purahSendHandoff" as NSString)
+            ctx.setObject(nil, forKeyedSubscript: "__purahAskAI" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "__purahLog" as NSString)
             ctx.setObject(nil, forKeyedSubscript: "purah" as NSString)
         }
         cachedCallJSONInvoker = nil
         cachedHasExportInvoker = nil
+        cachedDeliverAIInvoker = nil
         exportAvailability.removeAll()
         context = nil
         virtualMachine = nil
@@ -236,6 +242,20 @@ public final class JSPluginSandbox {
             return nil
         }
         return PurahDeclarativeNode.decode(json)
+    }
+
+    /// Delivers the asynchronous result of a host-mediated `purah.askAI(prompt, options)` call
+    /// back into the JavaScript sandbox (resolving/rejecting its Promise, calling any
+    /// `options.onResponse` callback, and invoking exported `onAIResponse` if present).
+    public func deliverAIResponse(requestId: String, answer: String?, error: String?) {
+        guard !isInvalidated, !didFailInitialLoad else { return }
+        guard let invoker = cachedDeliverAIInvoker ?? context?.objectForKeyedSubscript("__purahDeliverAIResponse"),
+              !invoker.isUndefined else {
+            return
+        }
+        let answerArg: Any = answer ?? NSNull()
+        let errorArg: Any = error ?? NSNull()
+        _ = invoker.call(withArguments: [requestId, answerArg, errorArg])
     }
 
     // MARK: - Private Setup
@@ -389,6 +409,11 @@ public final class JSPluginSandbox {
             }
             return true
         }
+        let askAIBlock: @convention(block) (String) -> Void = { [weak self] requestJSON in
+            Self.runOnMainActor {
+                self?.onAskAI?(requestJSON)
+            }
+        }
         let logBlock: @convention(block) (String) -> Void = { message in
             guard logLimiter.consume() else {
                 if logLimiter.consumeSuppressionNotice() {
@@ -412,6 +437,7 @@ public final class JSPluginSandbox {
         ctx.setObject(unsafeBitCast(openSettingsBlock, to: AnyObject.self), forKeyedSubscript: "__purahOpenSettings" as NSString)
         ctx.setObject(unsafeBitCast(dismissBlock, to: AnyObject.self), forKeyedSubscript: "__purahDismiss" as NSString)
         ctx.setObject(unsafeBitCast(sendHandoffBlock, to: AnyObject.self), forKeyedSubscript: "__purahSendHandoff" as NSString)
+        ctx.setObject(unsafeBitCast(askAIBlock, to: AnyObject.self), forKeyedSubscript: "__purahAskAI" as NSString)
         ctx.setObject(unsafeBitCast(logBlock, to: AnyObject.self), forKeyedSubscript: "__purahLog" as NSString)
     }
 
@@ -419,6 +445,9 @@ public final class JSPluginSandbox {
         let prelude = """
         var module = { exports: {} };
         var exports = module.exports;
+
+        var __purahAIReqCounter = 0;
+        var __purahPendingAIRequests = {};
 
         var purah = {
             storage: {
@@ -469,6 +498,29 @@ public final class JSPluginSandbox {
                     targetId: targetId ? String(targetId) : null
                 };
                 return Boolean(__purahSendHandoff(JSON.stringify(envelope)));
+            },
+            askAI: function(prompt, options) {
+                var opts = (typeof options === 'function') ? { onResponse: options } : (options || {});
+                var reqId = opts.requestId ? String(opts.requestId) : ('js-ai-' + (++__purahAIReqCounter));
+                var promptText = String(prompt == null ? "" : prompt);
+                var systemPrompt = opts.system != null ? String(opts.system) : null;
+                var privacy = opts.privacy != null ? String(opts.privacy) : "remote";
+                var onResponse = (typeof opts.onResponse === 'function') ? opts.onResponse : null;
+                var promise = new Promise(function(resolve, reject) {
+                    __purahPendingAIRequests[reqId] = {
+                        resolve: resolve,
+                        reject: reject,
+                        onResponse: onResponse
+                    };
+                });
+                promise.requestId = reqId;
+                __purahAskAI(JSON.stringify({
+                    id: reqId,
+                    prompt: promptText,
+                    system: systemPrompt,
+                    privacy: privacy
+                }));
+                return promise;
             },
             log: function(message) {
                 __purahLog(String(message == null ? "" : message));
@@ -536,6 +588,27 @@ public final class JSPluginSandbox {
             if (result === undefined || result === null) return null;
             if (typeof result === 'string') return result;
             return JSON.stringify(result);
+        }
+
+        function __purahDeliverAIResponse(requestId, answer, error) {
+            var pending = __purahPendingAIRequests[requestId];
+            if (pending) {
+                delete __purahPendingAIRequests[requestId];
+                if (pending.onResponse) {
+                    try {
+                        pending.onResponse(answer, error);
+                    } catch (_e) {}
+                }
+                if (error !== null && error !== undefined) {
+                    pending.reject(new Error(String(error)));
+                } else {
+                    pending.resolve(answer);
+                }
+            }
+            var hook = __purahResolve('onAIResponse');
+            if (hook) {
+                hook(requestId, answer, error);
+            }
         }
         """
         ctx.evaluateScript(prelude)

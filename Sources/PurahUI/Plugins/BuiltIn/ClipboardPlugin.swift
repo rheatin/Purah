@@ -86,6 +86,56 @@ public struct ClipboardPlugin: PurahPodPlugin {
         if decomposed { store.ensurePodFitsDecomposedChips(podId: manifest.id) }
     }
 
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let lines = state.items.prefix(5).map(AIContextFormatter.clipboardLine)
+        guard !lines.isEmpty else { return nil }
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Recent clipboard items",
+            summary: "\(state.items.count) recent item(s)",
+            items: Array(lines)
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "copy_text",
+                podId: manifest.id,
+                title: "Copy to Clipboard",
+                description: "Copy text to the system clipboard and Clipboard history",
+                parameters: [
+                    PurahAIActionParameter(name: "text", type: "string", description: "Text to copy", required: true)
+                ],
+                parametersHint: "text (required)",
+                requiresApproval: true
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        guard actionId == "copy_text" else {
+            return .failure("Unknown Clipboard action '\(actionId)'.")
+        }
+        let text = parameters["text"] ?? parameters["content"] ?? ""
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .failure("Clipboard copy requires non-empty text.")
+        }
+        let item = ClipboardItem(type: .text(text))
+        if PurahWorkspaceStore.isTestingEnvironment {
+            state.items.insert(item, at: 0)
+        } else {
+            state.copyItem(item)
+        }
+        return .success("Copied text to clipboard.")
+    }
+
     public var decomposedPolicy: PurahDecomposedPolicy {
         PurahDecomposedPolicy(
             maxRailItems: state.maxRailItems,
