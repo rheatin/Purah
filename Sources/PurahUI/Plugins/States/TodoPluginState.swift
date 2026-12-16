@@ -18,6 +18,12 @@ public final class TodoPluginState: Sendable {
     /// rail chips and the pod's height always describe what is still open,
     /// so a finished task can never change how much rail the pod owns.
     public var showsCompleted: Bool = false
+    /// In-drawer search query filtering visible tasks by title or list name.
+    public var searchQuery: String = ""
+    /// Available Apple Reminders lists for the inline list picker.
+    public var availableLists: [ReminderListInfo] = []
+    /// Preferred Reminders list title for newly created tasks (nil = system default).
+    public var selectedNewTodoListTitle: String?
     public let storage: any PurahPluginStorage
     public let remindersService: SystemRemindersSyncService
 
@@ -49,7 +55,9 @@ public final class TodoPluginState: Sendable {
         self.isSyncing = false
         let savedMax = storage.int(forKey: "maxRailTodos")
         self.maxRailTodos = savedMax > 0 ? savedMax : 6
+        self.selectedNewTodoListTitle = storage.string(forKey: "selectedNewTodoListTitle")
         self.todos = storage.codable(forKey: "todos", as: [TodoItem].self) ?? Self.defaultTodos()
+        self.availableLists = remindersService.availableReminderLists()
     }
 
     public func load() {
@@ -60,15 +68,65 @@ public final class TodoPluginState: Sendable {
         if savedMax > 0 {
             self.maxRailTodos = savedMax
         }
+        self.selectedNewTodoListTitle = storage.string(forKey: "selectedNewTodoListTitle")
         if let savedTodos = storage.codable(forKey: "todos", as: [TodoItem].self) {
             self.todos = savedTodos
         }
+        refreshAvailableLists()
     }
 
     public func save() {
         storage.setCodable(scope, forKey: "scope")
         storage.set(maxRailTodos, forKey: "maxRailTodos")
+        storage.set(selectedNewTodoListTitle, forKey: "selectedNewTodoListTitle")
         storage.setCodable(todos, forKey: "todos")
+    }
+
+    public func refreshAvailableLists() {
+        let fetched = remindersService.availableReminderLists()
+        if !fetched.isEmpty || remindersService.isAuthorized {
+            availableLists = fetched
+        }
+    }
+
+    /// Lists available for selection in the picker — prefers EventKit lists and
+    /// falls back to distinct list names already present on tasks.
+    public var selectableLists: [ReminderListInfo] {
+        if !availableLists.isEmpty {
+            return availableLists
+        }
+        var seen = Set<String>()
+        var derived: [ReminderListInfo] = []
+        for item in todos {
+            if seen.insert(item.listTitle).inserted {
+                derived.append(
+                    ReminderListInfo(
+                        id: item.listTitle,
+                        title: item.listTitle,
+                        colorHex: item.listColorHex,
+                        isDefault: derived.isEmpty
+                    )
+                )
+            }
+        }
+        return derived
+    }
+
+    /// Returns tasks filtered by completion tab, excluded rail IDs, and `searchQuery`.
+    public func filteredTodos(
+        includeCompleted: Bool? = nil,
+        excluding excludeIDs: Set<String> = []
+    ) -> [TodoItem] {
+        let targetCompleted = includeCompleted ?? showsCompleted
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return todos.filter { item in
+            guard item.isCompleted == targetCompleted, !excludeIDs.contains(item.id) else {
+                return false
+            }
+            guard !trimmedQuery.isEmpty else { return true }
+            return item.title.localizedCaseInsensitiveContains(trimmedQuery)
+                || item.listTitle.localizedCaseInsensitiveContains(trimmedQuery)
+        }
     }
 
     public func syncReminders(into store: PurahWorkspaceStore? = nil) async {
@@ -84,6 +142,7 @@ public final class TodoPluginState: Sendable {
         }
 
         isSyncing = true
+        refreshAvailableLists()
         let fetched = await remindersService.fetchReminders(scope: scope)
         // Tasks written while access was denied are not in the fetch. Dropping
         // them here deleted every one the moment permission was granted.
@@ -238,18 +297,66 @@ public final class TodoPluginState: Sendable {
         return cal.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
     }
 
+    public func setList(id: String, listTitle: String, store: PurahWorkspaceStore? = nil) {
+        let trimmed = listTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let matchedColor = availableLists.first(where: {
+            $0.title.compare(trimmed, options: .caseInsensitive) == .orderedSame
+        })?.colorHex
+
+        if let idx = todos.firstIndex(where: { $0.id == id }) {
+            todos[idx].listTitle = trimmed
+            if let matchedColor {
+                todos[idx].listColorHex = matchedColor
+            }
+            save()
+        }
+        let targetStore = store ?? boundStore
+        if let targetStore, let idx = targetStore._todos.firstIndex(where: { $0.id == id }) {
+            targetStore._todos[idx].listTitle = trimmed
+            if let matchedColor {
+                targetStore._todos[idx].listColorHex = matchedColor
+            }
+            targetStore.invalidateLayoutCache()
+            targetStore.onWindowsRebuildNeeded?()
+        }
+        remindersService.updateReminderList(id: id, listTitle: trimmed)
+    }
+
     public func addTodo(
         title: String,
+        dueDate: Date? = nil,
+        listTitle: String? = nil,
         persistToReminders: Bool = false,
         store: PurahWorkspaceStore? = nil
     ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let resolvedList = listTitle ?? selectedNewTodoListTitle
         let item: TodoItem
-        if persistToReminders, let synced = remindersService.createSyncedReminder(title: title) {
+        if persistToReminders,
+           let synced = remindersService.createSyncedReminder(
+               title: trimmed,
+               dueDate: dueDate,
+               listTitle: resolvedList
+           ) {
             item = synced
         } else {
+            let matchedColor = resolvedList.flatMap { name in
+                availableLists.first(where: {
+                    $0.title.compare(name, options: .caseInsensitive) == .orderedSame
+                })?.colorHex
+            }
             // Locally-owned: a later sync replaces the list with what Reminders
             // returned, and this task is not in there (see `TodoItem.localIdPrefix`).
-            item = TodoItem(id: TodoItem.localIdPrefix + UUID().uuidString, title: title, isCompleted: false)
+            item = TodoItem(
+                id: TodoItem.localIdPrefix + UUID().uuidString,
+                title: trimmed,
+                listTitle: resolvedList ?? "Reminders",
+                listColorHex: matchedColor,
+                dueDate: dueDate,
+                isCompleted: false
+            )
         }
         todos.append(item)
         save()

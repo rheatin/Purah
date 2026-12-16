@@ -3,12 +3,35 @@ import Foundation
 import EventKit
 import Observation
 
+/// Metadata for an available Apple Reminders list.
+public struct ReminderListInfo: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+    public let colorHex: String?
+    public let isDefault: Bool
+
+    public init(
+        id: String,
+        title: String,
+        colorHex: String? = nil,
+        isDefault: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.colorHex = colorHex
+        self.isDefault = isDefault
+    }
+}
+
 @MainActor
 public protocol RemindersWriteBackend: AnyObject {
     func fetchReminders(scope: RemindersScope) async -> [TodoItem]
+    func availableReminderLists() -> [ReminderListInfo]
     func createReminder(title: String) -> TodoItem?
+    func createReminder(title: String, dueDate: Date?, listTitle: String?) -> TodoItem?
     func updateReminderTitle(baseIdentifier: String, title: String) -> Bool
     func updateReminderDueDate(baseIdentifier: String, dueDate: Date?) -> Bool
+    func updateReminderList(baseIdentifier: String, listTitle: String) -> Bool
     func deleteReminder(baseIdentifier: String) -> Bool
     func toggleReminderCompletion(baseIdentifier: String) -> Bool
     func setReminderRecurrence(baseIdentifier: String, recurrence: TodoRecurrence?) -> Bool
@@ -16,9 +39,14 @@ public protocol RemindersWriteBackend: AnyObject {
 
 public extension RemindersWriteBackend {
     func fetchReminders(scope: RemindersScope) async -> [TodoItem] { [] }
+    func availableReminderLists() -> [ReminderListInfo] { [] }
     func createReminder(title: String) -> TodoItem? { nil }
+    func createReminder(title: String, dueDate: Date?, listTitle: String?) -> TodoItem? {
+        createReminder(title: title)
+    }
     func updateReminderTitle(baseIdentifier: String, title: String) -> Bool { false }
     func updateReminderDueDate(baseIdentifier: String, dueDate: Date?) -> Bool { false }
+    func updateReminderList(baseIdentifier: String, listTitle: String) -> Bool { false }
     func deleteReminder(baseIdentifier: String) -> Bool { false }
     func toggleReminderCompletion(baseIdentifier: String) -> Bool { false }
     func setReminderRecurrence(baseIdentifier: String, recurrence: TodoRecurrence?) -> Bool { false }
@@ -207,33 +235,75 @@ public final class SystemRemindersSyncService {
         return true
     }
 
+    /// Lists available EventKit Reminders lists (or injected backend lists),
+    /// ordering the default Reminders list first.
+    public func availableReminderLists() -> [ReminderListInfo] {
+        guard permissionStatus().isGranted else { return [] }
+        if let backend {
+            return backend.availableReminderLists()
+        }
+        let defaultId = eventStore.defaultCalendarForNewReminders()?.calendarIdentifier
+        let items = eventStore.calendars(for: .reminder).map { cal in
+            ReminderListInfo(
+                id: cal.calendarIdentifier,
+                title: cal.title,
+                colorHex: SystemCalendarSyncService.hexString(from: cal.cgColor),
+                isDefault: cal.calendarIdentifier == defaultId
+            )
+        }
+        return items.sorted { lhs, rhs in
+            if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+    }
+
     /// Synchronously creates a real EventKit reminder (or delegates to the injected test
     /// backend) when authorized, returning the created `TodoItem`. Returns `nil` when
     /// unauthorized, offline, or when saving fails so callers can fall back to local-only.
-    public func createSyncedReminder(title: String) -> TodoItem? {
+    public func createSyncedReminder(
+        title: String,
+        dueDate: Date? = nil,
+        listTitle: String? = nil
+    ) -> TodoItem? {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, permissionStatus().isGranted else { return nil }
 
         if let backend {
-            return backend.createReminder(title: trimmed)
+            return backend.createReminder(title: trimmed, dueDate: dueDate, listTitle: listTitle)
         }
 
-        guard let calendar = eventStore.defaultCalendarForNewReminders()
-            ?? eventStore.calendars(for: .reminder).first else {
+        let allLists = eventStore.calendars(for: .reminder)
+        let targetCalendar: EKCalendar?
+        if let listTitle, !listTitle.isEmpty {
+            targetCalendar = allLists.first {
+                $0.title.compare(listTitle, options: .caseInsensitive) == .orderedSame
+            } ?? eventStore.defaultCalendarForNewReminders() ?? allLists.first
+        } else {
+            targetCalendar = eventStore.defaultCalendarForNewReminders() ?? allLists.first
+        }
+        guard let calendar = targetCalendar else {
             return nil
         }
 
         let reminder = EKReminder(eventStore: eventStore)
         reminder.title = trimmed
         reminder.calendar = calendar
+        if let dueDate {
+            reminder.dueDateComponents = Calendar.current.dateComponents(
+                [.year, .month, .day, .hour, .minute],
+                from: dueDate
+            )
+        }
         do {
             try eventStore.save(reminder, commit: true)
+            let dueTimestamp = dueDate.map { Int($0.timeIntervalSince1970) } ?? 0
+            let uniqueId = dueTimestamp > 0 ? "\(reminder.calendarItemIdentifier)_\(dueTimestamp)" : reminder.calendarItemIdentifier
             return TodoItem(
-                id: reminder.calendarItemIdentifier,
+                id: uniqueId,
                 title: trimmed,
                 listTitle: calendar.title,
                 listColorHex: SystemCalendarSyncService.hexString(from: calendar.cgColor),
-                dueDate: nil,
+                dueDate: dueDate,
                 isCompleted: false,
                 recurrence: nil
             )
@@ -243,6 +313,40 @@ public final class SystemRemindersSyncService {
                 "Failed to create reminder: \(error.localizedDescription)"
             )
             return nil
+        }
+    }
+
+    /// Moves an existing EventKit reminder to another Reminders list.
+    /// Returns `false` for local-only items or when permission is unavailable.
+    @discardableResult
+    public func updateReminderList(id: String, listTitle: String) -> Bool {
+        guard !id.hasPrefix(TodoItem.localIdPrefix), permissionStatus().isGranted else {
+            return false
+        }
+        let trimmed = listTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        let baseIdentifier = Self.baseIdentifier(from: id)
+        if let backend {
+            return backend.updateReminderList(baseIdentifier: baseIdentifier, listTitle: trimmed)
+        }
+
+        guard let item = eventStore.calendarItem(withIdentifier: baseIdentifier) as? EKReminder,
+              let targetCalendar = eventStore.calendars(for: .reminder).first(where: {
+                  $0.title.compare(trimmed, options: .caseInsensitive) == .orderedSame
+              }) else {
+            return false
+        }
+        item.calendar = targetCalendar
+        do {
+            try eventStore.save(item, commit: true)
+            return true
+        } catch {
+            DiagnosticLogger.shared.error(
+                "Reminders",
+                "Failed to move reminder to list \(trimmed): \(error.localizedDescription)"
+            )
+            return false
         }
     }
 
