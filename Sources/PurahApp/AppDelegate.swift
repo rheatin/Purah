@@ -179,14 +179,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         announceSigningIdentityChangeIfNeeded()
 
         // A run that never reached `applicationWillTerminate` left its marker
-        // behind: a crash, a force quit, or a power loss. There is no crash
-        // reporter, so this sentence — and the diagnostic log it points at —
-        // is the whole signal that something went wrong.
+        // behind: a crash, a force quit, or a power loss. Offer a direct
+        // one-click jump into Settings → Diagnostics so the user can inspect
+        // `crash-log.txt`, reveal `.ips` reports, or file an issue.
         let previousRunEndedAbruptly = LaunchHealthMarker.noteLaunch()
         if previousRunEndedAbruptly {
             DiagnosticLogger.shared.warn("Lifecycle", "Previous run ended without a clean exit.")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-                TransientHUDController.shared.showWarning(message: "lifecycle.uncleanExit".localized)
+            if !PurahWorkspaceStore.isTestingEnvironment {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    self?.presentUncleanExitAlert()
+                }
             }
         }
 
@@ -232,6 +234,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 durationSeconds: 6
             )
         }
+    }
+
+    internal func makeUncleanExitAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "lifecycle.uncleanExit.title".localized
+        alert.informativeText = "lifecycle.uncleanExit".localized
+        alert.addButton(withTitle: "lifecycle.uncleanExit.openDiagnostics".localized)
+        alert.addButton(withTitle: "lifecycle.uncleanExit.dismiss".localized)
+        return alert
+    }
+
+    internal func handleUncleanExitAlertResponse(
+        _ response: NSApplication.ModalResponse,
+        openDiagnostics: (() -> Void)? = nil
+    ) {
+        guard response == .alertFirstButtonReturn else { return }
+        if let openDiagnostics {
+            openDiagnostics()
+        } else {
+            showPreferences(initialTab: .diagnostics)
+        }
+    }
+
+    private func presentUncleanExitAlert() {
+        NSApp.activate(ignoringOtherApps: true)
+        let response = makeUncleanExitAlert().runModal()
+        handleUncleanExitAlertResponse(response)
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {

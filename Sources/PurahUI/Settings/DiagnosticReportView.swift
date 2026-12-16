@@ -9,6 +9,7 @@ public struct DiagnosticReportView: View {
     public var focusNonce: Int = 0
 
     @State private var logEntries: [DiagnosticLogEntry] = []
+    @State private var crashLogText: String? = nil
     @State private var copyFeedback: Bool = false
     @State private var focusTask: Task<Void, Never>?
     @State private var storageSnapshot: SystemStorageSnapshot?
@@ -49,6 +50,7 @@ public struct DiagnosticReportView: View {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 16) {
                     headerCard
+                    crashCard
                     runtimeCard
                     diskCard
 
@@ -115,6 +117,7 @@ public struct DiagnosticReportView: View {
 
     private func refreshLogs() {
         logEntries = logger.recentEntries(limit: 150)
+        crashLogText = CrashReporter.readLog()
     }
 
     private func badgeColor(for level: DiagnosticLogLevel) -> Color {
@@ -171,6 +174,93 @@ public struct DiagnosticReportView: View {
             .buttonStyle(.tactile)
         }
         .cardSurface(palette: palette)
+    }
+
+    @ViewBuilder
+    private var crashCard: some View {
+        let hasCrashes = crashLogText != nil
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("diagnostics.crash.title".localized, systemImage: hasCrashes ? "exclamationmark.triangle.fill" : "checkmark.shield.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(hasCrashes ? tokens.dangerAccent : tokens.hudPrimaryInk)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    revealIPSReports()
+                } label: {
+                    Label("diagnostics.crash.revealIPS".localized, systemImage: "folder")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.tactile)
+                .help("diagnostics.crash.revealIPSHelp".localized)
+
+                Button {
+                    reportIssueOnGitHub()
+                } label: {
+                    Label("diagnostics.crash.reportGitHub".localized, systemImage: "ladybug")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.tactile)
+                .help("diagnostics.crash.reportGitHubHelp".localized)
+
+                Button {
+                    clearCrashLog()
+                } label: {
+                    Label("diagnostics.crash.clear".localized, systemImage: "trash")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(hasCrashes ? tokens.dangerAccent : tokens.hudSecondaryInk.opacity(0.5))
+                .disabled(!hasCrashes)
+                .help("diagnostics.crash.clearHelp".localized)
+            }
+
+            if let crashLogText {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(crashLogText)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                }
+                .frame(minHeight: 96, maxHeight: 180)
+                .background(tokens.dangerAccent.opacity(0.05))
+                .cornerRadius(8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(tokens.dangerAccent.opacity(0.25), lineWidth: 1)
+                )
+            } else {
+                Text("diagnostics.crash.empty".localized)
+                    .font(.caption)
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+        }
+        .cardSurface(palette: palette)
+    }
+
+    private func clearCrashLog() {
+        CrashReporter.clearLog()
+        crashLogText = nil
+    }
+
+    private func revealIPSReports() {
+        let dir = CrashReporter.diagnosticReportsDirectory
+        if let latest = CrashReporter.latestIPSReportURL(in: dir) {
+            NSWorkspace.shared.activateFileViewerSelecting([latest])
+            return
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    private func reportIssueOnGitHub() {
+        copyReportToClipboard()
+        let url = CrashReporter.gitHubIssueURL(hasCrashLog: crashLogText != nil)
+        NSWorkspace.shared.open(url)
     }
 
     private var runtimeCard: some View {
