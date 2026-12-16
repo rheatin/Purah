@@ -19,8 +19,12 @@ public struct CalendarDrawerView: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
+    private var podAccent: Color {
+        palette.podColor(for: "calendar", store: store)
+    }
+
     private var podColor: Color {
-        palette.podInkColor(for: "calendar", colorScheme: colorScheme) // Coral red-orange for calendar
+        palette.podInkColor(for: "calendar", store: store, colorScheme: colorScheme) // Coral red-orange for calendar
     }
 
     private func swatchTint(_ hex: String?) -> Color {
@@ -43,6 +47,7 @@ public struct CalendarDrawerView: View {
                 CalendarEventEditorPanel(
                     state: state,
                     store: store,
+                    podAccent: podAccent,
                     podColor: podColor,
                     resolveColor: { swatchTint($0) }
                 )
@@ -103,7 +108,7 @@ public struct CalendarDrawerView: View {
                             .background(podColor.opacity(0.14))
                             .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
                 }
 
                 Button {
@@ -114,7 +119,7 @@ public struct CalendarDrawerView: View {
                         .foregroundColor(tokens.hudSecondaryInk)
                         .frame(width: 18, height: 18)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tactile)
                 .help("calendar.editor.cancel".localized)
                 .accessibilityLabel("calendar.editor.cancel".localized)
             }
@@ -129,37 +134,43 @@ public struct CalendarDrawerView: View {
                     VStack(spacing: 3.5) {
                         ForEach(calendars) { cal in
                             let isVisible = !state.isCalendarHidden(cal.id)
-                            Button {
-                                state.toggleCalendarVisibility(identifier: cal.id, store: store)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: isVisible ? "checkmark.square.fill" : "square")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundColor(isVisible ? swatchTint(cal.colorHex) : tokens.hudSecondaryInk.opacity(0.6))
-                                    Circle()
-                                        .fill(swatchTint(cal.colorHex))
-                                        .frame(width: 5.5, height: 5.5)
-                                    Text(cal.title)
-                                        .font(tokens.bodyFont(size: 10, weight: isVisible ? .semibold : .regular))
-                                        .foregroundColor(isVisible ? tokens.hudPrimaryInk : tokens.hudSecondaryInk)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if cal.isSubscribed {
-                                        Text("calendar.filter.subscribed".localized)
-                                            .font(tokens.monoFont(size: 7.5, weight: .semibold))
-                                            .foregroundColor(tokens.hudSecondaryInk)
+                            let toggleHelp = String(format: "calendar.filter.toggleHelp".localized, cal.title)
+                            HStack(spacing: 6) {
+                                Toggle(
+                                    isOn: Binding(
+                                        get: { !state.isCalendarHidden(cal.id) },
+                                        set: { visible in
+                                            state.setCalendarHidden(!visible, identifier: cal.id, store: store)
+                                        }
+                                    )
+                                ) {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(swatchTint(cal.colorHex))
+                                            .frame(width: 5.5, height: 5.5)
+                                        Text(cal.title)
+                                            .font(tokens.bodyFont(size: 10, weight: isVisible ? .semibold : .regular))
+                                            .foregroundColor(isVisible ? tokens.hudPrimaryInk : tokens.hudSecondaryInk)
+                                            .lineLimit(1)
                                     }
                                 }
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                        .fill(isVisible ? tokens.controlFill.opacity(0.7) : Color.clear)
-                                )
+                                .toggleStyle(PurahCheckboxToggleStyle(helpText: toggleHelp))
+                                .accessibilityLabel(cal.title)
+
+                                Spacer(minLength: 4)
+
+                                if cal.isSubscribed {
+                                    Text("calendar.filter.subscribed".localized)
+                                        .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .help(String(format: "calendar.filter.toggleHelp".localized, cal.title))
-                            .accessibilityLabel(cal.title)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(isVisible ? tokens.controlFill.opacity(0.7) : Color.clear)
+                            )
                         }
                     }
                 }
@@ -167,14 +178,7 @@ public struct CalendarDrawerView: View {
             }
         }
         .padding(7)
-        .background(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .fill(tokens.recessedWellFill.opacity(0.7))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .stroke(tokens.cardBorder, lineWidth: 0.8)
-        )
+        .purahRecessedWell(cornerRadius: cardRadius)
     }
 
     // MARK: - Single Event Drawer View
@@ -331,7 +335,7 @@ public struct CalendarDrawerView: View {
 
                 HStack(spacing: 6) {
                     Text(event.timeRangeLabel)
-                        .font(palette.fontMono)
+                        .font(tokens.monoFont(size: 10, weight: .medium))
                         .foregroundColor(isPast ? tokens.hudSecondaryInk.opacity(0.45) : tokens.hudSecondaryInk)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -351,12 +355,12 @@ public struct CalendarDrawerView: View {
                     .padding(.vertical, 1.5)
                     .background(calColor.opacity(isPast ? 0.08 : 0.16))
                     .foregroundColor(calColor.opacity(isPast ? 0.45 : 1.0))
-                    .cornerRadius(3)
+                    .clipShape(RoundedRectangle(cornerRadius: min(CGFloat(tokens.geometry.controlRadius), 4), style: .continuous))
                     .fixedSize(horizontal: true, vertical: false)
 
                     if !event.location.isEmpty && event.location != "Apple Calendar" {
                         Text(event.location)
-                            .font(.system(size: 9))
+                            .font(tokens.bodyFont(size: 9))
                             .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -414,8 +418,7 @@ public struct CalendarDrawerView: View {
                     }
                     Spacer()
                     Text(String(format: "calendar.remainingMinutes".localized, remainingMins))
-                        .font(palette.fontMono)
-                        .font(.system(size: 8.5, weight: .medium))
+                        .font(tokens.monoFont(size: 8.5, weight: .medium))
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
                 GeometryReader { geo in
@@ -461,7 +464,7 @@ public struct CalendarDrawerView: View {
                     .foregroundColor(tokens.hudPrimaryInk)
 
                 Text(String(format: "calendar.scopeValue".localized, state.scope.title))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(tokens.monoFont(size: 10, weight: .semibold))
                     .foregroundColor(podColor.opacity(0.85))
             }
 
@@ -666,7 +669,7 @@ public struct CalendarDrawerView: View {
 
                 HStack(spacing: 6) {
                     Text(event.timeRangeLabel)
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .font(tokens.monoFont(size: 9, weight: .medium))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
 
@@ -805,14 +808,14 @@ public struct CalendarDrawerView: View {
             VStack(alignment: .trailing, spacing: 1.5) {
                 if event.isAllDay {
                     Text("calendar.allDay".localized)
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .font(tokens.monoFont(size: 9, weight: .bold))
                         .foregroundColor(isPast ? tokens.hudSecondaryInk.opacity(0.45) : tokens.hudPrimaryInk)
                 } else {
                     Text(event.startTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(tokens.monoFont(size: 10, weight: .bold))
                         .foregroundColor(isPast ? tokens.hudSecondaryInk.opacity(0.45) : tokens.hudPrimaryInk)
                     Text(event.endTime.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
-                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .font(tokens.monoFont(size: 8.5, weight: .medium))
                         .foregroundColor(isPast ? tokens.hudSecondaryInk.opacity(0.35) : tokens.hudSecondaryInk)
                 }
             }
@@ -855,7 +858,7 @@ public struct CalendarDrawerView: View {
                         .padding(.vertical, 1)
                         .background(calColor.opacity(isPast ? 0.10 : 0.16))
                         .foregroundColor(calColor.opacity(isPast ? 0.6 : 1.0))
-                        .cornerRadius(3)
+                        .clipShape(RoundedRectangle(cornerRadius: min(CGFloat(tokens.geometry.controlRadius), 4), style: .continuous))
                         .lineLimit(1)
 
                     if !event.location.isEmpty && event.location != "Apple Calendar" {
@@ -863,7 +866,7 @@ public struct CalendarDrawerView: View {
                             Image(systemName: "mappin.and.ellipse")
                                 .font(.system(size: 7.5))
                             Text(event.location)
-                                .font(.system(size: 8.5))
+                                .font(tokens.bodyFont(size: 8.5))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -1035,8 +1038,15 @@ public struct CalendarDrawerView: View {
 // MARK: - In-Drawer Event Editor Sheet
 
 private struct CalendarEventEditorPanel: View {
+    private enum EditorField: Hashable {
+        case title
+        case location
+        case notes
+    }
+
     let state: CalendarPluginState
     let store: PurahWorkspaceStore
+    let podAccent: Color
     let podColor: Color
     let resolveColor: (String?) -> Color
 
@@ -1048,6 +1058,7 @@ private struct CalendarEventEditorPanel: View {
     @State private var notes: String = ""
     @State private var selectedCalendarId: String? = nil
     @State private var selectedCalendarTitle: String? = nil
+    @FocusState private var focusedField: EditorField?
     @Environment(\.colorScheme) private var colorScheme
 
     private var tokens: PurahSurfaceTokens {
@@ -1088,255 +1099,273 @@ private struct CalendarEventEditorPanel: View {
         }
     }
 
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
 
-        PurahScrollableBody(indicators: .automatic) {
-            VStack(alignment: .leading, spacing: 8) {
-                // Header
-                HStack(spacing: 6) {
-                    Image(systemName: isEditing ? "calendar.badge.exclamationmark" : "calendar.badge.plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(podColor)
-                    Text(isEditing ? "calendar.editor.editTitle".localized : "calendar.editor.newTitle".localized)
-                        .font(tokens.displayFont(size: 11.5, weight: .bold))
-                        .foregroundColor(tokens.hudPrimaryInk)
-
-                    Spacer()
-
-                    Button {
-                        state.closeEventEditor()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 20, height: 20)
-                    }
-                    .buttonStyle(.plain)
-                    .help("calendar.editor.cancel".localized)
-                    .accessibilityLabel("calendar.editor.cancel".localized)
-                }
-
-                // Title field
-                TextField("calendar.editor.titlePlaceholder".localized, text: $title)
-                    .textFieldStyle(.plain)
-                    .font(tokens.bodyFont(size: 11.5, weight: .semibold))
+        VStack(spacing: 0) {
+            // Fixed Header (kept outside ScrollView so the calendar dropdown is never clipped)
+            HStack(spacing: 6) {
+                Image(systemName: isEditing ? "pencil" : "calendar.badge.plus")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(podColor)
+                Text(isEditing ? "calendar.editor.editTitle".localized : "calendar.editor.newTitle".localized)
+                    .font(tokens.displayFont(size: 11.5, weight: .bold))
                     .foregroundColor(tokens.hudPrimaryInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(tokens.controlFill)
-                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .stroke(tokens.cardBorder, lineWidth: 0.8)
-                    )
+                    .lineLimit(1)
 
-                // All-Day & Destination Calendar row
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
-                        Text("calendar.allDay".localized)
-                            .font(tokens.bodyFont(size: 10, weight: .medium))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                        Toggle("", isOn: $isAllDay)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.mini)
-                            .accessibilityLabel("calendar.allDay".localized)
-                    }
+                Spacer(minLength: 4)
 
-                    Spacer(minLength: 4)
-
-                    if !writableCalendars.isEmpty {
-                        PurahDropdown(
-                            entries: calendarDropdownEntries,
-                            presentation: .inline(expandsUpward: false, alignTrailing: true),
-                            panelWidth: 190,
-                            panelMaxHeight: 180
-                        ) {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(resolveColor(writableCalendars.first(where: { $0.id == selectedCalendarId })?.colorHex))
-                                    .frame(width: 6, height: 6)
-                                Text(selectedCalendarDisplayTitle)
-                                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                                    .foregroundColor(tokens.hudPrimaryInk)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 7.5, weight: .semibold))
-                                    .foregroundColor(tokens.hudSecondaryInk)
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(tokens.controlFill)
-                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .stroke(tokens.cardBorder, lineWidth: 0.7)
-                            )
+                if !writableCalendars.isEmpty {
+                    PurahDropdown(
+                        entries: calendarDropdownEntries,
+                        presentation: .inline(expandsUpward: false, alignTrailing: true),
+                        panelWidth: 185,
+                        panelMaxHeight: 160
+                    ) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(resolveColor(writableCalendars.first(where: { $0.id == selectedCalendarId })?.colorHex))
+                                .frame(width: 6, height: 6)
+                            Text(selectedCalendarDisplayTitle)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 7.5, weight: .semibold))
+                                .foregroundColor(tokens.hudSecondaryInk)
                         }
-                        .fixedSize()
-                        .help("calendar.editor.calendar".localized)
-                        .accessibilityLabel("calendar.editor.calendar".localized)
-                    }
-                }
-
-                // Start & End Date/Time (stepperField stays 100% inline — never spawns a popover)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Text("calendar.editor.starts".localized)
-                            .font(tokens.bodyFont(size: 9.5, weight: .medium))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 44, alignment: .leading)
-                        DatePicker(
-                            "",
-                            selection: $startTime,
-                            displayedComponents: isAllDay ? [.date] : [.date, .hourAndMinute]
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(tokens.controlFill)
+                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: 0.7)
                         )
-                        .labelsHidden()
-                        .datePickerStyle(.stepperField)
-                        .controlSize(.small)
-                        .accessibilityLabel("calendar.editor.starts".localized)
-                        .onChange(of: startTime) { _, newStart in
-                            if endTime <= newStart {
-                                endTime = newStart.addingTimeInterval(isAllDay ? 86_400 : 3600)
-                            }
-                        }
                     }
-
-                    HStack(spacing: 6) {
-                        Text("calendar.editor.ends".localized)
-                            .font(tokens.bodyFont(size: 9.5, weight: .medium))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 44, alignment: .leading)
-                        DatePicker(
-                            "",
-                            selection: $endTime,
-                            in: startTime...,
-                            displayedComponents: isAllDay ? [.date] : [.date, .hourAndMinute]
-                        )
-                        .labelsHidden()
-                        .datePickerStyle(.stepperField)
-                        .controlSize(.small)
-                        .accessibilityLabel("calendar.editor.ends".localized)
-                    }
-                }
-                .padding(7)
-                .background(tokens.recessedWellFill.opacity(0.55))
-                .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                        .stroke(tokens.cardBorder, lineWidth: 0.6)
-                )
-
-                // Location & Notes
-                TextField("calendar.editor.locationPlaceholder".localized, text: $location)
-                    .textFieldStyle(.plain)
-                    .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                    .foregroundColor(tokens.hudPrimaryInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(tokens.controlFill)
-                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .stroke(tokens.cardBorder, lineWidth: 0.7)
-                    )
-
-                TextField("calendar.editor.notesPlaceholder".localized, text: $notes, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(tokens.bodyFont(size: 10, weight: .regular))
-                    .foregroundColor(tokens.hudPrimaryInk)
-                    .lineLimit(2...4)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(tokens.controlFill)
-                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .stroke(tokens.cardBorder, lineWidth: 0.7)
-                    )
-
-                if let errorText = state.eventEditorError {
-                    Text(errorText)
-                        .font(tokens.bodyFont(size: 9.5, weight: .medium))
-                        .foregroundColor(tokens.dangerAccent)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize()
+                    .help("calendar.editor.calendar".localized)
+                    .accessibilityLabel("calendar.editor.calendar".localized)
                 }
 
-                // Footer Actions
-                HStack(spacing: 6) {
-                    if let existing = state.editingEvent {
-                        Button(role: .destructive) {
-                            do {
-                                try state.deleteEvent(existing, store: store)
-                                state.closeEventEditor()
-                                store.triggerControlHaptic(.levelChange)
-                            } catch {
-                                state.eventEditorError = error.localizedDescription
-                            }
-                        } label: {
-                            HStack(spacing: 3.5) {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 9, weight: .semibold))
-                                Text("calendar.action.deleteEvent".localized)
-                                    .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                            }
-                            .foregroundColor(tokens.dangerAccent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(tokens.dangerAccent.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer()
-
-                    Button {
-                        state.closeEventEditor()
-                    } label: {
-                        Text("calendar.editor.cancel".localized)
-                            .font(tokens.bodyFont(size: 10, weight: .medium))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(tokens.controlFill)
-                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        saveEvent()
-                    } label: {
-                        Text("calendar.editor.save".localized)
-                            .font(tokens.bodyFont(size: 10, weight: .bold))
-                            .foregroundColor(podColor.contrastingSolidInk)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(
-                                title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    ? tokens.hudSecondaryInk.opacity(0.35)
-                                    : podColor
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button {
+                    state.closeEventEditor()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 20)
                 }
+                .buttonStyle(.tactile)
+                .help("calendar.editor.cancel".localized)
+                .accessibilityLabel("calendar.editor.cancel".localized)
             }
-            .padding(9)
-            .background(
-                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                    .fill(tokens.surface2.opacity(0.65))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                    .stroke(tokens.cardBorder, lineWidth: 0.8)
-            )
-            .padding(.horizontal, 7)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .zIndex(10)
+
+            Rectangle()
+                .fill(tokens.hairlineBorder)
+                .frame(height: 1)
+
+            // Middle Scrollable Form Fields
+            PurahScrollableBody(indicators: .automatic) {
+                VStack(alignment: .leading, spacing: 7) {
+                    // Title field
+                    TextField("calendar.editor.titlePlaceholder".localized, text: $title)
+                        .textFieldStyle(.plain)
+                        .focused($focusedField, equals: .title)
+                        .font(tokens.bodyFont(size: 11.5, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .purahRecessedWell(
+                            cornerRadius: controlRadius,
+                            isFocused: focusedField == .title,
+                            accentColor: podAccent
+                        )
+
+                    // All-Day toggle & Start/End Date-Time pickers
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("calendar.allDay".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                            Spacer(minLength: 4)
+                            PurahThemedToggle(
+                                isOn: $isAllDay,
+                                accentColor: podAccent,
+                                accessibilityLabel: "calendar.allDay".localized
+                            )
+                        }
+
+                        HStack(spacing: 6) {
+                            Text("calendar.editor.starts".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .frame(width: 40, alignment: .leading)
+
+                            PurahThemedDateTimePicker(
+                                date: $startTime,
+                                includesTime: !isAllDay,
+                                accentColor: podAccent,
+                                accessibilityLabel: "calendar.editor.starts".localized
+                            )
+                            .onChange(of: startTime) { _, newStart in
+                                if endTime <= newStart {
+                                    endTime = newStart.addingTimeInterval(isAllDay ? 86_400 : 3600)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            Text("calendar.editor.ends".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .frame(width: 40, alignment: .leading)
+
+                            PurahThemedDateTimePicker(
+                                date: $endTime,
+                                includesTime: !isAllDay,
+                                accentColor: podAccent,
+                                minimumDate: startTime,
+                                accessibilityLabel: "calendar.editor.ends".localized
+                            )
+                        }
+                    }
+
+                    // Location & Notes
+                    TextField("calendar.editor.locationPlaceholder".localized, text: $location)
+                        .textFieldStyle(.plain)
+                        .focused($focusedField, equals: .location)
+                        .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .purahRecessedWell(
+                            cornerRadius: controlRadius,
+                            isFocused: focusedField == .location,
+                            accentColor: podAccent
+                        )
+
+                    TextField("calendar.editor.notesPlaceholder".localized, text: $notes, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .focused($focusedField, equals: .notes)
+                        .font(tokens.bodyFont(size: 10, weight: .regular))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(2...4)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .purahRecessedWell(
+                            cornerRadius: controlRadius,
+                            isFocused: focusedField == .notes,
+                            accentColor: podAccent
+                        )
+
+                    if let errorText = state.eventEditorError {
+                        Text(errorText)
+                            .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                            .foregroundColor(tokens.dangerAccent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 8)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle()
+                .fill(tokens.hairlineBorder)
+                .frame(height: 1)
+
+            // Pinned Bottom Footer Actions (never clipped at 140pt..260pt drawer heights)
+            HStack(spacing: 6) {
+                if let existing = state.editingEvent {
+                    Button(role: .destructive) {
+                        do {
+                            try state.deleteEvent(existing, store: store)
+                            state.closeEventEditor()
+                            store.triggerControlHaptic(.levelChange)
+                        } catch {
+                            state.eventEditorError = error.localizedDescription
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("calendar.action.deleteEvent".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundColor(tokens.dangerAccent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule(style: .continuous).fill(tokens.dangerAccent.opacity(0.12)))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(tokens.dangerAccent.opacity(0.35), lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.tactile)
+                    .help("calendar.action.deleteEvent".localized)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    state.closeEventEditor()
+                } label: {
+                    Text("calendar.editor.cancel".localized)
+                        .font(tokens.bodyFont(size: 10, weight: .medium))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule(style: .continuous).fill(tokens.controlFill))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(tokens.cardBorder, lineWidth: 0.75)
+                        )
+                }
+                .buttonStyle(.tactile)
+
+                Button {
+                    saveEvent()
+                } label: {
+                    Text("calendar.editor.save".localized)
+                        .font(tokens.bodyFont(size: 10, weight: .bold))
+                        .foregroundColor(canSave ? podAccent.contrastingSolidInk : tokens.hudSecondaryInk.opacity(0.75))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(canSave ? podAccent : tokens.hudSecondaryInk.opacity(0.22))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [canSave ? tokens.innerSpecularBorder : Color.clear, Color.clear],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.75
+                                )
+                        )
+                }
+                .buttonStyle(.tactile)
+                .disabled(!canSave)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .liquidCardBackground(cornerRadius: cardRadius)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
         .onAppear {
             populateFields()
         }
@@ -1666,14 +1695,14 @@ public struct CalendarAgendaOverviewDrawerView: View {
                                 Image(systemName: "video.fill")
                                     .font(.system(size: 7))
                                 Text("calendar.action.join".localized)
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(tokens.bodyFont(size: 8.5, weight: .bold))
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(podColor.opacity(0.18))
                             .foregroundColor(podColor)
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
                         }
                         .buttonStyle(.tactile)
                         .fixedSize(horizontal: true, vertical: false)
@@ -1683,15 +1712,14 @@ public struct CalendarAgendaOverviewDrawerView: View {
 
                 HStack(spacing: 4) {
                     Text(event.timeRangeLabel)
-                        .font(palette.fontMono)
-                        .font(.system(size: 9))
+                        .font(tokens.monoFont(size: 9, weight: .medium))
                         .foregroundColor(isPast ? tokens.hudSecondaryInk.opacity(0.45) : tokens.hudSecondaryInk)
 
                     if !event.location.isEmpty && event.location != "Apple Calendar" {
                         Text("·")
                             .foregroundColor(tokens.hudSecondaryInk)
                         Text(event.location)
-                            .font(.system(size: 9))
+                            .font(tokens.bodyFont(size: 9))
                             .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(1)
                     }
@@ -1711,12 +1739,8 @@ public struct CalendarAgendaOverviewDrawerView: View {
                 }
             }
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .stroke(
-                    isOngoing ? calColor.opacity(0.90) : (isImminent ? tokens.warningAccent.opacity(0.85) : (isPast ? tokens.cardBorder.opacity(0.15) : tokens.cardBorder.opacity(0.32))),
-                    lineWidth: 0.8
-                )
+        .liquidCardBackground(
+            strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? tokens.warningAccent.opacity(0.85) : (isPast ? tokens.cardBorder.opacity(0.15) : tokens.cardBorder.opacity(0.32)))
         )
         .opacity(isPast ? 0.55 : 1.0)
     }

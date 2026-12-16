@@ -26,7 +26,7 @@ struct TodoOverviewRow: View {
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
-    private var podColor: Color { palette.podInkColor(for: "todo", colorScheme: colorScheme) }
+    private var podColor: Color { palette.podInkColor(for: "todo", store: store, colorScheme: colorScheme) }
     private var isDone: Bool { todo.isCompleted }
     private var urgency: (tintColorHex: String?, badge: String?) {
         TodoPlugin.urgencyPresentation(for: todo)
@@ -95,15 +95,15 @@ struct TodoOverviewRow: View {
                         HStack(spacing: 4) {
                             if let badge = urgency.badge {
                                 Text(badge)
-                                    .font(.system(size: 7, weight: .bold, design: .monospaced))
-                                    .padding(.horizontal, 3.5)
+                                    .font(tokens.monoFont(size: 7.5, weight: .bold))
+                                    .padding(.horizontal, 4)
                                     .padding(.vertical, 0.5)
                                     .background(effectiveColor.opacity(0.18))
                                     .foregroundColor(effectiveColor)
-                                    .cornerRadius(3)
+                                    .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
                             }
                             Text(due.formatted(date: .abbreviated, time: .shortened))
-                                .font(.system(size: 9))
+                                .font(tokens.monoFont(size: 9, weight: .medium))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .foregroundColor(isDone ? effectiveColor.opacity(0.35) : (urgency.badge != nil ? effectiveColor : tokens.hudSecondaryInk))
@@ -151,18 +151,14 @@ struct TodoOverviewRow: View {
             }
 
             if isPickingCustomDueDate {
-                HStack(spacing: 6) {
-                    DatePicker(
-                        "",
-                        selection: $customDueDate,
-                        displayedComponents: [.date, .hourAndMinute]
+                HStack(spacing: 5) {
+                    PurahThemedDateTimePicker(
+                        date: $customDueDate,
+                        includesTime: true,
+                        accentColor: effectiveColor,
+                        compact: true,
+                        accessibilityLabel: "todo.due.custom".localized
                     )
-                    .labelsHidden()
-                    .datePickerStyle(.stepperField)
-                    .controlSize(.small)
-                    .accessibilityLabel("todo.due.custom".localized)
-
-                    Spacer(minLength: 4)
 
                     Button {
                         state.setDueDate(id: todo.id, date: customDueDate)
@@ -177,11 +173,11 @@ struct TodoOverviewRow: View {
                         Image(systemName: "checkmark")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundColor(effectiveColor.contrastingSolidInk)
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .background(effectiveColor)
                             .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
                     .help("todo.due.apply".localized)
                     .accessibilityLabel("todo.due.apply".localized)
 
@@ -193,11 +189,15 @@ struct TodoOverviewRow: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .background(tokens.controlFill)
                             .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .strokeBorder(tokens.cardBorder, lineWidth: 0.65)
+                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
                     .help("todo.due.cancel".localized)
                     .accessibilityLabel("todo.due.cancel".localized)
                 }
@@ -223,14 +223,15 @@ struct TodoOverviewRow: View {
     @ViewBuilder
     private var listBadgeControl: some View {
         let lists = state.selectableLists
+        let badgeRadius = min(CGFloat(tokens.geometry.controlRadius), 4)
         let badgeLabel = Text(todo.listTitle)
-            .font(.system(size: 8))
+            .font(tokens.bodyFont(size: 8, weight: .semibold))
             .lineLimit(1)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
+            .padding(.horizontal, 4.5)
+            .padding(.vertical, 1.5)
             .background(effectiveColor.opacity(isDone ? 0.10 : 0.18))
             .foregroundColor(effectiveColor.opacity(isDone ? 0.45 : 1.0))
-            .cornerRadius(3)
+            .clipShape(RoundedRectangle(cornerRadius: badgeRadius, style: .continuous))
 
         if lists.count > 1 {
             PurahDropdown(
@@ -349,6 +350,8 @@ public struct TodoDrawerView: View {
     @State private var draftDueDate: Date? = nil
     @State private var isPickingDraftCustomDate: Bool = false
     @State private var draftCustomDate: Date = TodoPluginState.dueTodayAt18()
+    @FocusState private var isQuickAddFocused: Bool
+    @FocusState private var isFilterFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
@@ -359,8 +362,12 @@ public struct TodoDrawerView: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
+    private var podAccent: Color {
+        palette.podColor(for: "todo", store: store)
+    }
+
     private var podColor: Color {
-        palette.podInkColor(for: "todo", colorScheme: colorScheme) // Amber gold for reminders
+        palette.podInkColor(for: "todo", store: store, colorScheme: colorScheme) // Amber gold for reminders
     }
 
     /// Reminders access is a system permission, not a setting. Without it the
@@ -392,34 +399,30 @@ public struct TodoDrawerView: View {
                 todoCard(todo: activeItem)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 6)
-            } else if state.todos.isEmpty && !remindersConnected {
+            } else if state.todos.isEmpty && !remindersConnected && !state.isQuickAddExpanded {
                 permissionEmptyState
             } else {
                 VStack(alignment: .leading, spacing: 5) {
-                    if excludeIDs.isEmpty {
+                    if excludeIDs.isEmpty && state.isQuickAddExpanded {
                         quickAddBar
                             .padding(.horizontal, 7)
                             .padding(.top, 5)
+                            .zIndex(2)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
-                    if !state.todos.isEmpty {
+                    if state.isFilterExpanded {
                         searchBar
                             .padding(.horizontal, 7)
+                            .padding(.top, (excludeIDs.isEmpty && state.isQuickAddExpanded) ? 0 : 5)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     let visibleTodos = state.filteredTodos(excluding: excludeIDs)
                     PurahScrollableBody {
                         if visibleTodos.isEmpty {
                             let isSearching = !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            Text(
-                                isSearching
-                                    ? "todo.search.noMatches".localized
-                                    : (state.showsCompleted ? "todo.empty.completed".localized : "todo.empty.title".localized)
-                            )
-                            .font(tokens.bodyFont(size: 9.5))
-                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                            emptyListView(isSearching: isSearching)
                         }
                         VStack(spacing: 5) {
                             ForEach(visibleTodos) { todo in
@@ -441,6 +444,63 @@ public struct TodoDrawerView: View {
         }
     }
 
+    @ViewBuilder
+    private func emptyListView(isSearching: Bool) -> some View {
+        VStack(spacing: 8) {
+            if !isSearching && !state.showsCompleted && excludeIDs.isEmpty && !state.isQuickAddExpanded {
+                Image(systemName: "checklist")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.55))
+
+                Text("todo.empty.title".localized)
+                    .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
+
+                Button {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        state.isQuickAddExpanded = true
+                        state.quickAddFocusTrigger &+= 1
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("todo.add.action".localized)
+                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundColor(podAccent.contrastingSolidInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule(style: .continuous).fill(podAccent))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [tokens.innerSpecularBorder, Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                    )
+                }
+                .buttonStyle(.tactile)
+                .help("todo.add.action".localized)
+            } else {
+                Text(
+                    isSearching
+                        ? "todo.search.noMatches".localized
+                        : (state.showsCompleted ? "todo.empty.completed".localized : "todo.empty.title".localized)
+                )
+                .font(tokens.bodyFont(size: 9.5))
+                .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+    }
+
     // MARK: - Quick Add Bar (Title + Reminders List Picker + Due Date)
 
     private var selectedDraftListTitle: String {
@@ -455,15 +515,23 @@ public struct TodoDrawerView: View {
     private var quickAddBar: some View {
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
         let lists = state.selectableLists
+        let canSubmit = !draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 TextField("todo.add.placeholder".localized, text: $draftTitle)
                     .textFieldStyle(.plain)
+                    .focused($isQuickAddFocused)
                     .font(tokens.bodyFont(size: 10.5, weight: .medium))
                     .foregroundColor(tokens.hudPrimaryInk)
                     .onSubmit {
                         submitDraftTodo()
+                    }
+                    .onExitCommand {
+                        withAnimation(PurahMotionPolicy.surface) {
+                            state.isQuickAddExpanded = false
+                            isPickingDraftCustomDate = false
+                        }
                     }
 
                 if !lists.isEmpty {
@@ -524,45 +592,56 @@ public struct TodoDrawerView: View {
                     Image(systemName: "plus")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundColor(
-                            draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? tokens.hudSecondaryInk.opacity(0.5)
-                                : podColor.contrastingSolidInk
+                            canSubmit
+                                ? podAccent.contrastingSolidInk
+                                : tokens.hudSecondaryInk.opacity(0.5)
                         )
                         .frame(width: 20, height: 20)
                         .background(
-                            draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? tokens.controlFill
-                                : podColor
+                            canSubmit
+                                ? podAccent
+                                : tokens.controlFill
                         )
                         .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .disabled(draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.tactile)
+                .disabled(!canSubmit)
                 .help("todo.add.action".localized)
                 .accessibilityLabel("todo.add.action".localized)
+
+                Button {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        state.isQuickAddExpanded = false
+                        isPickingDraftCustomDate = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.tactile)
+                .help("todo.due.cancel".localized)
+                .accessibilityLabel("todo.due.cancel".localized)
             }
             .padding(.horizontal, 7)
-            .padding(.vertical, 4.5)
-            .background(tokens.controlFill)
-            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                    .stroke(tokens.cardBorder, lineWidth: 0.75)
+            .padding(.vertical, 5)
+            .purahRecessedWell(
+                cornerRadius: controlRadius,
+                isFocused: isQuickAddFocused,
+                accentColor: podAccent
             )
+            .purahAutoFocusTextField(trigger: state.quickAddFocusTrigger)
 
             if isPickingDraftCustomDate {
-                HStack(spacing: 6) {
-                    DatePicker(
-                        "",
-                        selection: $draftCustomDate,
-                        displayedComponents: [.date, .hourAndMinute]
+                HStack(spacing: 5) {
+                    PurahThemedDateTimePicker(
+                        date: $draftCustomDate,
+                        includesTime: true,
+                        accentColor: podAccent,
+                        compact: true,
+                        accessibilityLabel: "todo.due.custom".localized
                     )
-                    .labelsHidden()
-                    .datePickerStyle(.stepperField)
-                    .controlSize(.small)
-                    .accessibilityLabel("todo.due.custom".localized)
-
-                    Spacer(minLength: 4)
 
                     Button {
                         draftDueDate = draftCustomDate
@@ -572,12 +651,12 @@ public struct TodoDrawerView: View {
                     } label: {
                         Image(systemName: "checkmark")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(podColor.contrastingSolidInk)
-                            .frame(width: 20, height: 20)
-                            .background(podColor)
+                            .foregroundColor(podAccent.contrastingSolidInk)
+                            .frame(width: 22, height: 22)
+                            .background(podAccent)
                             .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
                     .help("todo.due.apply".localized)
                     .accessibilityLabel("todo.due.apply".localized)
 
@@ -589,18 +668,18 @@ public struct TodoDrawerView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .background(tokens.controlFill)
                             .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .strokeBorder(tokens.cardBorder, lineWidth: 0.65)
+                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
                     .help("todo.due.cancel".localized)
                     .accessibilityLabel("todo.due.cancel".localized)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(tokens.recessedWellFill.opacity(0.6))
-                .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
             } else if let due = draftDueDate {
                 HStack(spacing: 4) {
                     Image(systemName: "clock")
@@ -678,6 +757,10 @@ public struct TodoDrawerView: View {
         draftTitle = ""
         draftDueDate = nil
         isPickingDraftCustomDate = false
+        // Keep quick-add expanded & focused so multiple tasks can be entered rapidly.
+        state.isQuickAddExpanded = true
+        isQuickAddFocused = true
+        state.quickAddFocusTrigger &+= 1
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
     }
 
@@ -688,12 +771,22 @@ public struct TodoDrawerView: View {
         return HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 9.5, weight: .medium))
-                .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                .foregroundColor(
+                    state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? tokens.hudSecondaryInk.opacity(0.75)
+                        : podColor
+                )
 
             TextField("todo.search.placeholder".localized, text: $state.searchQuery)
                 .textFieldStyle(.plain)
-                .font(tokens.bodyFont(size: 10, weight: .regular))
+                .focused($isFilterFocused)
+                .font(tokens.bodyFont(size: 10.5, weight: .regular))
                 .foregroundColor(tokens.hudPrimaryInk)
+                .onExitCommand {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        state.isFilterExpanded = false
+                    }
+                }
 
             if !state.searchQuery.isEmpty {
                 Button {
@@ -701,21 +794,35 @@ public struct TodoDrawerView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 10))
-                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
                 }
                 .buttonStyle(.plain)
                 .help("todo.search.clear".localized)
                 .accessibilityLabel("todo.search.clear".localized)
             }
+
+            Button {
+                withAnimation(PurahMotionPolicy.surface) {
+                    state.isFilterExpanded = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.tactile)
+            .help("todo.due.cancel".localized)
+            .accessibilityLabel("todo.due.cancel".localized)
         }
         .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(tokens.recessedWellFill.opacity(0.65))
-        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .stroke(tokens.cardBorder.opacity(0.7), lineWidth: 0.6)
+        .padding(.vertical, 4.5)
+        .purahRecessedWell(
+            cornerRadius: controlRadius,
+            isFocused: isFilterFocused,
+            accentColor: podAccent
         )
+        .purahAutoFocusTextField(trigger: state.filterFocusTrigger, selectAll: true)
     }
 
     private var permissionEmptyState: some View {
@@ -730,7 +837,7 @@ public struct TodoDrawerView: View {
                 .foregroundColor(tokens.hudPrimaryInk)
 
             Text("todo.permission.subtitle".localized)
-                .font(.system(size: 10))
+                .font(tokens.bodyFont(size: 10))
                 .foregroundColor(tokens.hudSecondaryInk)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)

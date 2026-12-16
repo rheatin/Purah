@@ -18,6 +18,14 @@ public final class TodoPluginState: Sendable {
     /// rail chips and the pod's height always describe what is still open,
     /// so a finished task can never change how much rail the pod owns.
     public var showsCompleted: Bool = false
+    /// Whether the inline quick-add composer bar is expanded in the composite drawer.
+    public var isQuickAddExpanded: Bool = false
+    /// Whether the inline filter bar is expanded in the composite drawer.
+    public var isFilterExpanded: Bool = false
+    /// Monotonic focus trigger consumed by `purahAutoFocusTextField` for quick-add.
+    public var quickAddFocusTrigger: Int = 0
+    /// Monotonic focus trigger consumed by `purahAutoFocusTextField` for filter.
+    public var filterFocusTrigger: Int = 0
     /// In-drawer search query filtering visible tasks by title or list name.
     public var searchQuery: String = ""
     /// Available Apple Reminders lists for the inline list picker.

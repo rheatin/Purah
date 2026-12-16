@@ -1615,5 +1615,17 @@ extension LocalizationTables {
         "plugin.settings.secret.show": "顯示密鑰",
         "plugin.settings.secret.hide": "隱藏密鑰",
         "plugin.settings.secret.saved": "已儲存",
+
+        // Themed Date & Time Picker
+        "datetime.picker.open": "選擇日期與時間",
+        "datetime.picker.openDate": "選擇日期",
+        "datetime.picker.stepBack": "調早",
+        "datetime.picker.stepForward": "調晚",
+        "datetime.picker.prevMonth": "上個月",
+        "datetime.picker.nextMonth": "下個月",
+        "datetime.picker.prevHour": "減少 1 小時",
+        "datetime.picker.nextHour": "增加 1 小時",
+        "datetime.picker.prevMinute": "減少 5 分鐘",
+        "datetime.picker.nextMinute": "增加 5 分鐘",
     ]
 }

@@ -517,4 +517,106 @@ struct Phase6NotesCalendarTodosTests {
         #expect(backend.updatedLists.last?.listTitle == "Errands")
         #expect(backend.updatedDueDates.last?.dueDate == updatedDue)
     }
+
+    @Test("TodoPlugin exposes Add & Filter in Host Drawer Header and tracks active/focus state")
+    func testTodoPluginHeaderTrailingControlsAndFocusTriggers() {
+        let suite = TestDefaults.uniqueName("todo_header_controls")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let storage = ScopedPluginStorage(pluginId: "todo-header-test", defaults: defaults)
+        let state = TodoPluginState(storage: storage)
+        let plugin = TodoPlugin(state: state)
+        let pod = SlotPod(
+            id: "todo",
+            name: "Todos",
+            systemIcon: "checklist",
+            edge: .right,
+            range: NormalizedRange(start: 0.0, length: 0.25),
+            ambientStyle: .ghostDot,
+            preferredZone: .goldenAction,
+            ergonomicWeight: 40.0
+        )
+        let ctx = PurahPluginContext(
+            pod: pod,
+            edge: .right,
+            railWidth: 8,
+            slotHeight: 250,
+            drawerWidth: 340,
+            isExpanded: true,
+            isPinned: false,
+            accentColor: .green,
+            palette: ThemeManager.shared.palette,
+            store: store,
+            requestExpand: {},
+            requestDismiss: {},
+            togglePin: {}
+        )
+
+        // Default resting state: neither composer nor filter expanded
+        #expect(!state.isQuickAddExpanded)
+        #expect(!state.isFilterExpanded)
+        let initialItems = plugin.headerTrailingItems(context: ctx)
+        #expect(initialItems.map(\.id) == ["toggleAdd", "toggleFilter", "open", "completed"])
+        #expect(initialItems[0].isActive == false)
+        #expect(initialItems[1].isActive == false)
+        #expect(initialItems[2].isActive == true)
+        #expect(initialItems[3].isActive == false)
+
+        // Toggle Add expands composer and increments focus trigger
+        plugin.onHeaderAction(actionId: "toggleAdd", context: ctx)
+        #expect(state.isQuickAddExpanded)
+        #expect(state.quickAddFocusTrigger == 1)
+        #expect(plugin.headerTrailingItems(context: ctx)[0].isActive == true)
+
+        // Toggle Filter expands filter bar and increments focus trigger
+        plugin.onHeaderAction(actionId: "toggleFilter", context: ctx)
+        #expect(state.isFilterExpanded)
+        #expect(state.filterFocusTrigger == 1)
+        #expect(plugin.headerTrailingItems(context: ctx)[1].isActive == true)
+
+        // Collapsing Filter while searchQuery is non-empty keeps header filter icon active
+        state.searchQuery = "urgent"
+        plugin.onHeaderAction(actionId: "toggleFilter", context: ctx)
+        #expect(!state.isFilterExpanded)
+        #expect(plugin.headerTrailingItems(context: ctx)[1].isActive == true)
+
+        // Clearing searchQuery removes the active highlight when collapsed
+        state.searchQuery = ""
+        #expect(plugin.headerTrailingItems(context: ctx)[1].isActive == false)
+    }
+
+    @Test("Calendar and Todo views use PurahThemedToggle & PurahThemedDateTimePicker instead of raw AppKit controls")
+    func testCalendarAndTodoUseThemedControls() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let calendarDrawer = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/CalendarDrawerView.swift"),
+            encoding: .utf8
+        )
+        let calendarPlugin = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PurahUI/Plugins/BuiltIn/CalendarPlugin.swift"),
+            encoding: .utf8
+        )
+        let todoDrawer = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/TodoDrawerView.swift"),
+            encoding: .utf8
+        )
+
+        #expect(!calendarDrawer.contains("DatePicker("))
+        #expect(!calendarDrawer.contains(".toggleStyle(.switch)"))
+        #expect(calendarDrawer.contains("PurahThemedDateTimePicker("))
+        #expect(calendarDrawer.contains("PurahThemedToggle("))
+
+        #expect(!calendarPlugin.contains(".buttonStyle(.borderedProminent)"))
+        #expect(!calendarPlugin.contains(".toggleStyle(.switch)"))
+        #expect(calendarPlugin.contains("PurahThemedToggle("))
+
+        #expect(!todoDrawer.contains("DatePicker("))
+        #expect(todoDrawer.contains("PurahThemedDateTimePicker("))
+    }
 }

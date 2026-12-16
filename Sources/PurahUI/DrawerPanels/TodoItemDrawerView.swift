@@ -149,8 +149,8 @@ public struct TodoItemDrawerView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .font(.system(size: 9 * scale, design: .monospaced))
-                .foregroundColor(isDone ? .secondary.opacity(0.42) : .secondary.opacity(0.78))
+                .font(tokens.monoFont(size: 9 * scale, weight: .regular))
+                .foregroundColor(tokens.hudSecondaryInk.opacity(isDone ? 0.45 : 0.82))
 
                 if cardH >= 68 {
                     HStack(spacing: 5) {
@@ -166,25 +166,25 @@ public struct TodoItemDrawerView: View {
                         .padding(.vertical, 1.5)
                         .background(listColor.opacity(0.14))
                         .foregroundColor(listColor)
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
 
                         if let recurrence = todo.recurrence {
                             HStack(spacing: 2.5) {
                                 Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
                                     .font(.system(size: 7.5, weight: .bold))
                                 Text(recurrence.badgeText)
-                                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                                    .font(tokens.monoFont(size: 8, weight: .semibold))
                             }
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(tokens.hudPrimaryInk.opacity(0.06))
+                            .background(tokens.controlFill)
                             .foregroundColor(tokens.hudSecondaryInk)
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
                         }
 
                         if let due = todo.dueDate {
                             Text(due.formatted(date: .abbreviated, time: .shortened))
-                                .font(.system(size: 8, design: .monospaced))
+                                .font(tokens.monoFont(size: 8, weight: .regular))
                                 .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
                                 .lineLimit(1)
                         }

@@ -205,7 +205,8 @@ struct LocalizationTests {
             // +30: Phase 6.3 Scripts run history/cwd/handoff (11), Terminal search/scrollback/completion/busy-cd (10), 10-pod Handoff badges/targets/AI copy (8), and dynamic Music player launcher (1).
             // +21: Phase 7.2 multi-track scaffold template picker (5) and per-plugin developer console (16).
             // +3: Phase 7.1 plugin secretField show/hide tooltips and saved badge (plugin.settings.secret.*).
-            .traditionalChinese: 1593
+            // +10: PurahThemedDateTimePicker calendar/time navigation tooltips (datetime.picker.*).
+            .traditionalChinese: 1603
         ]
 
         for (language, expected) in pinnedCoverage {

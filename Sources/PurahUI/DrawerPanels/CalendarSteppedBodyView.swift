@@ -129,7 +129,7 @@ public struct CalendarSteppedBodyView: View {
                                 .foregroundColor(calColor)
                             Spacer()
                             Text(String(format: "calendar.remainingMinutes".localized, remainingMins))
-                                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                                .font(tokens.monoFont(size: 8.5, weight: .medium))
                                 .foregroundColor(tokens.hudSecondaryInk)
                         }
                         GeometryReader { geo in

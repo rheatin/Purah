@@ -116,7 +116,7 @@ public struct CalendarPlugin: PurahPodPlugin {
                     PurahHeaderButton(
                         systemImage: "exclamationmark.triangle",
                         help: "help.sampleCalendar".localized,
-                        tint: .orange
+                        tint: context.palette.warningAccent
                     ) {
                         Task {
                             let granted = await PermissionManager.shared.requestCalendarAccess()
@@ -662,6 +662,9 @@ public struct CalendarPluginSettingsView: View {
     }
 
     public var body: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
         VStack(alignment: .leading, spacing: 14) {
             // 0. Sample Calendar Notice (if not connected)
             if !state.isUsingRealCalendar || PermissionManager.shared.calendarStatus != .authorized {
@@ -671,13 +674,14 @@ public struct CalendarPluginSettingsView: View {
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("calendar.sampleBanner".localized)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(tokens.bodyFont(size: 11, weight: .bold))
+                            .foregroundColor(tokens.hudPrimaryInk)
                         Text("calendar.connectPrompt".localized)
-                            .font(.system(size: 9.5))
+                            .font(tokens.bodyFont(size: 9.5))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                     Spacer()
-                    Button("Connect") {
+                    Button {
                         Task {
                             let granted = await PermissionManager.shared.requestCalendarAccess()
                             if granted {
@@ -685,13 +689,25 @@ public struct CalendarPluginSettingsView: View {
                                 SystemCalendarSyncService.shared.syncEvents(into: store)
                             }
                         }
+                    } label: {
+                        Text("calendar.connect".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                            .foregroundColor(tokens.warningAccent.adaptiveInk(for: colorScheme))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(TactileKeycapButtonStyle(
+                        cornerRadius: controlRadius,
+                        fillColor: tokens.warningAccent.opacity(0.16),
+                        borderColor: tokens.warningAccent.opacity(0.45)
+                    ))
                 }
-                .padding(8)
-                .background(tokens.warningAccent.opacity(0.12))
-                .cornerRadius(CGFloat(tokens.geometry.cardRadius))
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                        .fill(tokens.warningAccent.opacity(0.08))
+                )
+                .liquidCardBackground(cornerRadius: cardRadius, strokeColor: tokens.warningAccent.opacity(0.45))
             }
 
             // Card 1: Timeline Overflow & Rail Capacity
@@ -706,84 +722,52 @@ public struct CalendarPluginSettingsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("calendar.scope".localized)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
                             Spacer()
                             Text(state.scope.title)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(tokens.primaryAccent)
+                                .font(tokens.monoFont(size: 10, weight: .bold))
+                                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                         }
 
-                        HStack(spacing: 6) {
-                            ForEach(CalendarTimeScope.allCases) { scope in
-                                let isSelected = state.scope == scope
-                                Button {
-                                    withAnimation(PurahMotionPolicy.tabSwitch) {
-                                        state.scope = scope
-                                        state.save()
-                                        store.calendarScope = scope
-                                        state.syncEvents(into: store)
-                                    }
-                                } label: {
-                                    Text(scope.title)
-                                        .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                                        .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudPrimaryInk)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
-                                        )
+                        PurahThemedSegmentedPicker(
+                            options: Array(CalendarTimeScope.allCases),
+                            selection: Binding(
+                                get: { state.scope },
+                                set: { scope in
+                                    state.scope = scope
+                                    state.save()
+                                    store.calendarScope = scope
+                                    state.syncEvents(into: store)
                                 }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                            ),
+                            titleForOption: \.title
+                        )
                     }
 
                     let isStacked = store.isInSharedMajorPod(podId: "calendar")
 
                     if !isStacked && state.isDecomposed {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text("calendar.maxRailEvents".localized)
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                Spacer()
-                                Text(String(format: "calendar.eventCount".localized, state.maxRailEvents))
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(tokens.primaryAccent)
-                            }
-
-                            Slider(
-                                value: Binding(
-                                    get: { Double(state.maxRailEvents) },
-                                    set: {
-                                        state.maxRailEvents = Int($0)
-                                        state.save()
-                                        store.calendarMaxRailEvents = Int($0)
-                                        store.savePersistentState()
-                                        store.invalidateLayoutCache()
-                                        store.onWindowsRebuildNeeded?()
-                                    }
-                                ),
-                                in: 2...6,
-                                step: 1
-                            )
-                            .accessibilityLabel("calendar.maxRailEvents".localized)
-
-                            Text("calendar.maxRailEvents.desc".localized)
-                                .font(.system(size: 9.5))
-                                .foregroundColor(tokens.hudSecondaryInk)
-                        }
-                        .padding(9)
-                        .background(tokens.recessedWellFill.opacity(0.55))
-                        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                                .stroke(tokens.cardBorder, lineWidth: 0.8)
+                        PurahThemedSliderRow(
+                            title: "calendar.maxRailEvents".localized,
+                            subtitle: "calendar.maxRailEvents.desc".localized,
+                            value: Binding(
+                                get: { Double(state.maxRailEvents) },
+                                set: {
+                                    state.maxRailEvents = Int($0)
+                                    state.save()
+                                    store.calendarMaxRailEvents = Int($0)
+                                    store.savePersistentState()
+                                    store.invalidateLayoutCache()
+                                    store.onWindowsRebuildNeeded?()
+                                }
+                            ),
+                            range: 2...6,
+                            step: 1,
+                            valueBadgeText: String(format: "calendar.eventCount".localized, state.maxRailEvents)
                         )
+                        .padding(10)
+                        .purahRecessedWell(cornerRadius: cardRadius)
                     }
                 }
             }
@@ -810,50 +794,20 @@ public struct CalendarPluginSettingsView: View {
                 icon: "bell.badge.fill",
                 iconColor: tokens.warningAccent
             ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    // Advance Notice horizontal pill selector
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("calendar.alert.advanceNotice".localized)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            Spacer()
-                            Text(state.alertLeadTime.localizedDisplayName)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(tokens.primaryAccent)
+                PurahSettingPillPickerRow(
+                    title: "calendar.alert.advanceNotice".localized,
+                    badgeText: state.alertLeadTime.localizedDisplayName,
+                    options: Array(CalendarAlertLeadTime.allCases),
+                    selection: Binding(
+                        get: { state.alertLeadTime },
+                        set: { lead in
+                            state.alertLeadTime = lead
+                            state.save()
+                            state.checkUpcomingAlerts(store: store)
                         }
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) {
-                                ForEach(CalendarAlertLeadTime.allCases) { lead in
-                                    let isSelected = state.alertLeadTime == lead
-                                    Button {
-                                        withAnimation(PurahMotionPolicy.tabSwitch) {
-                                            state.alertLeadTime = lead
-                                            state.save()
-                                            state.checkUpcomingAlerts(store: store)
-                                        }
-                                    } label: {
-                                        Text(lead.localizedDisplayName)
-                                            .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                                            .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudPrimaryInk)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                    .fill(isSelected ? tokens.primaryAccent.opacity(0.14) : tokens.controlFill.opacity(0.55))
-                                            )
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                    .stroke(isSelected ? tokens.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : 0.6)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                }
+                    ),
+                    titleForOption: \.localizedDisplayName
+                )
             }
         }
     }
@@ -882,9 +836,10 @@ private struct CalendarVisibilityFilterSettingsSection: View {
                 VStack(spacing: 6) {
                     ForEach(calendars) { cal in
                         let isVisible = !state.isCalendarHidden(cal.id)
+                        let calColor = cal.colorHex.map { Color(hex: $0) } ?? tokens.primaryAccent
                         HStack(spacing: 8) {
                             Circle()
-                                .fill(cal.colorHex.map { Color(hex: $0) } ?? tokens.primaryAccent)
+                                .fill(calColor)
                                 .frame(width: 8, height: 8)
 
                             Text(cal.title)
@@ -904,31 +859,21 @@ private struct CalendarVisibilityFilterSettingsSection: View {
 
                             Spacer(minLength: 6)
 
-                            Toggle(
-                                "",
+                            PurahThemedToggle(
                                 isOn: Binding(
                                     get: { !state.isCalendarHidden(cal.id) },
                                     set: { visible in
                                         state.setCalendarHidden(!visible, identifier: cal.id, store: store)
                                     }
-                                )
+                                ),
+                                accentColor: calColor,
+                                accessibilityLabel: cal.title,
+                                helpText: String(format: "calendar.filter.toggleHelp".localized, cal.title)
                             )
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.mini)
-                            .accessibilityLabel(cal.title)
-                            .help(String(format: "calendar.filter.toggleHelp".localized, cal.title))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                                .fill(tokens.recessedWellFill.opacity(0.5))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                                .stroke(tokens.cardBorder, lineWidth: 0.7)
-                        )
+                        .purahRecessedWell(cornerRadius: cardRadius)
                     }
                 }
             }
@@ -941,13 +886,15 @@ private struct CalendarVisibilityFilterSettingsSection: View {
                     } label: {
                         Text("calendar.filter.showAll".localized)
                             .font(tokens.bodyFont(size: 10, weight: .semibold))
-                            .foregroundColor(tokens.primaryAccent)
+                            .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(tokens.primaryAccent.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileKeycapButtonStyle(
+                        cornerRadius: controlRadius,
+                        fillColor: tokens.primaryAccent.opacity(0.12),
+                        borderColor: tokens.primaryAccent.opacity(0.35)
+                    ))
                 }
             }
         }

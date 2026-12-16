@@ -38,7 +38,20 @@ public struct TodoPlugin: PurahPodPlugin {
     }
 
     public func headerTrailingItems(context: PurahPluginContext) -> [PurahHeaderTrailingItem] {
-        [
+        let hasActiveFilter = !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return [
+            PurahHeaderTrailingItem.button(
+                id: "toggleAdd",
+                systemIcon: "plus",
+                help: "todo.add.placeholder".localized,
+                isActive: state.isQuickAddExpanded
+            ),
+            PurahHeaderTrailingItem.button(
+                id: "toggleFilter",
+                systemIcon: "magnifyingglass",
+                help: "todo.search.placeholder".localized,
+                isActive: state.isFilterExpanded || hasActiveFilter
+            ),
             PurahHeaderTrailingItem.button(
                 id: "open",
                 systemIcon: "circle",
@@ -55,10 +68,34 @@ public struct TodoPlugin: PurahPodPlugin {
     }
 
     public func onHeaderAction(actionId: String, context: PurahPluginContext) {
-        if actionId == "open" {
-            state.showsCompleted = false
-        } else if actionId == "completed" {
-            state.showsCompleted = true
+        switch actionId {
+        case "toggleAdd":
+            withAnimation(PurahMotionPolicy.surface) {
+                state.isQuickAddExpanded.toggle()
+                if state.isQuickAddExpanded {
+                    state.showsCompleted = false
+                    state.quickAddFocusTrigger &+= 1
+                }
+            }
+            context.performHaptic(.alignment)
+        case "toggleFilter":
+            withAnimation(PurahMotionPolicy.surface) {
+                state.isFilterExpanded.toggle()
+                if state.isFilterExpanded {
+                    state.filterFocusTrigger &+= 1
+                }
+            }
+            context.performHaptic(.alignment)
+        case "open":
+            withAnimation(PurahMotionPolicy.tabSwitch) {
+                state.showsCompleted = false
+            }
+        case "completed":
+            withAnimation(PurahMotionPolicy.tabSwitch) {
+                state.showsCompleted = true
+            }
+        default:
+            break
         }
     }
 
@@ -141,6 +178,8 @@ public struct TodoPlugin: PurahPodPlugin {
         guard !firstLine.isEmpty else { return false }
         let clipped = String(firstLine.prefix(240))
         state.addTodo(title: clipped, persistToReminders: true, store: context.store)
+        let summary = clipped.count > 44 ? "\(clipped.prefix(44))…" : clipped
+        context.showToast("\("handoff.target.new_todo".localized): \(summary)", "checklist")
         return true
     }
 
@@ -465,99 +504,60 @@ public struct TodoPluginSettingsView: View {
     }
 
     public var body: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
         VStack(alignment: .leading, spacing: 14) {
             // Card 1: Reminders Scope & Rail Capacity
             PurahPluginSettingsCard(
                 title: "Reminders Scope & Rail Capacity",
                 subtitle: "Manage reminder filters, rail density, and background sync",
                 icon: "checklist",
-                iconColor: palette.primaryAccent
+                iconColor: tokens.primaryAccent
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     // Reminders Scope Selector
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("todo.scope".localized)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            Spacer()
-                            Text(state.scope.title)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(palette.primaryAccent)
-                        }
-
-                        HStack(spacing: 6) {
-                            ForEach(RemindersScope.allCases) { scope in
-                                let isSelected = state.scope == scope
-                                Button {
-                                    withAnimation(PurahMotionPolicy.tabSwitch) {
-                                        state.scope = scope
-                                        state.save()
-                                        store.remindersScope = scope
-                                        Task {
-                                            await state.syncReminders(into: store)
-                                        }
-                                    }
-                                } label: {
-                                    Text(scope.title)
-                                        .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
-                                        .foregroundColor(isSelected ? palette.primaryAccent : .primary)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.04))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.6)
-                                        )
+                    PurahSettingPillPickerRow(
+                        title: "todo.scope".localized,
+                        badgeText: state.scope.title,
+                        options: Array(RemindersScope.allCases),
+                        selection: Binding(
+                            get: { state.scope },
+                            set: { scope in
+                                state.scope = scope
+                                state.save()
+                                store.remindersScope = scope
+                                Task {
+                                    await state.syncReminders(into: store)
                                 }
-                                .buttonStyle(.plain)
                             }
-                        }
-                    }
+                        ),
+                        titleForOption: \.title
+                    )
 
                     let isStacked = store.isInSharedMajorPod(podId: "todo")
 
                     // Max Visible Tasks Slider
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("todo.maxVisibleTasks".localized)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            Spacer()
-                            Text(String(format: "todo.taskCount".localized, state.maxRailTodos))
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(palette.primaryAccent)
-                        }
-
-                        Slider(
-                            value: Binding(
-                                get: { Double(state.maxRailTodos) },
-                                set: {
-                                    state.maxRailTodos = Int($0)
-                                    state.save()
-                                    store.todoMaxRailTasks = Int($0)
-                                    store.savePersistentState()
-                                    store.invalidateLayoutCache()
-                                    store.onWindowsRebuildNeeded?()
-                                }
-                            ),
-                            in: 2.0...10.0,
-                            step: 1.0
-                        )
-                        .accessibilityLabel("todo.maxVisibleTasks".localized)
-
-                        Text("todo.maxVisibleTasks.desc".localized)
-                            .font(.system(size: 9.5))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                    }
-                    .padding(9)
-                    .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                            .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
+                    PurahThemedSliderRow(
+                        title: "todo.maxVisibleTasks".localized,
+                        subtitle: "todo.maxVisibleTasks.desc".localized,
+                        value: Binding(
+                            get: { Double(state.maxRailTodos) },
+                            set: {
+                                state.maxRailTodos = Int($0)
+                                state.save()
+                                store.todoMaxRailTasks = Int($0)
+                                store.savePersistentState()
+                                store.invalidateLayoutCache()
+                                store.onWindowsRebuildNeeded?()
+                            }
+                        ),
+                        range: 2.0...10.0,
+                        step: 1.0,
+                        valueBadgeText: String(format: "todo.taskCount".localized, state.maxRailTodos)
                     )
+                    .padding(10)
+                    .purahRecessedWell(cornerRadius: cardRadius)
                     .disabled(isStacked)
                     .opacity(isStacked ? 0.55 : 1.0)
 
@@ -569,13 +569,19 @@ public struct TodoPluginSettingsView: View {
                                 .font(.system(size: 10))
                                 .foregroundColor(tokens.hudSecondaryInk)
                             Text(String(format: "todo.pendingTasks".localized, pendingCount))
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .font(tokens.monoFont(size: 10, weight: .semibold))
                                 .foregroundColor(tokens.hudPrimaryInk)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(tokens.hudPrimaryInk.opacity(0.04))
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
 
                         Spacer()
 
@@ -586,21 +592,19 @@ public struct TodoPluginSettingsView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 10, weight: .semibold))
                                 Text("todo.syncReminders".localized)
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .font(tokens.bodyFont(size: 10, weight: .semibold))
                             }
-                            .foregroundColor(palette.primaryAccent)
+                            .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(palette.primaryAccent.opacity(0.1))
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
-                                    .stroke(palette.primaryAccent.opacity(0.3), lineWidth: 0.8)
-                            )
+                            .padding(.vertical, 4.5)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TactileKeycapButtonStyle(
+                            cornerRadius: controlRadius,
+                            fillColor: tokens.primaryAccent.opacity(0.12),
+                            borderColor: tokens.primaryAccent.opacity(0.35)
+                        ))
                     }
                 }
             }

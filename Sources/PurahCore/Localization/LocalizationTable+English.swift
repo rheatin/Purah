@@ -1657,5 +1657,17 @@ extension LocalizationTables {
         "plugin.settings.secret.show": "Show secret",
         "plugin.settings.secret.hide": "Hide secret",
         "plugin.settings.secret.saved": "Saved",
+
+        // Themed Date & Time Picker
+        "datetime.picker.open": "Choose date and time",
+        "datetime.picker.openDate": "Choose date",
+        "datetime.picker.stepBack": "Earlier",
+        "datetime.picker.stepForward": "Later",
+        "datetime.picker.prevMonth": "Previous month",
+        "datetime.picker.nextMonth": "Next month",
+        "datetime.picker.prevHour": "Previous hour",
+        "datetime.picker.nextHour": "Next hour",
+        "datetime.picker.prevMinute": "Previous 5 minutes",
+        "datetime.picker.nextMinute": "Next 5 minutes",
     ]
 }
