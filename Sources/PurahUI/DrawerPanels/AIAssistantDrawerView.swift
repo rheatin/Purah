@@ -865,8 +865,7 @@ public struct AISessionHistoryManagerView: View {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             result = result.filter { session in
-                session.title.localizedCaseInsensitiveContains(query) ||
-                session.messages.contains(where: { $0.content.localizedCaseInsensitiveContains(query) })
+                state.sessionMatchesSearchQuery(session, query: query)
             }
         }
         return result
@@ -1185,7 +1184,7 @@ public struct AISessionHistoryManagerView: View {
     private func sessionSubtitle(_ session: AIChatSession) -> String {
         var parts = [
             relativeTimeString(from: session.updatedAt),
-            "\(session.messages.count) \("ai.history.messagesSuffix".localized)"
+            "\(session.effectiveMessageCount) \("ai.history.messagesSuffix".localized)"
         ]
         let models = session.answeredModels
         if !models.isEmpty {

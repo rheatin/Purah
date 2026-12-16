@@ -31,6 +31,27 @@ final class CLIStreamSessionIDBox: @unchecked Sendable {
     }
 }
 
+final class ToolInvocationStepsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [AIToolInvocationStep] = []
+
+    func upsert(_ step: AIToolInvocationStep) {
+        lock.lock()
+        if let idx = items.firstIndex(where: { $0.id == step.id }) {
+            items[idx] = step
+        } else {
+            items.append(step)
+        }
+        lock.unlock()
+    }
+
+    var snapshot: [AIToolInvocationStep] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
 // MARK: - Pending File Permission Request
 public struct PendingFilePermissionRequest: Equatable, Sendable {
     public let paths: [String]
@@ -78,8 +99,14 @@ public final class AIAssistantPluginState: Sendable {
     public let secretStore: any SecretStore
     public let aiService: AIAssistantService
     public let pluginAIBridge: PurahPluginAIBridge
+    public let perceptionService: AmbientPerceptionService
+    public let mcpClient: PurahMCPClient
+    public let memoryStore: PersonalMemoryStore
+    public let transcriptStore: AISessionTranscriptStore
+    public let memoryConsolidator: MemoryConsolidator
     @ObservationIgnored public weak var boundStore: PurahWorkspaceStore?
     @ObservationIgnored private var isSyncingProfileFields: Bool = false
+    @ObservationIgnored private var lastMemoryConsolidationTask: Task<Void, Never>?
 
     // MARK: - File Permission Control
     public var allowedFilePaths: Set<String> = []
@@ -493,6 +520,53 @@ public final class AIAssistantPluginState: Sendable {
         )
     }
 
+    /// Resolved capability matrix for the active provider, CLI, model, and endpoint.
+    public var currentProviderCapabilities: AIProviderCapabilities {
+        let snapshot = currentSettingsSnapshot
+        return AIProviderCapabilities.resolve(
+            provider: snapshot.provider,
+            cliExecutable: snapshot.cli,
+            model: snapshot.model ?? "",
+            baseURL: snapshot.endpoint
+        )
+    }
+
+    /// Quiet HTTP fallback profile used only when `selectedProvider == .localCLI`
+    /// so background memory consolidation never spawns a CLI subprocess.
+    public var quietBackgroundHTTPFallbackSnapshot: AISettingsSnapshot? {
+        let openAIProfile = activeHTTPProfile(for: .openAICompatible)
+        let openAIKey = apiKey(for: openAIProfile).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !openAIKey.isEmpty {
+            return AISettingsSnapshot(
+                provider: .httpOpenAI,
+                cli: selectedCLI,
+                apiKey: openAIKey,
+                endpoint: openAIProfile.baseURL,
+                model: openAIProfile.model,
+                maxTokens: 512,
+                profileId: openAIProfile.id,
+                profileName: openAIProfile.name
+            )
+        }
+
+        let anthropicProfile = activeHTTPProfile(for: .anthropic)
+        let anthropicKey = apiKey(for: anthropicProfile).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !anthropicKey.isEmpty {
+            return AISettingsSnapshot(
+                provider: .httpAnthropic,
+                cli: selectedCLI,
+                apiKey: anthropicKey,
+                endpoint: anthropicProfile.baseURL,
+                model: anthropicProfile.model,
+                maxTokens: 512,
+                profileId: anthropicProfile.id,
+                profileName: anthropicProfile.name
+            )
+        }
+
+        return nil
+    }
+
     /// Executes a single-turn streaming request (e.g. stepped role chip) through
     /// this state's injected `AIAssistantService` and resolved provider snapshot.
     @discardableResult
@@ -647,6 +721,32 @@ public final class AIAssistantPluginState: Sendable {
         }
     }
 
+    /// When enabled, opening the AI drawer for assistant/interpreter roles reads
+    /// lightweight L1 window metadata (zero screenshots, zero background polling).
+    public var isAutoScreenPerceptionEnabled: Bool {
+        didSet {
+            storage.set(isAutoScreenPerceptionEnabled, forKey: "isAutoScreenPerceptionEnabled")
+            if !isAutoScreenPerceptionEnabled {
+                isScreenContextAttached = false
+            } else {
+                isScreenContextAttached = true
+            }
+        }
+    }
+
+    public var isLongTermMemoryEnabled: Bool {
+        didSet {
+            storage.set(isLongTermMemoryEnabled, forKey: "isLongTermMemoryEnabled")
+        }
+    }
+    public var personalMemories: [PersonalMemoryItem] = []
+    public var episodicDigests: [AISessionEpisodicDigest] = []
+
+    public var liveScreenContext: AmbientScreenContext? = nil
+    public var isScreenContextAttached: Bool = true
+    public var isCapturingWindowVisual: Bool = false
+    public var screenCaptureErrorMessage: String? = nil
+
     public var currentInputText: String = ""
     public var isRefiningOutput: Bool = false
     public var isEditingSource: Bool = false
@@ -717,6 +817,11 @@ public final class AIAssistantPluginState: Sendable {
         set { capturedSelection = newValue.isEmpty ? nil : newValue }
     }
     public var isStreaming: Bool = false
+    public var liveToolSteps: [AIToolInvocationStep] = []
+    public var liveRunningToolTitle: String? = nil
+    public var mcpDiscoveryCounts: [String: Int] = [:]
+    public var mcpDiscoveryErrors: [String: String] = [:]
+    public var discoveringMCPServerIds: Set<String> = []
     public var capturedSelection: String? = nil
     public var capturedSourceApp: String? = nil
     public var stagedAttachments: [AIAttachmentItem] = []
@@ -1107,11 +1212,25 @@ public final class AIAssistantPluginState: Sendable {
         repository: PurahDiskRepository<AIChatSession> = PurahDiskRepository(pluginId: "ai"),
         secretStore: any SecretStore = FileSecretStore(),
         aiService: AIAssistantService = .shared,
-        pluginAIBridge: PurahPluginAIBridge = .shared
+        pluginAIBridge: PurahPluginAIBridge = .shared,
+        perceptionService: AmbientPerceptionService = .shared,
+        mcpClient: PurahMCPClient = .shared,
+        memoryStore: PersonalMemoryStore? = nil,
+        transcriptStore: AISessionTranscriptStore? = nil,
+        memoryConsolidator: MemoryConsolidator? = nil
     ) {
+        let resolvedMemoryStore = memoryStore ?? PersonalMemoryStore(fileStorage: repository.storage)
+        let resolvedTranscriptStore = transcriptStore ?? AISessionTranscriptStore(fileStorage: repository.storage)
+        let resolvedConsolidator = memoryConsolidator ?? MemoryConsolidator(store: resolvedMemoryStore)
+
         self.storage = storage
         self.aiService = aiService
         self.pluginAIBridge = pluginAIBridge
+        self.perceptionService = perceptionService
+        self.mcpClient = mcpClient
+        self.memoryStore = resolvedMemoryStore
+        self.transcriptStore = resolvedTranscriptStore
+        self.memoryConsolidator = resolvedConsolidator
         self.repository = repository
         self.secretStore = secretStore
 
@@ -1302,6 +1421,23 @@ public final class AIAssistantPluginState: Sendable {
             as: AIContextPreferences.self
         ) ?? AIContextPreferences()
 
+        let autoPerceptionEnabled: Bool
+        if storage.string(forKey: "isAutoScreenPerceptionEnabled") != nil {
+            autoPerceptionEnabled = storage.bool(forKey: "isAutoScreenPerceptionEnabled")
+        } else {
+            autoPerceptionEnabled = true
+        }
+        self.isAutoScreenPerceptionEnabled = autoPerceptionEnabled
+        self.isScreenContextAttached = autoPerceptionEnabled
+
+        if storage.string(forKey: "isLongTermMemoryEnabled") != nil {
+            self.isLongTermMemoryEnabled = storage.bool(forKey: "isLongTermMemoryEnabled")
+        } else {
+            self.isLongTermMemoryEnabled = true
+        }
+        self.personalMemories = resolvedMemoryStore.activeItems()
+        self.episodicDigests = resolvedMemoryStore.episodicDigests()
+
         if let storedModels = storage.codable(forKey: "fetchedModels", as: [String: [String]].self) {
             var loaded: [AIProviderKind: [String]] = [:]
             for (k, v) in storedModels {
@@ -1322,6 +1458,27 @@ public final class AIAssistantPluginState: Sendable {
 
         self.localSkills = LocalSkillDiscoveryService.shared.scanSkills(config: self.skillConfig)
 
+        if repository.defaultRemoveAssociatedFiles == nil {
+            let fileStorage = repository.storage
+            repository.defaultRemoveAssociatedFiles = { item in
+                resolvedTranscriptStore.deleteTranscript(sessionId: item.id)
+                let root = fileStorage.rootDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+                for path in item.assetPaths {
+                    let candidate = URL(fileURLWithPath: path)
+                        .resolvingSymlinksInPath()
+                        .standardizedFileURL
+                        .path
+                    if candidate.hasPrefix(root + "/") {
+                        try? FileManager.default.removeItem(atPath: candidate)
+                    }
+                }
+            }
+        }
+
+        for existing in repository.items where !existing.messages.isEmpty {
+            resolvedTranscriptStore.saveMessages(existing.messages, sessionId: existing.id)
+        }
+
         self.sessions = repository.items
         pruneExpiredSessions()
 
@@ -1341,6 +1498,8 @@ public final class AIAssistantPluginState: Sendable {
             self.sessions = repository.items
             self.activeSessionId = initialSession.id
         }
+
+        finalizeColdStartTranscriptSplit()
     }
 
     // MARK: - File Permission Helpers
@@ -1450,6 +1609,10 @@ public final class AIAssistantPluginState: Sendable {
         AIPermissionBridge.shared.onRequest = nil
         AIPermissionBridge.shared.stop()
         pendingToolPermission = nil
+        let client = mcpClient
+        Task {
+            await client.shutdown()
+        }
         save()
         if boundStore === store {
             boundStore = nil
@@ -1489,6 +1652,8 @@ public final class AIAssistantPluginState: Sendable {
         storage.setCodable(skillConfig, forKey: "skillConfig")
         storage.setCodable(mcpServers, forKey: "mcpServers")
         storage.setCodable(contextPreferences, forKey: "contextPreferences")
+        storage.set(isAutoScreenPerceptionEnabled, forKey: "isAutoScreenPerceptionEnabled")
+        storage.set(isLongTermMemoryEnabled, forKey: "isLongTermMemoryEnabled")
         storage.setCodable(rolePresets, forKey: "rolePresets")
         storage.setCodable(enabledActions, forKey: "enabledActions")
         var rawModels: [String: [String]] = [:]
@@ -1496,15 +1661,158 @@ public final class AIAssistantPluginState: Sendable {
             rawModels[provider.rawValue] = models
         }
         storage.setCodable(rawModels, forKey: "fetchedModels")
+        flushLoadedTranscriptsAndSyncIndex()
+    }
+
+    private func finalizeColdStartTranscriptSplit() {
+        var didMutateIndex = false
+        var startupSessions: [AIChatSession] = []
+
+        for var item in repository.items {
+            if item.id == activeSessionId {
+                if item.messages.isEmpty,
+                   let hydrated = transcriptStore.loadMessages(sessionId: item.id),
+                   !hydrated.isEmpty {
+                    item.messages = hydrated
+                    item.messageCount = hydrated.count
+                    item.cachedAnsweredModels = item.answeredModels
+                    item.cachedAssetPaths = item.assetPaths
+                    repository.update(item)
+                    didMutateIndex = true
+                } else if !item.messages.isEmpty {
+                    item.messageCount = item.messages.count
+                    item.cachedAnsweredModels = item.answeredModels
+                    item.cachedAssetPaths = item.assetPaths
+                    transcriptStore.saveMessages(item.messages, sessionId: item.id)
+                }
+                startupSessions.append(item)
+            } else {
+                if !item.messages.isEmpty {
+                    transcriptStore.saveMessages(item.messages, sessionId: item.id)
+                    let dehydrated = item.dehydratedMetadataCopy()
+                    repository.update(dehydrated)
+                    didMutateIndex = true
+                    startupSessions.append(dehydrated)
+                } else {
+                    startupSessions.append(item)
+                }
+            }
+        }
+
+        if didMutateIndex {
+            repository.saveToDisk()
+        }
+        self.sessions = startupSessions
+    }
+
+    private func flushLoadedTranscriptsAndSyncIndex() {
+        for session in sessions {
+            if !session.messages.isEmpty {
+                transcriptStore.saveMessages(session.messages, sessionId: session.id)
+            }
+            if session.id == activeSessionId {
+                var synced = session
+                synced.messageCount = session.effectiveMessageCount
+                synced.cachedAnsweredModels = session.answeredModels
+                synced.cachedAssetPaths = session.assetPaths
+                repository.update(synced)
+            } else {
+                repository.update(session.dehydratedMetadataCopy())
+            }
+        }
         repository.saveToDisk()
     }
 
-    // MARK: - Session Management & Retention
+    public func persistSession(_ session: AIChatSession) {
+        var updated = session
+        updated.messageCount = session.effectiveMessageCount
+        updated.cachedAnsweredModels = session.answeredModels
+        updated.cachedAssetPaths = session.assetPaths
+
+        if !updated.messages.isEmpty {
+            transcriptStore.saveMessages(updated.messages, sessionId: updated.id)
+        }
+        if let idx = sessions.firstIndex(where: { $0.id == updated.id }) {
+            sessions[idx] = updated
+        }
+        if updated.id == activeSessionId {
+            repository.update(updated)
+        } else {
+            repository.update(updated.dehydratedMetadataCopy())
+        }
+    }
+
+    @discardableResult
+    public func hydrateSessionIfNeeded(id: String) -> [AIChatMessage] {
+        guard let idx = sessions.firstIndex(where: { $0.id == id }) else {
+            return transcriptStore.loadMessages(sessionId: id) ?? []
+        }
+        if !sessions[idx].messages.isEmpty {
+            return sessions[idx].messages
+        }
+        if let loaded = transcriptStore.loadMessages(sessionId: id), !loaded.isEmpty {
+            sessions[idx].messages = loaded
+            sessions[idx].messageCount = loaded.count
+            sessions[idx].cachedAnsweredModels = sessions[idx].answeredModels
+            sessions[idx].cachedAssetPaths = sessions[idx].assetPaths
+            return loaded
+        }
+        return []
+    }
+
+    public func sessionMatchesSearchQuery(_ session: AIChatSession, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if session.title.localizedCaseInsensitiveContains(trimmed) {
+            return true
+        }
+        if let summary = session.rollingSummary, summary.localizedCaseInsensitiveContains(trimmed) {
+            return true
+        }
+        if !session.messages.isEmpty {
+            return session.messages.contains { $0.content.localizedCaseInsensitiveContains(trimmed) }
+        }
+        return transcriptStore.transcriptContains(sessionId: session.id, query: trimmed)
+    }
+
+    private func mergeHydratedMessages(into repoItems: [AIChatSession]) -> [AIChatSession] {
+        let hydratedById = Dictionary(
+            uniqueKeysWithValues: sessions.filter { !$0.messages.isEmpty }.map { ($0.id, $0.messages) }
+        )
+        return repoItems.map { item in
+            guard item.messages.isEmpty, let loaded = hydratedById[item.id] else { return item }
+            var copy = item
+            copy.messages = loaded
+            copy.messageCount = loaded.count
+            return copy
+        }
+    }
+
+    private func distillSessionIfSubstantive(_ session: AIChatSession) {
+        guard isLongTermMemoryEnabled else { return }
+        let inMemoryMessages = sessions.first(where: { $0.id == session.id })?.messages ?? []
+        let resolvedMessages: [AIChatMessage]
+        if !inMemoryMessages.isEmpty {
+            resolvedMessages = inMemoryMessages
+        } else if !session.messages.isEmpty {
+            resolvedMessages = session.messages
+        } else {
+            resolvedMessages = transcriptStore.loadMessages(sessionId: session.id) ?? []
+        }
+        guard let digest = PersonalMemoryStore.makeEpisodicDigest(
+            from: session,
+            messages: resolvedMessages
+        ) else {
+            return
+        }
+        memoryStore.saveEpisodicDigest(digest)
+    }
 
     /// A session nobody has written to yet. It is a placeholder for "the next
     /// conversation", not a conversation, so at most one may exist.
     public func isUnusedPlaceholder(_ session: AIChatSession) -> Bool {
-        session.messages.isEmpty
+        session.effectiveMessageCount == 0
+            && session.messages.isEmpty
             && !session.isFavorite
             && (session.title == Self.defaultSessionTitle || session.title.isEmpty)
     }
@@ -1512,10 +1820,15 @@ public final class AIAssistantPluginState: Sendable {
     public static let defaultSessionTitle = "New Chat"
 
     public func createNewSession() {
+        for existing in sessions where !existing.messages.isEmpty {
+            transcriptStore.saveMessages(existing.messages, sessionId: existing.id)
+        }
+
         // Every tap of "+" used to insert another session, so the history
         // filled with identical "New Chat · 0 消息" rows that nothing could
         // tell apart. Replacing the untouched placeholder keeps one.
         for session in sessions where isUnusedPlaceholder(session) {
+            transcriptStore.deleteTranscript(sessionId: session.id)
             repository.remove(id: session.id)
         }
 
@@ -1529,7 +1842,7 @@ public final class AIAssistantPluginState: Sendable {
             providerKind: selectedProvider
         )
         repository.insert(newSession, at: 0)
-        self.sessions = repository.items
+        self.sessions = mergeHydratedMessages(into: repository.items)
         self.activeSessionId = newSession.id
         self.isEditingSource = false
         self.inputText = ""
@@ -1538,14 +1851,25 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func switchSession(to id: String) {
-        guard sessions.contains(where: { $0.id == id }) else { return }
+        guard let targetIdx = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let previousId = activeSessionId
+        if previousId != id,
+           let prevIdx = sessions.firstIndex(where: { $0.id == previousId }) {
+            if !sessions[prevIdx].messages.isEmpty {
+                transcriptStore.saveMessages(sessions[prevIdx].messages, sessionId: previousId)
+            }
+            repository.update(sessions[prevIdx].dehydratedMetadataCopy())
+        }
+
+        _ = hydrateSessionIfNeeded(id: id)
         self.activeSessionId = id
         self.isEditingSource = false
+        repository.update(sessions[targetIdx])
     }
 
     public func toggleFavoriteSession(id: String) {
         repository.toggleFavorite(id: id)
-        self.sessions = repository.items
+        self.sessions = mergeHydratedMessages(into: repository.items)
     }
 
     public func renameSession(id: String, newTitle: String) {
@@ -1554,7 +1878,7 @@ public final class AIAssistantPluginState: Sendable {
         if let idx = sessions.firstIndex(where: { $0.id == id }) {
             sessions[idx].title = trimmed
             sessions[idx].updatedAt = Date()
-            repository.update(sessions[idx])
+            persistSession(sessions[idx])
         }
     }
 
@@ -1564,11 +1888,12 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func deleteSession(id: String) {
+        transcriptStore.deleteTranscript(sessionId: id)
         repository.remove(id: id)
-        self.sessions = repository.items
+        self.sessions = mergeHydratedMessages(into: repository.items)
         if activeSessionId == id {
             if let first = self.sessions.first {
-                self.activeSessionId = first.id
+                switchSession(to: first.id)
             } else {
                 createNewSession()
             }
@@ -1576,11 +1901,26 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func pruneExpiredSessions(now: Date = Date()) {
+        if retentionPeriod != .never {
+            let candidates = repository.items.filter {
+                !$0.isFavorite && retentionPeriod.isExpired(timestamp: $0.timestamp, now: now)
+            }
+            var didDistill = false
+            for expired in candidates {
+                distillSessionIfSubstantive(expired)
+                transcriptStore.deleteTranscript(sessionId: expired.id)
+                didDistill = true
+            }
+            if didDistill {
+                refreshMemorySnapshot()
+            }
+        }
+
         repository.cleanExpired(retention: retentionPeriod, now: now)
-        self.sessions = repository.items
+        self.sessions = mergeHydratedMessages(into: repository.items)
         if !sessions.contains(where: { $0.id == activeSessionId }) {
             if let first = sessions.first {
-                activeSessionId = first.id
+                switchSession(to: first.id)
             } else {
                 createNewSession()
             }
@@ -1589,10 +1929,6 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     /// Keeps one "New Chat" placeholder and removes the rest.
-    ///
-    /// Earlier builds added a session on every tap of "+", so a history can
-    /// already hold a stack of identical empty rows — fixing only the button
-    /// would leave them there forever. A conversation is never touched.
     public func collapseUnusedPlaceholders() {
         let placeholders = sessions.filter(isUnusedPlaceholder)
         guard placeholders.count > 1 else { return }
@@ -1600,21 +1936,106 @@ public final class AIAssistantPluginState: Sendable {
             ? activeSessionId
             : placeholders[0].id
         for session in placeholders where session.id != keep {
+            transcriptStore.deleteTranscript(sessionId: session.id)
             repository.remove(id: session.id)
         }
-        self.sessions = repository.items
+        self.sessions = mergeHydratedMessages(into: repository.items)
     }
 
     public func clearUnstarredSessions() {
+        let unstarred = repository.items.filter { !$0.isFavorite }
+        var didDistill = false
+        for item in unstarred {
+            distillSessionIfSubstantive(item)
+            transcriptStore.deleteTranscript(sessionId: item.id)
+            didDistill = true
+        }
+        if didDistill {
+            refreshMemorySnapshot()
+        }
+
         repository.clearAll(keepFavorites: true)
-        self.sessions = repository.items
+        self.sessions = mergeHydratedMessages(into: repository.items)
         if !sessions.contains(where: { $0.id == activeSessionId }) {
             if let first = sessions.first {
-                activeSessionId = first.id
+                switchSession(to: first.id)
             } else {
                 createNewSession()
             }
         }
+    }
+
+    public func refreshMemorySnapshot() {
+        self.personalMemories = memoryStore.activeItems()
+        self.episodicDigests = memoryStore.episodicDigests()
+    }
+
+    public func waitForPendingMemoryConsolidation() async {
+        await lastMemoryConsolidationTask?.value
+    }
+
+    public func undoMemoryReceipt(for messageId: UUID) {
+        for sIdx in sessions.indices {
+            if sessions[sIdx].messages.isEmpty,
+               let loaded = transcriptStore.loadMessages(sessionId: sessions[sIdx].id) {
+                sessions[sIdx].messages = loaded
+            }
+            guard let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }),
+                  var receipt = sessions[sIdx].messages[mIdx].memoryReceipt,
+                  !receipt.isReverted else {
+                continue
+            }
+            memoryStore.revert(receipt)
+            receipt.isReverted = true
+            sessions[sIdx].messages[mIdx].memoryReceipt = receipt
+            sessions[sIdx].updatedAt = Date()
+            persistSession(sessions[sIdx])
+            refreshMemorySnapshot()
+            return
+        }
+    }
+
+    @discardableResult
+    public func addManualMemory(
+        category: PersonalMemoryCategory,
+        content: String,
+        isPinned: Bool = false
+    ) -> PersonalMemoryItem? {
+        let added = memoryStore.addManual(
+            category: category,
+            content: content,
+            isPinned: isPinned
+        )
+        refreshMemorySnapshot()
+        return added
+    }
+
+    public func updatePersonalMemory(
+        id: String,
+        content: String,
+        category: PersonalMemoryCategory? = nil
+    ) {
+        _ = memoryStore.updateContent(id: id, content: content, category: category)
+        refreshMemorySnapshot()
+    }
+
+    public func togglePinPersonalMemory(id: String) {
+        _ = memoryStore.togglePin(id: id)
+        refreshMemorySnapshot()
+    }
+
+    public func deletePersonalMemory(id: String) {
+        memoryStore.delete(id: id)
+        refreshMemorySnapshot()
+    }
+
+    public func clearAllPersonalMemories() {
+        memoryStore.clearAll()
+        refreshMemorySnapshot()
+    }
+
+    public func exportMemoriesMarkdown() -> String {
+        memoryStore.exportMarkdown()
     }
 
     // MARK: - Custom Role Presets Management
@@ -1710,20 +2131,70 @@ public final class AIAssistantPluginState: Sendable {
         )
         mcpServers.append(server)
         save()
+        let client = mcpClient
+        Task { await client.invalidateCache() }
     }
 
     public func updateMCPServer(_ server: AIMCPServerConfig) {
         if let idx = mcpServers.firstIndex(where: { $0.id == server.id }) {
             mcpServers[idx] = server
+            mcpDiscoveryErrors.removeValue(forKey: server.id)
             save()
+            let client = mcpClient
+            Task { await client.invalidateCache() }
         }
     }
 
     public func deleteMCPServer(id: String) {
         if let idx = mcpServers.firstIndex(where: { $0.id == id }) {
             mcpServers.remove(at: idx)
+            mcpDiscoveryCounts.removeValue(forKey: id)
+            mcpDiscoveryErrors.removeValue(forKey: id)
+            discoveringMCPServerIds.remove(id)
             save()
+            let client = mcpClient
+            Task { await client.invalidateCache() }
         }
+    }
+
+    /// Connects to one configured MCP server (`stdio` or Streamable HTTP) and discovers its tools.
+    public func discoverMCPTools(for server: AIMCPServerConfig) async {
+        guard !discoveringMCPServerIds.contains(server.id) else { return }
+        discoveringMCPServerIds.insert(server.id)
+        mcpDiscoveryErrors.removeValue(forKey: server.id)
+        defer { discoveringMCPServerIds.remove(server.id) }
+
+        do {
+            let tools = try await mcpClient.listTools(for: server, forceRefresh: true)
+            mcpDiscoveryCounts[server.id] = tools.count
+        } catch {
+            mcpDiscoveryCounts.removeValue(forKey: server.id)
+            mcpDiscoveryErrors[server.id] = error.localizedDescription
+        }
+    }
+
+    /// Reads one enabled workspace pod's live read-only contribution for `purah_read_workspace_pod`.
+    public func readWorkspacePodContribution(podId: String) -> PurahAIContextContribution? {
+        let canonical = podId.lowercased() == "reminders" ? "todo" : podId
+        guard contextPreferences.isPluginEnabled(canonical) else { return nil }
+
+        if let store = boundStore,
+           let direct = pluginAIBridge.contextContribution(for: canonical, store: store) {
+            return direct
+        }
+
+        let snapshot = workspaceContextSnapshot(store: boundStore)
+        if let source = AIContextSnapshot.Source.from(podId: canonical),
+           let section = snapshot.sections.first(where: { $0.source == source }),
+           !section.lines.isEmpty {
+            return PurahAIContextContribution(
+                podId: canonical,
+                displayTitle: section.heading,
+                summary: "",
+                items: section.lines
+            )
+        }
+        return snapshot.pluginContributions.first(where: { $0.podId == canonical })
     }
 
     @discardableResult
@@ -1809,6 +2280,8 @@ public final class AIAssistantPluginState: Sendable {
 
         if importedCount > 0 {
             save()
+            let client = mcpClient
+            Task { await client.invalidateCache() }
         }
         return importedCount
     }
@@ -1892,7 +2365,6 @@ public final class AIAssistantPluginState: Sendable {
         isFetchingModels = false
     }
 
-    // MARK: - Selection Context Capture
     public func refreshCapturedSelection() {
         if let captured = AIAssistantService.shared.captureFrontmostSelection() {
             self.capturedSelection = captured.text
@@ -1900,6 +2372,48 @@ public final class AIAssistantPluginState: Sendable {
         } else {
             self.capturedSelection = nil
             self.capturedSourceApp = nil
+        }
+    }
+
+    /// Captures lightweight L1 external-window metadata when the AI drawer opens
+    /// for `.assistant` / `.interpreter` roles. Zero work runs for `.transform` roles.
+    public func refreshLightScreenContext(for role: AIRolePreset? = nil) {
+        let effectiveRole = role ?? selectedRole
+        let policy = AIRoleCapabilityPolicy.resolve(for: effectiveRole)
+        guard policy.attachesLightScreenContext else { return }
+        guard isAutoScreenPerceptionEnabled else { return }
+        if liveScreenContext?.level == .visualL2 {
+            return
+        }
+        screenCaptureErrorMessage = nil
+        liveScreenContext = perceptionService.captureLightContext(allowAXSelection: true)
+    }
+
+    /// Strips any L2 screenshot / OCR from `liveScreenContext`, returning cleanly to L1 metadata.
+    public func clearVisualCapture() {
+        if let existing = liveScreenContext {
+            if let imagePath = existing.capturedImagePath {
+                stagedAttachments.removeAll { $0.filePath == imagePath }
+            }
+            liveScreenContext = existing.strippingVisualCapture()
+        }
+        screenCaptureErrorMessage = nil
+    }
+
+    /// On-demand L2 capture of the active external window (ScreenCaptureKit + Vision OCR).
+    /// When the active provider uses `.inlineImage`, the screenshot is attached inline on send.
+    public func captureCurrentWindowVisual() async {
+        guard !isCapturingWindowVisual else { return }
+        isCapturingWindowVisual = true
+        screenCaptureErrorMessage = nil
+        defer { isCapturingWindowVisual = false }
+
+        do {
+            let captured = try await perceptionService.captureActiveWindowVisual()
+            liveScreenContext = captured
+            isScreenContextAttached = true
+        } catch {
+            screenCaptureErrorMessage = error.localizedDescription
         }
     }
 
@@ -1938,7 +2452,7 @@ public final class AIAssistantPluginState: Sendable {
                 rawLines[lineIndex] = toggled
                 sessions[sIdx].messages[mIdx].content = rawLines.joined(separator: "\n")
                 sessions[sIdx].updatedAt = Date()
-                repository.update(sessions[sIdx])
+                persistSession(sessions[sIdx])
                 return
             }
         }
@@ -1952,7 +2466,7 @@ public final class AIAssistantPluginState: Sendable {
                 rawLines[matchIdx] = toggled
                 sessions[sIdx].messages[mIdx].content = rawLines.joined(separator: "\n")
                 sessions[sIdx].updatedAt = Date()
-                repository.update(sessions[sIdx])
+                persistSession(sessions[sIdx])
             }
         }
     }
@@ -1968,7 +2482,8 @@ public final class AIAssistantPluginState: Sendable {
         skipFileEnrichment: Bool = false
     ) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !stagedAttachments.isEmpty || activeSkill != nil else { return }
+        let hasVisualCapture = isScreenContextAttached && liveScreenContext?.level == .visualL2
+        guard !trimmed.isEmpty || !stagedAttachments.isEmpty || activeSkill != nil || hasVisualCapture else { return }
 
         // Interactive local file access permission check
         if !bypassFileCheck && !skipFileEnrichment {
@@ -2045,14 +2560,47 @@ public final class AIAssistantPluginState: Sendable {
         }
         activeSkill = nil
 
-        // Transform roles return only the text they were given. Adding a
-        // calendar to a translate or polish request would either leak into the
-        // answer or be discarded, so those stay text-only. Ask and any custom
-        // non-transform role get the snapshot.
-        if AIContextInjection.shouldAttach(role: role, action: effectiveAction) {
+        let rolePolicy = AIRoleCapabilityPolicy.resolve(for: role, action: effectiveAction)
+        let capabilities = currentProviderCapabilities
+        let capturedActiveAppBundleId = isScreenContextAttached ? liveScreenContext?.bundleIdentifier : nil
+
+        if isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+            let memoryBlock = memoryStore.recallPromptBlock(
+                query: trimmed,
+                activeAppBundleId: capturedActiveAppBundleId
+            )
+            if !memoryBlock.isEmpty {
+                enrichedPrompt = memoryBlock + "\n\n" + enrichedPrompt
+            }
+        }
+
+        if rolePolicy.attachesWorkspaceContext {
             let context = workspaceContextSnapshot().promptBlock()
             if !context.isEmpty {
                 enrichedPrompt = context + "\n\n" + enrichedPrompt
+            }
+        }
+
+        var attachedVisualForThisTurn = false
+        if rolePolicy.attachesLightScreenContext,
+           isScreenContextAttached,
+           let screenContext = liveScreenContext {
+            let effectiveContext = rolePolicy.allowsVisualCapture
+                ? screenContext
+                : screenContext.strippingVisualCapture()
+            let screenBlock = effectiveContext.promptBlock(for: capabilities.visualTransport)
+            if !screenBlock.isEmpty {
+                enrichedPrompt = screenBlock + "\n\n" + enrichedPrompt
+            }
+            if rolePolicy.allowsVisualCapture,
+               effectiveContext.level == .visualL2 {
+                attachedVisualForThisTurn = true
+                if capabilities.visualTransport == .inlineImage,
+                   let imagePath = effectiveContext.capturedImagePath,
+                   !stagedAttachments.contains(where: { $0.filePath == imagePath }),
+                   let attachment = aiService.makeAttachment(from: URL(fileURLWithPath: imagePath)) {
+                    stagedAttachments.append(attachment)
+                }
             }
         }
 
@@ -2131,11 +2679,7 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        // Ask mode is the one place a draft is proposed: it is the only role
-        // whose instructions read as "do something", so the envelope rides
-        // along there and nowhere else. Transform roles must return only the
-        // text they were given.
-        if customSystemPrompt == nil, effectiveRoleId == AIQuickActionType.ask.id {
+        if customSystemPrompt == nil, rolePolicy.allowsToolsAndActionDrafts {
             let declaredActions = pluginAIBridge.allDeclaredActions()
             effectivePromptOverride = [
                 effectivePromptOverride,
@@ -2173,6 +2717,9 @@ public final class AIAssistantPluginState: Sendable {
             skillInvocation: skillRecord
         )
         stagedAttachments.removeAll()
+        if attachedVisualForThisTurn, let existing = liveScreenContext {
+            liveScreenContext = existing.strippingVisualCapture()
+        }
 
         let assistantMsgId = UUID()
         let assistantPlaceholder = AIChatMessage(
@@ -2200,9 +2747,9 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        repository.update(sessions[sessionIdx])
-
         isStreaming = true
+        liveToolSteps = []
+        liveRunningToolTitle = nil
         activeQuickAction = effectiveAction
         activeRole = role
         pendingStreamPaint?.cancel()
@@ -2213,24 +2760,49 @@ public final class AIAssistantPluginState: Sendable {
         let generation = streamGeneration
 
         let msgsToSend: [AIChatMessage]
-        if includeHistory || effectiveRoleId == "ask" {
+        if includeHistory || rolePolicy.tier == .assistant {
             var history = Array(sessions[sessionIdx].messages.dropLast())
             if let lastIdx = history.indices.last, history[lastIdx].role == .user {
                 history[lastIdx].content = enrichedPrompt
             }
-            msgsToSend = history
+            let budgeted = AIContextBudget.fittingWithRollingSummary(
+                history,
+                existingSummary: sessions[sessionIdx].rollingSummary,
+                previouslyConsolidatedCount: sessions[sessionIdx].lastConsolidatedMessageCount,
+                systemPrompt: effectivePromptOverride,
+                provider: selectedProvider
+            )
+            sessions[sessionIdx].rollingSummary = budgeted.updatedRollingSummary
+            sessions[sessionIdx].lastConsolidatedMessageCount = budgeted.consolidatedMessageCount
+            effectivePromptOverride = budgeted.effectiveSystemPrompt
+            msgsToSend = budgeted.keptMessages
         } else {
             var single = userMsg
             single.content = enrichedPrompt
             msgsToSend = [single]
         }
+
+        sessions[sessionIdx].messageCount = sessions[sessionIdx].effectiveMessageCount
+        repository.update(sessions[sessionIdx])
+
         let targetSessionId = activeSessionId
         let settings = currentSettingsSnapshot
+        let fallbackHTTPSettings = quietBackgroundHTTPFallbackSnapshot
         let provider = settings.provider
+        let shouldAttachToolSession = rolePolicy.allowsToolsAndActionDrafts && capabilities.supportsInAppToolLoop
+        let capturedRole = role
+        let capturedUserTextForMemory = userMessageContent
+        let capturedSkillConfig = skillConfig
+        let capturedAllowedPaths = allowedFilePaths
+        let capturedContextPrefs = contextPreferences
+        let capturedMCPServers = mcpServers
+        let capturedMCPClient = mcpClient
+        let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
 
         // The CLI's own record of this conversation. Tagged with its executable
         // identity so switching CLIs never passes a foreign session ID.
         let sessionIdBox = CLIStreamSessionIDBox()
+        let toolStepsBox = ToolInvocationStepsBox()
         let cliOwnerId = AIAssistantService.cliSessionOwnerId(
             executable: settings.cli,
             cliPath: settings.customCLIPath
@@ -2238,17 +2810,84 @@ public final class AIAssistantPluginState: Sendable {
         let resumeCLISessionId = provider == .localCLI
             ? sessions[sessionIdx].resumableCLISessionId(for: cliOwnerId)
             : nil
-        let request = AIExecutionRequest(
-            messages: msgsToSend,
-            settings: settings,
-            systemPromptOverride: effectivePromptOverride,
-            skillDirectories: skillDirectories,
-            mcpConfigPath: AIAssistantService.mcpConfigPath(servers: mcpServers),
-            resumeCLISessionId: resumeCLISessionId
-        )
+
+        let hasEnabledMCP = capturedMCPServers.contains {
+            $0.isEnabled && !$0.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        let podReader: AIToolOrchestrator.WorkspacePodReader = { [weak self] podId in
+            await MainActor.run {
+                self?.readWorkspacePodContribution(podId: podId)
+            }
+        }
+        let stepStartedHandler: @Sendable (AIToolInvocationStep) -> Void = { [weak self] step in
+            toolStepsBox.upsert(step)
+            Task { @MainActor [weak self] in
+                self?.recordToolStep(
+                    step,
+                    isRunning: true,
+                    forSession: targetSessionId,
+                    assistantMsgId: assistantMsgId,
+                    generation: generation
+                )
+            }
+        }
+        let stepCompletedHandler: @Sendable (AIToolInvocationStep) -> Void = { [weak self] step in
+            toolStepsBox.upsert(step)
+            Task { @MainActor [weak self] in
+                self?.recordToolStep(
+                    step,
+                    isRunning: false,
+                    forSession: targetSessionId,
+                    assistantMsgId: assistantMsgId,
+                    generation: generation
+                )
+            }
+        }
+
+        let syncToolSession: AIToolExecutionSession? = (shouldAttachToolSession && !hasEnabledMCP)
+            ? AIToolOrchestrator.buildLocalSession(
+                role: capturedRole,
+                action: effectiveAction,
+                skillConfig: capturedSkillConfig,
+                allowedPaths: capturedAllowedPaths,
+                contextPreferences: capturedContextPrefs,
+                workspacePodReader: podReader,
+                onStepStarted: stepStartedHandler,
+                onStepCompleted: stepCompletedHandler
+            )
+            : nil
 
         currentStreamingTask = Task { [weak self] in
             guard let self else { return }
+            let resolvedToolSession: AIToolExecutionSession?
+            if shouldAttachToolSession && hasEnabledMCP {
+                resolvedToolSession = await AIToolOrchestrator.buildSession(
+                    role: capturedRole,
+                    action: effectiveAction,
+                    skillConfig: capturedSkillConfig,
+                    allowedPaths: capturedAllowedPaths,
+                    contextPreferences: capturedContextPrefs,
+                    mcpServers: capturedMCPServers,
+                    mcpClient: capturedMCPClient,
+                    workspacePodReader: podReader,
+                    onStepStarted: stepStartedHandler,
+                    onStepCompleted: stepCompletedHandler
+                )
+            } else {
+                resolvedToolSession = syncToolSession
+            }
+
+            let request = AIExecutionRequest(
+                messages: msgsToSend,
+                settings: settings,
+                systemPromptOverride: effectivePromptOverride,
+                skillDirectories: skillDirectories,
+                mcpConfigPath: capturedMCPConfigPath,
+                resumeCLISessionId: resumeCLISessionId,
+                toolSession: resolvedToolSession
+            )
+
             do {
                 try await self.aiService.streamChat(
                     request,
@@ -2283,11 +2922,39 @@ public final class AIAssistantPluginState: Sendable {
             Task { @MainActor [weak self] in
                 self?.handleStreamingComplete(
                     forSession: targetSessionId,
+                    assistantMsgId: assistantMsgId,
+                    finalToolSteps: toolStepsBox.snapshot,
                     cliSessionId: sessionIdBox.current,
                     cliExecutableId: provider == .localCLI ? cliOwnerId : nil,
+                    userMessageText: capturedUserTextForMemory,
+                    role: capturedRole,
+                    action: effectiveAction,
+                    settings: settings,
+                    fallbackHTTPSettings: fallbackHTTPSettings,
+                    activeAppBundleId: capturedActiveAppBundleId,
                     generation: generation
                 )
             }
+        }
+    }
+
+    private func recordToolStep(
+        _ step: AIToolInvocationStep,
+        isRunning: Bool,
+        forSession sessionId: String,
+        assistantMsgId: UUID,
+        generation: Int
+    ) {
+        guard generation == streamGeneration else { return }
+        liveRunningToolTitle = isRunning ? step.displayTitle : nil
+        if let existingIdx = liveToolSteps.firstIndex(where: { $0.id == step.id }) {
+            liveToolSteps[existingIdx] = step
+        } else {
+            liveToolSteps.append(step)
+        }
+        if let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+           let aIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == assistantMsgId }) {
+            sessions[sIdx].messages[aIdx].toolSteps = liveToolSteps
         }
     }
 
@@ -2356,6 +3023,7 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     private func handleStreamingError(_ error: Error, forSession sessionId: String, assistantMsgId: UUID) {
+        liveRunningToolTitle = nil
         if error is CancellationError {
             return
         }
@@ -2373,8 +3041,16 @@ public final class AIAssistantPluginState: Sendable {
 
     private func handleStreamingComplete(
         forSession sessionId: String,
+        assistantMsgId: UUID,
+        finalToolSteps: [AIToolInvocationStep] = [],
         cliSessionId: String? = nil,
         cliExecutableId: String? = nil,
+        userMessageText: String = "",
+        role: AIRolePreset? = nil,
+        action: AIQuickActionType? = nil,
+        settings: AISettingsSnapshot? = nil,
+        fallbackHTTPSettings: AISettingsSnapshot? = nil,
+        activeAppBundleId: String? = nil,
         generation: Int
     ) {
         // A cancelled turn still reaches here after the request that replaced
@@ -2384,17 +3060,65 @@ public final class AIAssistantPluginState: Sendable {
         // before the turn closes or a fast final token never reaches the text.
         flushPendingStreamPaint()
         isStreaming = false
+        liveRunningToolTitle = nil
+        liveToolSteps = []
         activeQuickAction = nil
         currentStreamingTask = nil
+
+        var completedAssistantText = ""
+        var completedWithError = false
+
         if let sIdx = sessions.firstIndex(where: { $0.id == sessionId }) {
+            if let aIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == assistantMsgId }) {
+                if !finalToolSteps.isEmpty {
+                    sessions[sIdx].messages[aIdx].toolSteps = finalToolSteps
+                }
+                completedAssistantText = sessions[sIdx].messages[aIdx].content
+                completedWithError = sessions[sIdx].messages[aIdx].isError
+            }
             // The id the CLI reported this turn becomes the one the next turn
             // resumes, tagged with the exact CLI executable that issued it.
             if let cliSessionId, !cliSessionId.isEmpty {
                 sessions[sIdx].cliSessionId = cliSessionId
                 sessions[sIdx].cliSessionExecutableId = cliExecutableId
             }
-            repository.update(sessions[sIdx])
+            sessions[sIdx].updatedAt = Date()
+            persistSession(sessions[sIdx])
         }
+
+        let rolePolicy = AIRoleCapabilityPolicy.resolve(for: role, action: action)
+        if !completedWithError,
+           isLongTermMemoryEnabled,
+           rolePolicy.writesLongTermMemory,
+           !userMessageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let effectiveSettings = settings ?? currentSettingsSnapshot
+            let consolidator = memoryConsolidator
+            let service = aiService
+            lastMemoryConsolidationTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let receipt = await consolidator.consolidateTurn(
+                    userMessage: userMessageText,
+                    assistantMessage: completedAssistantText,
+                    role: role,
+                    action: action,
+                    isLongTermMemoryEnabled: self.isLongTermMemoryEnabled,
+                    settings: effectiveSettings,
+                    fallbackSettings: fallbackHTTPSettings,
+                    sourceSessionId: sessionId,
+                    activeAppBundleId: activeAppBundleId,
+                    aiService: service
+                ) else {
+                    return
+                }
+                if let sIdx = self.sessions.firstIndex(where: { $0.id == sessionId }),
+                   let aIdx = self.sessions[sIdx].messages.firstIndex(where: { $0.id == assistantMsgId }) {
+                    self.sessions[sIdx].messages[aIdx].memoryReceipt = receipt
+                    self.persistSession(self.sessions[sIdx])
+                }
+                self.refreshMemorySnapshot()
+            }
+        }
+
         if let store = boundStore, store.activeDrawerPodId != "ai" {
             store.triggerAlert(id: "ai")
         }
@@ -2405,6 +3129,8 @@ public final class AIAssistantPluginState: Sendable {
         currentStreamingTask?.cancel()
         currentStreamingTask = nil
         isStreaming = false
+        liveRunningToolTitle = nil
+        liveToolSteps = []
         activeQuickAction = nil
     }
 
@@ -2709,13 +3435,19 @@ public final class AIAssistantPluginState: Sendable {
         // The session's own provider field is the one last used. Real
         // attribution lives per answer, so an archive of a session that changed
         // models keeps that history in the doc rather than flattening it.
-        let models = session.answeredModels
+        let resolvedMessages = !session.messages.isEmpty
+            ? session.messages
+            : (transcriptStore.loadMessages(sessionId: session.id) ?? [])
+
+        var hydratedForExport = session
+        hydratedForExport.messages = resolvedMessages
+        let models = hydratedForExport.answeredModels
         if !models.isEmpty {
             md += "- **Models**: \(models.joined(separator: ", "))\n"
         }
         md += "\n---\n\n"
 
-        for message in session.messages {
+        for message in resolvedMessages {
             let roleHeader: String
             switch message.role {
             case .user:

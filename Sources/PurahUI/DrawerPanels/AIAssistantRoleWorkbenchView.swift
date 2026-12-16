@@ -32,6 +32,9 @@ public struct AIAssistantRoleWorkbenchView: View {
     @State private var isHoveringSaveNotes: Bool = false
     @State private var isHoveringRetry: Bool = false
     @State private var isReasoningExpanded: Bool = false
+    @State private var isToolTraceExpanded: Bool = false
+    @State private var isHoveringToolTrace: Bool = false
+    @State private var hoveredSuggestedSkillId: String? = nil
     @State private var isDiffMode: Bool = true
 
     @State private var thinkingFollowsTail: Bool = true
@@ -92,6 +95,10 @@ public struct AIAssistantRoleWorkbenchView: View {
 
     private var roleColor: Color {
         Color(hex: role.colorHex)
+    }
+
+    private var rolePolicy: AIRoleCapabilityPolicy {
+        AIRoleCapabilityPolicy.resolve(for: role)
     }
 
     private var palette: ThemePalette {
@@ -232,6 +239,15 @@ public struct AIAssistantRoleWorkbenchView: View {
                     state.currentInputText = sel
                 }
             }
+            state.refreshLightScreenContext(for: role)
+        }
+        .onChange(of: store.activeDrawerPodId) { _, newPodId in
+            if newPodId == "ai" {
+                state.refreshLightScreenContext(for: role)
+            }
+        }
+        .onChange(of: role.id) { _, _ in
+            state.refreshLightScreenContext(for: role)
         }
         .onExitCommand {
             if state.isStreaming {
@@ -546,9 +562,294 @@ public struct AIAssistantRoleWorkbenchView: View {
         )
     }
 
+    @ViewBuilder
+    private var ambientContextBar: some View {
+        let context = state.liveScreenContext
+        let isAttached = state.isScreenContextAttached
+        let hasWindow = context != nil
+        let isVisualAttached = context?.level == .visualL2 && context?.capturedImagePath != nil
+        let capabilities = state.currentProviderCapabilities
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.isScreenContextAttached.toggle()
+                    }
+                    if state.isScreenContextAttached && state.liveScreenContext == nil {
+                        state.refreshLightScreenContext(for: role)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isAttached ? (hasWindow ? "macwindow" : "macwindow.badge.plus") : "eye.slash")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(isAttached && hasWindow ? tokens.primaryAccent : ink.opacity(0.45))
+
+                        Text(context?.compactDisplayLabel.isEmpty == false ? (context?.compactDisplayLabel ?? "") : "ai.perception.noActiveWindow".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .foregroundColor(isAttached && hasWindow ? ink.opacity(0.88) : ink.opacity(0.48))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 6.5)
+                    .frame(height: 21)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(isAttached && hasWindow ? tokens.primaryAccent.opacity(isDark ? 0.16 : 0.12) : ink.opacity(0.05))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(
+                                isAttached && hasWindow ? tokens.primaryAccent.opacity(0.35) : tokens.cardBorder,
+                                lineWidth: tokens.geometry.borderWidth
+                            )
+                    )
+                    .opacity(isAttached ? 1.0 : 0.58)
+                }
+                .buttonStyle(.plain)
+                .help(ambientContextPillTooltip(context: context, isAttached: isAttached))
+                .accessibilityLabel(ambientContextPillTooltip(context: context, isAttached: isAttached))
+
+                Spacer(minLength: 4)
+
+                if isVisualAttached, let imagePath = context?.capturedImagePath {
+                    HStack(spacing: 4) {
+                        if let nsImage = NSImage(contentsOfFile: imagePath) {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 20, height: 14)
+                                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                        .stroke(tokens.cardBorder, lineWidth: 0.6)
+                                )
+                        }
+
+                        let isVision = capabilities.visualTransport == .inlineImage
+                        Text((isVision ? "ai.perception.badge.vision" : "ai.perception.badge.ocr").localized)
+                            .font(tokens.monoFont(size: 8, weight: .bold))
+                            .foregroundColor(isVision ? tokens.successAccent : tokens.primaryAccent)
+
+                        Button {
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                state.clearVisualCapture()
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundColor(ink.opacity(0.65))
+                                .frame(width: 14, height: 14)
+                                .background(Circle().fill(ink.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("ai.perception.detachVisual".localized)
+                        .accessibilityLabel("ai.perception.detachVisual".localized)
+                    }
+                    .padding(.leading, 3.5)
+                    .padding(.trailing, 4)
+                    .frame(height: 21)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.successAccent.opacity(isDark ? 0.16 : 0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.successAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+                    )
+                } else if rolePolicy.allowsVisualCapture {
+                    Button {
+                        Task {
+                            await state.captureCurrentWindowVisual()
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            if state.isCapturingWindowVisual {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.62)
+                                    .frame(width: 10, height: 10)
+                            } else {
+                                Image(systemName: "camera.viewfinder")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            Text((state.isCapturingWindowVisual ? "ai.perception.capturing" : "ai.perception.captureWindow").localized)
+                                .font(tokens.displayFont(size: 8.5, weight: .semibold))
+                                .tracking(tokens.titleTracking)
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(roleColor)
+                        .padding(.horizontal, 6.5)
+                        .frame(height: 21)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(roleColor.opacity(isDark ? 0.16 : 0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(roleColor.opacity(0.35), lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.isCapturingWindowVisual)
+                    .help("ai.perception.captureWindowHelp".localized)
+                    .accessibilityLabel("ai.perception.captureWindow".localized)
+                }
+            }
+            .frame(height: 21)
+
+            if let errorMessage = state.screenCaptureErrorMessage, !errorMessage.isEmpty {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundColor(tokens.warningAccent)
+
+                    Text(errorMessage)
+                        .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                        .foregroundColor(ink.opacity(0.82))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 2)
+
+                    if errorMessage.localizedCaseInsensitiveContains("Screen Recording") {
+                        Button("permissions.action.openPrivacySettings".localized) {
+                            PermissionManager.shared.openSystemSettings(for: "Privacy_ScreenCapture")
+                        }
+                        .buttonStyle(.plain)
+                        .font(tokens.bodyFont(size: 8, weight: .bold))
+                        .foregroundColor(tokens.warningAccent)
+                    }
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.screenCaptureErrorMessage = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(ink.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.perception.dismissError".localized)
+                    .accessibilityLabel("ai.perception.dismissError".localized)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.warningAccent.opacity(isDark ? 0.16 : 0.12))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(tokens.warningAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+                )
+            }
+
+            let suggestedSkills = recommendedContextSkills
+            if !suggestedSkills.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        Text("ai.skills.suggested.label".localized)
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+
+                        ForEach(suggestedSkills) { skill in
+                            let isHovered = hoveredSuggestedSkillId == skill.id
+                            let helpText = skillSuggestionTooltip(for: skill)
+                            Button {
+                                withAnimation(PurahMotionPolicy.menuCommit) {
+                                    state.activeSkill = skill
+                                }
+                                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                        .foregroundColor(tokens.successAccent)
+                                    Text("/\(skill.trigger)")
+                                        .font(tokens.monoFont(size: 8.5, weight: .semibold))
+                                        .foregroundColor(tokens.hudPrimaryInk)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 6)
+                                .frame(height: 19)
+                                .background(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .fill(isHovered ? tokens.successAccent.opacity(isDark ? 0.22 : 0.16) : tokens.controlFill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .stroke(
+                                            isHovered ? tokens.successAccent.opacity(0.55) : tokens.cardBorder,
+                                            lineWidth: tokens.geometry.borderWidth
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                withAnimation(PurahMotionPolicy.hoverSoft) {
+                                    hoveredSuggestedSkillId = hovering ? skill.id : nil
+                                }
+                            }
+                            .help(helpText)
+                            .accessibilityLabel(helpText)
+                        }
+                    }
+                }
+                .frame(height: 20)
+            }
+        }
+    }
+
+    private var recommendedContextSkills: [AILocalSkill] {
+        guard rolePolicy.allowsToolsAndActionDrafts,
+              state.activeSkill == nil,
+              state.skillConfig.enableLocalSkills else {
+            return []
+        }
+        let query = state.isRefiningOutput ? state.refineInputText : state.currentInputText
+        let effectiveScreen = state.isScreenContextAttached ? state.liveScreenContext : nil
+        return LocalSkillMatcher.recommendedSkills(
+            from: state.localSkills,
+            screenContext: effectiveScreen,
+            inputText: query,
+            limit: 3,
+            activeSkill: state.activeSkill
+        )
+    }
+
+    private var displayedToolSteps: [AIToolInvocationStep] {
+        if isRoleStreaming && !state.liveToolSteps.isEmpty {
+            return state.liveToolSteps
+        }
+        return lastAssistantMsg?.toolSteps ?? []
+    }
+
+    private func skillSuggestionTooltip(for skill: AILocalSkill) -> String {
+        let base = String(format: "ai.skills.suggested.help".localized, skill.trigger)
+        let desc = skill.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return desc.isEmpty ? base : "\(base) — \(desc)"
+    }
+
+    private func ambientContextPillTooltip(context: AmbientScreenContext?, isAttached: Bool) -> String {
+        let toggleHint = (isAttached ? "ai.perception.attachHelp" : "ai.perception.mutedHelp").localized
+        guard let context else { return toggleHint }
+        var details = [context.compactDisplayLabel]
+        if let url = context.browserURL, !url.isEmpty {
+            details.append(url)
+        }
+        return "\(details.joined(separator: " — "))\n\(toggleHint)"
+    }
+
     // MARK: - Stage 1: Input Stage (When latestResult.isEmpty && !isRoleStreaming)
     private var stage1InputView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
+            if rolePolicy.attachesLightScreenContext {
+                ambientContextBar
+            }
+
             // 1. Top: Interactive Source Content Box (Unified with Follow-up style)
             VStack(alignment: .leading, spacing: 5) {
                 // Inner recessed well around the Return-to-send composer
@@ -828,7 +1129,19 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
             }
 
-            // 3b. The options the answer offered. Choosing one sends it as the
+            if let assistantMsg = lastAssistantMsg,
+               let receipt = assistantMsg.memoryReceipt {
+                AIMemoryReceiptStripView(
+                    receipt: receipt,
+                    accentColor: roleColor
+                ) {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.undoMemoryReceipt(for: assistantMsg.id)
+                    }
+                }
+            }
+
+            // 3c. The options the answer offered. Choosing one sends it as the
             // next turn, so answering "which one?" never means retyping it.
             if !state.isStreaming,
                let choices = lastAssistantMsg?.choices, !choices.isEmpty {
@@ -1274,6 +1587,11 @@ public struct AIAssistantRoleWorkbenchView: View {
         } else {
             // Output view
             VStack(alignment: .leading, spacing: 4) {
+                let toolSteps = displayedToolSteps
+                if !toolSteps.isEmpty {
+                    collapsibleToolTraceView(steps: toolSteps)
+                }
+
                 // Collapsible <think> capsule
                 if let reasoning = lastAssistantMsg?.reasoningContent, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     collapsibleReasoningView(reasoning: reasoning)
@@ -1432,6 +1750,10 @@ public struct AIAssistantRoleWorkbenchView: View {
     @ViewBuilder
     private var generatingStateView: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !state.liveToolSteps.isEmpty {
+                collapsibleToolTraceView(steps: state.liveToolSteps)
+            }
+
             if let reasoning = lastAssistantMsg?.reasoningContent, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 4) {
@@ -1693,12 +2015,147 @@ public struct AIAssistantRoleWorkbenchView: View {
         }
     }
 
+    @ViewBuilder
+    private func collapsibleToolTraceView(steps: [AIToolInvocationStep]) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let hasError = steps.contains(where: \.isError)
+        let isActivelyRunningTool = isRoleStreaming && (state.liveRunningToolTitle?.isEmpty == false)
+        let summaryText: String = {
+            if isRoleStreaming, let running = state.liveRunningToolTitle, !running.isEmpty {
+                return String(format: "ai.tools.trace.running".localized, running)
+            }
+            if steps.count == 1 {
+                return "ai.tools.trace.usedSingle".localized
+            }
+            let totalCount: Int = steps.count
+            return String(format: "ai.tools.trace.usedPlural".localized, totalCount)
+        }()
+
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    isToolTraceExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if isActivelyRunningTool {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.62)
+                            .frame(width: 10, height: 10)
+                    }
+
+                    Image(systemName: "wrench.and.screwdriver.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(hasError ? tokens.warningAccent : tokens.primaryAccent)
+
+                    Text(summaryText)
+                        .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.88))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: isToolTraceExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                }
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(isHoveringToolTrace ? tokens.controlElevatedFill : tokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(
+                            hasError ? tokens.warningAccent.opacity(0.45) : tokens.cardBorder,
+                            lineWidth: tokens.geometry.borderWidth
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    isHoveringToolTrace = hovering
+                }
+            }
+            .help("ai.tools.trace.help".localized)
+            .accessibilityLabel(summaryText)
+
+            if isToolTraceExpanded {
+                PurahScrollableBody(indicators: .automatic) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(steps) { step in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: step.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                        .font(.system(size: 8, weight: .semibold))
+                                        .foregroundColor(step.isError ? tokens.warningAccent : tokens.successAccent)
+
+                                    Text("\(step.sourceLabel) · \(step.displayTitle)")
+                                        .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                        .foregroundColor(tokens.hudPrimaryInk)
+                                        .lineLimit(1)
+
+                                    if !step.argumentsSummary.isEmpty {
+                                        Text(step.argumentsSummary)
+                                            .font(tokens.monoFont(size: 8, weight: .regular))
+                                            .foregroundColor(tokens.hudSecondaryInk)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    Text("\(step.durationMs)ms")
+                                        .font(tokens.monoFont(size: 8, weight: .medium))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                }
+
+                                if !step.resultPreview.isEmpty {
+                                    Text(step.resultPreview)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .regular))
+                                        .foregroundColor(step.isError ? tokens.warningAccent : tokens.hudSecondaryInk)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                        }
+                    }
+                    .padding(5)
+                }
+                .frame(maxHeight: 112)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(composerWellSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                )
+            }
+        }
+    }
+
     // MARK: - Bottom Action & Spring-Expanding Refine Bar
     @ViewBuilder
     private var bottomRefineBar: some View {
         if state.isRefiningOutput {
             // Expanded Refine Box (~78pt)
             VStack(alignment: .leading, spacing: 4) {
+                if rolePolicy.attachesLightScreenContext {
+                    ambientContextBar
+                        .padding(.horizontal, 1)
+                }
+
                 // Without this the menu's only visible effect is the `/token`
                 // vanishing — Tab looked like it did nothing.
                 if let skill = state.activeSkill {
@@ -2142,7 +2599,8 @@ public struct AIAssistantRoleWorkbenchView: View {
 
     private func sendSourcePrompt() {
         let text = state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || state.activeSkill != nil else { return }
+        let hasVisual = state.isScreenContextAttached && state.liveScreenContext?.level == .visualL2
+        guard !text.isEmpty || state.activeSkill != nil || hasVisual else { return }
         state.isEditingSource = false
         state.sendPrompt(text, role: role, originalSelection: text.isEmpty ? (state.activeSkill.map { "/\($0.trigger)" } ?? "") : text)
     }
@@ -2295,5 +2753,82 @@ public struct AIAssistantRoleWorkbenchView: View {
             result.append(part)
         }
         return result
+    }
+}
+
+struct AIMemoryReceiptStripView: View {
+    let receipt: MemoryTurnReceipt
+    let accentColor: Color
+    let onUndo: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHoveringUndo = false
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let summaryText = receipt.isReverted
+            ? "ai.memory.receipt.undone".localized
+            : String(format: "ai.memory.receipt.updated".localized, receipt.summaryLabel)
+
+        HStack(spacing: 6) {
+            Image(systemName: receipt.isReverted ? "arrow.uturn.backward" : "sparkles")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(receipt.isReverted ? tokens.hudSecondaryInk.opacity(0.75) : accentColor.opacity(0.85))
+
+            Text(summaryText)
+                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if !receipt.isReverted {
+                Button(action: onUndo) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 7.5, weight: .bold))
+                        Text("ai.memory.receipt.undo".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                    }
+                    .foregroundColor(isHoveringUndo ? accentColor : tokens.hudPrimaryInk.opacity(0.82))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(isHoveringUndo ? accentColor.opacity(0.16) : tokens.controlFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(
+                                isHoveringUndo ? accentColor.opacity(0.36) : tokens.cardBorder,
+                                lineWidth: tokens.geometry.borderWidth
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                        isHoveringUndo = hovering
+                    }
+                }
+                .help("ai.memory.receipt.undoHelp".localized)
+                .accessibilityLabel("ai.memory.receipt.undoHelp".localized)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill.opacity(0.65))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
+        )
     }
 }

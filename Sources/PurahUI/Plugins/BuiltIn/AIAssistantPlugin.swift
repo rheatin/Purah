@@ -24,7 +24,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
             defaultColorHex: "#A855F7",
             defaultDrawerWidth: 420.0,
             category: .systemService,
-            permissions: [.pasteboard, .fileSystem],
+            permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording],
             tags: ["ai", "assistant", "chat", "translate", "rewrite"],
             supportsAlerts: true,
             alertStyle: .subtleGlow
@@ -478,6 +478,16 @@ public struct AIAssistantPluginSettingsView: View {
     /// never overwritten by picking a different binary.
     @State private var autoInferTask: Task<Void, Never>? = nil
 
+    @State private var memorySearchQuery: String = ""
+    @State private var selectedMemoryCategoryFilter: PersonalMemoryCategory? = nil
+    @State private var newMemoryCategory: PersonalMemoryCategory = .preference
+    @State private var newMemoryContent: String = ""
+    @State private var editingMemoryId: String? = nil
+    @State private var editingMemoryDraft: String = ""
+    @State private var didCopyMemoriesMarkdown: Bool = false
+    @FocusState private var isMemorySearchFocused: Bool
+    @FocusState private var isNewMemoryFieldFocused: Bool
+
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
@@ -535,10 +545,14 @@ public struct AIAssistantPluginSettingsView: View {
             // Card 4: Workspace Context
             workspaceContextCard
 
-            // Card 5: Session History & Retention
+            personalMemoryCard
+
             sessionRetentionCard
         }
         .padding(10)
+        .onAppear {
+            state.refreshMemorySnapshot()
+        }
     }
 
     // MARK: - Section Card Container Helper
@@ -682,8 +696,54 @@ public struct AIAssistantPluginSettingsView: View {
                 case .httpOllama:
                     ollamaPanel
                 }
+
+                providerCapabilityBadgesRow
             }
         }
+    }
+
+    @ViewBuilder
+    private var providerCapabilityBadgesRow: some View {
+        let caps = state.currentProviderCapabilities
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let badges: [(label: String, icon: String, enabled: Bool, accent: Color)] = [
+            ("ai.settings.capabilities.vision".localized, "eye.fill", caps.supportsVision, palette.primaryAccent),
+            ("ai.settings.capabilities.mcp".localized, "puzzlepiece.extension.fill", caps.supportsNativeMCP, palette.secondaryAccent),
+            ("ai.settings.capabilities.tools".localized, "wrench.and.screwdriver.fill", caps.supportsInAppToolLoop, palette.primaryAccent),
+            ("ai.settings.capabilities.memory".localized, "brain.head.profile", caps.supportsBackgroundMemoryExtraction, palette.secondaryAccent),
+            ("ai.settings.capabilities.local".localized, "lock.shield.fill", caps.isLocalPrivacySafe, tokens.successAccent)
+        ]
+
+        HStack(spacing: 6) {
+            Text("ai.settings.capabilities.title".localized)
+                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                .foregroundColor(tokens.hudSecondaryInk)
+
+            HStack(spacing: 5) {
+                ForEach(badges, id: \.label) { item in
+                    HStack(spacing: 3) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 8, weight: .semibold))
+                        Text(item.label)
+                            .font(tokens.monoFont(size: 8.5, weight: item.enabled ? .bold : .medium))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(item.enabled ? item.accent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.035))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(item.enabled ? item.accent.opacity(0.35) : tokens.cardBorder, lineWidth: 0.7)
+                    )
+                    .foregroundColor(item.enabled ? item.accent : tokens.hudSecondaryInk.opacity(0.45))
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
     }
 
     // MARK: - Apple Intelligence Panel
@@ -2036,14 +2096,16 @@ public struct AIAssistantPluginSettingsView: View {
 
                 // 3. MCP Servers Section
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("ai.settings.mcpServers".localized)
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .font(tokens.displayFont(size: 11, weight: .bold))
+                                .tracking(tokens.titleTracking)
                                 .foregroundColor(tokens.hudPrimaryInk)
                             Text("ai.settings.mcpBlurb".localized)
-                                .font(.system(size: 9.5))
+                                .font(tokens.bodyFont(size: 9.5, weight: .regular))
                                 .foregroundColor(tokens.hudSecondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Spacer()
@@ -2120,64 +2182,143 @@ public struct AIAssistantPluginSettingsView: View {
 
     @ViewBuilder
     private func mcpServerRow(server: AIMCPServerConfig) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Toggle("", isOn: Binding(
-                get: { server.isEnabled },
-                set: { newValue in
-                    var updated = server
-                    updated.isEnabled = newValue
-                    state.updateMCPServer(updated)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let isDiscovering = state.discoveringMCPServerIds.contains(server.id)
+        let discoveredCount = state.mcpDiscoveryCounts[server.id]
+        let discoveryError = state.mcpDiscoveryErrors[server.id]
+        let isHTTP = PurahMCPClient.isStreamableHTTPCommand(server.command)
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 8) {
+                PurahThemedToggle(
+                    isOn: Binding(
+                        get: { server.isEnabled },
+                        set: { newValue in
+                            var updated = server
+                            updated.isEnabled = newValue
+                            state.updateMCPServer(updated)
+                        }
+                    ),
+                    accentColor: tokens.primaryAccent,
+                    accessibilityLabel: server.name,
+                    helpText: server.name
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(server.name)
+                            .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
+
+                        Text(isHTTP ? "HTTP" : "STDIO")
+                            .font(tokens.monoFont(size: 7.5, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(tokens.primaryAccent.opacity(0.14))
+                            .foregroundColor(tokens.primaryAccent)
+                            .cornerRadius(controlRadius)
+
+                        Text(server.isEnabled ? "ACTIVE" : "DISABLED")
+                            .font(tokens.monoFont(size: 7.5, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background((server.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk).opacity(0.15))
+                            .foregroundColor(server.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk)
+                            .cornerRadius(controlRadius)
+
+                        if let discoveredCount {
+                            Text(String(format: "ai.settings.mcpToolsCount".localized, discoveredCount))
+                                .font(tokens.monoFont(size: 7.5, weight: .bold))
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(tokens.successAccent.opacity(0.15))
+                                .foregroundColor(tokens.successAccent)
+                                .cornerRadius(controlRadius)
+                        }
+                    }
+
+                    let commandLine = "\(server.command) \(server.arguments)".trimmingCharacters(in: .whitespaces)
+                    Text(commandLine)
+                        .font(tokens.monoFont(size: 9, weight: .regular))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-            ))
-            .toggleStyle(.checkbox)
-            .accessibilityLabel(server.name)
-            .labelsHidden()
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(server.name)
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundColor(tokens.hudPrimaryInk)
+                Spacer(minLength: 4)
 
-                    Text(server.isEnabled ? "ACTIVE" : "DISABLED")
-                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background((server.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk).opacity(0.15))
-                        .foregroundColor(server.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk)
-                        .cornerRadius(3)
+                Button {
+                    Task {
+                        await state.discoverMCPTools(for: server)
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        if isDiscovering {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.62)
+                                .frame(width: 10, height: 10)
+                        } else {
+                            Image(systemName: "wrench.and.screwdriver")
+                                .font(.system(size: 8.5, weight: .semibold))
+                        }
+                        Text((isDiscovering ? "ai.settings.mcpDiscovering" : "ai.settings.mcpDiscover").localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(tokens.primaryAccent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.primaryAccent.opacity(0.14))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.primaryAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                    )
                 }
+                .buttonStyle(.plain)
+                .disabled(isDiscovering)
+                .help("ai.settings.mcpDiscoverHelp".localized)
+                .accessibilityLabel("ai.settings.mcpDiscoverHelp".localized)
 
-                let commandLine = "\(server.command) \(server.arguments)".trimmingCharacters(in: .whitespaces)
-                Text(commandLine)
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                Button {
+                    state.deleteMCPServer(id: server.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(tokens.dangerAccent.opacity(0.75))
+                        .frame(width: 20, height: 20)
+                        .background(tokens.dangerAccent.opacity(0.08))
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+                .help("help.deleteMCPServer".localized)
+                .accessibilityLabel("help.deleteMCPServer".localized)
             }
 
-            Spacer()
-
-            Button {
-                state.deleteMCPServer(id: server.id)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 9.5))
-                    .foregroundColor(tokens.dangerAccent.opacity(0.75))
-                    .frame(width: 20, height: 20)
-                    .background(tokens.dangerAccent.opacity(0.08))
-                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+            if let discoveryError, !discoveryError.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundColor(tokens.warningAccent)
+                    Text(discoveryError)
+                        .font(tokens.bodyFont(size: 8.5, weight: .regular))
+                        .foregroundColor(tokens.warningAccent)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .buttonStyle(.plain)
-            .help("help.deleteMCPServer".localized)
-            .accessibilityLabel("help.deleteMCPServer".localized)
         }
         .padding(8)
-        .background(tokens.hudPrimaryInk.opacity(0.035))
-        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
-                .stroke(palette.borderColor.opacity(0.2), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
     }
 
@@ -2534,6 +2675,37 @@ public struct AIAssistantPluginSettingsView: View {
             iconColor: palette.primaryAccent
         ) {
             VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(tokens.primaryAccent)
+                        .frame(width: 16)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("ai.settings.perception.autoSense.title".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                        Text("ai.settings.perception.autoSense.subtitle".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer()
+
+                    PurahThemedToggle(
+                        isOn: $state.isAutoScreenPerceptionEnabled,
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: PurahA11y.rowLabel(
+                            "ai.settings.perception.autoSense.title".localized,
+                            detail: "ai.settings.perception.autoSense.subtitle".localized
+                        ),
+                        helpText: "ai.settings.perception.autoSense.subtitle".localized
+                    )
+                }
+
+                Divider().opacity(0.3)
+
                 ForEach(AIContextSnapshot.Source.allCases) { source in
                     HStack(spacing: 8) {
                         Image(systemName: source.systemIcon)
@@ -2618,7 +2790,482 @@ public struct AIAssistantPluginSettingsView: View {
         }
     }
 
-    // MARK: - Card 5: Session History & Retention
+    private var filteredPersonalMemories: [PersonalMemoryItem] {
+        let query = memorySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return state.personalMemories.filter { item in
+            if let filterCat = selectedMemoryCategoryFilter, item.category != filterCat {
+                return false
+            }
+            guard !query.isEmpty else { return true }
+            if item.content.localizedCaseInsensitiveContains(query) {
+                return true
+            }
+            return item.keywords.contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    private func formattedMemoryDate(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private func commitNewMemory() {
+        let trimmed = newMemoryContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = state.addManualMemory(
+            category: newMemoryCategory,
+            content: trimmed,
+            isPinned: newMemoryCategory == .preference || newMemoryCategory == .profile
+        )
+        newMemoryContent = ""
+    }
+
+    @ViewBuilder
+    private var personalMemoryCard: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        PurahSettingsCard(
+            title: "ai.settings.memory.cardTitle".localized,
+            icon: "brain.head.profile"
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("ai.settings.memory.enableTitle".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                        Text("ai.settings.memory.enableSubtitle".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer()
+
+                    PurahThemedToggle(
+                        isOn: $state.isLongTermMemoryEnabled,
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: PurahA11y.rowLabel(
+                            "ai.settings.memory.enableTitle".localized,
+                            detail: "ai.settings.memory.enableSubtitle".localized
+                        ),
+                        helpText: "ai.settings.memory.enableSubtitle".localized
+                    )
+                }
+                .purahRowAccessibility(
+                    "ai.settings.memory.enableTitle".localized,
+                    detail: "ai.settings.memory.enableSubtitle".localized
+                )
+
+                Divider().opacity(0.3)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10))
+                        .foregroundColor(tokens.hudSecondaryInk)
+
+                    TextField("ai.settings.memory.searchPlaceholder".localized, text: $memorySearchQuery)
+                        .textFieldStyle(.plain)
+                        .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .focused($isMemorySearchFocused)
+
+                    if !memorySearchQuery.isEmpty {
+                        Button {
+                            memorySearchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 9.5))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                        .help("help.clearSearch".localized)
+                        .accessibilityLabel("help.clearSearch".localized)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .purahRecessedWell(cornerRadius: controlRadius, isFocused: isMemorySearchFocused)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        memoryFilterPill(
+                            title: "ai.settings.memory.filterAll".localized,
+                            icon: nil,
+                            isSelected: selectedMemoryCategoryFilter == nil
+                        ) {
+                            withAnimation(PurahMotionPolicy.tabSwitch) {
+                                selectedMemoryCategoryFilter = nil
+                            }
+                        }
+
+                        ForEach(PersonalMemoryCategory.allCases) { category in
+                            memoryFilterPill(
+                                title: category.displayName,
+                                icon: category.systemIcon,
+                                isSelected: selectedMemoryCategoryFilter == category
+                            ) {
+                                withAnimation(PurahMotionPolicy.tabSwitch) {
+                                    selectedMemoryCategoryFilter = category
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    PurahDropdown(
+                        entries: PersonalMemoryCategory.allCases.map { category in
+                            .item(PurahDropdownItem(
+                                id: category.rawValue,
+                                title: category.displayName,
+                                systemImage: category.systemIcon,
+                                isSelected: newMemoryCategory == category,
+                                showsCheckmark: true,
+                                action: { newMemoryCategory = category }
+                            ))
+                        },
+                        presentation: .popover(),
+                        panelWidth: 160
+                    ) {
+                        HStack(spacing: 4) {
+                            Image(systemName: newMemoryCategory.systemIcon)
+                                .font(.system(size: 9, weight: .semibold))
+                            Text(newMemoryCategory.displayName)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 7, weight: .bold))
+                        }
+                        .foregroundColor(tokens.primaryAccent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.primaryAccent.opacity(0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.primaryAccent.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.settings.memory.categoryHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.categoryHelp".localized)
+
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+
+                        TextField("ai.settings.memory.addPlaceholder".localized, text: $newMemoryContent)
+                            .textFieldStyle(.plain)
+                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                            .focused($isNewMemoryFieldFocused)
+                            .onSubmit {
+                                commitNewMemory()
+                            }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .purahRecessedWell(cornerRadius: controlRadius, isFocused: isNewMemoryFieldFocused)
+
+                    let canAdd = !newMemoryContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    Button {
+                        commitNewMemory()
+                    } label: {
+                        Text("ai.settings.memory.addButton".localized)
+                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                            .foregroundColor(canAdd ? tokens.primaryAccent : tokens.hudSecondaryInk)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(canAdd ? tokens.primaryAccent.opacity(0.15) : tokens.controlFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(
+                                        canAdd ? tokens.primaryAccent.opacity(0.35) : tokens.cardBorder,
+                                        lineWidth: tokens.geometry.borderWidth
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canAdd)
+                    .help("ai.settings.memory.addHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.addHelp".localized)
+                }
+
+                let items = filteredPersonalMemories
+                if items.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "tray")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                        Text("ai.settings.memory.empty".localized)
+                            .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(items) { item in
+                            personalMemoryRow(item: item, controlRadius: controlRadius)
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text(String(
+                        format: "ai.settings.memory.summaryStats".localized,
+                        state.personalMemories.count,
+                        state.episodicDigests.count
+                    ))
+                    .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+
+                    Spacer()
+
+                    Button {
+                        let markdown = state.exportMemoriesMarkdown()
+                        if !PurahWorkspaceStore.isTestingEnvironment {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(markdown, forType: .string)
+                        }
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            didCopyMemoriesMarkdown = true
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.5))
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                didCopyMemoriesMarkdown = false
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: didCopyMemoriesMarkdown ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text((didCopyMemoriesMarkdown ? "ai.settings.memory.copied" : "ai.settings.memory.copyMarkdown").localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundColor(didCopyMemoriesMarkdown ? tokens.successAccent : tokens.hudPrimaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.settings.memory.copyMarkdownHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.copyMarkdownHelp".localized)
+
+                    PurahClearButton(
+                        title: "ai.settings.memory.clearAll".localized,
+                        icon: "trash.fill",
+                        isCompact: false,
+                        helpText: "ai.settings.memory.clearAllHelp".localized
+                    ) {
+                        state.clearAllPersonalMemories()
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func memoryFilterPill(
+        title: String,
+        icon: String?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(tokens.bodyFont(size: 9.5, weight: isSelected ? .bold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudSecondaryInk)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(isSelected ? tokens.primaryAccent.opacity(0.15) : tokens.controlFill)
+            )
+            .overlay(
+                Capsule()
+                    .stroke(
+                        isSelected ? tokens.primaryAccent : tokens.cardBorder,
+                        lineWidth: tokens.geometry.borderWidth
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func personalMemoryRow(item: PersonalMemoryItem, controlRadius: CGFloat) -> some View {
+        let isEditing = editingMemoryId == item.id
+        let dateText = formattedMemoryDate(item.updatedAt)
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
+                HStack(spacing: 3) {
+                    Image(systemName: item.category.systemIcon)
+                        .font(.system(size: 8, weight: .semibold))
+                    Text(item.category.displayName)
+                        .font(tokens.monoFont(size: 8, weight: .bold))
+                }
+                .foregroundColor(tokens.primaryAccent)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.primaryAccent.opacity(0.14))
+                )
+
+                Text(String(format: "ai.settings.memory.salienceMeta".localized, item.salience, dateText))
+                    .font(tokens.monoFont(size: 8.5, weight: .regular))
+                    .foregroundColor(tokens.hudSecondaryInk)
+
+                Spacer(minLength: 4)
+
+                if isEditing {
+                    Button {
+                        let trimmed = editingMemoryDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            state.updatePersonalMemory(id: item.id, content: trimmed)
+                        }
+                        editingMemoryId = nil
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(tokens.successAccent)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.successAccent.opacity(0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.settings.memory.saveEditHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.saveEditHelp".localized)
+
+                    Button {
+                        editingMemoryId = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.settings.memory.cancelEditHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.cancelEditHelp".localized)
+                } else {
+                    let pinHelp = (item.isPinned ? "ai.settings.memory.unpinHelp" : "ai.settings.memory.pinHelp").localized
+                    Button {
+                        state.togglePinPersonalMemory(id: item.id)
+                    } label: {
+                        Image(systemName: item.isPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(item.isPinned ? tokens.warningAccent : tokens.hudSecondaryInk)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(item.isPinned ? tokens.warningAccent.opacity(0.12) : tokens.controlFill)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(pinHelp)
+                    .accessibilityLabel(pinHelp)
+
+                    Button {
+                        editingMemoryId = item.id
+                        editingMemoryDraft = item.content
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.settings.memory.editHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.editHelp".localized)
+
+                    Button {
+                        state.deletePersonalMemory(id: item.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 9))
+                            .foregroundColor(tokens.dangerAccent.opacity(0.85))
+                            .frame(width: 20, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.dangerAccent.opacity(0.10))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.settings.memory.deleteHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.deleteHelp".localized)
+                }
+            }
+
+            if isEditing {
+                TextField("", text: $editingMemoryDraft)
+                    .textFieldStyle(.plain)
+                    .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .purahRecessedWell(cornerRadius: controlRadius, isFocused: true)
+                    .onSubmit {
+                        let trimmed = editingMemoryDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            state.updatePersonalMemory(id: item.id, content: trimmed)
+                        }
+                        editingMemoryId = nil
+                    }
+            } else {
+                Text(item.content)
+                    .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
     @ViewBuilder
     private var sessionRetentionCard: some View {
         settingsSectionCard(
