@@ -65,11 +65,16 @@ struct PluginEcosystemClosureTests {
         #expect(sourceContent.contains("@_cdecl(\"purahUpdateContext\")"))
         #expect(sourceContent.contains("PurahExternalPluginABI.abiVersion()"))
 
-        // 3b. Verify zero duplicate @_cdecl symbol definitions across all generated Swift files.
+        // 3b. Verify zero duplicate @_cdecl symbol definitions across all generated Swift files
+        // (ignoring doc/line comments that mention C-ABI symbol names).
         let combinedSources = [sdkContent, sourceContent]
         var seenCDeclSymbols: Set<String> = []
         for fileSource in combinedSources {
-            for match in fileSource.matches(of: /@_cdecl\("([^"]+)"\)/) {
+            let codeOnly = fileSource
+                .components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            for match in codeOnly.matches(of: /@_cdecl\("([^"]+)"\)/) {
                 let symbol = String(match.output.1)
                 #expect(
                     seenCDeclSymbols.insert(symbol).inserted,
