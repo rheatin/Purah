@@ -12,7 +12,6 @@ private final class EdgeMouseMonitorTeardown: @unchecked Sendable {
     let globalMonitor: Any?
     let localMonitor: Any?
     let keyDownMonitor: Any?
-    let globalKeyDownMonitor: Any?
     let observers: [any NSObjectProtocol]
     let tasks: [Task<Void, Never>?]
 
@@ -22,7 +21,6 @@ private final class EdgeMouseMonitorTeardown: @unchecked Sendable {
         globalMonitor: Any?,
         localMonitor: Any?,
         keyDownMonitor: Any?,
-        globalKeyDownMonitor: Any?,
         observers: [any NSObjectProtocol],
         tasks: [Task<Void, Never>?]
     ) {
@@ -31,7 +29,6 @@ private final class EdgeMouseMonitorTeardown: @unchecked Sendable {
         self.globalMonitor = globalMonitor
         self.localMonitor = localMonitor
         self.keyDownMonitor = keyDownMonitor
-        self.globalKeyDownMonitor = globalKeyDownMonitor
         self.observers = observers
         self.tasks = tasks
     }
@@ -57,9 +54,6 @@ private final class EdgeMouseMonitorTeardown: @unchecked Sendable {
         if let keyDownMonitor {
             NSEvent.removeMonitor(keyDownMonitor)
         }
-        if let globalKeyDownMonitor {
-            NSEvent.removeMonitor(globalKeyDownMonitor)
-        }
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -76,7 +70,6 @@ public final class EdgeMouseMonitor {
     nonisolated(unsafe) private var globalMonitor: Any?
     nonisolated(unsafe) private var localMonitor: Any?
     nonisolated(unsafe) private var keyDownMonitor: Any?
-    nonisolated(unsafe) private var globalKeyDownMonitor: Any?
     nonisolated(unsafe) private var menuTrackingObservers: [NSObjectProtocol] = []
     private var isMenuTracking = false
     nonisolated(unsafe) private var eventTap: CFMachPort?
@@ -106,14 +99,19 @@ public final class EdgeMouseMonitor {
     public static weak var shared: EdgeMouseMonitor?
     nonisolated(unsafe) internal static var cachedScreenHorizontalEdges: [(minX: CGFloat, maxX: CGFloat)] = []
 
-    public static func updateCachedScreenEdges() {
-        let screens = NSScreen.screens
-        cachedScreenHorizontalEdges = screens.map { ($0.frame.minX, $0.frame.maxX) }
+    public static func horizontalEdges(from displays: [DisplayDescriptor]) -> [(minX: CGFloat, maxX: CGFloat)] {
+        displays.map { ($0.visibleFrame.minX, $0.visibleFrame.maxX) }
     }
 
-    /// Test hooks to mock screen visible frame and mouse location in headless unit tests
+    public static func updateCachedScreenEdges() {
+        cachedScreenHorizontalEdges = horizontalEdges(from: DisplaySelector.descriptors(for: NSScreen.screens))
+    }
+
+    /// Test hooks to mock screen visible frame, multi-display topology, key-window focus, and mouse location in headless unit tests.
     public var customTargetVisibleRect: CGRect?
     public var customCurrentMouseLocation: NSPoint?
+    public var customDisplays: [DisplayDescriptor]?
+    public var customHasKeyWindow: Bool?
 
     public static var isTestingEnvironment: Bool {
         NSClassFromString("XCTest") != nil ||
@@ -212,6 +210,11 @@ public final class EdgeMouseMonitor {
         candidateHoverStartTime = nil
     }
 
+    internal func resetEdgeStateIfBound(to coordinator: ScreenEdgeCoordinator) {
+        guard self.coordinator === coordinator else { return }
+        resetEdgeState()
+    }
+
     public func start() {
         guard !Self.isTestingEnvironment else {
             isRunning = true
@@ -250,21 +253,17 @@ public final class EdgeMouseMonitor {
             }
             return event
         }
-        globalKeyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self = self else { return }
-            if event.keyCode == 53 {
-                Task { @MainActor [weak self] in
-                    _ = self?.handleEscapeKey()
-                }
-            }
-        }
         updateEventTapState()
     }
 
-    /// Handles Escape (`keyCode == 53`) across both local and global key monitors.
+    /// Handles Escape (`keyCode == 53`) only when a Purah window or panel is key (`NSApp.keyWindow != nil`),
+    /// so Escape is never stolen from Vim, Xcode, or other focused applications.
     /// Priority: open context menu -> Live Rail Sculptor Mode -> active/pending drawer.
     @discardableResult
-    public func handleEscapeKey() -> Bool {
+    public func handleEscapeKey(hasKeyWindow: Bool? = nil) -> Bool {
+        let isPurahKey = hasKeyWindow ?? customHasKeyWindow ?? (NSApp?.keyWindow != nil)
+        guard isPurahKey else { return false }
+
         if store.activeContextMenuScreenFrame != nil {
             store.onDismissContextMenu?()
             return true
@@ -278,7 +277,7 @@ public final class EdgeMouseMonitor {
             || store.isPendingDrawerActivation(on: .left)
             || store.isPendingDrawerActivation(on: .right)
         if hasActiveOrPendingDrawer {
-            let responderType = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
+            let responderType = NSApp?.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
             if !responderType.contains("Terminal") {
                 withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
                     store.dismissActiveDrawer()
@@ -337,11 +336,14 @@ public final class EdgeMouseMonitor {
         let currentWindowY = visibleRect.maxY - point.y
 
         for edge in [MountEdge.left, .right] {
-            let withinBand = isWithinVerticalBounds && ((edge == .left)
-                ? point.x <= visibleRect.minX + bandWidth
-                : point.x >= visibleRect.maxX - bandWidth)
+            let withinBand = RailSpatialEngine.isPointInEdgeTriggerStrip(
+                point,
+                visibleRect: visibleRect,
+                edge: edge,
+                triggerWidth: bandWidth
+            )
             let insideCard = isWithinVerticalBounds
-                && isPointInsideAnyDrawerCard(point: point, visibleRect: visibleRect, edge: edge)
+                && isPointInsideInteractiveRegion(point: point, visibleRect: visibleRect, edge: edge)
             guard withinBand || insideCard else {
                 dragBandDwellStarts[edge] = nil
                 continue
@@ -546,10 +548,6 @@ public final class EdgeMouseMonitor {
             NSEvent.removeMonitor(monitor)
             keyDownMonitor = nil
         }
-        if let monitor = globalKeyDownMonitor {
-            NSEvent.removeMonitor(monitor)
-            globalKeyDownMonitor = nil
-        }
     }
 
     /// An open menu belongs to the card that spawned it, even though its
@@ -607,7 +605,6 @@ public final class EdgeMouseMonitor {
             globalMonitor: globalMonitor,
             localMonitor: localMonitor,
             keyDownMonitor: keyDownMonitor,
-            globalKeyDownMonitor: globalKeyDownMonitor,
             observers: menuTrackingObservers,
             tasks: [
                 leftExitGraceTask,
@@ -759,15 +756,44 @@ public final class EdgeMouseMonitor {
         guard isInVerticalBounds else { return }
 
         let triggerW = effectiveEdgeTriggerWidth
-        let isAtLeftEdge = (mousePoint.x <= (visibleRect.minX + triggerW))
-        let isAtRightEdge = (mousePoint.x >= (visibleRect.maxX - triggerW))
-        guard isAtLeftEdge || isAtRightEdge else { return }
+        let isAtLeftEdge = RailSpatialEngine.isPointInEdgeTriggerStrip(
+            mousePoint,
+            visibleRect: visibleRect,
+            edge: .left,
+            triggerWidth: triggerW
+        )
+        let isAtRightEdge = RailSpatialEngine.isPointInEdgeTriggerStrip(
+            mousePoint,
+            visibleRect: visibleRect,
+            edge: .right,
+            triggerWidth: triggerW
+        )
+        guard isAtLeftEdge || isAtRightEdge else {
+            wasAtAbsoluteBezel = false
+            bezelArrivalTime = nil
+            pushAccumulator.reset()
+            return
+        }
 
         let edge: MountEdge = isAtLeftEdge ? .left : .right
+
+        // Multi-monitor inter-screen seam suppression: seams never accumulate bezel push force.
+        if isPointOnSeam(edge: edge, screen: screen, point: mousePoint) {
+            wasAtAbsoluteBezel = false
+            bezelArrivalTime = nil
+            pushAccumulator.reset()
+            return
+        }
+
         let outwardDelta = (edge == .left) ? -rawDeltaX : rawDeltaX
 
-        // Accumulate raw motion deltas only when cursor rests against physical bezel (<= 1.5pt) and pushes outward
-        let isAtAbsoluteBezel = (edge == .left) ? (mousePoint.x <= visibleRect.minX + 1.5) : (mousePoint.x >= visibleRect.maxX - 1.5)
+        // Accumulate raw motion deltas only when cursor rests against physical visible bezel (<= 1.5pt) and pushes outward
+        let isAtAbsoluteBezel = RailSpatialEngine.isPointInEdgeTriggerStrip(
+            mousePoint,
+            visibleRect: visibleRect,
+            edge: edge,
+            triggerWidth: 1.5
+        )
         guard isAtAbsoluteBezel else {
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
@@ -898,10 +924,19 @@ public final class EdgeMouseMonitor {
         let screen = coordinator?.targetScreen(for: point) ?? NSScreen.main ?? NSScreen.screens.first
         let visibleRect = customTargetVisibleRect ?? screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-        let isInVerticalBounds = (point.y >= visibleRect.minY && point.y <= visibleRect.maxY)
-        let nearEdge: MountEdge? = isInVerticalBounds
-            ? ((point.x <= visibleRect.minX + 70.0) ? .left : ((point.x >= visibleRect.maxX - 70.0) ? .right : nil))
-            : nil
+        let nearEdge: MountEdge? = RailSpatialEngine.isPointInEdgeTriggerStrip(
+            point,
+            visibleRect: visibleRect,
+            edge: .left,
+            triggerWidth: 70.0
+        ) ? .left : (
+            RailSpatialEngine.isPointInEdgeTriggerStrip(
+                point,
+                visibleRect: visibleRect,
+                edge: .right,
+                triggerWidth: 70.0
+            ) ? .right : nil
+        )
         var portalEdge: MountEdge?
         var isNearTop = false
         var isNearBottom = false
@@ -938,38 +973,25 @@ public final class EdgeMouseMonitor {
         }
 
         let triggerW = effectiveEdgeTriggerWidth
-        let isAtLeftEdge = isInVerticalBounds && (point.x <= (visibleRect.minX + triggerW))
-        let isAtRightEdge = isInVerticalBounds && (point.x >= (visibleRect.maxX - triggerW))
+        let isAtLeftEdge = RailSpatialEngine.isPointInEdgeTriggerStrip(
+            point,
+            visibleRect: visibleRect,
+            edge: .left,
+            triggerWidth: triggerW
+        )
+        let isAtRightEdge = RailSpatialEngine.isPointInEdgeTriggerStrip(
+            point,
+            visibleRect: visibleRect,
+            edge: .right,
+            triggerWidth: triggerW
+        )
 
-        // Check 2D bounding boxes for drawers on left and right independently
-        let isInsideLeftDrawer = isPointInsideAnyDrawerCard(point: point, visibleRect: visibleRect, edge: .left)
-        let isInsideRightDrawer = isPointInsideAnyDrawerCard(point: point, visibleRect: visibleRect, edge: .right)
+        // Check unified 2D interactive regions (cards, pending activation, dropdown, preview, context menu)
+        let isInsideLeftInteractive = isPointInsideInteractiveRegion(point: point, visibleRect: visibleRect, edge: .left)
+        let isInsideRightInteractive = isPointInsideInteractiveRegion(point: point, visibleRect: visibleRect, edge: .right)
 
         let isPendingLeft = store.isPendingDrawerActivation(on: .left)
         let isPendingRight = store.isPendingDrawerActivation(on: .right)
-        let maxCanvasW = Double(AmbientRailWindow.maxCanvasWidth)
-
-        let isInsidePendingLeft: Bool = {
-            guard isPendingLeft, isInVerticalBounds,
-                  let pendingFrame = store.pendingActivationCardFrame(
-                    for: .left,
-                    totalHeight: Double(visibleRect.height),
-                    windowWidth: maxCanvasW
-                  ) else { return false }
-            let winPoint = NSPoint(x: point.x - visibleRect.minX, y: point.y - visibleRect.minY)
-            return pendingFrame.contains(winPoint)
-        }()
-        let isInsidePendingRight: Bool = {
-            guard isPendingRight, isInVerticalBounds,
-                  let pendingFrame = store.pendingActivationCardFrame(
-                    for: .right,
-                    totalHeight: Double(visibleRect.height),
-                    windowWidth: maxCanvasW
-                  ) else { return false }
-            let windowMinX = visibleRect.maxX - CGFloat(maxCanvasW)
-            let winPoint = NSPoint(x: point.x - windowMinX, y: point.y - visibleRect.minY)
-            return pendingFrame.contains(winPoint)
-        }()
 
         let isDraggingFromDrawer = store.isDraggingFromDrawer
         let activeEdge = store.activePod?.edge
@@ -977,8 +999,8 @@ public final class EdgeMouseMonitor {
         let isDraggingActiveLeft = isDraggingFromDrawer && (activeEdge == .left || (activeEdge == nil && store.hasPinnedItem(on: .left)) || activeEdge == nil)
         let isDraggingActiveRight = isDraggingFromDrawer && (activeEdge == .right || (activeEdge == nil && store.hasPinnedItem(on: .right)) || activeEdge == nil)
 
-        let shouldBeInteractiveLeft = isAtLeftEdge || isInsideLeftDrawer || isInsidePendingLeft || isDraggingActiveLeft
-        let shouldBeInteractiveRight = isAtRightEdge || isInsideRightDrawer || isInsidePendingRight || isDraggingActiveRight
+        let shouldBeInteractiveLeft = isAtLeftEdge || isInsideLeftInteractive || isDraggingActiveLeft
+        let shouldBeInteractiveRight = isAtRightEdge || isInsideRightInteractive || isDraggingActiveRight
 
         let activeIdLeft = store.activeDrawerItemId ?? store.activeDrawerPodId
         let isLeftActiveUnpinned = ((store.activePod?.edge == .left) && (activeIdLeft != nil && !store.isItemPinned(id: activeIdLeft!))) || isPendingLeft
@@ -1114,7 +1136,7 @@ public final class EdgeMouseMonitor {
             cancelPortalHover()
         }
 
-        let isSeam = (screen != nil) ? Self.isSeam(edge: edge, on: screen!, point: point) : false
+        let isSeam = isPointOnSeam(edge: edge, screen: screen, point: point)
         // Multi-monitor inter-screen seam suppression: pass-through swipes across monitors (>220 px/s) are ignored
         if isSeam && speed >= 220.0 {
             cancelInitialDwell()
@@ -1186,7 +1208,12 @@ public final class EdgeMouseMonitor {
         }
 
         let hoverDuration = now.timeIntervalSince(candidateHoverStartTime ?? now)
-        let isAtAbsoluteBezel = (edge == .left) ? (point.x <= visibleRect.minX + 1.5) : (point.x >= visibleRect.maxX - 1.5)
+        let isAtAbsoluteBezel = RailSpatialEngine.isPointInEdgeTriggerStrip(
+            point,
+            visibleRect: visibleRect,
+            edge: edge,
+            triggerWidth: 1.5
+        )
 
         // 1. Calculate Edge Push Force (Barrier / Input Leap model)
         // Core rules:
@@ -1323,9 +1350,13 @@ public final class EdgeMouseMonitor {
                         let curVisibleRect = self.customTargetVisibleRect ?? curScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
                         let triggerW = self.effectiveEdgeTriggerWidth
-                        let atLeft = currentPoint.x <= (curVisibleRect.minX + triggerW)
-                        let atRight = currentPoint.x >= (curVisibleRect.maxX - triggerW)
-                        guard (edge == .left && atLeft) || (edge == .right && atRight) else {
+                        let atTargetEdge = RailSpatialEngine.isPointInEdgeTriggerStrip(
+                            currentPoint,
+                            visibleRect: curVisibleRect,
+                            edge: edge,
+                            triggerWidth: triggerW
+                        )
+                        guard atTargetEdge else {
                             self.cancelInitialDwell()
                             return
                         }
@@ -1432,50 +1463,58 @@ public final class EdgeMouseMonitor {
         }
     }
 
-    private func isPointInsideAnyDrawerCard(point: NSPoint, visibleRect: CGRect, edge: MountEdge) -> Bool {
+    private func isPointInsideInteractiveRegion(point: NSPoint, visibleRect: CGRect, edge: MountEdge) -> Bool {
         guard !store.isRailsFrozen else { return false }
-        // Fast-path 1: If no drawer is active and no items are pinned on this edge, return false instantly without computing frames!
+        // Fast-path 1: If no drawer is active, pinned, or pending on this edge, return false instantly without computing frames.
         let hasActive = (store.activePod?.edge == edge) && (store.activeDrawerPodId != nil || store.activeDrawerItemId != nil)
         let hasPinned = store.hasPinnedItem(on: edge)
-        guard hasActive || hasPinned else { return false }
+        let hasPending = store.isPendingDrawerActivation(on: edge)
+        guard hasActive || hasPinned || hasPending else { return false }
 
-        if let previewFrame = store.activePreviewScreenFrame, previewFrame.contains(point) {
-            return true
-        }
-        if let dropdownFrame = store.activeDropdownScreenFrame, dropdownFrame.contains(point) {
-            return true
-        }
-        if let menuFrame = store.activeContextMenuScreenFrame, menuFrame.contains(point) {
-            return true
-        }
-
-        // This path is only reached after a drawer is active or pinned above.
+        // This path is only reached after a drawer is active, pinned, or pending above.
         // Either state expands the canvas to maxCanvasWidth before interaction;
         // the docked alert canvas is wider than compact but still entirely
         // click-through, so it never participates in drawer hit testing.
         let windowW = Double(AmbientRailWindow.maxCanvasWidth)
+        let windowMinX = (edge == .right) ? (visibleRect.maxX - CGFloat(windowW)) : visibleRect.minX
+        let winPoint = CGPoint(x: point.x - windowMinX, y: point.y - visibleRect.minY)
 
-        // Fast-path 2: Trivial horizontal rejection - if point is outside the maximum canvas boundary, return false instantly!
-        if edge == .left && point.x > (visibleRect.minX + windowW) {
-            return false
-        }
-        if edge == .right && point.x < (visibleRect.maxX - windowW) {
-            return false
-        }
-
-        // Fast-path 3: Trivial vertical rejection - if point is outside visible rect with margin, return false instantly!
-        if point.y < (visibleRect.minY - 20.0) || point.y > (visibleRect.maxY + 20.0) {
-            return false
-        }
+        let withinCanvasFastPath: Bool = {
+            if edge == .left && point.x > (visibleRect.minX + CGFloat(windowW)) { return false }
+            if edge == .right && point.x < (visibleRect.maxX - CGFloat(windowW)) { return false }
+            if point.y < (visibleRect.minY - 20.0) || point.y > (visibleRect.maxY + 20.0) { return false }
+            return true
+        }()
 
         let totalH = Double(visibleRect.height)
-        let windowMinX = (edge == .right) ? (visibleRect.maxX - windowW) : visibleRect.minX
-        let winX = point.x - windowMinX
-        let winY = point.y - visibleRect.minY // AppKit coordinate inside window
-        let winPoint = NSPoint(x: winX, y: winY)
+        let cardFrames: [CGRect] = (withinCanvasFastPath && (hasActive || hasPinned))
+            ? store.activeDrawerCardFrames(for: edge, totalHeight: totalH, windowWidth: windowW)
+            : []
+        let pendingCardFrame: CGRect? = (withinCanvasFastPath && hasPending && point.y >= visibleRect.minY && point.y <= visibleRect.maxY)
+            ? store.pendingActivationCardFrame(for: edge, totalHeight: totalH, windowWidth: windowW)
+            : nil
 
-        let cardFrames = store.activeDrawerCardFrames(for: edge, totalHeight: totalH, windowWidth: windowW)
-        return cardFrames.contains(where: { $0.contains(winPoint) })
+        return RailSpatialEngine.containsInteractivePoint(
+            winPoint,
+            cardFrames: cardFrames,
+            pendingCardFrame: pendingCardFrame,
+            dropdownFrame: store.activeDropdownScreenFrame?.offsetBy(dx: -windowMinX, dy: -visibleRect.minY),
+            previewFrame: store.activePreviewScreenFrame?.offsetBy(dx: -windowMinX, dy: -visibleRect.minY),
+            contextMenuFrame: store.activeContextMenuScreenFrame?.offsetBy(dx: -windowMinX, dy: -visibleRect.minY)
+        )
+    }
+
+    private func isPointOnSeam(edge: MountEdge, screen: NSScreen?, point: NSPoint) -> Bool {
+        if let customDisplays {
+            guard let current = DisplaySelector.selectDisplay(
+                from: customDisplays,
+                mode: store.displayTargetMode,
+                cursorPoint: point
+            ) else { return false }
+            return Self.isSeam(edge: edge, on: current, among: customDisplays, point: point)
+        }
+        guard let screen else { return false }
+        return Self.isSeam(edge: edge, on: screen, point: point)
     }
 
     public enum SeamToleranceConstants {
@@ -1483,13 +1522,17 @@ public final class EdgeMouseMonitor {
         public static let viewportOverlapMargin: CGFloat = 15.0
     }
 
-    /// Determines whether edge is an adjacent inter-screen seam in multi-display setups
-    public static func isSeam(edge: MountEdge, on screen: NSScreen, point: NSPoint) -> Bool {
-        let screens = NSScreen.screens
-        guard screens.count > 1 else { return false }
-        let currentFrame = screen.frame
+    /// Pure seam evaluator using `DisplayDescriptor`s for deterministic multi-display unit tests.
+    public static func isSeam(
+        edge: MountEdge,
+        on display: DisplayDescriptor,
+        among displays: [DisplayDescriptor],
+        point: NSPoint
+    ) -> Bool {
+        guard displays.count > 1 else { return false }
+        let currentFrame = display.frame
 
-        for other in screens where other != screen {
+        for other in displays where other.displayID != display.displayID || other.frame != display.frame {
             let otherFrame = other.frame
             // Check vertical viewport overlap
             guard point.y >= otherFrame.minY - SeamToleranceConstants.viewportOverlapMargin &&
@@ -1508,5 +1551,17 @@ public final class EdgeMouseMonitor {
             }
         }
         return false
+    }
+
+    /// Determines whether edge is an adjacent inter-screen seam in multi-display setups
+    public static func isSeam(edge: MountEdge, on screen: NSScreen, point: NSPoint) -> Bool {
+        let screens = NSScreen.screens
+        guard screens.count > 1 else { return false }
+        return isSeam(
+            edge: edge,
+            on: DisplaySelector.descriptor(for: screen),
+            among: DisplaySelector.descriptors(for: screens),
+            point: point
+        )
     }
 }

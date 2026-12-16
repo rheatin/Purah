@@ -41,9 +41,15 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         var pageCount: Int = 0
         var isBreathingActive: Bool = false
         var currentRailPage: Int = 0
+        var isPendingActivation: Bool = false
         var activeDropdownScreenFrame: CGRect? = nil
+        var activePreviewScreenFrame: CGRect? = nil
+        var activeContextMenuScreenFrame: CGRect? = nil
         var cachedCardFrames: [CGRect] = []
+        var cachedPendingCardFrame: CGRect? = nil
         var cachedDropdownWindowFrame: CGRect? = nil
+        var cachedPreviewWindowFrame: CGRect? = nil
+        var cachedContextMenuWindowFrame: CGRect? = nil
         var cachedLayoutItems: [ResolvedPodLayoutItem] = []
         var timestamp: TimeInterval = 0
     }
@@ -206,7 +212,10 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         let pinned = store.pinnedDrawerItemIds
         let isBreathing = store.isDynamicBreathingEnabled
         let page = store.currentRailPage(for: edge)
+        let isPending = store.isPendingDrawerActivation(on: edge)
         let dropdownScreenFrame = store.activeDropdownScreenFrame
+        let previewScreenFrame = store.activePreviewScreenFrame
+        let contextMenuScreenFrame = store.activeContextMenuScreenFrame
         let totalH = Double(bounds.height)
         let revision = store.layoutRevision
 
@@ -222,7 +231,10 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             || cache.activeDrawerItemId != activeItemId
             || cache.activeDrawerPodId != activePodId
             || cache.pinnedItemIds != pinned
+            || cache.isPendingActivation != isPending
             || cache.activeDropdownScreenFrame != dropdownScreenFrame
+            || cache.activePreviewScreenFrame != previewScreenFrame
+            || cache.activeContextMenuScreenFrame != contextMenuScreenFrame
 
         // If bounds and active/pinned state are unchanged, throttle layout re-evaluation to 35ms (approx 30Hz)
         if !geometryChanged, !interactionChanged, (now - cache.timestamp) < 0.035 {
@@ -238,8 +250,17 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
 
         let windowW = Double(bounds.width)
         let frames = store.activeDrawerCardFrames(for: edge, totalHeight: totalH, windowWidth: windowW)
+        let pendingFrame = isPending
+            ? store.pendingActivationCardFrame(for: edge, totalHeight: totalH, windowWidth: windowW)
+            : nil
         let layout = store.resolvedPhysicalLayout(for: edge, totalHeight: totalH)
         let dropdownWindowFrame = dropdownScreenFrame.flatMap { screenFrame in
+            window?.convertFromScreen(screenFrame)
+        }
+        let previewWindowFrame = previewScreenFrame.flatMap { screenFrame in
+            window?.convertFromScreen(screenFrame)
+        }
+        let contextMenuWindowFrame = contextMenuScreenFrame.flatMap { screenFrame in
             window?.convertFromScreen(screenFrame)
         }
 
@@ -254,9 +275,15 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
             pageCount: pageCount,
             isBreathingActive: airIsBreathing,
             currentRailPage: page,
+            isPendingActivation: isPending,
             activeDropdownScreenFrame: dropdownScreenFrame,
+            activePreviewScreenFrame: previewScreenFrame,
+            activeContextMenuScreenFrame: contextMenuScreenFrame,
             cachedCardFrames: frames,
+            cachedPendingCardFrame: pendingFrame,
             cachedDropdownWindowFrame: dropdownWindowFrame,
+            cachedPreviewWindowFrame: previewWindowFrame,
+            cachedContextMenuWindowFrame: contextMenuWindowFrame,
             cachedLayoutItems: layout,
             timestamp: now
         )
@@ -265,8 +292,14 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
     public func isPointInInteractiveDrawer(_ point: NSPoint) -> Bool {
         guard !store.isRailsFrozen else { return false }
         updateCacheIfNeeded()
-        return cache.cachedCardFrames.contains(where: { $0.contains(point) })
-            || cache.cachedDropdownWindowFrame?.contains(point) == true
+        return RailSpatialEngine.containsInteractivePoint(
+            point,
+            cardFrames: cache.cachedCardFrames,
+            pendingCardFrame: cache.cachedPendingCardFrame,
+            dropdownFrame: cache.cachedDropdownWindowFrame,
+            previewFrame: cache.cachedPreviewWindowFrame,
+            contextMenuFrame: cache.cachedContextMenuWindowFrame
+        )
     }
 
     public override func scrollWheel(with event: NSEvent) {
@@ -337,11 +370,14 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         if RailSpatialEngine.isPointInsideSculptorStrip(point, bounds: bounds, edge: edge) {
             return true
         }
-        if store.activeDropdownScreenFrame != nil {
+        if store.activeDropdownScreenFrame != nil || store.activeContextMenuScreenFrame != nil {
             updateCacheIfNeeded()
-            if cache.cachedDropdownWindowFrame?.contains(point) == true {
-                return true
-            }
+            return RailSpatialEngine.containsInteractivePoint(
+                point,
+                cardFrames: [],
+                dropdownFrame: cache.cachedDropdownWindowFrame,
+                contextMenuFrame: cache.cachedContextMenuWindowFrame
+            )
         }
         return false
     }
@@ -396,7 +432,7 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
         guard !isLeftButtonHeld else { return }
 
         let mouseLoc = NSEvent.mouseLocation
-        if let win = self.window, win.frame.contains(mouseLoc) {
+        if let win = self.window {
             let winPoint = win.convertPoint(fromScreen: mouseLoc)
             if isSculptStripMode {
                 if isPointInSculptInteractiveRegion(winPoint) {
@@ -404,7 +440,8 @@ public final class PassThroughHostingView<Content: View>: NSHostingView<Content>
                 }
             } else {
                 let barW: CGFloat = max(CGFloat(store.railBarWidth), 4.0)
-                let isOnRail = (edge == .right) ? (winPoint.x >= bounds.maxX - barW) : (winPoint.x <= bounds.minX + barW)
+                let isOnRail = win.frame.contains(mouseLoc)
+                    && ((edge == .right) ? (winPoint.x >= bounds.maxX - barW) : (winPoint.x <= bounds.minX + barW))
                 if isOnRail || isPointInInteractiveDrawer(winPoint) {
                     return
                 }

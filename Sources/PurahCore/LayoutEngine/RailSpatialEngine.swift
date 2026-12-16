@@ -41,6 +41,57 @@ public enum RailSpatialEngine {
         return point.x <= bounds.minX + sculptorStripWidth
     }
 
+    /// Single-owner interactive hit-region evaluator shared by `EdgeMouseMonitor`
+    /// and `PassThroughHostingView`.
+    ///
+    /// All rectangles must be expressed in the same coordinate space as `point`
+    /// (typically AppKit window coordinates). Evaluates floating overlays
+    /// (hover preview sidecar, inline dropdown, themed context menu), in-flight
+    /// Frame-0 pending drawer activations, and active/pinned drawer card bounds.
+    public static func containsInteractivePoint(
+        _ point: CGPoint,
+        cardFrames: [CGRect],
+        pendingCardFrame: CGRect? = nil,
+        dropdownFrame: CGRect? = nil,
+        previewFrame: CGRect? = nil,
+        contextMenuFrame: CGRect? = nil
+    ) -> Bool {
+        if let previewFrame, previewFrame.contains(point) {
+            return true
+        }
+        if let dropdownFrame, dropdownFrame.contains(point) {
+            return true
+        }
+        if let contextMenuFrame, contextMenuFrame.contains(point) {
+            return true
+        }
+        if let pendingCardFrame, pendingCardFrame.contains(point) {
+            return true
+        }
+        return cardFrames.contains(where: { $0.contains(point) })
+    }
+
+    /// Strictly bounds an edge trigger strip inside `visibleRect` so a Left or Right
+    /// macOS Dock strip (`frame.minX ..< visibleRect.minX` or `visibleRect.maxX ..< frame.maxX`)
+    /// or Stage Manager gutter never falsely triggers Purah's rail or bezel push force.
+    public static func isPointInEdgeTriggerStrip(
+        _ point: CGPoint,
+        visibleRect: CGRect,
+        edge: MountEdge,
+        triggerWidth: CGFloat
+    ) -> Bool {
+        guard point.y >= visibleRect.minY && point.y <= visibleRect.maxY else {
+            return false
+        }
+        let width = max(triggerWidth, 0.0)
+        switch edge {
+        case .left:
+            return point.x >= visibleRect.minX && point.x <= (visibleRect.minX + width)
+        case .right:
+            return point.x >= (visibleRect.maxX - width) && point.x <= visibleRect.maxX
+        }
+    }
+
     public static func isPointOverPagePortal(
         _ point: CGPoint,
         bounds: CGRect,
