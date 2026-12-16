@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Minimal entitlements for the isolated PurahPluginHost helper process:
+	     only disable-library-validation so it can dlopen third-party plugin
+	     dylibs without inheriting Calendar, Microphone, AppleEvents, or
+	     com.rheatin.purah's SMC helper SecCode identity. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

@@ -116,13 +116,14 @@ BUILD_FLAGS=(
     --disable-sandbox
 )
 
-echo -e "${CYAN}📦 Compiling Swift modules (PurahCore, PurahUI, PurahApp, PurahSMCHelper)...${RESET}"
+echo -e "${CYAN}📦 Compiling Swift modules (PurahCore, PurahUI, PurahApp, PurahSMCHelper, PurahPluginHost)...${RESET}"
 swift build "${BUILD_FLAGS[@]}"
 
 # 2. Locate built binary directory
 BIN_DIR=$(swift build -c "$CONFIGURATION" --disable-sandbox --show-bin-path)
 EXECUTABLE_PATH="${BIN_DIR}/Purah"
 HELPER_PATH="${BIN_DIR}/PurahSMCHelper"
+PLUGIN_HOST_PATH="${BIN_DIR}/PurahPluginHost"
 
 if [ ! -f "$EXECUTABLE_PATH" ]; then
     echo -e "${RED}Error: Executable not found at $EXECUTABLE_PATH${RESET}" >&2
@@ -130,6 +131,10 @@ if [ ! -f "$EXECUTABLE_PATH" ]; then
 fi
 if [ ! -f "$HELPER_PATH" ]; then
     echo -e "${RED}Error: Helper executable not found at $HELPER_PATH${RESET}" >&2
+    exit 1
+fi
+if [ ! -f "$PLUGIN_HOST_PATH" ]; then
+    echo -e "${RED}Error: Plugin host executable not found at $PLUGIN_HOST_PATH${RESET}" >&2
     exit 1
 fi
 
@@ -149,6 +154,7 @@ mkdir -p "$HELPER_TOOLS_DIR"
 mkdir -p "$LAUNCH_DAEMONS_DIR"
 
 cp -p "$EXECUTABLE_PATH" "${MACOS_DIR}/Purah"
+cp -p "$PLUGIN_HOST_PATH" "${MACOS_DIR}/PurahPluginHost"
 cp -p "$HELPER_PATH" "${HELPER_TOOLS_DIR}/PurahSMCHelper"
 
 HELPER_PLIST="Sources/PurahApp/Resources/com.rheatin.purah.smc-helper.plist"
@@ -175,6 +181,7 @@ if [ "$CONFIGURATION" = "release" ]; then
     else
         echo -e "${YELLOW}⚠️  strip failed; shipping an unstripped binary${RESET}"
     fi
+    strip -x "${MACOS_DIR}/PurahPluginHost" 2>/dev/null || true
     strip -x "${HELPER_TOOLS_DIR}/PurahSMCHelper" 2>/dev/null || true
 fi
 
@@ -271,6 +278,17 @@ find "${RESOURCES_DIR}" -name "*.bundle" -type d -exec \
 if [ -f "${HELPER_TOOLS_DIR}/PurahSMCHelper" ]; then
     codesign --force ${HARDENED_ARGS[@]+"${HARDENED_ARGS[@]}"} \
         --sign "$SIGNING_IDENTITY" "${HELPER_TOOLS_DIR}/PurahSMCHelper"
+fi
+
+if [ -f "${MACOS_DIR}/PurahPluginHost" ]; then
+    PLUGIN_HOST_ENTITLEMENTS="${REPO_ROOT}/Sources/PurahPluginHost/PurahPluginHost.entitlements"
+    PLUGIN_HOST_ENT_ARGS=()
+    if [ "$SIGNING_IDENTITY" != "-" ] && [ -f "$PLUGIN_HOST_ENTITLEMENTS" ]; then
+        PLUGIN_HOST_ENT_ARGS=(--entitlements "$PLUGIN_HOST_ENTITLEMENTS")
+    fi
+    codesign --force ${HARDENED_ARGS[@]+"${HARDENED_ARGS[@]}"} ${PLUGIN_HOST_ENT_ARGS[@]+"${PLUGIN_HOST_ENT_ARGS[@]}"} \
+        --identifier "com.rheatin.purah.plugin-host" \
+        --sign "$SIGNING_IDENTITY" "${MACOS_DIR}/PurahPluginHost"
 fi
 
 # Sign the overall .app bundle. `--deep` is avoided here on purpose: it re-signs

@@ -363,6 +363,18 @@ if [ -n "$SIGN_IDENTITY" ]; then
             --sign "$SIGN_IDENTITY" "$APP_PATH/Contents/Library/HelperTools/PurahSMCHelper"
     fi
 
+    if [ -f "$APP_PATH/Contents/MacOS/PurahPluginHost" ]; then
+        PLUGIN_HOST_ENTITLEMENTS="$REPO_ROOT/Sources/PurahPluginHost/PurahPluginHost.entitlements"
+        PLUGIN_HOST_ENT_ARGS=()
+        if [ -f "$PLUGIN_HOST_ENTITLEMENTS" ]; then
+            PLUGIN_HOST_ENT_ARGS=(--entitlements "$PLUGIN_HOST_ENTITLEMENTS")
+        fi
+        codesign --force "$TIMESTAMP_FLAG" --options runtime \
+            ${PLUGIN_HOST_ENT_ARGS[@]+"${PLUGIN_HOST_ENT_ARGS[@]}"} \
+            --identifier "com.rheatin.purah.plugin-host" \
+            --sign "$SIGN_IDENTITY" "$APP_PATH/Contents/MacOS/PurahPluginHost"
+    fi
+
     codesign --force "$TIMESTAMP_FLAG" --options runtime \
         "${ENTITLEMENTS_ARGS[@]}" \
         --sign "$SIGN_IDENTITY" \

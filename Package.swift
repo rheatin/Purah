@@ -74,6 +74,7 @@ let package = Package(
         .executableTarget(
             name: "PurahPluginHost",
             dependencies: ["PurahPluginHostProtocol"],
+            exclude: ["PurahPluginHost.entitlements"],
             swiftSettings: firstPartyStrictness
         ),
         .executableTarget(

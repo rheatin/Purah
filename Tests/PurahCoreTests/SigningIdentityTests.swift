@@ -116,6 +116,28 @@ struct SigningIdentityTests {
         }
     }
 
+    @Test("Both build and release scripts sign PurahPluginHost with its entitlements and identifier")
+    func testBuildAndReleaseSignPluginHost() throws {
+        for script in ["build.sh", "release.sh"] {
+            let text = try String(
+                contentsOf: Self.repoRoot.appendingPathComponent(script),
+                encoding: .utf8
+            )
+            #expect(
+                text.contains("PurahPluginHost"),
+                "\(script) must sign the embedded PurahPluginHost helper"
+            )
+            #expect(
+                text.contains("PurahPluginHost.entitlements"),
+                "\(script) must apply PurahPluginHost.entitlements when signing PurahPluginHost"
+            )
+            #expect(
+                text.contains("com.rheatin.purah.plugin-host"),
+                "\(script) must sign PurahPluginHost with identifier com.rheatin.purah.plugin-host"
+            )
+        }
+    }
+
     @Test("The installer verifies certificate continuity before swapping bundles")
     func testInstallerChecksCertificateContinuity() throws {
         let script = UpdateInstallScript.source(markerPath: "/tmp/purah-test-marker")
