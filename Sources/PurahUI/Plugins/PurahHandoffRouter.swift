@@ -26,6 +26,18 @@ public struct PurahResolvedHandoffDestination: Identifiable, Equatable, Sendable
     }
 }
 
+/// Short, scannable intent badge shown next to a rail bar ONLY while dragging
+/// compatible content over it.
+public struct PurahRailDragIntentBadge: Equatable, Sendable {
+    public let title: String
+    public let systemImage: String
+
+    public init(title: String, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+}
+
 /// Host router for cross-pod data handoff across built-in Swift pods, C-ABI `.dylib`
 /// plugins, and sandboxed JavaScript plugins.
 ///
@@ -170,6 +182,59 @@ public enum PurahHandoffRouter {
     }
 
     // MARK: - Edge Rail Drop Bridging
+
+    /// Resolves the concise drag-over intent badge for a rail bar when dragging
+    /// content over `plugin`. Returns `nil` when the pod accepts no drops.
+    public static func dragIntentBadge(for plugin: any PurahPodPlugin) -> PurahRailDragIntentBadge? {
+        let targets = plugin.handoffTargets
+        guard !targets.isEmpty || !plugin.supportedDropTypes.isEmpty else { return nil }
+
+        switch plugin.manifest.id {
+        case "ai":
+            return PurahRailDragIntentBadge(
+                title: "handoff.target.ask_ai".localized,
+                systemImage: "sparkles"
+            )
+        case "notes":
+            return PurahRailDragIntentBadge(
+                title: "handoff.target.new_note".localized,
+                systemImage: "note.text.badge.plus"
+            )
+        case "clipboard":
+            return PurahRailDragIntentBadge(
+                title: "handoff.badge.copy".localized,
+                systemImage: "doc.on.clipboard"
+            )
+        case "scripts":
+            return PurahRailDragIntentBadge(
+                title: "handoff.badge.save_script".localized,
+                systemImage: "terminal"
+            )
+        case "terminal":
+            return PurahRailDragIntentBadge(
+                title: "handoff.badge.run".localized,
+                systemImage: "apple.terminal"
+            )
+        case "todo", "todos":
+            return PurahRailDragIntentBadge(
+                title: "handoff.target.new_todo".localized,
+                systemImage: "checkmark.circle"
+            )
+        case "shelf", "dropshelf":
+            return PurahRailDragIntentBadge(
+                title: "handoff.badge.stash".localized,
+                systemImage: "tray.and.arrow.down"
+            )
+        default:
+            if let first = targets.first {
+                return PurahRailDragIntentBadge(title: first.title, systemImage: first.systemImage)
+            }
+            return PurahRailDragIntentBadge(
+                title: plugin.manifest.displayName,
+                systemImage: plugin.manifest.systemIcon
+            )
+        }
+    }
 
     /// Maps declared `PurahHandoffTarget` accepted kinds to AppKit/SwiftUI `UTType`s
     /// so any built-in or external plugin automatically supports edge rail-bar drops.

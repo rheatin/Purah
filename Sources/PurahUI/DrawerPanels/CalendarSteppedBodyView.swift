@@ -193,5 +193,23 @@ public struct CalendarSteppedBodyView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .purahContextMenu(store: store) {
+            let payload = CalendarPlugin.handoffPayload(for: event)
+            var entries: [PurahDropdownEntry] = [
+                .item(PurahDropdownItem(
+                    id: "calendar-stepped-open-\(event.id)",
+                    title: "calendar.action.openInCalendar".localized,
+                    systemImage: "calendar",
+                    showsCheckmark: false
+                ) {
+                    launchAppleCalendar(at: event.startTime)
+                })
+            ]
+            if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(.separator("calendar-stepped-handoff-\(event.id)"))
+                entries.append(sendTo)
+            }
+            return entries
+        }
     }
 }

@@ -115,6 +115,35 @@ public struct MusicPlugin: PurahPodPlugin {
         context.performHaptic(.alignment)
         state.togglePlayPause(store: context.store)
     }
+
+    /// Builds a clean Now Playing text handoff payload for sharing a track with
+    /// AI, Notes, Clipboard, or Todos.
+    public static func handoffPayload(for track: MusicTrackInfo) -> PurahHandoffPayload? {
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = normalizedSourceDisplayName(sourceApp: track.sourceApp, bundleId: track.sourceBundleId)
+
+        var lines: [String] = []
+        if !artist.isEmpty {
+            lines.append("\(title) — \(artist)")
+        } else {
+            lines.append(title)
+        }
+        if !album.isEmpty {
+            lines.append("Album: \(album)")
+        }
+        if !source.isEmpty && source != "Media Player" {
+            lines.append("Player: \(source)")
+        }
+        return PurahHandoffPayload(
+            kind: .text,
+            text: lines.joined(separator: "\n"),
+            title: title,
+            sourcePluginId: "music"
+        ).validated()
+    }
 }
 
 // MARK: - Calendar Plugin

@@ -151,6 +151,96 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         state.unmount(store: store)
     }
 
+    // MARK: - Cross-Pod Handoff Payloads
+
+    /// Builds a structured system telemetry summary suitable for AI diagnosis,
+    /// Notes logging, or Clipboard copy.
+    public static func systemSummaryPayload(metrics: HardwareVitalsInfo) -> PurahHandoffPayload {
+        let cpuPct = Int((metrics.cpuUsage * 100).rounded())
+        let gpuPct = Int((metrics.gpuUsage * 100).rounded())
+        let memPct = Int((metrics.memoryUsage * 100).rounded())
+        let diskUsedGB = max(metrics.diskTotalGB - metrics.diskFreeGB, 0)
+        let downMBs = metrics.networkDownSpeed / 1_048_576.0
+        let upMBs = metrics.networkUpSpeed / 1_048_576.0
+
+        var lines: [String] = []
+        let header = metrics.chipModelName.isEmpty ? "System Vitals Summary" : "System Vitals Summary (\(metrics.chipModelName))"
+        lines.append(header)
+        lines.append(String(format: "CPU: %d%% (Load %.2f / %.2f / %.2f)", cpuPct, metrics.loadAverage1m, metrics.loadAverage5m, metrics.loadAverage15m))
+        lines.append(String(format: "GPU: %d%%", gpuPct))
+        lines.append(String(format: "Memory: %d%% (%.1f / %.1f GB, pressure: %@)", memPct, metrics.memoryUsedGB, metrics.memoryTotalGB, metrics.memoryPressureLevel))
+        lines.append(String(format: "Disk: %.1f / %.1f GB used (%.1f GB free)", diskUsedGB, metrics.diskTotalGB, metrics.diskFreeGB))
+        lines.append(String(format: "Network: ↓ %.2f MB/s · ↑ %.2f MB/s", downMBs, upMBs))
+        if metrics.batteryIsPresent {
+            let chargingSuffix = metrics.isCharging ? "Charging" : metrics.powerSource
+            lines.append("Power: \(metrics.batteryLevel)% (\(chargingSuffix), \(String(format: "%.1f W", metrics.powerSystemWatts)))")
+        } else if metrics.powerSystemWatts > 0 {
+            lines.append(String(format: "Power: %.1f W (%@)", metrics.powerSystemWatts, metrics.powerSource))
+        }
+        if !metrics.thermalStateLabel.isEmpty {
+            lines.append("Thermal: \(metrics.thermalStateLabel)")
+        }
+        if !metrics.topProcesses.isEmpty {
+            lines.append("")
+            lines.append("Top Processes:")
+            for proc in metrics.topProcesses.prefix(5) {
+                lines.append(
+                    String(
+                        format: "- %@ (PID %d): CPU %.1f%%, RAM %.0f MB",
+                        proc.name,
+                        proc.id,
+                        proc.cpuPercent,
+                        proc.memoryMB
+                    )
+                )
+            }
+        }
+
+        return PurahHandoffPayload(
+            kind: .text,
+            text: lines.joined(separator: "\n"),
+            title: header,
+            sourcePluginId: "vitals"
+        )
+    }
+
+    /// Builds a structured process summary suitable for AI diagnosis, Notes,
+    /// Clipboard, or Terminal follow-up.
+    public static func processSummaryPayload(process: ProcessInfoItem) -> PurahHandoffPayload {
+        var lines: [String] = [
+            "\(process.name) (PID \(process.id))",
+            String(format: "CPU: %.1f%%", process.cpuPercent),
+            String(format: "Memory: %.1f MB (%.1f%%)", process.memoryMB, process.memoryPercent)
+        ]
+        if process.energyWatts > 0 {
+            lines.append(String(format: "Power: %.2f W", process.energyWatts))
+        }
+        if process.networkDownBytesPerSecond > 0 || process.networkUpBytesPerSecond > 0 {
+            lines.append(
+                String(
+                    format: "Network: ↓ %.1f KB/s · ↑ %.1f KB/s",
+                    process.networkDownBytesPerSecond / 1024.0,
+                    process.networkUpBytesPerSecond / 1024.0
+                )
+            )
+        }
+        if process.diskReadBytesPerSecond > 0 || process.diskWriteBytesPerSecond > 0 {
+            lines.append(
+                String(
+                    format: "Disk: R %.1f KB/s · W %.1f KB/s",
+                    process.diskReadBytesPerSecond / 1024.0,
+                    process.diskWriteBytesPerSecond / 1024.0
+                )
+            )
+        }
+        return PurahHandoffPayload(
+            kind: .text,
+            text: lines.joined(separator: "\n"),
+            title: "\(process.name) (PID \(process.id))",
+            sourcePluginId: "vitals"
+        )
+    }
+
     public func dynamicAccentColor(store: PurahWorkspaceStore?) -> Color? {
         let thresholds = store?._vitalsThresholds ?? state.thresholds
         return VitalsColorResolver.overallVitalsColor(

@@ -8,6 +8,7 @@ public struct AmbientRailStripView: View {
     public let store: PurahWorkspaceStore
     @State private var dropdownPanelFrames: [CGRect] = []
     @State private var hostWindowRef = AmbientRailStripWindowReference()
+    @State private var dropTargetedPodId: String? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
@@ -319,9 +320,31 @@ public struct AmbientRailStripView: View {
                 .onTapGesture {
                     plugin.onRailBarTap(subItemId: nil, context: barContext)
                 }
-                .modifier(PurahDropIngestionModifier(types: plugin.supportedDropTypes) { providers in
+                .modifier(PurahDropIngestionModifier(
+                    types: plugin.supportedDropTypes,
+                    isTargeted: Binding(
+                        get: { dropTargetedPodId == pod.id },
+                        set: { targeted in
+                            withAnimation(PurahMotionPolicy.hover) {
+                                if targeted {
+                                    dropTargetedPodId = pod.id
+                                } else if dropTargetedPodId == pod.id {
+                                    dropTargetedPodId = nil
+                                }
+                            }
+                        }
+                    )
+                ) { providers in
                     plugin.onDrop(providers: providers, context: drawerContext)
                 })
+
+            if !isActive,
+               dropTargetedPodId == pod.id,
+               let badge = PurahHandoffRouter.dragIntentBadge(for: plugin) {
+                PurahRailDropIntentBadgeView(badge: badge, accentColor: color, edge: edge)
+                    .padding(edge == .left ? .leading : .trailing, railWidth + 8)
+                    .frame(height: barSlotH, alignment: .center)
+            }
 
             if isActive {
                 pluginDrawerCard(plugin: plugin, pod: pod, context: drawerContext, totalHeight: drawerSlotH)
@@ -448,6 +471,7 @@ private struct PluginRailPodSlotView: View {
     let isBreathing: Bool
     let slotWidth: CGFloat
 
+    @State private var isDropTargeted: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
@@ -752,9 +776,27 @@ private struct PluginRailPodSlotView: View {
                 .onTapGesture {
                     plugin.onRailBarTap(subItemId: nil, context: barContext)
                 }
-                .modifier(PurahDropIngestionModifier(types: plugin.supportedDropTypes) { providers in
+                .modifier(PurahDropIngestionModifier(
+                    types: plugin.supportedDropTypes,
+                    isTargeted: Binding(
+                        get: { isDropTargeted },
+                        set: { targeted in
+                            withAnimation(PurahMotionPolicy.hover) {
+                                isDropTargeted = targeted
+                            }
+                        }
+                    )
+                ) { providers in
                     plugin.onDrop(providers: providers, context: drawerContext)
                 })
+
+            if !isActive,
+               isDropTargeted,
+               let badge = PurahHandoffRouter.dragIntentBadge(for: plugin) {
+                PurahRailDropIntentBadgeView(badge: badge, accentColor: color, edge: edge)
+                    .padding(edge == .left ? .leading : .trailing, railWidth + 8)
+                    .frame(height: barSlotH, alignment: .center)
+            }
 
             if isActive {
                 pluginDrawerCard(plugin: plugin, pod: pod, context: drawerContext, totalHeight: drawerSlotH)

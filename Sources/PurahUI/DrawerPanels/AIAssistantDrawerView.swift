@@ -28,6 +28,21 @@ public struct AIAssistantDrawerView: View {
         self.state = state
         self.store = store
     }
+
+    /// Builds a validated cross-pod handoff payload for an AI reply.
+    public static func replyHandoffPayload(
+        text: String,
+        roleTitle: String? = nil
+    ) -> PurahHandoffPayload? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return PurahHandoffPayload(
+            kind: .text,
+            text: trimmed,
+            title: roleTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? roleTitle : nil,
+            sourcePluginId: "ai"
+        ).validated()
+    }
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
@@ -274,6 +289,30 @@ public struct AIAssistantSteppedDrawerView: View {
                                     } else {
                                         copyRoleOutput()
                                     }
+                                }
+                                .purahContextMenu(store: context.store) {
+                                    var entries: [PurahDropdownEntry] = [
+                                        .item(PurahDropdownItem(
+                                            id: "ai-stepped-copy-\(role.id)",
+                                            title: "ai.action.copy".localized,
+                                            systemImage: "doc.on.doc",
+                                            showsCheckmark: false
+                                        ) {
+                                            copyRoleOutput()
+                                        })
+                                    ]
+                                    if let payload = AIAssistantDrawerView.replyHandoffPayload(
+                                        text: roleOutput,
+                                        roleTitle: role.title
+                                    ),
+                                       let sendTo = PurahHandoffRouter.sendToSubmenuEntry(
+                                        for: payload,
+                                        store: context.store
+                                       ) {
+                                        entries.append(.separator("ai-stepped-handoff-sep-\(role.id)"))
+                                        entries.append(sendTo)
+                                    }
+                                    return entries
                                 }
                         }
                     }

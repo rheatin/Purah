@@ -574,6 +574,12 @@ extension HardwareVitalsDrawerView {
             ))
         ]
 
+        let procPayload = HardwareVitalsPlugin.processSummaryPayload(process: proc)
+        if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: procPayload, store: store) {
+            entries.append(.separator("proc-handoff-\(proc.id)"))
+            entries.append(sendTo)
+        }
+
         if proc.id != 1 {
             entries.append(.separator("proc-signals-\(proc.id)"))
             entries.append(.item(PurahDropdownItem(

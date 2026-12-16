@@ -384,6 +384,9 @@ public struct CalendarDrawerView: View {
         )
         .liquidCardBackground(strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? tokens.warningAccent.opacity(0.85) : (isPast ? tokens.cardBorder.opacity(0.15) : podColor.opacity(isAlerting ? 1.0 : 0.8))))
         .opacity(isPast ? 0.55 : 1.0)
+        .purahContextMenu(store: store) {
+            calendarEventContextMenuEntries(for: event)
+        }
         .onAppear {
             if event.isOngoing || event.isImminent {
                 state.acknowledgeAlert(id: event.id)
@@ -727,6 +730,9 @@ public struct CalendarDrawerView: View {
                 .fill(urgencyColor.opacity(0.09))
         )
         .liquidCardBackground(strokeColor: urgencyColor.opacity(0.55))
+        .purahContextMenu(store: store) {
+            calendarEventContextMenuEntries(for: event)
+        }
     }
 
     /// First event that has not ended — the "now" boundary in this list.
@@ -964,11 +970,14 @@ public struct CalendarDrawerView: View {
         )
         .liquidCardBackground(strokeColor: isOngoing ? calColor.opacity(0.90) : (isImminent ? tokens.warningAccent.opacity(0.85) : (isPast ? tokens.cardBorder.opacity(0.15) : tokens.cardBorder.opacity(0.32))))
         .opacity(isPast ? 0.55 : 1.0)
-        .purahContextMenu(eventContextEntries(for: event), store: store)
+        .purahContextMenu(store: store) {
+            eventContextEntries(for: event)
+        }
     }
 
     private func eventContextEntries(for event: CalendarEventItem) -> [PurahDropdownEntry] {
-        [
+        let payload = CalendarPlugin.handoffPayload(for: event)
+        var entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "calendar-edit-\(event.id)",
                 title: "calendar.action.editEvent".localized,
@@ -983,7 +992,26 @@ public struct CalendarDrawerView: View {
                 showsCheckmark: false,
                 action: { openInSystemCalendar(event: event) }
             )),
-            .separator("calendar-delete-group-\(event.id)"),
+            .item(PurahDropdownItem(
+                id: "calendar-copy-\(event.id)",
+                title: "ai.action.copy".localized,
+                systemImage: "doc.on.doc",
+                showsCheckmark: false,
+                action: {
+                    if let text = payload.text {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                    }
+                }
+            ))
+        ]
+        if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+            entries.append(.separator("calendar-handoff-sep-\(event.id)"))
+            entries.append(sendTo)
+        }
+        entries.append(.separator("calendar-delete-group-\(event.id)"))
+        entries.append(
             .item(PurahDropdownItem(
                 id: "calendar-delete-\(event.id)",
                 title: "calendar.action.deleteEvent".localized,
@@ -999,7 +1027,8 @@ public struct CalendarDrawerView: View {
                     }
                 }
             ))
-        ]
+        )
+        return entries
     }
 
 }

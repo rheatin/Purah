@@ -764,6 +764,32 @@ public struct AIAssistantRoleWorkbenchView: View {
             centerOutputStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
+                .purahContextMenu(store: store) {
+                    guard let payload = AIAssistantDrawerView.replyHandoffPayload(
+                        text: latestResult,
+                        roleTitle: role.title
+                    ) else {
+                        return []
+                    }
+                    var entries: [PurahDropdownEntry] = [
+                        .item(PurahDropdownItem(
+                            id: "ai-reply-copy",
+                            title: "ai.action.copy".localized,
+                            systemImage: "doc.on.doc",
+                            showsCheckmark: false
+                        ) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(latestResult, forType: .string)
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                            store.onToast?("ai.stepped.copied".localized, "checkmark.circle.fill")
+                        })
+                    ]
+                    if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                        entries.append(.separator("ai-reply-handoff-sep"))
+                        entries.append(sendTo)
+                    }
+                    return entries
+                }
                 .overlay {
                     if state.isEditingSource || state.isRefiningOutput {
                         Color.black.opacity(0.001)

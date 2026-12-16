@@ -305,4 +305,76 @@ public final class ClipboardPluginState: Sendable {
     public func clearAll(keepPinned: Bool) {
         clearAll(keepFavorites: keepPinned)
     }
+
+    /// Ingests an explicit cross-pod handoff payload into Clipboard history and,
+    /// outside unit tests, writes it directly to the system pasteboard.
+    @discardableResult
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        writeToSystemPasteboard: Bool = !PurahWorkspaceStore.isTestingEnvironment
+    ) -> Bool {
+        guard let validated = payload.validated() else { return false }
+
+        let item: ClipboardItem?
+        switch validated.kind {
+        case .text:
+            if let text = validated.text, !text.isEmpty {
+                item = service.processColor(string: text) ?? ClipboardItem(type: .text(text))
+            } else {
+                item = nil
+            }
+        case .url:
+            if let raw = validated.url ?? validated.text, !raw.isEmpty {
+                item = ClipboardItem(type: .text(raw))
+            } else {
+                item = nil
+            }
+        case .color:
+            if let raw = validated.colorHex ?? validated.text, !raw.isEmpty {
+                item = service.processColor(string: raw) ?? ClipboardItem(type: .text(raw))
+            } else {
+                item = nil
+            }
+        case .image:
+            if let path = validated.filePaths?.first {
+                let fileURL = URL(fileURLWithPath: path)
+                if let data = try? Data(contentsOf: fileURL),
+                   let imageItem = service.processImageData(
+                    data,
+                    isPNG: fileURL.pathExtension.lowercased() == "png"
+                   ) {
+                    item = imageItem
+                } else {
+                    item = ClipboardItem(type: .text(path))
+                }
+            } else {
+                item = nil
+            }
+        case .file:
+            let paths = validated.filePaths ?? []
+            guard !paths.isEmpty else { return false }
+            if paths.count == 1,
+               let singlePath = paths.first {
+                let fileURL = URL(fileURLWithPath: singlePath)
+                let ext = fileURL.pathExtension.lowercased()
+                if SystemClipboardSyncService.copiedImageExtensions.contains(ext),
+                   let data = try? Data(contentsOf: fileURL),
+                   let imageItem = service.processImageData(data, isPNG: ext == "png") {
+                    item = imageItem
+                } else {
+                    item = ClipboardItem(type: .text(singlePath))
+                }
+            } else {
+                item = ClipboardItem(type: .text(paths.joined(separator: "\n")))
+            }
+        }
+
+        guard let item else { return false }
+        service.addItem(item)
+        self.items = service.history
+        if writeToSystemPasteboard {
+            service.copyToPasteboard(item)
+        }
+        return true
+    }
 }

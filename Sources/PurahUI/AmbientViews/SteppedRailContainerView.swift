@@ -12,6 +12,7 @@ public struct SteppedRailContainerView: View {
     public let store: PurahWorkspaceStore
     public let startY: CGFloat
     public let screenHeight: CGFloat
+    @State private var isDropTargeted: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
@@ -126,7 +127,25 @@ public struct SteppedRailContainerView: View {
         }
         .animation(PurahMotionPolicy.railReflow, value: totalHeight)
         .animation(PurahMotionPolicy.railReflow, value: store.activeDrawerItemId)
-        .modifier(PurahDropIngestionModifier(types: plugin.supportedDropTypes) { providers in
+        .overlay(alignment: edge == .left ? .leading : .trailing) {
+            if isDropTargeted,
+               store.activeDrawerItemId == nil || !plugin.ownsSubItemId(store.activeDrawerItemId ?? "", store: store),
+               let badge = PurahHandoffRouter.dragIntentBadge(for: plugin) {
+                PurahRailDropIntentBadgeView(badge: badge, accentColor: context.accentColor, edge: edge)
+                    .padding(edge == .left ? .leading : .trailing, barW + 8)
+            }
+        }
+        .modifier(PurahDropIngestionModifier(
+            types: plugin.supportedDropTypes,
+            isTargeted: Binding(
+                get: { isDropTargeted },
+                set: { targeted in
+                    withAnimation(PurahMotionPolicy.hover) {
+                        isDropTargeted = targeted
+                    }
+                }
+            )
+        ) { providers in
             plugin.onDrop(providers: providers, context: context)
         })
     }

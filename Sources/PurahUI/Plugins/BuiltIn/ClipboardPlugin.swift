@@ -347,6 +347,31 @@ public struct ClipboardPlugin: PurahPodPlugin {
             ClipboardPluginSettingsView(state: state, store: store)
         )
     }
+
+    // MARK: - Cross-Pod Handoff
+
+    public var handoffTargets: [PurahHandoffTarget] {
+        [
+            PurahHandoffTarget(
+                id: "copy",
+                title: "handoff.target.copy_to_clipboard".localized,
+                systemImage: "doc.on.clipboard",
+                acceptedKinds: [.text, .url, .color, .file, .image],
+                autoExpandDrawer: false
+            )
+        ]
+    }
+
+    public func receiveHandoff(
+        _ payload: PurahHandoffPayload,
+        targetId: String,
+        context: PurahPluginContext
+    ) -> Bool {
+        guard targetId == "copy" else { return false }
+        guard state.receiveHandoff(payload) else { return false }
+        context.showToast("handoff.copiedToClipboard".localized, "doc.on.clipboard.fill")
+        return true
+    }
 }
 
 // MARK: - Clipboard Stepped Item Drawer View

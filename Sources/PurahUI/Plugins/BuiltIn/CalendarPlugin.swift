@@ -566,6 +566,43 @@ public struct CalendarPlugin: PurahPodPlugin {
             .layoutPriority(2)
         )
     }
+
+    /// Builds a structured text handoff payload for a calendar event so users can
+    /// send event title, time, location, meeting link, and notes to AI, Notes,
+    /// Clipboard, Todos, or any other enabled pod.
+    public static func handoffPayload(for event: CalendarEventItem) -> PurahHandoffPayload {
+        var lines: [String] = [event.title]
+        let dateText = event.startTime.formatted(.dateTime.year().month(.abbreviated).day().weekday(.abbreviated))
+        let timeSummary = event.isAllDay ? "\(dateText) · \("calendar.allDay".localized)" : "\(dateText) · \(event.timeRangeLabel)"
+        lines.append(timeSummary)
+
+        let calendarName = event.calendarTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !calendarName.isEmpty {
+            lines.append("Calendar: \(calendarName)")
+        }
+
+        let location = event.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !location.isEmpty && location != "Apple Calendar" {
+            lines.append("Location: \(location)")
+        }
+
+        if let url = event.url {
+            lines.append("Link: \(url.absoluteString)")
+        }
+
+        let notes = (event.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !notes.isEmpty {
+            lines.append("")
+            lines.append(notes)
+        }
+
+        return PurahHandoffPayload(
+            kind: .text,
+            text: lines.joined(separator: "\n"),
+            title: event.title,
+            sourcePluginId: "calendar"
+        )
+    }
 }
 
 // MARK: - Ambient rail expression

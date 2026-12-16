@@ -562,6 +562,28 @@ public struct HardwareVitalsDrawerView: View {
                 )
             )
         }
+        .purahContextMenu(store: store) {
+            let payload = HardwareVitalsPlugin.systemSummaryPayload(metrics: metrics)
+            var entries: [PurahDropdownEntry] = [
+                .item(PurahDropdownItem(
+                    id: "vitals-copy-summary",
+                    title: "ai.action.copy".localized,
+                    systemImage: "doc.on.doc",
+                    showsCheckmark: false
+                ) {
+                    if let text = payload.text {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                    }
+                })
+            ]
+            if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(.separator("vitals-handoff-sep"))
+                entries.append(sendTo)
+            }
+            return entries
+        }
         .onAppear {
             vitals.isDrawerVisible = true
             state.mount(store: store)
