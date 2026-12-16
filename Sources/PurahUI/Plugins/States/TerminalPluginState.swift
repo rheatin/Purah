@@ -11,6 +11,7 @@ import PurahCore
 public final class TerminalPluginState: Sendable {
     public var fontFamily: String
     public var fontSize: Double
+    public var scrollbackLines: Int
     public let storage: any PurahPluginStorage
     @ObservationIgnored public weak var boundStore: PurahWorkspaceStore?
     @ObservationIgnored private var processRunningCancellable: AnyCancellable?
@@ -25,13 +26,13 @@ public final class TerminalPluginState: Sendable {
 
     /// Whether a command is executing right now, as reported by the shell's
     /// `preexec`/`precmd` pair.
-    ///
-    /// `isProcessRunning` is not this: the shell process stays alive between
-    /// commands, so it would say "working" for the whole session. Being an
-    /// observed stored property is also the point — the host's rail reads
-    /// `activity(store:)` from its own body, and an observed value is what
-    /// wakes it when the sweep should start or stop.
     public private(set) var isCommandRunning: Bool = false
+
+    /// Structured result of the most recent completed command (command, exit code, duration).
+    public private(set) var lastCommandCompletion: TerminalCommandCompletion?
+
+    /// True when the latest unacknowledged background command exited with non-zero status.
+    public private(set) var hasFailedCompletionAlert: Bool = false
 
     /// Called from the shell bridge; never a view.
     public func setCommandRunning(_ running: Bool) {
@@ -39,15 +40,33 @@ public final class TerminalPluginState: Sendable {
         isCommandRunning = running
     }
 
+    public func recordCompletion(_ completion: TerminalCommandCompletion, drawerIsClosed: Bool) {
+        lastCommandCompletion = completion
+        if drawerIsClosed {
+            hasFailedCompletionAlert = !completion.isSuccess
+        } else {
+            hasFailedCompletionAlert = false
+        }
+    }
+
+    public func clearCompletionAlertState() {
+        hasFailedCompletionAlert = false
+    }
+
     /// The size a fresh install starts at, and what the header's font menu
     /// resets to. Was written out twice; a reset button makes it three.
     public static let defaultFontSize: Double = 11.5
+    public static let scrollbackPresets: [Int] = [2_000, 5_000, 10_000, 20_000]
 
     public init(storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "terminal")) {
         self.storage = storage
         self.fontFamily = storage.string(forKey: "fontFamily") ?? "Auto (Nerd Font)"
         let savedSize = storage.double(forKey: "fontSize")
         self.fontSize = savedSize > 0 ? savedSize : Self.defaultFontSize
+        let savedScrollback = storage.int(forKey: "scrollbackLines")
+        self.scrollbackLines = savedScrollback > 0
+            ? TerminalManager.clampedScrollbackLines(savedScrollback)
+            : TerminalManager.defaultScrollbackLines
     }
 
     public func load() {
@@ -58,11 +77,16 @@ public final class TerminalPluginState: Sendable {
         if size > 0 {
             self.fontSize = size
         }
+        let savedScrollback = storage.int(forKey: "scrollbackLines")
+        if savedScrollback > 0 {
+            self.scrollbackLines = TerminalManager.clampedScrollbackLines(savedScrollback)
+        }
     }
 
     public func save() {
         storage.set(fontFamily, forKey: "fontFamily")
         storage.set(fontSize, forKey: "fontSize")
+        storage.set(TerminalManager.clampedScrollbackLines(scrollbackLines), forKey: "scrollbackLines")
     }
 
     public func restartShell(palette: ThemePalette = ThemePalette.palette(for: .native)) {

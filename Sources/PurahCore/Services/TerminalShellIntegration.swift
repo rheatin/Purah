@@ -2,7 +2,351 @@
 import Foundation
 import os
 
-/// Everything needed to give a freshly launched shell the `??` hooks.
+/// Supported interactive shells for Purah's managed terminal integration.
+public enum TerminalShellKind: String, CaseIterable, Sendable {
+    case zsh
+    case bash
+    case fish
+
+    public static func detect(shellPath: String) -> TerminalShellKind? {
+        let name = (shellPath as NSString).lastPathComponent.lowercased()
+        switch name {
+        case "zsh": return .zsh
+        case "bash": return .bash
+        case "fish": return .fish
+        default: return nil
+        }
+    }
+}
+
+/// Structured command-completion payload reported by Zsh, Bash, or Fish via `/v1/done`.
+public struct TerminalCommandCompletion: Equatable, Sendable {
+    public let command: String
+    public let exitCode: Int32
+    public let durationMs: Int
+
+    public var isSuccess: Bool {
+        exitCode == 0
+    }
+
+    public var formattedDuration: String {
+        if durationMs < 1000 {
+            return "\(max(durationMs, 0))ms"
+        }
+        let seconds = Double(durationMs) / 1000.0
+        if seconds < 60.0 {
+            return String(format: "%.1fs", seconds)
+        }
+        let mins = Int(seconds) / 60
+        let remSec = Int(seconds) % 60
+        return "\(mins)m \(remSec)s"
+    }
+
+    public init(command: String, exitCode: Int32, durationMs: Int) {
+        self.command = command
+        self.exitCode = exitCode
+        self.durationMs = max(durationMs, 0)
+    }
+
+    public static func parse(from form: [String: String]) -> TerminalCommandCompletion {
+        let cmd = (form["cmd"] ?? form["command"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = Int32(form["status"] ?? "") ?? 0
+        let ms = Int(form["ms"] ?? form["duration_ms"] ?? "") ?? 0
+        return TerminalCommandCompletion(
+            command: cmd.isEmpty ? "command" : cmd,
+            exitCode: status,
+            durationMs: max(ms, 0)
+        )
+    }
+}
+
+/// Managed Bash shell integration (`--rcfile` wrapper) providing OSC 7 directory
+/// reporting, command start/completion hooks with exit status & duration, and `??`/`???`.
+public enum BashSuggestionIntegration {
+    public static let fileNameMarker = "# Managed by Purah"
+    public static let rcFileName = "purah.bashrc"
+
+    public static var directory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return appSupport.appendingPathComponent("Purah/ShellIntegration/bash", isDirectory: true)
+    }
+
+    @discardableResult
+    public static func installIfNeeded(baseDirectory: URL? = nil) -> URL? {
+        let fm = FileManager.default
+        let dir = baseDirectory ?? directory
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            DiagnosticLogger.shared.warn("Terminal", "Could not create bash integration directory: \(error.localizedDescription)")
+            return nil
+        }
+        let url = dir.appendingPathComponent(rcFileName)
+        if let existing = try? String(contentsOf: url, encoding: .utf8), existing == bashrc {
+            return url
+        }
+        do {
+            try bashrc.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            DiagnosticLogger.shared.warn("Terminal", "Could not write \(rcFileName): \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    public static let bashrc = """
+    \(fileNameMarker). Regenerated on launch; edits here are overwritten.
+    # Sources user login/interactive bash dotfiles first, then installs Purah hooks.
+
+    if [[ -f "$HOME/.bash_profile" ]]; then
+      source "$HOME/.bash_profile"
+    elif [[ -f "$HOME/.bash_login" ]]; then
+      source "$HOME/.bash_login"
+    elif [[ -f "$HOME/.profile" ]]; then
+      source "$HOME/.profile"
+    fi
+    if [[ -f "$HOME/.bashrc" ]]; then
+      source "$HOME/.bashrc"
+    fi
+
+    __purah_bash_osc7() {
+      local host="${HOSTNAME:-localhost}"
+      printf '\\e]7;file://%s%s\\a' "$host" "${PWD// /%20}"
+    }
+
+    if [[ -n "$PURAH_AI_PORT" && -n "$PURAH_BRIDGE_TOKEN" ]]; then
+      __purah_last_status=0
+      __purah_last_command=""
+      __purah_cmd_start=""
+      __purah_cmd_name=""
+      __purah_in_prompt=1
+
+      __purah_now_ms() {
+        if [[ -n "$EPOCHREALTIME" ]]; then
+          local sec="${EPOCHREALTIME%%.*}"
+          local frac="${EPOCHREALTIME#*.}000"
+          frac="${frac:0:3}"
+          printf '%s' "$(( sec * 1000 + 10#$frac ))"
+        else
+          printf '%s' "$(( SECONDS * 1000 ))"
+        fi
+      }
+
+      __purah_bash_preexec() {
+        [[ "$__purah_in_prompt" == "1" ]] && return
+        [[ -n "$__purah_cmd_start" ]] && return
+        local raw="$BASH_COMMAND"
+        [[ "$raw" == __purah_* ]] && return
+        __purah_cmd_name="${raw%%[[:space:]]*}"
+        __purah_last_command="$raw"
+        __purah_cmd_start="$(__purah_now_ms)"
+        if command -v curl >/dev/null 2>&1; then
+          (/usr/bin/curl -sS -m 2 -X POST \\
+            -H "Authorization: Bearer $PURAH_BRIDGE_TOKEN" \\
+            "http://127.0.0.1:$PURAH_AI_PORT/v1/start" >/dev/null 2>&1 &)
+        fi
+      }
+
+      __purah_bash_precmd() {
+        __purah_last_status=$?
+        __purah_in_prompt=1
+        __purah_bash_osc7
+        if [[ -n "$__purah_cmd_start" ]]; then
+          local now_ms
+          now_ms="$(__purah_now_ms)"
+          local elapsed_ms=$(( now_ms - __purah_cmd_start ))
+          __purah_cmd_start=""
+          if command -v curl >/dev/null 2>&1; then
+            (/usr/bin/curl -sS -m 2 -X POST \\
+              -H "Authorization: Bearer $PURAH_BRIDGE_TOKEN" \\
+              --data-urlencode "cmd=$__purah_cmd_name" \\
+              --data-urlencode "status=$__purah_last_status" \\
+              --data-urlencode "ms=$elapsed_ms" \\
+              "http://127.0.0.1:$PURAH_AI_PORT/v1/done" >/dev/null 2>&1 &)
+          fi
+          __purah_cmd_name=""
+        fi
+        __purah_in_prompt=0
+      }
+
+      trap '__purah_bash_preexec' DEBUG
+      if [[ -n "$PROMPT_COMMAND" ]]; then
+        PROMPT_COMMAND="__purah_bash_precmd; $PROMPT_COMMAND"
+      else
+        PROMPT_COMMAND="__purah_bash_precmd"
+      fi
+
+      __purah_ask() {
+        local mode="$1"
+        shift
+        local description="$*"
+        local response
+        response=$(/usr/bin/curl -sS -m 120 -H "Expect:" \\
+          -H "Authorization: Bearer $PURAH_BRIDGE_TOKEN" \\
+          --data-urlencode "mode=$mode" \\
+          --data-urlencode "description=$description" \\
+          --data-urlencode "cwd=$PWD" \\
+          --data-urlencode "last=$__purah_last_command" \\
+          --data-urlencode "status=$__purah_last_status" \\
+          --data-urlencode "path=$PATH" \\
+          "http://127.0.0.1:$PURAH_AI_PORT/v1/suggest" 2>&1)
+        if [[ -z "$response" ]]; then
+          printf 'purah: no answer — is Purah running?\\n' >&2
+          return 1
+        fi
+        local first_line second_line third_line
+        IFS=$'\\n' read -r first_line second_line third_line <<< "$response"
+        if [[ "$first_line" != "#risk="* ]]; then
+          printf 'purah: %s\\n' "${second_line:-$first_line}" >&2
+          return 1
+        fi
+        [[ -n "$third_line" ]] && printf '%s\\n' "$third_line"
+        printf '%s\\n' "$second_line"
+        history -s -- "$second_line"
+      }
+
+      __purah_suggest() {
+        if [[ $# -eq 0 ]]; then
+          printf 'usage: ?? <describe what you want to do>\\n' >&2
+          return 1
+        fi
+        __purah_ask suggest "$@"
+      }
+
+      __purah_explain() {
+        __purah_ask explain "$@"
+      }
+
+      alias '??'='__purah_suggest'
+      alias '???'='__purah_explain'
+    fi
+    """
+}
+
+/// Managed Fish shell integration (`-C "source <purah.fish>"`) providing OSC 7
+/// directory reporting, `fish_preexec` / `fish_postexec` completion hooks with
+/// exit code & `$CMD_DURATION`, and `??`/`???` functions using `commandline -r`.
+public enum FishSuggestionIntegration {
+    public static let fileNameMarker = "# Managed by Purah"
+    public static let scriptFileName = "purah.fish"
+
+    public static var directory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return appSupport.appendingPathComponent("Purah/ShellIntegration/fish", isDirectory: true)
+    }
+
+    @discardableResult
+    public static func installIfNeeded(baseDirectory: URL? = nil) -> URL? {
+        let fm = FileManager.default
+        let dir = baseDirectory ?? directory
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            DiagnosticLogger.shared.warn("Terminal", "Could not create fish integration directory: \(error.localizedDescription)")
+            return nil
+        }
+        let url = dir.appendingPathComponent(scriptFileName)
+        if let existing = try? String(contentsOf: url, encoding: .utf8), existing == fishScript {
+            return url
+        }
+        do {
+            try fishScript.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            DiagnosticLogger.shared.warn("Terminal", "Could not write \(scriptFileName): \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    public static let fishScript = """
+    \(fileNameMarker). Regenerated on launch; edits here are overwritten.
+
+    function __purah_fish_osc7 --on-variable PWD --on-event fish_prompt
+        set -l host (hostname 2>/dev/null; or echo localhost)
+        set -l encoded (string replace -a ' ' '%20' -- "$PWD")
+        printf '\\e]7;file://%s%s\\a' "$host" "$encoded"
+    end
+    __purah_fish_osc7
+
+    if set -q PURAH_AI_PORT; and set -q PURAH_BRIDGE_TOKEN
+        set -g __purah_last_status 0
+        set -g __purah_last_command ""
+        set -g __purah_cmd_name ""
+
+        function __purah_fish_preexec --on-event fish_preexec
+            set -l tokens (string split -n ' ' -- "$argv[1]")
+            set -g __purah_cmd_name "$tokens[1]"
+            set -g __purah_last_command "$argv[1]"
+            if type -q curl
+                /usr/bin/curl -sS -m 2 -X POST \\
+                    -H "Authorization: Bearer $PURAH_BRIDGE_TOKEN" \\
+                    "http://127.0.0.1:$PURAH_AI_PORT/v1/start" >/dev/null 2>&1 &
+                disown 2>/dev/null
+            end
+        end
+
+        function __purah_fish_postexec --on-event fish_postexec
+            set -l last_status $status
+            set -g __purah_last_status $last_status
+            set -l dur_ms 0
+            if set -q CMD_DURATION
+                set dur_ms $CMD_DURATION
+            end
+            if test -n "$__purah_cmd_name"; and type -q curl
+                /usr/bin/curl -sS -m 2 -X POST \\
+                    -H "Authorization: Bearer $PURAH_BRIDGE_TOKEN" \\
+                    --data-urlencode "cmd=$__purah_cmd_name" \\
+                    --data-urlencode "status=$last_status" \\
+                    --data-urlencode "ms=$dur_ms" \\
+                    "http://127.0.0.1:$PURAH_AI_PORT/v1/done" >/dev/null 2>&1 &
+                disown 2>/dev/null
+            end
+            set -g __purah_cmd_name ""
+        end
+
+        function __purah_fish_ask
+            set -l mode $argv[1]
+            set -l desc (string join ' ' -- $argv[2..])
+            set -l path_joined (string join ':' -- $PATH)
+            set -l response (/usr/bin/curl -sS -m 120 -H "Expect:" \\
+                -H "Authorization: Bearer $PURAH_BRIDGE_TOKEN" \\
+                --data-urlencode "mode=$mode" \\
+                --data-urlencode "description=$desc" \\
+                --data-urlencode "cwd=$PWD" \\
+                --data-urlencode "last=$__purah_last_command" \\
+                --data-urlencode "status=$__purah_last_status" \\
+                --data-urlencode "path=$path_joined" \\
+                "http://127.0.0.1:$PURAH_AI_PORT/v1/suggest" 2>&1)
+            set -l lines (string split \\n -- "$response")
+            if test (count $lines) -lt 2; or not string match -q '#risk=*' -- "$lines[1]"
+                echo "purah: $lines[2]" >&2
+                return 1
+            end
+            if test (count $lines) -ge 3; and test -n "$lines[3]"
+                echo "$lines[3]"
+            end
+            commandline -r -- "$lines[2]"
+        end
+
+        function ?? --description 'Purah natural-language command suggestion'
+            if test (count $argv) -eq 0
+                echo 'usage: ?? <describe what you want to do>' >&2
+                return 1
+            end
+            __purah_fish_ask suggest $argv
+        end
+
+        function ??? --description 'Purah diagnose the last failed command'
+            __purah_fish_ask explain $argv
+        end
+    end
+    """
+}
+
+/// Everything needed to give a freshly launched shell (Zsh, Bash, or Fish) the
+/// `??` hooks, OSC 7 directory updates, and command start/completion signals.
 ///
 /// One entry point so `TerminalManager` stays a terminal and does not grow a
 /// second job: install the managed startup files, make sure the loopback
@@ -18,11 +362,6 @@ public enum TerminalShellIntegration {
 
     /// The tail of the terminal as the person sees it. Supplied by the view,
     /// because only it holds the buffer.
-    ///
-    /// `???` needs this and the shell cannot provide it: zsh knows the command
-    /// line and the exit status, but the reason a command failed is printed to
-    /// the terminal, not returned to the shell. `sed: illegal option -- i` is
-    /// the whole answer, and "exit status 1" is not.
     private static let tailSlot = OSAllocatedUnfairLock<(@Sendable () async -> String?)?>(initialState: nil)
 
     public static var terminalTail: (@Sendable () async -> String?)? {
@@ -30,26 +369,23 @@ public enum TerminalShellIntegration {
         set { tailSlot.withLock { $0 = newValue } }
     }
 
-    /// The shell's `/v1/done` report carries the command name, its exit status
-    /// and how long it took. None of them is read: the notification is the
-    /// host's pod glow, and it says "this pod has news", not "this one exited
-    /// 2". They stay on the wire because a shell that reports a result is the
-    /// contract, and the fields cost nothing.
     private static let completionSlot = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
 
-    /// Called when a shell reports a finished command. Set by the terminal
-    /// plugin; nil means nobody is showing the result, so it is dropped.
+    /// Legacy zero-argument completion hook kept for backward compatibility.
     public static var onCommandCompletion: (@Sendable () -> Void)? {
         get { completionSlot.withLock { $0 } }
         set { completionSlot.withLock { $0 = newValue } }
     }
 
+    private static let completionResultSlot = OSAllocatedUnfairLock<(@Sendable (TerminalCommandCompletion) -> Void)?>(initialState: nil)
+
+    /// Structured completion hook carrying command name, exit code, and duration (ms).
+    public static var onCommandCompletionResult: (@Sendable (TerminalCommandCompletion) -> Void)? {
+        get { completionResultSlot.withLock { $0 } }
+        set { completionResultSlot.withLock { $0 = newValue } }
+    }
+
     /// Called when the shell has started a command (`preexec`).
-    ///
-    /// The shell process stays alive between commands, so "a command is
-    /// running" cannot be read off the process; this is the only signal that
-    /// knows the difference. The terminal plugin turns it into the host's
-    /// activity sweep.
     private static let startSlot = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
 
     public static var onCommandStarted: (@Sendable () -> Void)? {
@@ -58,11 +394,6 @@ public enum TerminalShellIntegration {
     }
 
     /// Installs the files and brings the listener up ahead of time.
-    ///
-    /// `NWListener` reports readiness asynchronously, and `prepare` has to wait
-    /// for the port before the shell starts. Doing that wait at launch, off the
-    /// main thread, means the wait is already over by the time anyone opens the
-    /// terminal drawer.
     public static func prewarm() {
         guard isEnabled else { return }
         let bridge = TerminalSuggestionBridge.shared
@@ -74,24 +405,18 @@ public enum TerminalShellIntegration {
                     workingDirectory: form["cwd"] ?? NSHomeDirectory(),
                     lastCommand: form["last"],
                     lastExitStatus: Int32(form["status"] ?? ""),
-                    // The shell's PATH, not the app's: it is the one the
-                    // command will run under when Return is pressed.
                     pathList: form["path"],
-                    // Its aliases too — `find` is `fd` in this shell, and the
-                    // flags are not the same — plus the last few exchanges.
                     history: form["history"],
                     aliases: form["aliases"],
-                    // What the machine and this directory actually are.
                     environment: ShellEnvironmentSnapshot.parse(form),
-                    // What the screen says went wrong. Only for `???`: a plain
-                    // `??` is about something new, and a screenful of previous
-                    // output would pull the answer toward fixing that instead.
                     recentOutput: mode == .explain ? await terminalTail?() : nil
                 )
             }
         }
         if bridge.onCommandFinished == nil {
-            bridge.onCommandFinished = { _ in
+            bridge.onCommandFinished = { form in
+                let completion = TerminalCommandCompletion.parse(from: form)
+                completionResultSlot.withLock { $0 }?(completion)
                 completionSlot.withLock { $0 }?()
             }
         }
@@ -101,44 +426,119 @@ public enum TerminalShellIntegration {
             }
         }
         _ = ZshSuggestionIntegration.installIfNeeded()
+        _ = BashSuggestionIntegration.installIfNeeded()
+        _ = FishSuggestionIntegration.installIfNeeded()
         _ = bridge.startIfNeeded()
     }
 
-    /// Adds `ZDOTDIR` and the bridge variables to a shell's environment.
+    /// Adds shell-specific integration hooks and bridge variables to a shell's
+    /// environment across Zsh, Bash, and Fish.
     ///
     /// - Returns: true when the environment was prepared. False means the shell
-    ///   will start exactly as it would without Purah — no managed files, no
-    ///   variables — so a failure here can never half-install the feature.
+    ///   will start exactly as it would without Purah.
     @discardableResult
-    public static func prepare(environment: inout [String: String], shellPath: String) -> Bool {
+    public static func prepare(
+        environment: inout [String: String],
+        shellPath: String,
+        baseDirectory: URL? = nil,
+        endpointOverride: TerminalSuggestionBridge.Endpoint? = nil
+    ) -> Bool {
         guard isEnabled else { return false }
-        // The hooks are zsh only: `print -z`, `precmd` and the alias-expansion
-        // rule that makes `??` work are zsh behaviour, not POSIX.
-        guard (shellPath as NSString).lastPathComponent == "zsh" else { return false }
-        guard let managedDirectory = ZshSuggestionIntegration.installIfNeeded() else { return false }
+        guard let shellKind = TerminalShellKind.detect(shellPath: shellPath) else { return false }
 
-        let bridge = TerminalSuggestionBridge.shared
-        if bridge.onSuggest == nil {
-            prewarm()
+        let endpoint: TerminalSuggestionBridge.Endpoint
+        if let endpointOverride {
+            endpoint = endpointOverride
+        } else {
+            let bridge = TerminalSuggestionBridge.shared
+            if bridge.onSuggest == nil {
+                prewarm()
+            }
+            guard let started = bridge.startIfNeeded() else { return false }
+            endpoint = started
         }
-        guard let endpoint = bridge.startIfNeeded() else { return false }
 
-        // The real dotfiles usually live in $HOME, but a person who already set
-        // ZDOTDIR meant it. Unless it is our own directory — a Purah embedded in
-        // Purah's terminal would otherwise source itself forever.
-        let inherited = environment["ZDOTDIR"]
-        let realDirectory: String = {
-            guard let inherited, !inherited.isEmpty,
-                  URL(fileURLWithPath: inherited).standardizedFileURL != managedDirectory.standardizedFileURL
-            else { return NSHomeDirectory() }
-            return inherited
-        }()
+        switch shellKind {
+        case .zsh:
+            let managedDirectory: URL?
+            if let baseDirectory {
+                let zshDir = baseDirectory.appendingPathComponent("zsh", isDirectory: true)
+                do {
+                    try FileManager.default.createDirectory(at: zshDir, withIntermediateDirectories: true)
+                    for (name, content) in [
+                        (".zshenv", ZshSuggestionIntegration.zshenv),
+                        (".zprofile", ZshSuggestionIntegration.zprofile),
+                        (".zshrc", ZshSuggestionIntegration.zshrc),
+                        (".zlogin", ZshSuggestionIntegration.zlogin)
+                    ] {
+                        try content.write(to: zshDir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+                    }
+                    managedDirectory = zshDir
+                } catch {
+                    managedDirectory = nil
+                }
+            } else {
+                managedDirectory = ZshSuggestionIntegration.installIfNeeded()
+            }
+            guard let managedDirectory else { return false }
 
-        environment["PURAH_REAL_ZDOTDIR"] = realDirectory
-        environment["PURAH_MANAGED_ZDOTDIR"] = managedDirectory.path
-        environment["ZDOTDIR"] = managedDirectory.path
-        environment["PURAH_AI_PORT"] = String(endpoint.port)
-        environment["PURAH_BRIDGE_TOKEN"] = endpoint.token
-        return true
+            let inherited = environment["ZDOTDIR"]
+            let realDirectory: String = {
+                guard let inherited, !inherited.isEmpty,
+                      URL(fileURLWithPath: inherited).standardizedFileURL != managedDirectory.standardizedFileURL
+                else { return NSHomeDirectory() }
+                return inherited
+            }()
+
+            environment["PURAH_REAL_ZDOTDIR"] = realDirectory
+            environment["PURAH_MANAGED_ZDOTDIR"] = managedDirectory.path
+            environment["ZDOTDIR"] = managedDirectory.path
+            environment["PURAH_AI_PORT"] = String(endpoint.port)
+            environment["PURAH_BRIDGE_TOKEN"] = endpoint.token
+            return true
+
+        case .bash:
+            let bashDir = baseDirectory?.appendingPathComponent("bash", isDirectory: true)
+            guard let rcFile = BashSuggestionIntegration.installIfNeeded(baseDirectory: bashDir) else {
+                return false
+            }
+            environment["PURAH_BASH_RCFILE"] = rcFile.path
+            environment["PURAH_AI_PORT"] = String(endpoint.port)
+            environment["PURAH_BRIDGE_TOKEN"] = endpoint.token
+            return true
+
+        case .fish:
+            let fishDir = baseDirectory?.appendingPathComponent("fish", isDirectory: true)
+            guard let scriptFile = FishSuggestionIntegration.installIfNeeded(baseDirectory: fishDir) else {
+                return false
+            }
+            environment["PURAH_FISH_INTEGRATION"] = scriptFile.path
+            environment["PURAH_AI_PORT"] = String(endpoint.port)
+            environment["PURAH_BRIDGE_TOKEN"] = endpoint.token
+            return true
+        }
+    }
+
+    /// Resolves shell launch arguments and `execName` so Zsh, Bash, and Fish
+    /// each load Purah's managed integration without modifying user dotfiles.
+    public static func launchConfiguration(
+        for shellPath: String,
+        environment: [String: String]
+    ) -> (args: [String], execName: String) {
+        let lastComponent = (shellPath as NSString).lastPathComponent
+        switch TerminalShellKind.detect(shellPath: shellPath) {
+        case .bash:
+            if let rcFile = environment["PURAH_BASH_RCFILE"], !rcFile.isEmpty {
+                return (args: ["--rcfile", rcFile, "-i"], execName: lastComponent)
+            }
+        case .fish:
+            if let fishFile = environment["PURAH_FISH_INTEGRATION"], !fishFile.isEmpty {
+                let escaped = fishFile.replacingOccurrences(of: "'", with: "\\'")
+                return (args: ["-C", "source '\(escaped)'"], execName: "-\(lastComponent)")
+            }
+        case .zsh, .none:
+            break
+        }
+        return (args: [], execName: "-\(lastComponent)")
     }
 }

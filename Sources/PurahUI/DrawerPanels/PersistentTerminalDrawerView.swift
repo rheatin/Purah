@@ -38,10 +38,19 @@ public struct PersistentTerminalDrawerView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if manager.isSearchPresented {
+                TerminalSearchBarView(
+                    manager: manager,
+                    accentColor: terminalColor
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             // In-Screen Interactive SwiftTerm Terminal (GPU Accelerated, TrueColor, Starship Support)
             SwiftTermRepresentable(
                 fontFamily: state.fontFamily,
                 fontSize: state.fontSize,
+                scrollbackLines: state.scrollbackLines,
                 palette: palette,
                 isDark: colorScheme == .dark,
                 store: store
@@ -202,7 +211,7 @@ public struct TerminalHeaderAccessoryView: View {
                                             .fill((tab.isRunning || manager.isProcessRunning) ? tokens.successAccent : tokens.dangerAccent)
                                             .frame(width: 4.5, height: 4.5)
                                     }
-                                    Text(tab.title)
+                                    Text(tab.displayTitle)
                                         .font(.system(size: PurahHeaderMetrics.pillFontSize,
                                                       weight: isActive ? .bold : .medium,
                                                       design: .monospaced))
@@ -214,6 +223,7 @@ public struct TerminalHeaderAccessoryView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .help(tab.currentDirectory ?? tab.displayTitle)
 
                             if manager.tabs.count > 1 {
                                 Button {
@@ -265,9 +275,22 @@ public struct TerminalHeaderTrailingToolbarView: View {
 
     public var body: some View {
         PurahHeaderGroup {
+            PurahHeaderButton(
+                systemImage: "magnifyingglass",
+                help: "terminal.search.help".localized,
+                isActive: manager.isSearchPresented
+            ) {
+                if manager.isSearchPresented {
+                    manager.closeSearch()
+                } else {
+                    manager.openSearch()
+                }
+            }
+
             PurahHeaderButton(systemImage: "folder.badge.gearshape", help: "help.cdToFinder".localized) {
-                _ = manager.cdToFrontmostFinderDirectory()
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                if manager.cdToFrontmostFinderDirectory() != nil {
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
                 manager.focusTerminal()
             }
 
@@ -372,5 +395,109 @@ private struct TerminalFontSizePanel: View {
         .padding(12)
         .frame(width: 224)
         .onDisappear { state.save() }
+    }
+}
+
+// MARK: - In-Drawer Terminal Buffer Search Bar (`⌘F`)
+
+private struct TerminalSearchBarView: View {
+    @ObservedObject var manager: TerminalManager
+    let accentColor: Color
+    @FocusState private var isQueryFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var countLabel: String {
+        guard !manager.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return ""
+        }
+        guard !manager.searchMatches.isEmpty else { return "0/0" }
+        return "\(manager.activeSearchMatchIndex + 1)/\(manager.searchMatches.count)"
+    }
+
+    var body: some View {
+        let queryBinding = Binding<String>(
+            get: { manager.searchQuery },
+            set: { manager.updateSearchQuery($0) }
+        )
+
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(accentColor)
+
+            TextField("terminal.search.placeholder".localized, text: queryBinding)
+                .textFieldStyle(.plain)
+                .font(tokens.monoFont(size: 10, weight: .regular))
+                .focused($isQueryFocused)
+                .onSubmit {
+                    manager.nextSearchMatch()
+                }
+
+            if !countLabel.isEmpty {
+                Text(countLabel)
+                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    .foregroundColor(manager.searchMatches.isEmpty ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                    .layoutPriority(1)
+            }
+
+            Button {
+                manager.previousSearchMatch()
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 16, height: 14)
+            }
+            .buttonStyle(.plain)
+            .disabled(manager.searchMatches.isEmpty)
+            .help("terminal.search.previous".localized)
+            .accessibilityLabel("terminal.search.previous".localized)
+
+            Button {
+                manager.nextSearchMatch()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 16, height: 14)
+            }
+            .buttonStyle(.plain)
+            .disabled(manager.searchMatches.isEmpty)
+            .help("terminal.search.next".localized)
+            .accessibilityLabel("terminal.search.next".localized)
+
+            Button {
+                manager.closeSearch()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 16, height: 14)
+            }
+            .buttonStyle(.plain)
+            .help("terminal.search.close".localized)
+            .accessibilityLabel("terminal.search.close".localized)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .purahRecessedWell(
+            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+            isFocused: isQueryFocused,
+            accentColor: accentColor
+        )
+        .purahAutoFocusTextField(trigger: manager.searchFocusNonce, selectAll: true)
+        .onAppear {
+            isQueryFocused = true
+        }
+        .onChange(of: manager.searchFocusNonce) { _, _ in
+            isQueryFocused = true
+        }
+        .onExitCommand {
+            manager.closeSearch()
+        }
     }
 }

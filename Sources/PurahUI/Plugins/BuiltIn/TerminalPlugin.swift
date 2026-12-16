@@ -55,26 +55,69 @@ public struct TerminalPlugin: PurahPodPlugin {
 
     public func onMount(store: PurahWorkspaceStore) {
         state.mount(store: store)
-        // The shell reports finished commands over the loopback bridge. The
-        // pod glow is the host's, not ours: raising the pod's alert id is the
-        // whole notification, and opening the drawer clears it the same way it
-        // clears Calendar's.
-        //
-        // Only when the drawer is closed, though: a command that finished in a
-        // drawer the person is looking at needs no "look at me" pulse, which
-        // used to fire on every command they had already read.
-        TerminalShellIntegration.onCommandStarted = { [weak state] in
-            Task { @MainActor in state?.setCommandRunning(true) }
-        }
-        TerminalShellIntegration.onCommandCompletion = { [weak store, weak state] in
+        terminalManager.scrollbackLines = state.scrollbackLines
+        TerminalShellIntegration.onCommandStarted = { [weak state, weak terminalManager] in
             Task { @MainActor in
-                state?.setCommandRunning(false)
-                guard let store,
-                      store.activeDrawerPodId != "terminal",
-                      !store.isItemPinned(id: "terminal") else { return }
-                store.triggerAlert(id: "terminal")
+                state?.setCommandRunning(true)
+                terminalManager?.isForegroundCommandRunning = true
             }
         }
+        TerminalShellIntegration.onCommandCompletionResult = { [weak store, weak state, weak terminalManager] completion in
+            Task { @MainActor in
+                state?.setCommandRunning(false)
+                terminalManager?.isForegroundCommandRunning = false
+                Self.handleCommandCompletion(completion, state: state, store: store)
+            }
+        }
+    }
+
+    /// Processes a completed shell command, distinguishing success vs failure
+    /// alerts when the Terminal drawer is closed.
+    public static func handleCommandCompletion(
+        _ completion: TerminalCommandCompletion,
+        state: TerminalPluginState?,
+        store: PurahWorkspaceStore?
+    ) {
+        let isDrawerClosed: Bool = {
+            guard let store else { return false }
+            return store.activeDrawerPodId != "terminal" && !store.isItemPinned(id: "terminal")
+        }()
+        state?.recordCompletion(completion, drawerIsClosed: isDrawerClosed)
+        guard isDrawerClosed, let store else { return }
+        store.triggerAlert(id: "terminal")
+        if store.isAlertChannelEnabled(.toast, forPodId: "terminal") {
+            if completion.isSuccess {
+                let message = String(
+                    format: "terminal.done.success".localized,
+                    completion.command,
+                    completion.formattedDuration
+                )
+                store.onToast?(message, "checkmark.circle.fill")
+            } else {
+                let message = String(
+                    format: "terminal.done.failed".localized,
+                    completion.command,
+                    Int(completion.exitCode),
+                    completion.formattedDuration
+                )
+                if let warningToast = store.onCapacityWarningToast {
+                    warningToast(message)
+                } else {
+                    store.onToast?(message, "exclamationmark.triangle.fill")
+                }
+            }
+        }
+    }
+
+    public func dynamicBarColor(context: PurahPluginContext) -> Color? {
+        if state.hasFailedCompletionAlert {
+            return ThemeManager.shared.palette.dangerAccent
+        }
+        return nil
+    }
+
+    public func acknowledgeAllAlerts(context: PurahPluginContext) {
+        state.clearCompletionAlertState()
     }
 
     /// A running shell command is the pod's work; the host renders the sweep.
@@ -84,7 +127,9 @@ public struct TerminalPlugin: PurahPodPlugin {
 
     public func onUnmount(store: PurahWorkspaceStore) {
         TerminalShellIntegration.onCommandCompletion = nil
+        TerminalShellIntegration.onCommandCompletionResult = nil
         TerminalShellIntegration.onCommandStarted = nil
+        terminalManager.isForegroundCommandRunning = false
         state.unmount(store: store)
     }
 
@@ -269,6 +314,43 @@ public struct TerminalPluginSettingsView: View {
                             }
                         ), in: 9.0...20.0, step: 0.5)
                         .accessibilityLabel("terminal.fontSize".localized)
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("terminal.scrollback.title".localized)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            Spacer()
+                            Text(String(format: "terminal.scrollback.lines".localized, state.scrollbackLines))
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(palette.primaryAccent)
+                        }
+
+                        HStack(spacing: 6) {
+                            ForEach(TerminalPluginState.scrollbackPresets, id: \.self) { lines in
+                                let isSelected = state.scrollbackLines == lines
+                                Button {
+                                    state.scrollbackLines = lines
+                                    state.save()
+                                    manager.scrollbackLines = lines
+                                } label: {
+                                    Text("\(lines)")
+                                        .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .monospaced))
+                                        .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                                .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.25), lineWidth: isSelected ? 1.2 : 0.8)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
             }

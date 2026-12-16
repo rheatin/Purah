@@ -17,6 +17,11 @@ public final class TerminalSuggestionBridge: @unchecked Sendable {
         public let port: UInt16
         public let token: String
 
+        public init(port: UInt16, token: String) {
+            self.port = port
+            self.token = token
+        }
+
         /// The URL the shell POSTs to.
         public var url: String { "http://127.0.0.1:\(port)/v1/suggest" }
     }

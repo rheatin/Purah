@@ -186,7 +186,7 @@ open class PurahTerminalView: LocalProcessTerminalView {
         activeScrollLines = nil
     }
 
-    // MARK: - ⌘C / ⌘V / ⌘A / ⌘K Keyboard Shortcut Interception
+    // MARK: - ⌘C / ⌘V / ⌘A / ⌘K / ⌘F / ⌘T / ⌘W / ⌘1–⌘5 Keyboard Shortcut Interception
     open override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if flags == .command {
@@ -211,6 +211,23 @@ open class PurahTerminalView: LocalProcessTerminalView {
             case "k":
                 TerminalManager.shared.clearScreen()
                 return true
+            case "f":
+                TerminalManager.shared.openSearch()
+                return true
+            case "t":
+                _ = TerminalManager.shared.createNewTab()
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                return true
+            case "w":
+                TerminalManager.shared.closeActiveTab()
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                return true
+            case "1", "2", "3", "4", "5":
+                if let digit = Int(chars) {
+                    TerminalManager.shared.selectTab(atIndex: digit - 1)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    return true
+                }
             default:
                 break
             }
@@ -336,18 +353,63 @@ public enum TerminalColorSchemePalette {
     }
 }
 
+// MARK: - Terminal Buffer Search Match
+public struct TerminalSearchMatch: Equatable, Sendable {
+    public let lineIndex: Int
+    public let column: Int
+    public let lineText: String
+
+    public init(lineIndex: Int, column: Int, lineText: String) {
+        self.lineIndex = lineIndex
+        self.column = column
+        self.lineText = lineText
+    }
+}
+
 // MARK: - Terminal Tab Session Model
 public struct TerminalTabSession: Identifiable {
     public let id: String
+    public let tabNumber: Int
+    public var defaultTitle: String
     public var title: String
+    public var currentDirectory: String?
+    public var currentDirectoryName: String?
+    public var customTitle: String?
     public let terminalView: PurahTerminalView
     public var isRunning: Bool
 
-    public init(id: String = UUID().uuidString, title: String, terminalView: PurahTerminalView, isRunning: Bool = false) {
+    public var displayTitle: String {
+        if !title.isEmpty {
+            return title
+        }
+        if let dir = currentDirectoryName, !dir.isEmpty {
+            return dir
+        }
+        if let custom = customTitle, !custom.isEmpty {
+            return custom
+        }
+        return defaultTitle
+    }
+
+    public init(
+        id: String = UUID().uuidString,
+        tabNumber: Int = 1,
+        title: String,
+        terminalView: PurahTerminalView,
+        isRunning: Bool = false,
+        currentDirectory: String? = nil,
+        currentDirectoryName: String? = nil,
+        customTitle: String? = nil
+    ) {
         self.id = id
+        self.tabNumber = tabNumber
+        self.defaultTitle = title
         self.title = title
         self.terminalView = terminalView
         self.isRunning = isRunning
+        self.currentDirectory = currentDirectory
+        self.currentDirectoryName = currentDirectoryName
+        self.customTitle = customTitle
     }
 }
 
@@ -356,12 +418,40 @@ public struct TerminalTabSession: Identifiable {
 public final class TerminalManager: ObservableObject {
     public static let shared = TerminalManager()
     public static let maxTabsCount: Int = 5
+    public static let defaultScrollbackLines: Int = 5000
+    public static let minimumScrollbackLines: Int = 500
+    public static let maximumScrollbackLines: Int = 50_000
 
     @Published public private(set) var tabs: [TerminalTabSession] = []
     @Published public var activeTabId: String = ""
     @Published public var isProcessRunning: Bool = false
+    @Published public var isForegroundCommandRunning: Bool = false
     @Published public var terminalTitle: String = "Terminal"
     @Published public var shellName: String = "zsh"
+    @Published public var scrollbackLines: Int = TerminalManager.defaultScrollbackLines {
+        didSet {
+            let clamped = Self.clampedScrollbackLines(scrollbackLines)
+            if scrollbackLines != clamped {
+                scrollbackLines = clamped
+                return
+            }
+            for tab in tabs {
+                tab.terminalView.getTerminal().options.scrollback = clamped
+            }
+        }
+    }
+
+    // In-drawer buffer search state (`⌘F`)
+    @Published public var isSearchPresented: Bool = false
+    @Published public var searchQuery: String = ""
+    @Published public private(set) var searchMatches: [TerminalSearchMatch] = []
+    @Published public private(set) var activeSearchMatchIndex: Int = 0
+    @Published public var searchFocusNonce: Int = 0
+    private var lastSearchTotalLines: Int = 0
+
+    public static func clampedScrollbackLines(_ value: Int) -> Int {
+        min(max(value, minimumScrollbackLines), maximumScrollbackLines)
+    }
 
     /// Stable container returned to SwiftUI that never gets deallocated during drawer close/open
     public let containerView: StableTerminalContainerView = {
@@ -474,15 +564,12 @@ public final class TerminalManager: ObservableObject {
             palette: lastAppliedPalette
         )
 
-        let usedNumbers = Set(tabs.compactMap { tab -> Int? in
-            let parts = tab.title.split(separator: " ")
-            guard let last = parts.last else { return nil }
-            return Int(last)
-        })
+        let usedNumbers = Set(tabs.map(\.tabNumber))
         let nextNumber = (1...Self.maxTabsCount).first(where: { !usedNumbers.contains($0) }) ?? (tabs.count + 1)
         let tabTitle = "\(shellName) \(nextNumber)"
         let newTab = TerminalTabSession(
             id: UUID().uuidString,
+            tabNumber: nextNumber,
             title: tabTitle,
             terminalView: view,
             isRunning: false
@@ -543,13 +630,175 @@ public final class TerminalManager: ObservableObject {
         flushPendingHandoffCommands()
     }
 
+    public func closeActiveTab() {
+        guard !activeTabId.isEmpty else { return }
+        closeTab(id: activeTabId)
+    }
+
+    public func selectTab(atIndex index: Int, focus: Bool = true) {
+        guard tabs.indices.contains(index) else { return }
+        selectTab(id: tabs[index].id, focus: focus)
+    }
+
+    // MARK: - OSC 7 Live Directory & Window Title Updates
+
+    /// Parses an OSC 7 directory payload (`file://host/Users/me/My%20Repo` or raw `/path`)
+    /// into a normalized filesystem path and a compact display label (`~`, `/`, or basename).
+    public nonisolated static func parseOSC7Directory(
+        _ raw: String?,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> (path: String, displayName: String)? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let resolvedPath: String
+        if let url = URL(string: trimmed), url.isFileURL {
+            resolvedPath = url.path
+        } else if trimmed.hasPrefix("file://") {
+            let afterScheme = String(trimmed.dropFirst("file://".count))
+            if let slashIdx = afterScheme.firstIndex(of: "/") {
+                let rawPath = String(afterScheme[slashIdx...])
+                resolvedPath = rawPath.removingPercentEncoding ?? rawPath
+            } else {
+                return nil
+            }
+        } else if trimmed.hasPrefix("/") {
+            resolvedPath = trimmed.removingPercentEncoding ?? trimmed
+        } else {
+            return nil
+        }
+
+        let normalized = URL(fileURLWithPath: resolvedPath).standardizedFileURL.path
+        let normalizedHome = URL(fileURLWithPath: homeDirectory).standardizedFileURL.path
+        let displayName: String
+        if normalized == normalizedHome {
+            displayName = "~"
+        } else if normalized == "/" {
+            displayName = "/"
+        } else {
+            let last = URL(fileURLWithPath: normalized).lastPathComponent
+            displayName = last.isEmpty ? normalized : last
+        }
+        return (path: normalized, displayName: displayName)
+    }
+
+    public func updateCurrentDirectory(_ rawDirectory: String?, for source: TerminalView) {
+        guard let parsed = Self.parseOSC7Directory(rawDirectory) else { return }
+        guard let idx = tabs.firstIndex(where: { $0.terminalView === source }) else { return }
+        tabs[idx].currentDirectory = parsed.path
+        tabs[idx].currentDirectoryName = parsed.displayName
+        tabs[idx].title = parsed.displayName
+        if tabs[idx].id == activeTabId {
+            terminalTitle = parsed.displayName
+        }
+    }
+
+    public func updateTerminalTitle(_ rawTitle: String, for source: TerminalView) {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let idx = tabs.firstIndex(where: { $0.terminalView === source }) {
+            tabs[idx].customTitle = trimmed.isEmpty ? nil : trimmed
+            if !trimmed.isEmpty {
+                tabs[idx].title = trimmed
+            } else {
+                tabs[idx].title = tabs[idx].currentDirectoryName ?? tabs[idx].defaultTitle
+            }
+            if tabs[idx].id == activeTabId {
+                terminalTitle = tabs[idx].title
+            }
+        } else if !trimmed.isEmpty {
+            terminalTitle = trimmed
+        }
+    }
+
+    // MARK: - In-Drawer Buffer Search (`⌘F`)
+
+    public nonisolated static func findMatches(query: String, in bufferText: String) -> [TerminalSearchMatch] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !bufferText.isEmpty else { return [] }
+        let lines = bufferText.components(separatedBy: .newlines)
+        var results: [TerminalSearchMatch] = []
+        for (lineIdx, line) in lines.enumerated() {
+            var searchStart = line.startIndex
+            while searchStart < line.endIndex,
+                  let range = line.range(of: trimmed, options: [.caseInsensitive], range: searchStart..<line.endIndex) {
+                let col = line.distance(from: line.startIndex, to: range.lowerBound)
+                results.append(TerminalSearchMatch(
+                    lineIndex: lineIdx,
+                    column: col,
+                    lineText: line.trimmingCharacters(in: .whitespaces)
+                ))
+                searchStart = range.upperBound
+            }
+        }
+        return results
+    }
+
+    public func openSearch() {
+        isSearchPresented = true
+        searchFocusNonce &+= 1
+        if !searchQuery.isEmpty {
+            updateSearchQuery(searchQuery)
+        }
+    }
+
+    public func closeSearch() {
+        isSearchPresented = false
+        searchQuery = ""
+        searchMatches = []
+        activeSearchMatchIndex = 0
+        focusTerminal()
+    }
+
+    public func updateSearchQuery(_ query: String, bufferOverride: String? = nil) {
+        searchQuery = query
+        let buffer = bufferOverride ?? terminalBufferText() ?? ""
+        lastSearchTotalLines = max(buffer.components(separatedBy: .newlines).count, 1)
+        let matches = Self.findMatches(query: query, in: buffer)
+        searchMatches = matches
+        // Land on the newest match (closest to the active prompt) first.
+        activeSearchMatchIndex = matches.isEmpty ? 0 : (matches.count - 1)
+        scrollToActiveSearchMatch()
+    }
+
+    public func nextSearchMatch() {
+        guard !searchMatches.isEmpty else { return }
+        activeSearchMatchIndex = (activeSearchMatchIndex + 1) % searchMatches.count
+        scrollToActiveSearchMatch()
+    }
+
+    public func previousSearchMatch() {
+        guard !searchMatches.isEmpty else { return }
+        activeSearchMatchIndex = (activeSearchMatchIndex - 1 + searchMatches.count) % searchMatches.count
+        scrollToActiveSearchMatch()
+    }
+
+    private func scrollToActiveSearchMatch() {
+        guard searchMatches.indices.contains(activeSearchMatchIndex),
+              let view = terminalView else { return }
+        let match = searchMatches[activeSearchMatchIndex]
+        let denom = max(Double(lastSearchTotalLines - 1), 1.0)
+        let fraction = min(max(Double(match.lineIndex) / denom, 0.0), 1.0)
+        view.scroll(toPosition: fraction)
+    }
+
     public static func shellEscapedPath(_ path: String) -> String {
         let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
         return "'\(escaped)'"
     }
 
+    /// Sends `cd '<Finder path>'` to the active terminal tab.
+    ///
+    /// Guards against injecting raw `cd` text into an active foreground program
+    /// (such as `vim`, `ssh`, or `python`) when shell integration reports a
+    /// command is running, unless `force` is explicitly set.
     @discardableResult
-    public func cdToFrontmostFinderDirectory() -> String? {
+    public func cdToFrontmostFinderDirectory(force: Bool = false) -> String? {
+        if !force && isForegroundCommandRunning {
+            workspaceStore?.onCapacityWarningToast?("terminal.cdBlockedWhileBusy".localized)
+            return nil
+        }
+
         if tabs.isEmpty {
             createNewTab()
         }
@@ -579,10 +828,14 @@ public final class TerminalManager: ObservableObject {
         fontFamily: String,
         fontSize: CGFloat,
         palette: ThemePalette,
-        isDark: Bool? = nil
+        isDark: Bool? = nil,
+        scrollbackLines: Int? = nil
     ) {
         self.currentDelegate = delegate
         self.lastAppliedPalette = palette
+        if let scrollbackLines {
+            self.scrollbackLines = Self.clampedScrollbackLines(scrollbackLines)
+        }
 
         if tabs.isEmpty {
             createNewTab(focus: false)
@@ -626,7 +879,6 @@ public final class TerminalManager: ObservableObject {
         }
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         self.shellName = URL(fileURLWithPath: shell).lastPathComponent
-        let execName = "-" + (shell as NSString).lastPathComponent // Login shell convention
 
         var env = ProcessInfo.processInfo.environment
         env["TERM"] = "xterm-256color"
@@ -636,12 +888,10 @@ public final class TerminalManager: ObservableObject {
         env["PURAH_TERMINAL"] = "1"
         env.removeValue(forKey: "TERM_PROGRAM")
 
-        // `??`: hand the shell a managed ZDOTDIR and the loopback endpoint.
-        // Returns false when the shell is not zsh or the feature is off, in
-        // which case nothing at all is added.
+        // Hand Zsh, Bash, or Fish its managed integration hooks and loopback endpoint.
         TerminalShellIntegration.prepare(environment: &env, shellPath: shell)
 
-        // `???` reads the screen, because the shell cannot: zsh has the command
+        // `???` reads the screen, because the shell cannot: the shell has the command
         // line and the exit status, and the reason it failed was printed to the
         // terminal. The buffer keeps the scrollback, so a long build log does
         // not push the error line out of reach.
@@ -649,13 +899,14 @@ public final class TerminalManager: ObservableObject {
             await MainActor.run { self?.terminalBufferText() }
         }
 
+        let launch = TerminalShellIntegration.launchConfiguration(for: shell, environment: env)
         let envArray = env.map { "\($0.key)=\($0.value)" }
 
         view.startProcess(
             executable: shell,
-            args: [],
+            args: launch.args,
             environment: envArray,
-            execName: execName
+            execName: launch.execName
         )
         tabs[idx].isRunning = true
         if targetId == activeTabId {
@@ -685,7 +936,8 @@ public final class TerminalManager: ObservableObject {
 
     public func restartShell(fontFamily: String, fontSize: CGFloat, palette: ThemePalette) {
         if let idx = tabs.firstIndex(where: { $0.id == activeTabId }) {
-            let oldTitle = tabs[idx].title
+            let oldTitle = tabs[idx].defaultTitle
+            let oldNumber = tabs[idx].tabNumber
             let oldId = tabs[idx].id
             tabs[idx].terminalView.terminate()
             tabs[idx].terminalView.removeFromSuperview()
@@ -698,7 +950,7 @@ public final class TerminalManager: ObservableObject {
             view.autoresizingMask = [.width, .height]
             view.processDelegate = currentDelegate
             applyAppearanceSettings(to: view, fontFamily: fontFamily, fontSize: fontSize, palette: palette, forceFontUpdate: true)
-            tabs[idx] = TerminalTabSession(id: oldId, title: oldTitle, terminalView: view, isRunning: false)
+            tabs[idx] = TerminalTabSession(id: oldId, tabNumber: oldNumber, title: oldTitle, terminalView: view, isRunning: false)
             selectTab(id: oldId)
             startShellProcess(for: oldId)
         } else if let delegate = currentDelegate {
@@ -777,7 +1029,7 @@ public final class TerminalManager: ObservableObject {
         view.optionAsMetaKey = true
         view.allowMouseReporting = true
         view.useBrightColors = true
-        view.getTerminal().options.scrollback = 2000
+        view.getTerminal().options.scrollback = Self.clampedScrollbackLines(scrollbackLines)
     }
 
     /// The terminal's scrollback as text, newest last. `nil` when no shell has
@@ -850,12 +1102,14 @@ public final class TerminalManagerCoordinator: NSObject, LocalProcessTerminalVie
 
     public func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         Task { @MainActor in
-            TerminalManager.shared.terminalTitle = title
+            TerminalManager.shared.updateTerminalTitle(title, for: source)
         }
     }
 
     public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
-        // Directory change notification from shell OSC 7
+        Task { @MainActor in
+            TerminalManager.shared.updateCurrentDirectory(directory, for: source)
+        }
     }
 
     public func processTerminated(source: TerminalView, exitCode: Int32?) {
@@ -869,6 +1123,7 @@ public final class TerminalManagerCoordinator: NSObject, LocalProcessTerminalVie
 public struct SwiftTermRepresentable: NSViewRepresentable {
     public let fontFamily: String
     public let fontSize: Double
+    public let scrollbackLines: Int
     public let palette: ThemePalette
     public let isDark: Bool?
     public let store: PurahWorkspaceStore?
@@ -876,12 +1131,14 @@ public struct SwiftTermRepresentable: NSViewRepresentable {
     public init(
         fontFamily: String,
         fontSize: Double,
+        scrollbackLines: Int = TerminalManager.defaultScrollbackLines,
         palette: ThemePalette,
         isDark: Bool? = nil,
         store: PurahWorkspaceStore? = nil
     ) {
         self.fontFamily = fontFamily
         self.fontSize = fontSize
+        self.scrollbackLines = scrollbackLines
         self.palette = palette
         self.isDark = isDark
         self.store = store
@@ -899,7 +1156,8 @@ public struct SwiftTermRepresentable: NSViewRepresentable {
             fontFamily: fontFamily,
             fontSize: CGFloat(fontSize),
             palette: palette,
-            isDark: isDark
+            isDark: isDark,
+            scrollbackLines: scrollbackLines
         )
         if !manager.isProcessRunning {
             manager.startShellProcess()
@@ -915,7 +1173,8 @@ public struct SwiftTermRepresentable: NSViewRepresentable {
             fontFamily: fontFamily,
             fontSize: CGFloat(fontSize),
             palette: palette,
-            isDark: isDark
+            isDark: isDark,
+            scrollbackLines: scrollbackLines
         )
     }
 }

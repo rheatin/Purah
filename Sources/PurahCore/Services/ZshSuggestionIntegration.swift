@@ -274,6 +274,9 @@ public enum ZshSuggestionIntegration {
         __purah_last_command="$(fc -ln -1 2>/dev/null)"
         __purah_last_command="${__purah_last_command##[[:space:]]#}"
 
+        # Emit OSC 7 so the terminal tab title stays synced to the live working directory.
+        printf '\\e]7;file://%s%s\\a' "${HOST:-localhost}" "${PWD// /%20}"
+
         # Tell Purah the command is over so its pod can report the result
         # while you are looking at something else. Fire-and-forget: no curl, no
         # listener, no answer must never delay the prompt.
