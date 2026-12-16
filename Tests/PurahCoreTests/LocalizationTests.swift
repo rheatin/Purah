@@ -202,7 +202,8 @@ struct LocalizationTests {
             // +9: Clipboard opt-in password-manager exclusion and pause/resume recording controls.
             // +5: remote Market plugin install progress, success, and error toast strings.
             // +3: Pre-consent native code warning title and Trust & Compile / Trust & Load actions in SecurityConfirmationSheet.
-            .traditionalChinese: 1474
+            // +12: Portable .purahbackup export button, actionable unclean-exit alert, and crash-log diagnostics actions.
+            .traditionalChinese: 1486
         ]
 
         for (language, expected) in pinnedCoverage {
