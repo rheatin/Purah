@@ -622,7 +622,25 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
     /// providers, which keep nothing, and for sessions that never ran a CLI.
     public var cliSessionId: String?
 
+    /// Which CLI executable owns `cliSessionId` (e.g. `"claude"`, `"codex"`,
+    /// `"pi"`, or `"custom:/path/to/bin"`). Prevents switching CLIs from ever
+    /// passing a foreign session ID to a different CLI agent.
+    public var cliSessionExecutableId: String?
+
     public var timestamp: Date { createdAt }
+
+    /// Returns `cliSessionId` only when it is non-empty AND stamped with the
+    /// exact same `executableId`. Legacy untagged or foreign sessions return
+    /// `nil` so the new CLI starts cleanly with the replayed transcript.
+    public func resumableCLISessionId(for executableId: String) -> String? {
+        guard let sid = cliSessionId?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else {
+            return nil
+        }
+        guard let owner = cliSessionExecutableId?.trimmingCharacters(in: .whitespacesAndNewlines), !owner.isEmpty else {
+            return nil
+        }
+        return owner == executableId ? sid : nil
+    }
 
     /// Files stored in Purah's AI storage sandbox attached to messages in this session.
     /// Excludes external user files so that session removal never unlinks user documents.
@@ -667,7 +685,8 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         isFavorite: Bool = false,
         providerKind: AIProviderKind = .appleIntelligence,
         estimatedByteSize: Int64 = 0,
-        cliSessionId: String? = nil
+        cliSessionId: String? = nil,
+        cliSessionExecutableId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -678,6 +697,26 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         self.providerKind = providerKind
         self.estimatedByteSize = estimatedByteSize
         self.cliSessionId = cliSessionId
+        self.cliSessionExecutableId = cliSessionExecutableId
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, messages, createdAt, updatedAt, isFavorite, providerKind
+        case estimatedByteSize, cliSessionId, cliSessionExecutableId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? "New Chat"
+        self.messages = try container.decodeIfPresent([AIChatMessage].self, forKey: .messages) ?? []
+        self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? self.createdAt
+        self.isFavorite = try container.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        self.providerKind = try container.decodeIfPresent(AIProviderKind.self, forKey: .providerKind) ?? .appleIntelligence
+        self.estimatedByteSize = try container.decodeIfPresent(Int64.self, forKey: .estimatedByteSize) ?? 0
+        self.cliSessionId = try container.decodeIfPresent(String.self, forKey: .cliSessionId)
+        self.cliSessionExecutableId = try container.decodeIfPresent(String.self, forKey: .cliSessionExecutableId)
     }
 }
 
@@ -1062,6 +1101,168 @@ public struct AISlashCommandItem: Identifiable, Equatable, Sendable {
         self.icon = icon
         self.colorHex = colorHex
         self.kind = kind
+    }
+}
+
+// MARK: - Named HTTP Provider Profiles
+
+/// Wire protocol spoken by a named HTTP provider profile.
+public enum AIHTTPProviderProtocol: String, Codable, CaseIterable, Sendable, Identifiable {
+    case openAICompatible = "openai_compatible"
+    case anthropic = "anthropic"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .openAICompatible: return "OpenAI Compatible"
+        case .anthropic: return "Anthropic Messages"
+        }
+    }
+
+    public var providerKind: AIProviderKind {
+        switch self {
+        case .openAICompatible: return .httpOpenAI
+        case .anthropic: return .httpAnthropic
+        }
+    }
+}
+
+/// A named HTTP AI provider configuration (e.g. OpenAI, OpenRouter, DeepSeek,
+/// Anthropic, or a custom Anthropic-compatible proxy).
+///
+/// API keys are never persisted inside this struct: `secretKey` points into
+/// `SecretStore` (`~/Library/Application Support/Purah/secrets.json` or env var).
+public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable {
+    public static let defaultOpenAIProfileId = "default-openai"
+    public static let defaultAnthropicProfileId = "default-anthropic"
+    public static let defaultMaxTokens = 4096
+
+    public var id: String
+    public var name: String
+    public var protocolKind: AIHTTPProviderProtocol
+    public var baseURL: String
+    public var model: String
+    public var maxTokens: Int
+    public var secretKey: String
+    public var isDefault: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        protocolKind: AIHTTPProviderProtocol,
+        baseURL: String,
+        model: String,
+        maxTokens: Int = AIHTTPProviderProfile.defaultMaxTokens,
+        secretKey: String? = nil,
+        isDefault: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.protocolKind = protocolKind
+        self.baseURL = baseURL
+        self.model = model
+        self.maxTokens = max(256, maxTokens)
+        self.secretKey = secretKey ?? Self.defaultSecretKey(forProfileId: id, protocolKind: protocolKind)
+        self.isDefault = isDefault
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, protocolKind, baseURL, model, maxTokens, secretKey, isDefault
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedId = try container.decode(String.self, forKey: .id)
+        let decodedProtocol = try container.decodeIfPresent(AIHTTPProviderProtocol.self, forKey: .protocolKind) ?? .openAICompatible
+        self.id = decodedId
+        self.name = try container.decodeIfPresent(String.self, forKey: .name) ?? decodedProtocol.displayName
+        self.protocolKind = decodedProtocol
+        self.baseURL = try container.decodeIfPresent(String.self, forKey: .baseURL)
+            ?? (decodedProtocol == .anthropic ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1")
+        self.model = try container.decodeIfPresent(String.self, forKey: .model)
+            ?? (decodedProtocol == .anthropic ? "claude-3-7-sonnet-latest" : "gpt-4o-mini")
+        let tokens = try container.decodeIfPresent(Int.self, forKey: .maxTokens) ?? Self.defaultMaxTokens
+        self.maxTokens = max(256, tokens)
+        self.secretKey = try container.decodeIfPresent(String.self, forKey: .secretKey)
+            ?? Self.defaultSecretKey(forProfileId: decodedId, protocolKind: decodedProtocol)
+        self.isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+    }
+
+    public static func defaultSecretKey(forProfileId id: String, protocolKind: AIHTTPProviderProtocol) -> String {
+        if id == defaultOpenAIProfileId { return "ai.openAIAPIKey" }
+        if id == defaultAnthropicProfileId { return "ai.anthropicAPIKey" }
+        let sanitized = id.replacingOccurrences(of: "[^A-Za-z0-9_.-]", with: "_", options: .regularExpression)
+        return "ai.profile.\(sanitized).apiKey"
+    }
+
+    // MARK: - Built-in Preset Factories
+
+    public static func defaultOpenAI(
+        baseURL: String = "https://api.openai.com/v1",
+        model: String = "gpt-4o-mini",
+        maxTokens: Int = defaultMaxTokens
+    ) -> AIHTTPProviderProfile {
+        AIHTTPProviderProfile(
+            id: defaultOpenAIProfileId,
+            name: "OpenAI",
+            protocolKind: .openAICompatible,
+            baseURL: baseURL,
+            model: model,
+            maxTokens: maxTokens,
+            secretKey: "ai.openAIAPIKey",
+            isDefault: true
+        )
+    }
+
+    public static func defaultAnthropic(
+        baseURL: String = "https://api.anthropic.com/v1",
+        model: String = "claude-3-7-sonnet-latest",
+        maxTokens: Int = defaultMaxTokens
+    ) -> AIHTTPProviderProfile {
+        AIHTTPProviderProfile(
+            id: defaultAnthropicProfileId,
+            name: "Anthropic",
+            protocolKind: .anthropic,
+            baseURL: baseURL,
+            model: model,
+            maxTokens: maxTokens,
+            secretKey: "ai.anthropicAPIKey",
+            isDefault: true
+        )
+    }
+
+    public static func openRouterPreset(id: String = "openrouter-\(UUID().uuidString.prefix(6).lowercased())") -> AIHTTPProviderProfile {
+        AIHTTPProviderProfile(
+            id: id,
+            name: "OpenRouter",
+            protocolKind: .openAICompatible,
+            baseURL: "https://openrouter.ai/api/v1",
+            model: "anthropic/claude-3.7-sonnet",
+            maxTokens: 4096
+        )
+    }
+
+    public static func deepSeekPreset(id: String = "deepseek-\(UUID().uuidString.prefix(6).lowercased())") -> AIHTTPProviderProfile {
+        AIHTTPProviderProfile(
+            id: id,
+            name: "DeepSeek",
+            protocolKind: .openAICompatible,
+            baseURL: "https://api.deepseek.com/v1",
+            model: "deepseek-chat",
+            maxTokens: 4096
+        )
+    }
+
+    public static func customAnthropicPreset(id: String = "anthropic-\(UUID().uuidString.prefix(6).lowercased())") -> AIHTTPProviderProfile {
+        AIHTTPProviderProfile(
+            id: id,
+            name: "Custom Anthropic",
+            protocolKind: .anthropic,
+            baseURL: "https://api.anthropic.com/v1",
+            model: "claude-sonnet-4-20250514",
+            maxTokens: 8192
+        )
     }
 }
 

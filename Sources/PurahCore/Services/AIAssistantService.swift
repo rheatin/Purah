@@ -300,7 +300,8 @@ public final class AIAssistantService {
     public nonisolated static func parseArgumentsTemplate(
         template: String,
         prompt: String,
-        session: String? = nil
+        session: String? = nil,
+        model: String? = nil
     ) -> [String] {
         let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [prompt] }
@@ -337,7 +338,9 @@ public final class AIAssistantService {
         var replacedAny = false
         var args: [String] = []
         for token in tokens {
-            let tokenWithSession = token.replacingOccurrences(of: "{session}", with: session ?? "")
+            let tokenWithSession = token
+                .replacingOccurrences(of: "{session}", with: session ?? "")
+                .replacingOccurrences(of: "{model}", with: model ?? "")
             if tokenWithSession.contains("{prompt}") {
                 args.append(tokenWithSession.replacingOccurrences(of: "{prompt}", with: prompt))
                 replacedAny = true
@@ -494,6 +497,7 @@ public final class AIAssistantService {
             apiKey: request.settings.apiKey,
             endpoint: request.settings.endpoint,
             model: request.settings.model,
+            maxTokens: request.settings.maxTokens,
             targetLanguage: request.targetLanguage,
             systemPromptOverride: request.systemPromptOverride,
             skillDirectories: request.skillDirectories,
@@ -516,6 +520,7 @@ public final class AIAssistantService {
         apiKey: String? = nil,
         endpoint: String? = nil,
         model: String? = nil,
+        maxTokens: Int? = nil,
         targetLanguage: String = "Auto (Chinese <-> English)",
         systemPromptOverride: String? = nil,
         skillDirectories: [String] = [],
@@ -534,7 +539,8 @@ public final class AIAssistantService {
                 customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
                 apiKey: apiKey,
                 endpoint: endpoint,
-                model: model
+                model: model,
+                maxTokens: maxTokens
             )
             let req = AIExecutionRequest(
                 messages: messages,
@@ -629,6 +635,7 @@ public final class AIAssistantService {
                         apiKey: key,
                         endpoint: endpoint,
                         model: model,
+                        maxTokens: maxTokens,
                         targetLanguage: targetLanguage,
                         systemPromptOverride: systemPromptOverride,
                         onServedModel: onServedModel,
@@ -655,6 +662,7 @@ public final class AIAssistantService {
                         apiKey: key ?? "",
                         endpoint: endpoint,
                         model: model,
+                        maxTokens: maxTokens,
                         targetLanguage: targetLanguage,
                         systemPromptOverride: systemPromptOverride,
                         onServedModel: onServedModel,
@@ -708,6 +716,7 @@ public final class AIAssistantService {
         apiKey: String?,
         endpoint: String?,
         model: String?,
+        maxTokens: Int? = nil,
         targetLanguage: String,
         systemPromptOverride: String? = nil,
         onServedModel: (@Sendable (String) -> Void)? = nil,
@@ -771,6 +780,9 @@ public final class AIAssistantService {
             "messages": formattedMessages,
             "stream": true
         ]
+        if let maxTokens, maxTokens > 0 {
+            bodyPayload["max_tokens"] = maxTokens
+        }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
 
@@ -883,11 +895,33 @@ public final class AIAssistantService {
     }
 
     // MARK: - Anthropic SSE Stream
+
+    /// Extracts one streamable text or thinking delta from a parsed Anthropic SSE JSON event.
+    /// Extended thinking deltas (`thinking_delta`) are wrapped in `<think>…</think>` so
+    /// `AIThinkAndChoicesParser` renders them identically to OpenAI/DeepSeek reasoning streams.
+    public nonisolated static func parseAnthropicSSEEvent(_ json: [String: Any]) -> String? {
+        guard let type = json["type"] as? String,
+              type == "content_block_delta",
+              let delta = json["delta"] as? [String: Any] else {
+            return nil
+        }
+        if (delta["type"] as? String) == "thinking_delta",
+           let thinking = delta["thinking"] as? String,
+           !thinking.isEmpty {
+            return "<think>\(thinking)</think>"
+        }
+        if let text = delta["text"] as? String, !text.isEmpty {
+            return text
+        }
+        return nil
+    }
+
     private func streamAnthropic(
         messages: [AIChatMessage],
         apiKey: String,
         endpoint: String?,
         model: String?,
+        maxTokens: Int? = nil,
         targetLanguage: String,
         systemPromptOverride: String? = nil,
         onServedModel: (@Sendable (String) -> Void)? = nil,
@@ -937,9 +971,12 @@ public final class AIAssistantService {
             }
         }
 
+        let resolvedMaxTokens = (maxTokens ?? AIHTTPProviderProfile.defaultMaxTokens) > 0
+            ? (maxTokens ?? AIHTTPProviderProfile.defaultMaxTokens)
+            : AIHTTPProviderProfile.defaultMaxTokens
         var bodyPayload: [String: Any] = [
             "model": selectedModel,
-            "max_tokens": 4096,
+            "max_tokens": resolvedMaxTokens,
             "stream": true,
             "messages": formattedMessages
         ]
@@ -972,11 +1009,9 @@ public final class AIAssistantService {
                 servedModel = reported
             }
 
-            if let type = json["type"] as? String, type == "content_block_delta",
-               let delta = json["delta"] as? [String: Any],
-               let text = delta["text"] as? String {
-                fullAccumulated.append(text)
-                onChunk?(text)
+            if let chunk = Self.parseAnthropicSSEEvent(json) {
+                fullAccumulated.append(chunk)
+                onChunk?(chunk)
             }
         }
 
@@ -1241,6 +1276,22 @@ public final class AIAssistantService {
             .convention.sessionIDSource
     }
 
+    /// Stable identity key for CLI session ownership so switching CLIs (e.g.
+    /// Claude -> Codex, or custom binary A -> custom binary B) never resumes a
+    /// foreign CLI session ID.
+    public nonisolated static func cliSessionOwnerId(
+        executable: AICLIExecutable,
+        cliPath: String?
+    ) -> String {
+        guard executable == .custom else {
+            return executable.rawValue
+        }
+        let trimmed = cliPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return executable.rawValue }
+        let normalized = (trimmed as NSString).expandingTildeInPath
+        return "custom:\(normalized)"
+    }
+
     public nonisolated static func resolveCLIArguments(
         executable: AICLIExecutable,
         cliPath: String,
@@ -1255,6 +1306,14 @@ public final class AIAssistantService {
     ) -> [String] {
         var args: [String] = []
         let trimmedCustomArgs = customCLIArguments?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel: String? = {
+            guard let raw = model?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  raw.lowercased() != "default" else {
+                return nil
+            }
+            return raw
+        }()
         let hasCustomTemplate = hasCustomCLITemplate(
             customCLIArguments,
             executable: executable,
@@ -1273,9 +1332,23 @@ public final class AIAssistantService {
 
         if resolvedExecutable == .custom || hasCustomTemplate {
             let template = hasCustomTemplate ? trimmedCustomArgs! : "{prompt}"
-            args = parseArgumentsTemplate(template: template, prompt: promptText)
+            args = parseArgumentsTemplate(template: template, prompt: promptText, model: trimmedModel)
         } else {
             args = resolvedExecutable.convention.arguments(prompt: promptText, session: resumeSessionId)
+        }
+
+        // Pass `--model` for known CLI conventions when a model is configured
+        // and the caller did not already include a model flag.
+        if !hasCustomTemplate,
+           resolvedExecutable != .custom,
+           let trimmedModel,
+           !args.contains("--model"),
+           !args.contains("-m") {
+            if resolvedExecutable == .codex, args.first == "exec" {
+                args.insert(contentsOf: ["--model", trimmedModel], at: 1)
+            } else {
+                args.insert(contentsOf: ["--model", trimmedModel], at: 0)
+            }
         }
 
         let filename = (cliPath as NSString).lastPathComponent.lowercased()
@@ -1973,6 +2046,45 @@ public final class AIAssistantService {
     }
 
     // MARK: - Native Apple Intelligence Stream
+
+    /// Builds a multi-turn prompt for Apple Intelligence's on-device `LanguageModelSession`
+    /// so follow-up questions preserve prior conversation context instead of dropping
+    /// everything before `lastUserMsg`. Error bubbles and system messages are excluded,
+    /// and newest prior turns win when the character budget is reached.
+    public nonisolated static func appleIntelligencePrompt(
+        messages: [AIChatMessage],
+        budget: Int = 10_000
+    ) -> String {
+        guard let lastUserIndex = messages.lastIndex(where: { $0.role == .user }) else {
+            return messages.last?.content.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        let currentPrompt = AIAttachmentEncoder.expand(messages[lastUserIndex], modelAcceptsImages: false)
+            .text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let priorSlice = messages[..<lastUserIndex]
+        guard !priorSlice.isEmpty else { return currentPrompt }
+
+        let historyBudget = max(budget - currentPrompt.count - 96, 0)
+        guard historyBudget > 0 else { return currentPrompt }
+
+        var turns: [String] = []
+        var used = 0
+        for message in priorSlice.reversed() where message.role != .system {
+            if message.role == .assistant && message.isError { continue }
+            let text = AIAttachmentEncoder.expand(message, modelAcceptsImages: false)
+                .text
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let turn = (message.role == .user ? "User: " : "Assistant: ") + text
+            guard used + turn.count <= historyBudget else { break }
+            used += turn.count + 2
+            turns.append(turn)
+        }
+        guard !turns.isEmpty else { return currentPrompt }
+        let transcript = turns.reversed().joined(separator: "\n\n")
+        return "Conversation history:\n\(transcript)\n\nCurrent user message:\n\(currentPrompt)"
+    }
+
     #if canImport(FoundationModels)
     @available(macOS 26.0, *)
     private func streamNativeAppleIntelligence(
@@ -1983,10 +2095,7 @@ public final class AIAssistantService {
     ) async throws -> String {
         let lastUserMsg = messages.last(where: { $0.role == .user })
         let effectiveSystemPrompt = systemPromptOverride ?? lastUserMsg?.systemPromptOverride ?? lastUserMsg?.quickAction?.buildSystemPrompt(targetLanguage: targetLanguage)
-        let prompt = lastUserMsg
-            .map { AIAttachmentEncoder.expand($0, modelAcceptsImages: false).text }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            ?? messages.last?.content ?? ""
+        let prompt = Self.appleIntelligencePrompt(messages: messages)
 
         let session = LanguageModelSession(instructions: effectiveSystemPrompt)
         let stream = session.streamResponse(to: prompt)
@@ -2202,7 +2311,21 @@ public final class AIAssistantService {
                 "claude-3-opus-latest"
             ]
 
-            guard !key.isEmpty, let url = URL(string: "https://api.anthropic.com/v1/models") else {
+            let modelsURLString: String = {
+                var trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    return "https://api.anthropic.com/v1/models"
+                }
+                while trimmed.hasSuffix("/") { trimmed.removeLast() }
+                if trimmed.hasSuffix("/models") { return trimmed }
+                if trimmed.hasSuffix("/messages") {
+                    return String(trimmed.dropLast("/messages".count)) + "/models"
+                }
+                if trimmed.hasSuffix("/v1") { return "\(trimmed)/models" }
+                return "\(trimmed)/v1/models"
+            }()
+
+            guard !key.isEmpty, let url = URL(string: modelsURLString) else {
                 return fallbackClaudeModels
             }
 

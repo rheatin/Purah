@@ -70,6 +70,20 @@ public struct AIAssistantAvailability: Sendable, Equatable {
             )
 
         case .httpOpenAI:
+            if let profiles = AIHTTPProviderProfileStore.storedProfilesIfPresent(in: storage),
+               let active = AIHTTPProviderProfileStore.activeProfile(
+                for: .openAICompatible,
+                in: profiles,
+                selectedId: AIHTTPProviderProfileStore.activeProfileId(for: .openAICompatible, in: storage)
+               ) {
+                return Self.http(
+                    provider,
+                    endpoint: active.baseURL,
+                    model: active.model,
+                    secretKey: active.secretKey,
+                    secretStore: secretStore
+                )
+            }
             return Self.http(
                 provider,
                 endpoint: storage.string(forKey: "openAIBaseURL"),
@@ -79,7 +93,20 @@ public struct AIAssistantAvailability: Sendable, Equatable {
             )
 
         case .httpAnthropic:
-            // The endpoint is fixed for Anthropic, so the key is the only thing
+            if let profiles = AIHTTPProviderProfileStore.storedProfilesIfPresent(in: storage),
+               let active = AIHTTPProviderProfileStore.activeProfile(
+                for: .anthropic,
+                in: profiles,
+                selectedId: AIHTTPProviderProfileStore.activeProfileId(for: .anthropic, in: storage)
+               ) {
+                let hasKey = !(secretStore.secret(forKey: active.secretKey) ?? "").isEmpty
+                return AIAssistantAvailability(
+                    provider: provider,
+                    state: hasKey ? .configuredUnverified : .unavailable,
+                    detail: active.model
+                )
+            }
+            // The endpoint is fixed for default Anthropic, so the key is the only thing
             // that can be missing.
             let hasKey = !(secretStore.secret(forKey: "ai.anthropicAPIKey") ?? "").isEmpty
             return AIAssistantAvailability(

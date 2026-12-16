@@ -102,6 +102,7 @@ public enum PurahAIService {
             apiKey: settings.apiKey,
             endpoint: settings.endpoint,
             model: settings.model,
+            maxTokens: settings.maxTokens,
             systemPromptOverride: system
         )
 

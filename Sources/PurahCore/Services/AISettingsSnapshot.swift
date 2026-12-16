@@ -1,6 +1,98 @@
 // Sources/PurahCore/Services/AISettingsSnapshot.swift
 import Foundation
 
+/// Loads, migrates, and selects named HTTP AI provider profiles (`[AIHTTPProviderProfile]`)
+/// with 100% backward compatibility with the legacy single OpenAI-compatible and Anthropic keys.
+public enum AIHTTPProviderProfileStore {
+    public static let profilesKey = "httpProviderProfiles"
+    public static let activeOpenAIProfileIdKey = "activeOpenAIProfileId"
+    public static let activeAnthropicProfileIdKey = "activeAnthropicProfileId"
+
+    /// Returns stored profiles, or seamlessly synthesizes default OpenAI & Anthropic
+    /// profiles from legacy single-provider settings when migrating an existing install.
+    @MainActor
+    public static func loadProfiles(from storage: any PurahPluginStorage) -> [AIHTTPProviderProfile] {
+        if let stored = storage.codable(forKey: profilesKey, as: [AIHTTPProviderProfile].self),
+           !stored.isEmpty {
+            var profiles = stored
+            if !profiles.contains(where: { $0.protocolKind == .openAICompatible }) {
+                profiles.insert(migratedDefaultOpenAI(from: storage), at: 0)
+            }
+            if !profiles.contains(where: { $0.protocolKind == .anthropic }) {
+                profiles.append(migratedDefaultAnthropic(from: storage))
+            }
+            return profiles
+        }
+        return [
+            migratedDefaultOpenAI(from: storage),
+            migratedDefaultAnthropic(from: storage)
+        ]
+    }
+
+    /// Returns stored profiles ONLY if the multi-profile key has already been written.
+    /// Useful when legacy single-key callers (e.g. `FakeStorage` tests) have never migrated.
+    @MainActor
+    public static func storedProfilesIfPresent(in storage: any PurahPluginStorage) -> [AIHTTPProviderProfile]? {
+        guard let stored = storage.codable(forKey: profilesKey, as: [AIHTTPProviderProfile].self),
+              !stored.isEmpty else {
+            return nil
+        }
+        return stored
+    }
+
+    @MainActor
+    public static func saveProfiles(_ profiles: [AIHTTPProviderProfile], to storage: any PurahPluginStorage) {
+        storage.setCodable(profiles, forKey: profilesKey)
+    }
+
+    @MainActor
+    public static func activeProfileId(
+        for protocolKind: AIHTTPProviderProtocol,
+        in storage: any PurahPluginStorage
+    ) -> String? {
+        let key = protocolKind == .openAICompatible ? activeOpenAIProfileIdKey : activeAnthropicProfileIdKey
+        let raw = storage.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (raw?.isEmpty == false) ? raw : nil
+    }
+
+    @MainActor
+    public static func setActiveProfileId(
+        _ id: String,
+        for protocolKind: AIHTTPProviderProtocol,
+        in storage: any PurahPluginStorage
+    ) {
+        let key = protocolKind == .openAICompatible ? activeOpenAIProfileIdKey : activeAnthropicProfileIdKey
+        storage.set(id, forKey: key)
+    }
+
+    @MainActor
+    public static func activeProfile(
+        for protocolKind: AIHTTPProviderProtocol,
+        in profiles: [AIHTTPProviderProfile],
+        selectedId: String?
+    ) -> AIHTTPProviderProfile? {
+        let matching = profiles.filter { $0.protocolKind == protocolKind }
+        if let selectedId, let chosen = matching.first(where: { $0.id == selectedId }) {
+            return chosen
+        }
+        return matching.first
+    }
+
+    @MainActor
+    private static func migratedDefaultOpenAI(from storage: any PurahPluginStorage) -> AIHTTPProviderProfile {
+        let baseURL = storage.string(forKey: "openAIBaseURL") ?? "https://api.openai.com/v1"
+        let model = storage.string(forKey: "openAIModel") ?? "gpt-4o-mini"
+        return AIHTTPProviderProfile.defaultOpenAI(baseURL: baseURL, model: model)
+    }
+
+    @MainActor
+    private static func migratedDefaultAnthropic(from storage: any PurahPluginStorage) -> AIHTTPProviderProfile {
+        let baseURL = storage.string(forKey: "anthropicBaseURL") ?? "https://api.anthropic.com/v1"
+        let model = storage.string(forKey: "anthropicModel") ?? "claude-3-7-sonnet-latest"
+        return AIHTTPProviderProfile.defaultAnthropic(baseURL: baseURL, model: model)
+    }
+}
+
 /// The AI Assistant's settings, read once, in one place.
 ///
 /// `??`, the script drafter and the drawer all have to agree about which
@@ -17,6 +109,9 @@ public struct AISettingsSnapshot: Sendable, Equatable {
     public let apiKey: String?
     public let endpoint: String?
     public let model: String?
+    public let maxTokens: Int?
+    public let profileId: String?
+    public let profileName: String?
 
     public init(
         provider: AIProviderKind,
@@ -26,7 +121,10 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         customCLIArgumentsAreInferred: Bool = false,
         apiKey: String? = nil,
         endpoint: String? = nil,
-        model: String? = nil
+        model: String? = nil,
+        maxTokens: Int? = nil,
+        profileId: String? = nil,
+        profileName: String? = nil
     ) {
         self.provider = provider
         self.cli = cli
@@ -36,9 +134,12 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         self.apiKey = apiKey
         self.endpoint = endpoint
         self.model = model
+        self.maxTokens = maxTokens
+        self.profileId = profileId
+        self.profileName = profileName
     }
 
-    /// Single provider-to-(apiKey, endpoint, model) routing table shared by
+    /// Single provider-to-(apiKey, endpoint, model, maxTokens) routing table shared by
     /// disk snapshots (`load`), `AIAssistantPluginState`, `AIAssistantPlugin`,
     /// and stepped drawer turns.
     public static func resolve(
@@ -50,10 +151,15 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         openAIAPIKey: String? = nil,
         anthropicAPIKey: String? = nil,
         openAIBaseURL: String? = nil,
+        anthropicBaseURL: String? = nil,
         ollamaBaseURL: String? = nil,
         openAIModel: String? = nil,
         anthropicModel: String? = nil,
-        ollamaModel: String? = nil
+        ollamaModel: String? = nil,
+        cliModel: String? = nil,
+        maxTokens: Int? = nil,
+        profileId: String? = nil,
+        profileName: String? = nil
     ) -> AISettingsSnapshot {
         let apiKey: String? = {
             switch provider {
@@ -65,6 +171,9 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         let endpoint: String? = {
             switch provider {
             case .httpOpenAI: return openAIBaseURL
+            case .httpAnthropic:
+                let trimmed = anthropicBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (trimmed?.isEmpty == false) ? trimmed : nil
             case .httpOllama: return ollamaBaseURL
             default: return nil
             }
@@ -74,6 +183,27 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             case .httpOpenAI: return openAIModel
             case .httpAnthropic: return anthropicModel
             case .httpOllama: return ollamaModel
+            case .localCLI:
+                let trimmed = cliModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (trimmed?.isEmpty == false) ? trimmed : nil
+            default: return nil
+            }
+        }()
+        let resolvedMaxTokens: Int? = {
+            switch provider {
+            case .httpOpenAI, .httpAnthropic: return maxTokens
+            default: return nil
+            }
+        }()
+        let resolvedProfileId: String? = {
+            switch provider {
+            case .httpOpenAI, .httpAnthropic: return profileId
+            default: return nil
+            }
+        }()
+        let resolvedProfileName: String? = {
+            switch provider {
+            case .httpOpenAI, .httpAnthropic: return profileName
             default: return nil
             }
         }()
@@ -86,7 +216,10 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
             apiKey: apiKey,
             endpoint: endpoint,
-            model: model
+            model: model,
+            maxTokens: resolvedMaxTokens,
+            profileId: resolvedProfileId,
+            profileName: resolvedProfileName
         )
     }
 
@@ -100,6 +233,49 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         let cli = AICLIExecutable.resolved(fromStored: storage.string(forKey: "selectedCLI"))
         let harness = CLIHarnessStore.harness(for: cli, in: storage)
 
+        if let profiles = AIHTTPProviderProfileStore.storedProfilesIfPresent(in: storage) {
+            if provider == .httpOpenAI,
+               let active = AIHTTPProviderProfileStore.activeProfile(
+                for: .openAICompatible,
+                in: profiles,
+                selectedId: AIHTTPProviderProfileStore.activeProfileId(for: .openAICompatible, in: storage)
+               ) {
+                return resolve(
+                    provider: provider,
+                    cli: cli,
+                    customCLIPath: harness.path,
+                    customCLIArguments: harness.arguments,
+                    customCLIArgumentsAreInferred: harness.argumentsAreInferred,
+                    openAIAPIKey: secretStore.secret(forKey: active.secretKey),
+                    openAIBaseURL: active.baseURL,
+                    openAIModel: active.model,
+                    maxTokens: active.maxTokens,
+                    profileId: active.id,
+                    profileName: active.name
+                )
+            }
+            if provider == .httpAnthropic,
+               let active = AIHTTPProviderProfileStore.activeProfile(
+                for: .anthropic,
+                in: profiles,
+                selectedId: AIHTTPProviderProfileStore.activeProfileId(for: .anthropic, in: storage)
+               ) {
+                return resolve(
+                    provider: provider,
+                    cli: cli,
+                    customCLIPath: harness.path,
+                    customCLIArguments: harness.arguments,
+                    customCLIArgumentsAreInferred: harness.argumentsAreInferred,
+                    anthropicAPIKey: secretStore.secret(forKey: active.secretKey),
+                    anthropicBaseURL: active.baseURL,
+                    anthropicModel: active.model,
+                    maxTokens: active.maxTokens,
+                    profileId: active.id,
+                    profileName: active.name
+                )
+            }
+        }
+
         return resolve(
             provider: provider,
             cli: cli,
@@ -109,10 +285,12 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             openAIAPIKey: secretStore.secret(forKey: "ai.openAIAPIKey"),
             anthropicAPIKey: secretStore.secret(forKey: "ai.anthropicAPIKey"),
             openAIBaseURL: storage.string(forKey: "openAIBaseURL"),
+            anthropicBaseURL: storage.string(forKey: "anthropicBaseURL"),
             ollamaBaseURL: storage.string(forKey: "ollamaBaseURL"),
             openAIModel: storage.string(forKey: "openAIModel"),
             anthropicModel: storage.string(forKey: "anthropicModel"),
-            ollamaModel: storage.string(forKey: "ollamaModel")
+            ollamaModel: storage.string(forKey: "ollamaModel"),
+            cliModel: storage.string(forKey: "cliModel")
         )
     }
 }
