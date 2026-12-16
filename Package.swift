@@ -27,6 +27,7 @@ let package = Package(
     products: [
         .executable(name: "Purah", targets: ["PurahApp"]),
         .executable(name: "PurahSMCHelper", targets: ["PurahSMCHelper"]),
+        .executable(name: "PurahPluginHost", targets: ["PurahPluginHost"]),
         .library(name: "PurahCore", targets: ["PurahCore"]),
         .library(name: "PurahUI", targets: ["PurahUI"])
     ],
@@ -47,8 +48,12 @@ let package = Package(
             swiftSettings: firstPartyStrictness
         ),
         .target(
+            name: "PurahPluginHostProtocol",
+            swiftSettings: firstPartyStrictness
+        ),
+        .target(
             name: "PurahCore",
-            dependencies: ["PurahSMC", "PurahSMCProtocol"],
+            dependencies: ["PurahSMC", "PurahSMCProtocol", "PurahPluginHostProtocol"],
             resources: [
                 .process("Resources")
             ],
@@ -58,14 +63,17 @@ let package = Package(
             name: "PurahUI",
             dependencies: [
                 "PurahCore",
+                "PurahPluginHostProtocol",
                 .product(name: "SwiftTerm", package: "SwiftTerm")
-            ],
-            exclude: [
-                "Resources/PurahExternalThemeSDK.swift"
             ],
             resources: [
                 .copy("Resources")
             ],
+            swiftSettings: firstPartyStrictness
+        ),
+        .executableTarget(
+            name: "PurahPluginHost",
+            dependencies: ["PurahPluginHostProtocol"],
             swiftSettings: firstPartyStrictness
         ),
         .executableTarget(
@@ -99,7 +107,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PurahCoreTests",
-            dependencies: ["PurahCore", "PurahUI", "PurahApp", "PurahSMCProtocol"]
+            dependencies: ["PurahCore", "PurahUI", "PurahApp", "PurahSMCProtocol", "PurahPluginHostProtocol"]
         )
     ]
 )
