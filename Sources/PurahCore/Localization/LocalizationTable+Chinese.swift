@@ -1631,5 +1631,28 @@ extension LocalizationTables {
         "terminal.search.next": "下一个匹配项",
         "terminal.search.placeholder": "在终端中查找…",
         "terminal.search.previous": "上一个匹配项",
+
+        // Phase 7.2: Multi-Track Scaffold Templates & Per-Plugin Developer Console
+        "marketplace.scaffold.template": "模板轨道",
+        "marketplace.scaffold.template.js": "轨道 1 JS",
+        "marketplace.scaffold.template.swift": "轨道 2 Swift",
+        "marketplace.scaffold.template.themeJSON": "主题 JSON",
+        "marketplace.scaffold.template.themeSwift": "主题 Swift",
+        "pluginConsole.allPlugins": "全部插件",
+        "pluginConsole.clear": "清空",
+        "pluginConsole.clearHelp": "清空当前筛选范围的日志",
+        "pluginConsole.copied": "已复制",
+        "pluginConsole.copy": "复制日志",
+        "pluginConsole.empty": "当前筛选条件下没有诊断事件。",
+        "pluginConsole.filterPluginHelp": "按插件 ID 筛选日志",
+        "pluginConsole.inspectPlugin": "查看控制台日志",
+        "pluginConsole.level.all": "全部",
+        "pluginConsole.level.errors": "仅错误",
+        "pluginConsole.level.warnings": "警告及以上",
+        "pluginConsole.open": "开发者控制台",
+        "pluginConsole.openHelp": "打开按插件筛选的错误与诊断控制台",
+        "pluginConsole.searchPlaceholder": "按来源或消息筛选…",
+        "pluginConsole.subtitle": "按插件查看 ABI、宿主桥接与隔离运行时诊断日志",
+        "pluginConsole.title": "插件开发者控制台",
     ]
 }

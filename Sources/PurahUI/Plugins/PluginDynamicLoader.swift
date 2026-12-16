@@ -112,6 +112,7 @@ public final class PluginDynamicLoader {
     private let stagingDirectory: URL?
     var hardwareControlPermissionManager: PermissionManager = .shared
     var hardwareControlHandler: (@MainActor (PurahABIHardwareControlRequest) async -> Void)?
+    var capabilityRequestHandler: (@MainActor (String, PluginPermission) async -> Bool)?
 
     /// Last stepped items each dynamic plugin reported. The layout engine needs
     /// a sub-item count before any context exists, so the render pass caches
@@ -243,6 +244,12 @@ public final class PluginDynamicLoader {
                 // not silently uninstall the developer's plugin. The pod is
                 // pruned this launch and comes back when the build is fixed.
                 DiagnosticLogger.shared.warn("Plugin", "External plugin failed to restore: \(pluginId) — \(error.localizedDescription)")
+                PluginDiagnosticConsole.shared.record(
+                    pluginId: pluginId,
+                    level: .error,
+                    source: "loader",
+                    message: "Failed to restore plugin at '\(path)': \(error.localizedDescription)"
+                )
             }
         }
 
@@ -354,20 +361,87 @@ public final class PluginDynamicLoader {
     }
     #endif
 
+    private func ownsSubItem(_ itemId: String, for pluginId: String, store: PurahWorkspaceStore) -> Bool {
+        if itemId == pluginId { return true }
+        if itemId == PurahPluginSubItem.moreItemsID(forPod: pluginId) { return true }
+        if steppedItemCache[pluginId]?.contains(where: { $0.id == itemId }) == true {
+            return true
+        }
+        if resolvedDynamicPlugin(for: pluginId)?.ownsSubItemId(itemId, store: store) == true {
+            return true
+        }
+        if itemId.hasPrefix("\(pluginId)-"),
+           !store.pods.contains(where: { $0.id == itemId }) {
+            return true
+        }
+        return false
+    }
+
     public func handleExternalPluginAction(pluginId: String, action: String, payload: String?) {
         guard isLoadedPlugin(pluginId) else {
             DiagnosticLogger.shared.warn(
                 "Plugin",
                 "Rejected host action '\(action)' for unloaded plugin id '\(pluginId)'."
             )
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .warning,
+                source: "hostBridge",
+                message: "Rejected host action '\(action)' for unloaded plugin id '\(pluginId)'."
+            )
             return
         }
         guard let store = store(for: pluginId) else { return }
         switch action {
         case "expand":
-            store.activateDrawer(podId: pluginId, itemId: (payload?.isEmpty == false) ? payload : nil)
+            let targetItemId = payload?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let targetItemId, !targetItemId.isEmpty {
+                guard ownsSubItem(targetItemId, for: pluginId, store: store) else {
+                    PluginDiagnosticConsole.shared.record(
+                        pluginId: pluginId,
+                        level: .warning,
+                        source: "hostBridge",
+                        message: "Rejected expand for unowned sub-item '\(targetItemId)'."
+                    )
+                    return
+                }
+                store.activateDrawer(podId: pluginId, itemId: targetItemId)
+            } else {
+                store.activateDrawer(podId: pluginId, itemId: nil)
+            }
         case "dismiss":
-            if !store.isItemPinned(id: pluginId) {
+            let targetItemId = payload?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let targetItemId, !targetItemId.isEmpty {
+                guard ownsSubItem(targetItemId, for: pluginId, store: store) else {
+                    PluginDiagnosticConsole.shared.record(
+                        pluginId: pluginId,
+                        level: .warning,
+                        source: "hostBridge",
+                        message: "Rejected dismiss for unowned sub-item '\(targetItemId)'."
+                    )
+                    return
+                }
+                if !store.isItemPinned(id: targetItemId) {
+                    if store.activeDrawerItemId == targetItemId {
+                        store.activeDrawerItemId = nil
+                    }
+                    if store.activeDrawerItemId == nil {
+                        if store.activeDrawerPodId == pluginId {
+                            store.activeDrawerPodId = nil
+                        }
+                        if store.activePodId == pluginId {
+                            store.activePodId = nil
+                        }
+                        if store.hoveredPodId == pluginId {
+                            store.hoveredPodId = nil
+                        }
+                    }
+                    store.onDismissPreviewPanel?()
+                    store.activePreviewScreenFrame = nil
+                    store.activeDropdownScreenFrame = nil
+                    store.invalidateLayoutCache()
+                }
+            } else if !store.isItemPinned(id: pluginId) {
                 if store.activeDrawerItemId == pluginId {
                     store.activeDrawerItemId = nil
                 }
@@ -386,7 +460,21 @@ public final class PluginDynamicLoader {
                 store.invalidateLayoutCache()
             }
         case "togglePin":
-            store.togglePin(for: pluginId)
+            let targetItemId = payload?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let targetItemId, !targetItemId.isEmpty {
+                guard ownsSubItem(targetItemId, for: pluginId, store: store) else {
+                    PluginDiagnosticConsole.shared.record(
+                        pluginId: pluginId,
+                        level: .warning,
+                        source: "hostBridge",
+                        message: "Rejected togglePin for unowned sub-item '\(targetItemId)'."
+                    )
+                    return
+                }
+                store.togglePinItem(id: targetItemId)
+            } else {
+                store.togglePin(for: pluginId)
+            }
         case "showToast":
             store.onToast?(payload ?? "", "sparkles")
         case "showWarning":
@@ -396,6 +484,10 @@ public final class PluginDynamicLoader {
         case "performHaptic":
             let hapticType: PurahHapticType = (payload == "levelChange") ? .levelChange : .alignment
             SensoryFeedbackService.shared.performControlHapticIfEnabled(hapticType)
+        case "playSound":
+            handlePlaySound(pluginId: pluginId, payload: payload, store: store)
+        case "requestCapability":
+            handleRequestCapability(pluginId: pluginId, payload: payload)
         case "requestLayoutRecalculation":
             store.recalculateLayout()
         case "refresh":
@@ -417,6 +509,12 @@ public final class PluginDynamicLoader {
             guard let payload,
                   let data = payload.data(using: .utf8),
                   let envelope = try? JSONDecoder().decode(PurahHandoffSendEnvelope.self, from: data) else {
+                PluginDiagnosticConsole.shared.record(
+                    pluginId: pluginId,
+                    level: .error,
+                    source: "hostBridge",
+                    message: "Failed to decode handoff_send payload JSON."
+                )
                 return
             }
             _ = PurahHandoffRouter.deliver(
@@ -430,7 +528,125 @@ public final class PluginDynamicLoader {
         case "setHardwareControl":
             handleSetHardwareControl(pluginId: pluginId, payload: payload)
         default:
-            break
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .warning,
+                source: "hostBridge",
+                message: "Ignored unsupported host bridge action '\(action)'."
+            )
+        }
+    }
+
+    private func handlePlaySound(pluginId: String, payload: String?, store: PurahWorkspaceStore) {
+        let trimmed = payload?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetSound: ToastNotificationSound
+        if trimmed.isEmpty {
+            targetSound = store.resolvedAlertSound(forPodId: pluginId)
+        } else if let matched = ToastNotificationSound.allCases.first(where: {
+            $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            targetSound = matched
+        } else {
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .warning,
+                source: "hostBridge",
+                message: "Unknown sound '\(trimmed)'; falling back to pod alert sound."
+            )
+            targetSound = store.resolvedAlertSound(forPodId: pluginId)
+        }
+        _ = SensoryFeedbackService.shared.playToastSound(targetSound, enabled: store.isToastSoundEnabled)
+    }
+
+    private static func resolveRequestedPermission(from payload: String?) -> PluginPermission? {
+        guard let payload else { return nil }
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let rawCandidate: String
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let dict = try? JSONDecoder().decode([String: String].self, from: data),
+           let field = dict["permission"] ?? dict["capability"] {
+            rawCandidate = field.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            rawCandidate = trimmed
+        }
+
+        if let exact = PluginPermission(rawValue: rawCandidate) {
+            return exact
+        }
+        if let caseInsensitive = PluginPermission.allCases.first(where: {
+            $0.rawValue.caseInsensitiveCompare(rawCandidate) == .orderedSame
+        }) {
+            return caseInsensitive
+        }
+        let compact = rawCandidate
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "")
+            .replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: " ", with: "")
+        switch compact {
+        case "calendar": return .calendar
+        case "reminders": return .reminders
+        case "applemusic", "music": return .appleMusic
+        case "microphone", "audio", "mic": return .microphone
+        case "pasteboard", "clipboard": return .pasteboard
+        case "machtelemetry", "systemtelemetry", "telemetry": return .machTelemetry
+        case "shellexecution", "shell": return .shellExecution
+        case "filesystem", "files": return .fileSystem
+        case "hardwarecontrol", "smc": return .hardwareControl
+        default: return nil
+        }
+    }
+
+    private func handleRequestCapability(pluginId: String, payload: String?) {
+        guard let permission = Self.resolveRequestedPermission(from: payload) else {
+            let desc = payload ?? "<nil>"
+            DiagnosticLogger.shared.warn(
+                "Plugin",
+                "Rejected requestCapability for '\(pluginId)': unrecognized permission '\(desc)'."
+            )
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .warning,
+                source: "hostBridge",
+                message: "Rejected requestCapability: unrecognized permission '\(desc)'."
+            )
+            return
+        }
+
+        let declared = resolvedManifest(for: pluginId)?.permissions ?? []
+        guard declared.contains(permission) else {
+            DiagnosticLogger.shared.warn(
+                "Plugin",
+                "Rejected requestCapability '\(permission.rawValue)' for '\(pluginId)': not declared in manifest.permissions."
+            )
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .warning,
+                source: "hostBridge",
+                message: "Rejected requestCapability '\(permission.rawValue)': not declared in manifest.permissions."
+            )
+            return
+        }
+
+        let customHandler = capabilityRequestHandler
+        let permissionManager = hardwareControlPermissionManager
+        Task { @MainActor [weak self] in
+            let granted: Bool
+            if let customHandler {
+                granted = await customHandler(pluginId, permission)
+            } else {
+                granted = await permissionManager.requestAccess(for: permission)
+            }
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: granted ? .info : .warning,
+                source: "hostBridge",
+                message: "Capability request '\(permission.rawValue)' completed (granted=\(granted))."
+            )
+            self?.resolvedDynamicPlugin(for: pluginId)?.bumpRenderRevision()
         }
     }
 
@@ -447,9 +663,21 @@ public final class PluginDynamicLoader {
                 "Plugin",
                 "Rejected setHardwareControl for '\(pluginId)': \(error.localizedDescription)"
             )
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .warning,
+                source: "hostBridge",
+                message: "Rejected setHardwareControl: \(error.localizedDescription)"
+            )
             return
         }
         guard let request = PurahABIHardwareControlRequest.decode(payload) else {
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .error,
+                source: "hostBridge",
+                message: "Failed to decode setHardwareControl JSON payload."
+            )
             return
         }
         if let customHandler = hardwareControlHandler {
@@ -519,6 +747,12 @@ public final class PluginDynamicLoader {
               let data = payload.data(using: .utf8),
               let request = try? JSONDecoder().decode(PurahABIShowContextMenuRequest.self, from: data),
               !request.items.isEmpty else {
+            PluginDiagnosticConsole.shared.record(
+                pluginId: pluginId,
+                level: .error,
+                source: "hostBridge",
+                message: "Failed to decode showContextMenu payload JSON."
+            )
             return
         }
         let plugin = resolvedDynamicPlugin(for: pluginId)
@@ -758,7 +992,17 @@ public final class PluginDynamicLoader {
                     guard let out = fn(cStr) else { return nil }
                     let json = String(cString: out)
                     guard let data = json.data(using: .utf8) else { return nil }
-                    return try? JSONDecoder().decode([PurahHandoffTarget].self, from: data)
+                    do {
+                        return try JSONDecoder().decode([PurahHandoffTarget].self, from: data)
+                    } catch {
+                        PluginDiagnosticConsole.shared.record(
+                            pluginId: manifest.id,
+                            level: .error,
+                            source: "loader",
+                            message: "Failed to decode purahHandoffTargetsJSON: \(error.localizedDescription)"
+                        )
+                        return nil
+                    }
                 } ?? nil
         }
 
@@ -768,7 +1012,17 @@ public final class PluginDynamicLoader {
             PurahABIContextPayload.forLoadTime(pluginId: manifest.id)
                 .withJSONCString { cStr -> PurahDecomposedPolicy? in
                     guard let out = fn(cStr) else { return nil }
-                    return PurahABIDecomposedPolicy.decode(String(cString: out))
+                    let json = String(cString: out)
+                    guard let decoded = PurahABIDecomposedPolicy.decode(json) else {
+                        PluginDiagnosticConsole.shared.record(
+                            pluginId: manifest.id,
+                            level: .error,
+                            source: "loader",
+                            message: "Failed to decode purahDecomposedPolicyJSON."
+                        )
+                        return nil
+                    }
+                    return decoded
                 } ?? nil
         }
 

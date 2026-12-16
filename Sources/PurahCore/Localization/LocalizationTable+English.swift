@@ -1631,5 +1631,28 @@ extension LocalizationTables {
         "terminal.search.next": "Next match",
         "terminal.search.placeholder": "Find in terminal…",
         "terminal.search.previous": "Previous match",
+
+        // Phase 7.2: Multi-Track Scaffold Templates & Per-Plugin Developer Console
+        "marketplace.scaffold.template": "Template Track",
+        "marketplace.scaffold.template.js": "Track 1 JS",
+        "marketplace.scaffold.template.swift": "Track 2 Swift",
+        "marketplace.scaffold.template.themeJSON": "Theme JSON",
+        "marketplace.scaffold.template.themeSwift": "Theme Swift",
+        "pluginConsole.allPlugins": "All Plugins",
+        "pluginConsole.clear": "Clear",
+        "pluginConsole.clearHelp": "Clear logs for current filter",
+        "pluginConsole.copied": "Copied",
+        "pluginConsole.copy": "Copy Logs",
+        "pluginConsole.empty": "No diagnostic events recorded for this filter.",
+        "pluginConsole.filterPluginHelp": "Filter logs by plugin ID",
+        "pluginConsole.inspectPlugin": "Inspect Console Logs",
+        "pluginConsole.level.all": "All",
+        "pluginConsole.level.errors": "Errors",
+        "pluginConsole.level.warnings": "Warnings+",
+        "pluginConsole.open": "Developer Console",
+        "pluginConsole.openHelp": "Open per-plugin error and diagnostic console",
+        "pluginConsole.searchPlaceholder": "Filter by source or message…",
+        "pluginConsole.subtitle": "Per-plugin ABI, host bridge, and isolated runtime diagnostics",
+        "pluginConsole.title": "Plugin Developer Console",
     ]
 }

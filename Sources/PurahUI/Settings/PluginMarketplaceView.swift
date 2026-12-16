@@ -41,6 +41,7 @@ public struct PluginMarketplaceView: View {
         case scaffold
         case configure(String)
         case pasteThemeJSON
+        case developerConsole(String?)
 
         var id: String {
             switch self {
@@ -52,6 +53,7 @@ public struct PluginMarketplaceView: View {
             case .scaffold: return "scaffold"
             case .configure(let id): return "configure-\(id)"
             case .pasteThemeJSON: return "paste-theme-json"
+            case .developerConsole(let id): return "developer-console-\(id ?? "all")"
             }
         }
     }
@@ -267,6 +269,12 @@ public struct PluginMarketplaceView: View {
                 } onCancel: {
                     activeModal = nil
                 }
+
+            case .developerConsole(let pluginId):
+                PluginConsoleView(
+                    initialPluginFilter: pluginId,
+                    onClose: { activeModal = nil }
+                )
             }
         }
         .alert(isPresented: $showSideloadAlert) {
@@ -475,6 +483,14 @@ public struct PluginMarketplaceView: View {
                                 systemImage: "folder.badge.gearshape",
                                 showsCheckmark: false,
                                 action: loadLocalPlugin
+                            )),
+                            .separator("plugin-developer"),
+                            .item(PurahDropdownItem(
+                                id: "open-developer-console",
+                                title: "pluginConsole.open".localized,
+                                systemImage: "terminal",
+                                showsCheckmark: false,
+                                action: { activeModal = .developerConsole(nil) }
                             ))
                         ],
                         presentation: .popover(),
@@ -1444,9 +1460,30 @@ public struct PluginMarketplaceView: View {
     @MainActor
     private func handleSelectedPluginURL(_ selectedURL: URL) {
         let packageSwift = selectedURL.appendingPathComponent("Package.swift")
+        let themeJSON = selectedURL.appendingPathComponent("theme.json")
         let isPackage = FileManager.default.fileExists(atPath: packageSwift.path)
         let isDylib = selectedURL.pathExtension == "dylib"
         let isJSFolder = JSPluginLoader.isJSPluginDirectory(selectedURL)
+        let hasThemeJSON = FileManager.default.fileExists(atPath: themeJSON.path)
+
+        if hasThemeJSON && !isPackage && !isJSFolder {
+            do {
+                let data = try Data(contentsOf: themeJSON)
+                let pack = try ThemeManager.shared.importThemePack(from: data)
+                feedbackBanner = String(format: "market.theme.imported".localized, pack.name)
+                feedbackIsError = false
+            } catch {
+                sideloadError = "market.theme.importFailed".localized + "\n\(error.localizedDescription)"
+                showSideloadAlert = true
+            }
+            return
+        }
+
+        if isPackage && hasThemeJSON {
+            let review = ExternalExecutionPreConsentInspector.inspectTrack2ThemePackage(at: selectedURL)
+            activeModal = .preExecutionReview(review)
+            return
+        }
 
         guard isPackage || isDylib || isJSFolder else {
             // A bare manifest has no code behind it, so accepting one used to

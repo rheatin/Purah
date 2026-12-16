@@ -1589,5 +1589,28 @@ extension LocalizationTables {
         "terminal.search.next": "下一個符合項目",
         "terminal.search.placeholder": "在終端機中尋找…",
         "terminal.search.previous": "上一個符合項目",
+
+        // Phase 7.2: Multi-Track Scaffold Templates & Per-Plugin Developer Console
+        "marketplace.scaffold.template": "範本軌道",
+        "marketplace.scaffold.template.js": "軌道 1 JS",
+        "marketplace.scaffold.template.swift": "軌道 2 Swift",
+        "marketplace.scaffold.template.themeJSON": "主題 JSON",
+        "marketplace.scaffold.template.themeSwift": "主題 Swift",
+        "pluginConsole.allPlugins": "全部外掛",
+        "pluginConsole.clear": "清除",
+        "pluginConsole.clearHelp": "清除目前篩選範圍的日誌",
+        "pluginConsole.copied": "已複製",
+        "pluginConsole.copy": "複製日誌",
+        "pluginConsole.empty": "目前篩選條件下沒有診斷事件。",
+        "pluginConsole.filterPluginHelp": "按外掛 ID 篩選日誌",
+        "pluginConsole.inspectPlugin": "檢視主控台日誌",
+        "pluginConsole.level.all": "全部",
+        "pluginConsole.level.errors": "僅錯誤",
+        "pluginConsole.level.warnings": "警告及以上",
+        "pluginConsole.open": "開發者主控台",
+        "pluginConsole.openHelp": "開啟按外掛篩選的錯誤與診斷主控台",
+        "pluginConsole.searchPlaceholder": "按來源或訊息篩選…",
+        "pluginConsole.subtitle": "按外掛檢視 ABI、宿主橋接與隔離執行階段診斷日誌",
+        "pluginConsole.title": "外掛開發者主控台",
     ]
 }

@@ -30,6 +30,7 @@ public struct PluginStorageInspectorView: View {
     @State private var rows: [PluginStorageRow] = []
     @State private var pendingDeletion: PendingStorageDeletion?
     @State private var pendingRebuildReview: ExternalExecutionReviewRequest?
+    @State private var consoleTargetPlugin: ConsoleSheetTarget?
     @State private var reloadTask: Task<Void, Never>?
     @State private var flashingPluginId: String?
     @State private var focusTask: Task<Void, Never>?
@@ -107,6 +108,17 @@ public struct PluginStorageInspectorView: View {
                 Spacer()
 
                 Button {
+                    consoleTargetPlugin = ConsoleSheetTarget(pluginId: nil)
+                } label: {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(tokens.hudSecondaryInk)
+                .help("pluginConsole.openHelp".localized)
+                .accessibilityLabel("pluginConsole.openHelp".localized)
+
+                Button {
                     reload()
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -177,6 +189,12 @@ public struct PluginStorageInspectorView: View {
                 pendingDeletion = nil
             }
             Button("common.cancel".localized, role: .cancel) { pendingDeletion = nil }
+        }
+        .sheet(item: $consoleTargetPlugin) { target in
+            PluginConsoleView(
+                initialPluginFilter: target.pluginId,
+                onClose: { consoleTargetPlugin = nil }
+            )
         }
         .sheet(item: $pendingRebuildReview) { review in
             SecurityConfirmationSheet(
@@ -345,6 +363,15 @@ public struct PluginStorageInspectorView: View {
 
     private func rowMenuEntries(_ row: PluginStorageRow) -> [PurahDropdownEntry] {
         var entries: [PurahDropdownEntry] = []
+        if let pluginId = row.kind.pluginId {
+            entries.append(.item(PurahDropdownItem(
+                id: "inspect-console",
+                title: "pluginConsole.inspectPlugin".localized,
+                systemImage: "terminal",
+                showsCheckmark: false,
+                action: { consoleTargetPlugin = ConsoleSheetTarget(pluginId: pluginId) }
+            )))
+        }
         if let pluginId = row.kind.pluginId,
            let pkgPath = PluginDynamicLoader.shared.installedPackagePath(for: pluginId),
            FileManager.default.fileExists(atPath: pkgPath) {
@@ -411,6 +438,7 @@ public struct PluginStorageInspectorView: View {
     }
 
     private func rowHasMenuActions(_ row: PluginStorageRow) -> Bool {
+        row.kind.pluginId != nil ||
         (row.cacheBytes ?? 0) > 0 ||
         (row.dataBytes ?? 0) > 0 ||
         (row.kind == .leftovers && !row.leftoverDirectories.isEmpty) ||
@@ -649,6 +677,11 @@ private struct PluginStorageRow: Identifiable {
 private struct PendingStorageDeletion {
     let title: String
     let action: StorageDeletionAction
+}
+
+private struct ConsoleSheetTarget: Identifiable {
+    let id = UUID()
+    let pluginId: String?
 }
 
 private enum StorageDeletionAction {

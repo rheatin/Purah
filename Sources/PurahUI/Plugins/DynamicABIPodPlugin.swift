@@ -186,6 +186,12 @@ struct HostedPluginNSView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         guard let mounted = makeView() else {
             DiagnosticLogger.shared.warn("PluginABI", "Plugin view factory returned nil for \(payload.pluginId); will retry on next update")
+            PluginDiagnosticConsole.shared.record(
+                pluginId: payload.pluginId,
+                level: .warning,
+                source: "viewFactory",
+                message: "Plugin view factory returned nil; will retry on next context update."
+            )
             return NSView()
         }
         context.coordinator.mountedPointer = mounted.pointer
@@ -980,6 +986,42 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
     /// External plugins never draw arbitrary views on the 8pt edge rail.
     /// Instead, the host renders the composite rail bar from `purahRailBarStateJSON`
     /// (or defaults to a solid pill in the plugin's dynamic/accent color).
+    private func recordDiagnostic(
+        level: PluginDiagnosticLevel,
+        source: String,
+        message: String
+    ) {
+        PluginDiagnosticConsole.shared.record(
+            pluginId: manifest.id,
+            level: level,
+            source: source,
+            message: message
+        )
+    }
+
+    private func decodeABIJSON<T: Decodable>(
+        _ type: T.Type,
+        from json: String,
+        source: String
+    ) -> T? {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let data = trimmed.data(using: .utf8) else {
+            recordDiagnostic(level: .error, source: source, message: "Returned non-UTF8 JSON payload.")
+            return nil
+        }
+        do {
+            return try PurahABIJSON.decoder.decode(T.self, from: data)
+        } catch {
+            recordDiagnostic(
+                level: .error,
+                source: source,
+                message: "Failed to decode \(T.self) JSON: \(error.localizedDescription)"
+            )
+            return nil
+        }
+    }
+
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {
         _ = renderRevision
         hostBridge.registerStore(context.store, for: manifest.id)
@@ -991,8 +1033,10 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
         guard let json = payload.withJSONCString({ cStr -> String? in
             guard let out = railBarStateFn(cStr) else { return nil }
             return autoreleasepool { String(cString: out) }
-        }) ?? nil,
-              let state = PurahABIRailBarState.decode(json) else {
+        }) ?? nil else {
+            return .solid(color: defaultColor, hasContent: true)
+        }
+        guard let state = decodeABIJSON(PurahABIRailBarState.self, from: json, source: "railBarState") else {
             return .solid(color: defaultColor, hasContent: true)
         }
 
@@ -1075,7 +1119,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             guard let out = settingsSchemaJSONFn(cStr) else { return nil }
             return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
-        return PurahPluginSettingSection.decodeList(json)
+        return decodeABIJSON([PurahPluginSettingSection].self, from: json, source: "settingsSchema") ?? []
     }
 
     public func onSettingChanged(key: String, value: String, store: PurahWorkspaceStore) {
@@ -1101,7 +1145,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             guard let out = headerAccessoryJSONFn(cStr) else { return nil }
             return autoreleasepool { String(cString: out) }
         }) ?? nil else { return nil }
-        return PurahHeaderAccessoryDescriptor.decode(json)
+        return decodeABIJSON(PurahHeaderAccessoryDescriptor.self, from: json, source: "headerAccessory")
     }
 
     public func headerTrailingItems(context: PurahPluginContext) -> [PurahHeaderTrailingItem] {
@@ -1113,7 +1157,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             guard let out = headerTrailingItemsJSONFn(cStr) else { return nil }
             return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
-        return PurahHeaderTrailingItem.decodeList(json)
+        return decodeABIJSON([PurahHeaderTrailingItem].self, from: json, source: "headerTrailingItems") ?? []
     }
 
     public func onHeaderAction(actionId: String, context: PurahPluginContext) {
@@ -1318,7 +1362,8 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
 
-        let items = PurahABISubItem.decodeList(json)
+        let decoded = decodeABIJSON([PurahABISubItem].self, from: json, source: "steppedItems") ?? []
+        let items = decoded.map { $0.toSubItem() }
         hostBridge.cacheSteppedItems(items, for: manifest.id)
         return items
     }
@@ -1444,7 +1489,17 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return .idle
         }
         let raw = autoreleasepool { String(cString: out) }
-        return PurahABIActivityState.decode(raw)?.podActivity ?? .idle
+        guard let decoded = PurahABIActivityState.decode(raw) else {
+            if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                recordDiagnostic(
+                    level: .warning,
+                    source: "activityState",
+                    message: "Unrecognized activity state '\(raw)'; falling back to idle."
+                )
+            }
+            return .idle
+        }
+        return decoded.podActivity
     }
 
     public func acknowledgeAllAlerts(context: PurahPluginContext) {
@@ -1464,7 +1519,8 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return autoreleasepool { String(cString: out) }
         }) ?? nil else { return [] }
 
-        return PurahABIMenuItem.decodeList(json).compactMap { item in
+        let menuItems = decodeABIJSON([PurahABIMenuItem].self, from: json, source: "contextMenuItems") ?? []
+        return menuItems.compactMap { item in
             guard item.isSeparator != true, !item.id.isEmpty, !item.title.isEmpty else {
                 return nil
             }
@@ -1525,8 +1581,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
                 guard let out = handoffTargetsFn(cStr) else { return nil }
                 return autoreleasepool { String(cString: out) }
             }) ?? nil,
-               let data = json.data(using: .utf8),
-               let decoded = try? PurahABIJSON.decoder.decode([PurahHandoffTarget].self, from: data) {
+               let decoded = decodeABIJSON([PurahHandoffTarget].self, from: json, source: "handoffTargets") {
                 return decoded
             }
         }
@@ -1564,8 +1619,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             guard let out = getAIContextFn(cStr) else { return nil }
             return autoreleasepool { String(cString: out) }
         }) ?? nil,
-              let data = json.data(using: .utf8),
-              let decoded = try? PurahABIJSON.decoder.decode(PurahAIContextContribution.self, from: data) else {
+              let decoded = decodeABIJSON(PurahAIContextContribution.self, from: json, source: "aiContext") else {
             return nil
         }
         let normalized = decoded.normalized(podId: manifest.id, displayTitle: manifest.displayName)
@@ -1579,8 +1633,7 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             guard let out = getAIActionsFn(cStr) else { return nil }
             return autoreleasepool { String(cString: out) }
         }) ?? nil,
-              let data = json.data(using: .utf8),
-              let decoded = try? PurahABIJSON.decoder.decode([PurahAIActionDescriptor].self, from: data) else {
+              let decoded = decodeABIJSON([PurahAIActionDescriptor].self, from: json, source: "aiActions") else {
             return []
         }
         return decoded.map { $0.normalized(podId: manifest.id) }
@@ -1616,9 +1669,18 @@ public final class DynamicABIPodPlugin: PurahPodPlugin {
             return .failure("Plugin '\(manifest.displayName)' returned no result for action '\(actionId)'.")
         }
         let result: PurahAIActionExecutionResult
-        if let data = rawResult.data(using: .utf8),
-           let decoded = try? PurahABIJSON.decoder.decode(PurahAIActionExecutionResult.self, from: data) {
-            result = decoded
+        let trimmedRaw = rawResult.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedRaw.hasPrefix("{"), let data = trimmedRaw.data(using: .utf8) {
+            do {
+                result = try PurahABIJSON.decoder.decode(PurahAIActionExecutionResult.self, from: data)
+            } catch {
+                recordDiagnostic(
+                    level: .warning,
+                    source: "executeAIAction",
+                    message: "Failed to decode PurahAIActionExecutionResult JSON for '\(actionId)': \(error.localizedDescription)"
+                )
+                result = .success(rawResult)
+            }
         } else {
             result = .success(rawResult)
         }
