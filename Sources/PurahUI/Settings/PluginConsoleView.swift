@@ -247,7 +247,7 @@ public struct PluginConsoleView: View {
                 selection: $levelFilter,
                 titleForOption: { $0.localizedTitle }
             )
-            .frame(width: 196)
+            .fixedSize(horizontal: true, vertical: false)
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")

@@ -211,9 +211,9 @@ public struct DiagnosticReportView: View {
                 } label: {
                     Label("diagnostics.crash.clear".localized, systemImage: "trash")
                         .font(.caption.weight(.medium))
+                        .foregroundColor(hasCrashes ? tokens.dangerAccent : tokens.hudSecondaryInk.opacity(0.65))
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(hasCrashes ? tokens.dangerAccent : tokens.hudSecondaryInk.opacity(0.5))
+                .buttonStyle(.tactile)
                 .disabled(!hasCrashes)
                 .help("diagnostics.crash.clearHelp".localized)
             }
