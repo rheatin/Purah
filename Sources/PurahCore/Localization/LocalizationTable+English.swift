@@ -1350,6 +1350,7 @@ extension LocalizationTables {
         "contextMenu.terminal.paste": "Paste",
         "contextMenu.terminal.selectAll": "Select All",
         "contextMenu.terminal.clearBuffer": "Clear Buffer",
+        "contextMenu.notes.cut": "Cut",
         "contextMenu.clipboard.starItem": "Star Item",
         "contextMenu.clipboard.unstarItem": "Unstar Item",
         "contextMenu.clipboard.copyToClipboard": "Copy to Clipboard",

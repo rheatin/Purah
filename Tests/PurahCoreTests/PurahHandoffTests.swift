@@ -845,8 +845,9 @@ struct PurahHandoffTests {
         #expect(!store.isHoldingHandoffDrawer(on: .right))
     }
 
-    @Test("PurahNotesNSTextView context menu surfaces Send to… submenu for selected or full note text")
+    @Test("PurahNotesNSTextView suppresses stock AppKit NSMenu and surfaces themed Send to… + edit entries")
     func testNotesEditorMenuSurfacesSendToSubmenu() throws {
+        defer { PurahContextMenuController.shared.dismiss() }
         let store = makeIsolatedStore()
         let receiver = MockHandoffPlugin(
             id: "test.handoff.notes.receiver",
@@ -887,11 +888,44 @@ struct PurahHandoffTests {
             )
         )
 
-        let menu = try #require(textView.menu(for: event))
-        let sendToItem = menu.items.first(where: { $0.title == "handoff.send_to".localized })
-        #expect(sendToItem != nil)
-        let childTitles = sendToItem?.submenu?.items.map { $0.title } ?? []
+        // Stock AppKit NSMenu must be suppressed so macOS never draws an unthemed menu.
+        #expect(textView.menu(for: event) == nil)
+
+        // Without a selection: Send to… uses full note text, Cut/Copy are disabled, Paste/Select All are enabled.
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        let unselectedItems = textView.buildEditorContextMenuEntries().compactMap { entry -> PurahDropdownItem? in
+            guard case .item(let item) = entry else { return nil }
+            return item
+        }
+        let sendToItem = try #require(unselectedItems.first(where: { $0.title == "handoff.send_to".localized }))
+        let childTitles = sendToItem.children.compactMap { entry -> String? in
+            guard case .item(let item) = entry else { return nil }
+            return item.title
+        }
         #expect(childTitles.contains("Ingest Note Text"))
+
+        let cutItem = try #require(unselectedItems.first(where: { $0.id == "notes-cut" }))
+        let copyItem = try #require(unselectedItems.first(where: { $0.id == "notes-copy" }))
+        let pasteItem = try #require(unselectedItems.first(where: { $0.id == "notes-paste" }))
+        let selectAllItem = try #require(unselectedItems.first(where: { $0.id == "notes-select-all" }))
+        #expect(cutItem.isDisabled)
+        #expect(copyItem.isDisabled)
+        #expect(!pasteItem.isDisabled)
+        #expect(!selectAllItem.isDisabled)
+
+        // Selecting text enables Cut and Copy.
+        selectAllItem.action()
+        #expect(textView.selectedRange().length == (textView.string as NSString).length)
+        let selectedItems = textView.buildEditorContextMenuEntries().compactMap { entry -> PurahDropdownItem? in
+            guard case .item(let item) = entry else { return nil }
+            return item
+        }
+        #expect(selectedItems.first(where: { $0.id == "notes-cut" })?.isDisabled == false)
+        #expect(selectedItems.first(where: { $0.id == "notes-copy" })?.isDisabled == false)
+
+        // Right-clicking presents PurahContextMenuController instead of NSMenu.
+        textView.rightMouseDown(with: event)
+        #expect(PurahContextMenuController.shared.isVisible)
     }
 }
 

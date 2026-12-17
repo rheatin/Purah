@@ -561,6 +561,10 @@ public final class PurahNotesNSTextView: NSTextView {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         let snapshots = computeTableLayouts()
 
@@ -767,80 +771,84 @@ public final class PurahNotesNSTextView: NSTextView {
             return
         }
 
-        super.rightMouseDown(with: event)
+        let screenPoint = event.window?.convertPoint(toScreen: event.locationInWindow)
+            ?? window?.convertPoint(toScreen: event.locationInWindow)
+            ?? NSEvent.mouseLocation
+        let entries = buildEditorContextMenuEntries()
+        guard !entries.isEmpty else { return }
+        PurahContextMenuController.shared.show(
+            entries: entries,
+            at: screenPoint,
+            store: workspaceStore,
+            colorScheme: isDarkSurface ? .dark : .light,
+            ownerView: self
+        )
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event) ?? NSMenu()
-        guard let store = workspaceStore else { return menu }
-
-        let nsText = string as NSString
-        let sel = selectedRange()
-        let rawHandoffText: String
-        if sel.location != NSNotFound,
-           sel.length > 0,
-           sel.location + sel.length <= nsText.length {
-            rawHandoffText = nsText.substring(with: sel)
-        } else {
-            rawHandoffText = string
-        }
-
-        let trimmed = rawHandoffText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let payload = PurahHandoffPayload.text(rawHandoffText, sourcePluginId: "notes").validated() else {
-            return menu
-        }
-
-        let destinations = PurahHandoffRouter.availableDestinations(
-            for: payload.kind,
-            excluding: "notes",
-            store: store
-        )
-        guard !destinations.isEmpty else { return menu }
-
-        let submenu = NSMenu(title: "handoff.send_to".localized)
-        for dest in destinations {
-            let item = NSMenuItem(
-                title: dest.target.title,
-                action: #selector(handleNotesHandoffMenuItem(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.image = NSImage(systemSymbolName: dest.target.systemImage, accessibilityDescription: nil)
-            item.representedObject = NotesHandoffMenuPayload(
-                payload: payload,
-                pluginId: dest.pluginId,
-                targetId: dest.target.id
-            )
-            submenu.addItem(item)
-        }
-
-        let parentItem = NSMenuItem(
-            title: "handoff.send_to".localized,
-            action: nil,
-            keyEquivalent: ""
-        )
-        parentItem.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: nil)
-        parentItem.submenu = submenu
-
-        if !menu.items.isEmpty {
-            menu.insertItem(.separator(), at: 0)
-        }
-        menu.insertItem(parentItem, at: 0)
-        return menu
+        nil
     }
 
-    @objc private func handleNotesHandoffMenuItem(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? NotesHandoffMenuPayload,
-              let store = workspaceStore else {
-            return
+    internal func buildEditorContextMenuEntries() -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = []
+        let nsText = string as NSString
+        let sel = selectedRange()
+        let hasSelection = sel.location != NSNotFound
+            && sel.length > 0
+            && sel.location + sel.length <= nsText.length
+
+        if let store = workspaceStore {
+            let rawHandoffText = hasSelection ? nsText.substring(with: sel) : string
+            let trimmed = rawHandoffText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty,
+               let payload = PurahHandoffPayload.text(rawHandoffText, sourcePluginId: "notes").validated(),
+               let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(sendTo)
+                entries.append(.separator("notes-handoff-sep"))
+            }
         }
-        _ = PurahHandoffRouter.deliver(
-            box.payload,
-            toPluginId: box.pluginId,
-            targetId: box.targetId,
-            store: store
-        )
+
+        if isEditable {
+            entries.append(.item(PurahDropdownItem(
+                id: "notes-cut",
+                title: "contextMenu.notes.cut".localized,
+                systemImage: "scissors",
+                isDisabled: !hasSelection,
+                showsCheckmark: false,
+                action: { [weak self] in self?.cut(nil) }
+            )))
+        }
+
+        entries.append(.item(PurahDropdownItem(
+            id: "notes-copy",
+            title: "contextMenu.terminal.copy".localized,
+            systemImage: "doc.on.doc",
+            isDisabled: !hasSelection,
+            showsCheckmark: false,
+            action: { [weak self] in self?.copy(nil) }
+        )))
+
+        if isEditable {
+            entries.append(.item(PurahDropdownItem(
+                id: "notes-paste",
+                title: "contextMenu.terminal.paste".localized,
+                systemImage: "doc.on.clipboard",
+                showsCheckmark: false,
+                action: { [weak self] in self?.paste(nil) }
+            )))
+        }
+
+        entries.append(.separator("notes-select-sep"))
+        entries.append(.item(PurahDropdownItem(
+            id: "notes-select-all",
+            title: "contextMenu.terminal.selectAll".localized,
+            systemImage: "selection.pin.in.out",
+            isDisabled: string.isEmpty,
+            showsCheckmark: false,
+            action: { [weak self] in self?.selectAll(nil) }
+        )))
+
+        return entries
     }
 
     // MARK: - In-Cell Editing, Micro-Toolbar & Context Menu Mutations
@@ -2449,17 +2457,5 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                 textView.needsDisplay = true
             }
         }
-    }
-}
-
-private final class NotesHandoffMenuPayload: NSObject {
-    let payload: PurahHandoffPayload
-    let pluginId: String
-    let targetId: String
-
-    init(payload: PurahHandoffPayload, pluginId: String, targetId: String) {
-        self.payload = payload
-        self.pluginId = pluginId
-        self.targetId = targetId
     }
 }

@@ -1308,6 +1308,7 @@ extension LocalizationTables {
         "contextMenu.terminal.paste": "貼上",
         "contextMenu.terminal.selectAll": "全選",
         "contextMenu.terminal.clearBuffer": "清空緩衝區",
+        "contextMenu.notes.cut": "剪下",
         "contextMenu.clipboard.starItem": "標星項目",
         "contextMenu.clipboard.unstarItem": "取消標星",
         "contextMenu.clipboard.copyToClipboard": "複製到剪貼簿",
