@@ -26,6 +26,7 @@ public struct AIAssistantRoleWorkbenchView: View {
     @State private var isSourceFocused: Bool = false
     @State private var isEditSourceFocused: Bool = false
     @State private var isRefineFocused: Bool = false
+    @State private var refineBarHeight: CGFloat = 104
 
     @State private var activeDropZone: AIDropZoneTarget? = nil
     @State private var dropSessionConcluded: Bool = false
@@ -983,6 +984,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .zIndex(100)
                 }
             }
+            .zIndex(state.isSlashMenuVisible ? 100 : 1)
 
             // 2. Bottom: Available Roles Bar
             VStack(alignment: .leading, spacing: 5) {
@@ -1152,7 +1154,21 @@ public struct AIAssistantRoleWorkbenchView: View {
 
             // 4. Bottom Action & Spring-Expanding Refine Bar (24pt when collapsed, spring-expands to ~78pt when isRefiningOutput)
             bottomRefineBar
+                // Raise above topStatusBar (zIndex 100) while the follow-up `/`
+                // menu is open so it floats cleanly on top of the role/nav bar,
+                // while staying below topStatusBar's dropdowns when closed.
+                .zIndex(Self.bottomRefineBarZIndex(
+                    isSlashMenuVisible: state.isSlashMenuVisible,
+                    slashTarget: state.slashTarget
+                ))
         }
+    }
+
+    internal static func bottomRefineBarZIndex(
+        isSlashMenuVisible: Bool,
+        slashTarget: SlashInputTarget
+    ) -> Double {
+        (isSlashMenuVisible && slashTarget == .followUp) ? 200 : 1
     }
 
     private var rolePillLabel: some View {
@@ -2301,6 +2317,13 @@ public struct AIAssistantRoleWorkbenchView: View {
                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
                     .stroke(roleColor.opacity(0.65), lineWidth: 1.2)
             )
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { refineBarHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { _, h in refineBarHeight = h }
+                }
+            )
             .overlay(alignment: .bottomLeading) {
                 if state.isSlashMenuVisible,
                    state.slashTarget == .followUp,
@@ -2308,6 +2331,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     AISlashSuggestionsPopupView(
                         state: state,
                         palette: palette,
+                        maxListHeight: 84,
                         onSelect: { item in
                             withAnimation(PurahMotionPolicy.menuCommit) {
                                 state.selectSlashCommand(item)
@@ -2315,12 +2339,13 @@ public struct AIAssistantRoleWorkbenchView: View {
                         }
                     )
                     // An overlay is offered the height of what it floats over,
-                    // and here that is an 80pt bar — the list collapsed to
-                    // nothing while the header still drew. Take the height the
-                    // content asks for instead.
+                    // and here that is an ~100-130pt bar — take the height the
+                    // popup asks for and lift its bottom 4pt above the bar's
+                    // measured top edge so it never covers the typed `/` or
+                    // clips under the drawer header.
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 6)
-                    .padding(.bottom, 88)
+                    .padding(.bottom, refineBarHeight + 4)
                     .transition(.asymmetric(
                         insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .bottomLeading)),
                         removal: .opacity

@@ -666,16 +666,19 @@ public struct AIWorkbenchSplitDropDelegate: DropDelegate {
 public struct AISlashSuggestionsPopupView: View {
     @Bindable public var state: AIAssistantPluginState
     public let palette: ThemePalette
+    public var maxListHeight: CGFloat
     public let onSelect: (AISlashCommandItem) -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     public init(
         state: AIAssistantPluginState,
         palette: ThemePalette = ThemeManager.shared.palette,
+        maxListHeight: CGFloat = 180.0,
         onSelect: @escaping (AISlashCommandItem) -> Void
     ) {
         self.state = state
         self.palette = palette
+        self.maxListHeight = maxListHeight
         self.onSelect = onSelect
     }
 
@@ -728,7 +731,7 @@ public struct AISlashSuggestionsPopupView: View {
                         }
                     }
                 }
-                .frame(maxHeight: min(CGFloat(commands.count) * 40.0 + 8.0, 180.0))
+                .frame(maxHeight: min(CGFloat(commands.count) * 40.0 + 8.0, maxListHeight))
                 .onChange(of: state.selectedSlashIndex) { _, newIndex in
                     if commands.indices.contains(newIndex) {
                         withAnimation(.easeOut(duration: 0.12)) {

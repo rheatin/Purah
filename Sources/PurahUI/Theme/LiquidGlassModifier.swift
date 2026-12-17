@@ -165,6 +165,36 @@ public struct PurahMenuSurfaceBackground<S: InsettableShape>: View {
         self.placement = placement
     }
 
+    /// Resolves the tinted veil opacity layered over `NSVisualEffectView` for
+    /// floating menus. In-window popups (`placement == .withinWindow`) paint
+    /// directly over drawer text inside non-opaque `NSPanel`s, so they need a
+    /// high-opacity backing to prevent underlying text from bleeding through.
+    internal static func backdropVeilOpacity(
+        backdropMode: PurahThemeBackdropMode,
+        placement: PurahMenuBackdropPlacement,
+        isDark: Bool,
+        cardFillOpacity: Double
+    ) -> Double {
+        switch backdropMode {
+        case .hudGlass:
+            switch placement {
+            case .withinWindow:
+                return isDark ? 0.95 : 0.97
+            case .behindWindow:
+                return isDark ? 0.10 : 0.14
+            }
+        case .frostedMaterial:
+            switch placement {
+            case .withinWindow:
+                return max(cardFillOpacity, 0.95)
+            case .behindWindow:
+                return max(cardFillOpacity, 0.78)
+            }
+        case .opaqueMatte:
+            return 1.0
+        }
+    }
+
     public var body: some View {
         ZStack {
             if reduceTransparency {
@@ -176,12 +206,12 @@ public struct PurahMenuSurfaceBackground<S: InsettableShape>: View {
             } else {
                 switch tokens.surfaceSpec.backdropMode {
                 case .hudGlass:
-                    let glassVeilOpacity: Double = switch placement {
-                    case .withinWindow:
-                        tokens.isDark ? 0.18 : 0.22
-                    case .behindWindow:
-                        tokens.isDark ? 0.10 : 0.14
-                    }
+                    let glassVeilOpacity = Self.backdropVeilOpacity(
+                        backdropMode: .hudGlass,
+                        placement: placement,
+                        isDark: tokens.isDark,
+                        cardFillOpacity: tokens.variant.cardFillOpacity
+                    )
                     ZStack {
                         PurahMenuBlurBackdropView(
                             colorScheme: tokens.colorScheme,
@@ -209,6 +239,12 @@ public struct PurahMenuSurfaceBackground<S: InsettableShape>: View {
                     )
 
                 case .frostedMaterial:
+                    let frostedVeilOpacity = Self.backdropVeilOpacity(
+                        backdropMode: .frostedMaterial,
+                        placement: placement,
+                        isDark: tokens.isDark,
+                        cardFillOpacity: tokens.variant.cardFillOpacity
+                    )
                     ZStack {
                         Rectangle()
                             .fill(.regularMaterial)
@@ -216,7 +252,7 @@ public struct PurahMenuSurfaceBackground<S: InsettableShape>: View {
                         Rectangle()
                             .fill(
                                 Color(hex: tokens.variant.cardFillHex)
-                                    .opacity(max(tokens.variant.cardFillOpacity, 0.78))
+                                    .opacity(frostedVeilOpacity)
                             )
                             .allowsHitTesting(false)
                         PurahTopLightSheenOverlay(
@@ -486,8 +522,8 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
         content
             .background(
                 auroraCardBackground(accent: accent, tokens: tokens, radius: radius)
+                    .clipShape(shape)
             )
-            .clipShape(shape)
             .overlay(
                 cardRimOverlay(for: tokens, shape: shape, radius: radius, accent: accent)
             )

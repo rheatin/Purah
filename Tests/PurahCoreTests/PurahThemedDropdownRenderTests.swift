@@ -453,4 +453,208 @@ struct PurahThemedDropdownRenderTests {
             try png.write(to: dir.appendingPathComponent("\(item.name).png"), options: .atomic)
         }
     }
+
+    @Test("Follow-up slash menu elevates bottomRefineBar above topStatusBar and uses high-opacity withinWindow backing")
+    func followUpSlashMenuZIndexAndOpaqueBacking() throws {
+        // 1. Follow-up slash menu zIndex strictly exceeds topStatusBar (100) only when open on .followUp.
+        #expect(
+            AIAssistantRoleWorkbenchView.bottomRefineBarZIndex(
+                isSlashMenuVisible: true,
+                slashTarget: .followUp
+            ) > 100
+        )
+        #expect(
+            AIAssistantRoleWorkbenchView.bottomRefineBarZIndex(
+                isSlashMenuVisible: false,
+                slashTarget: .followUp
+            ) < 100
+        )
+        #expect(
+            AIAssistantRoleWorkbenchView.bottomRefineBarZIndex(
+                isSlashMenuVisible: true,
+                slashTarget: .composer
+            ) < 100
+        )
+
+        // 2. Within-window menu surfaces across every backdrop mode stay high-opacity so drawer text never bleeds through.
+        for mode in [PurahThemeBackdropMode.hudGlass, .frostedMaterial, .opaqueMatte] {
+            for isDark in [true, false] {
+                let veil = PurahMenuSurfaceBackground<RoundedRectangle>.backdropVeilOpacity(
+                    backdropMode: mode,
+                    placement: .withinWindow,
+                    isDark: isDark,
+                    cardFillOpacity: 0.76
+                )
+                #expect(veil >= 0.94, "withinWindow veil for \(mode) dark=\(isDark) too translucent: \(veil)")
+            }
+        }
+
+        // 3. Render AISlashSuggestionsPopupView over vivid magenta across all 4 built-in themes and verify zero bleed-through.
+        let suite = TestDefaults.uniqueName("test_slash_popup_opacity")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let aiState = AIAssistantPluginState(storage: ScopedPluginStorage(pluginId: "ai", defaults: defaults))
+        aiState.checkSlashTrigger(in: "/", cursorLocation: 1, editing: .followUp)
+        #expect(aiState.isSlashMenuVisible)
+        #expect(!aiState.filteredSlashCommands.isEmpty)
+
+        let packs: [(String, PurahThemePack)] = [
+            ("liquidNative", BuiltInThemePacks.liquidNative),
+            ("sheikahSlate", BuiltInThemePacks.sheikahSlate),
+            ("daylightPaper", BuiltInThemePacks.daylightPaper),
+            ("tactileStudio", BuiltInThemePacks.tactileStudio)
+        ]
+
+        let savedThemeId = ThemePackStore.shared.activeThemePackId
+        defer { ThemePackStore.shared.setActiveThemePack(id: savedThemeId) }
+
+        let size = CGSize(width: 280, height: 180)
+        for (name, pack) in packs {
+            ThemePackStore.shared.setActiveThemePack(id: pack.id)
+            for scheme in [ColorScheme.dark, .light] {
+                let popupView = ZStack {
+                    Color(red: 0.86, green: 0.12, blue: 0.58)
+                    AISlashSuggestionsPopupView(
+                        state: aiState,
+                        palette: ThemeManager.shared.palette,
+                        onSelect: { _ in }
+                    )
+                    .padding(12)
+                }
+                .frame(width: size.width, height: size.height)
+                .environment(\.colorScheme, scheme)
+
+                let hosting = NSHostingView(rootView: popupView)
+                hosting.frame = NSRect(origin: .zero, size: size)
+                hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                hosting.layoutSubtreeIfNeeded()
+                hosting.displayIfNeeded()
+
+                let bitmap = try #require(NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: Int(size.width),
+                    pixelsHigh: Int(size.height),
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0,
+                    bitsPerPixel: 0
+                ))
+                bitmap.size = size
+                hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+
+                var interiorPixels = 0
+                var magentaPixels = 0
+                for y in 40..<140 {
+                    for x in 40..<240 {
+                        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                        interiorPixels += 1
+                        if color.redComponent > 0.7,
+                           color.blueComponent > 0.4,
+                           color.greenComponent < 0.35 {
+                            magentaPixels += 1
+                        }
+                    }
+                }
+                let share = Double(magentaPixels) / Double(max(interiorPixels, 1))
+                #expect(share < 0.05, "\(name) (\(scheme)) slash popup leaked magenta backdrop: \(share)")
+            }
+        }
+    }
+
+    @Test("Inline PurahDropdown inside purahRecessedWell and liquidCardBackground renders unclipped below container")
+    func inlineDropdownInsideRecessedWellAndCardIsUnclipped() throws {
+        let tokens = PurahSurfaceTokens(themePack: BuiltInThemePacks.liquidNative, colorScheme: .dark)
+        let entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(id: "reminders", title: "Reminders", isSelected: true)),
+            .item(PurahDropdownItem(id: "work", title: "Work")),
+            .item(PurahDropdownItem(id: "personal", title: "Personal"))
+        ]
+        let size = CGSize(width: 260, height: 160)
+
+        for containerName in ["recessedWell", "liquidCard"] {
+            let triggerRow = HStack(spacing: 6) {
+                Text("Add a task...")
+                    .font(tokens.bodyFont(size: 10.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Spacer()
+                PurahDropdown(
+                    entries: entries,
+                    presentation: .inline(expandsUpward: false, alignTrailing: true),
+                    panelWidth: 164,
+                    panelMaxHeight: 160,
+                    triggerHeight: 20,
+                    startsExpanded: true,
+                    tokensOverride: tokens
+                ) {
+                    Text("Reminders")
+                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+
+            let scene = ZStack(alignment: .top) {
+                Color(red: 0.86, green: 0.12, blue: 0.58)
+                Group {
+                    if containerName == "recessedWell" {
+                        triggerRow.purahRecessedWell(cornerRadius: 6, isFocused: true)
+                    } else {
+                        triggerRow.liquidCardBackground(cornerRadius: 8)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+            }
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, .dark)
+
+            let hosting = NSHostingView(rootView: scene)
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.appearance = NSAppearance(named: .darkAqua)
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+
+            let bitmap = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width),
+                pixelsHigh: Int(size.height),
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ))
+            bitmap.size = size
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+
+            // Container occupies y ≈ 10..40; expanded panel occupies y ≈ 42..120, x ≈ 78..241.
+            // If `.clipShape` clips foreground content, this band would be 100% magenta.
+            var panelPixels = 0
+            var magentaPixels = 0
+            for y in 52..<108 {
+                for x in 90..<230 {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    panelPixels += 1
+                    if color.redComponent > 0.7,
+                       color.blueComponent > 0.4,
+                       color.greenComponent < 0.35 {
+                        magentaPixels += 1
+                    }
+                }
+            }
+            let magentaShare = Double(magentaPixels) / Double(max(panelPixels, 1))
+            #expect(
+                magentaShare < 0.05,
+                "\(containerName) clipped inline dropdown panel below its bounds (magentaShare=\(magentaShare))"
+            )
+        }
+    }
 }

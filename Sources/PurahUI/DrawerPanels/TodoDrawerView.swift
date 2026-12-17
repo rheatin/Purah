@@ -15,10 +15,14 @@ struct TodoOverviewRow: View {
     let todo: TodoItem
     let state: TodoPluginState
     let store: PurahWorkspaceStore
+    var expandsUpward: Bool = false
+    var onDropdownExpandedChange: ((Bool) -> Void)? = nil
     @State private var isHovered = false
     @State private var isEditingTitle = false
     @State private var isPickingCustomDueDate = false
     @State private var customDueDate: Date = TodoPluginState.dueTodayAt18()
+    @State private var isDueDropdownOpen = false
+    @State private var isListDropdownOpen = false
     @FocusState private var isTitleFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
@@ -115,9 +119,14 @@ struct TodoOverviewRow: View {
 
                 PurahDropdown(
                     entries: dueDateEntries(for: todo.id),
-                    presentation: .inline(expandsUpward: false, alignTrailing: true),
+                    presentation: .inline(expandsUpward: expandsUpward, alignTrailing: true),
                     panelWidth: 176,
-                    panelMaxHeight: 240
+                    panelMaxHeight: 240,
+                    triggerHeight: 18,
+                    onExpandedChange: { expanded in
+                        isDueDropdownOpen = expanded
+                        onDropdownExpandedChange?(isDueDropdownOpen || isListDropdownOpen)
+                    }
                 ) {
                     Image(systemName: todo.dueDate != nil ? "calendar.badge.clock" : "calendar")
                         .font(.system(size: 9.5))
@@ -247,9 +256,14 @@ struct TodoOverviewRow: View {
                         }
                     ))
                 },
-                presentation: .inline(expandsUpward: false, alignTrailing: true),
+                presentation: .inline(expandsUpward: expandsUpward, alignTrailing: true),
                 panelWidth: 164,
-                panelMaxHeight: 200
+                panelMaxHeight: 200,
+                triggerHeight: 18,
+                onExpandedChange: { expanded in
+                    isListDropdownOpen = expanded
+                    onDropdownExpandedChange?(isDueDropdownOpen || isListDropdownOpen)
+                }
             ) {
                 badgeLabel
             }
@@ -350,6 +364,7 @@ public struct TodoDrawerView: View {
     @State private var draftDueDate: Date? = nil
     @State private var isPickingDraftCustomDate: Bool = false
     @State private var draftCustomDate: Date = TodoPluginState.dueTodayAt18()
+    @State private var activeRowDropdownTodoId: String? = nil
     @FocusState private var isQuickAddFocused: Bool
     @FocusState private var isFilterFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
@@ -407,7 +422,7 @@ public struct TodoDrawerView: View {
                         quickAddBar
                             .padding(.horizontal, 7)
                             .padding(.top, 5)
-                            .zIndex(2)
+                            .zIndex(30)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
@@ -425,12 +440,16 @@ public struct TodoDrawerView: View {
                             emptyListView(isSearching: isSearching)
                         }
                         VStack(spacing: 5) {
-                            ForEach(visibleTodos) { todo in
-                                todoCard(todo: todo)
-                                    .transition(.asymmetric(
-                                        insertion: .scale(scale: 0.96).combined(with: .opacity),
-                                        removal: .scale(scale: 0.95).combined(with: .opacity)
-                                    ))
+                            ForEach(Array(visibleTodos.enumerated()), id: \.element.id) { index, todo in
+                                todoCard(
+                                    todo: todo,
+                                    expandsUpward: index == visibleTodos.count - 1 && visibleTodos.count >= 3
+                                )
+                                .zIndex(activeRowDropdownTodoId == todo.id ? 20 : 0)
+                                .transition(.asymmetric(
+                                    insertion: .scale(scale: 0.96).combined(with: .opacity),
+                                    removal: .scale(scale: 0.95).combined(with: .opacity)
+                                ))
                             }
                         }
                         .padding(.horizontal, 7)
@@ -550,7 +569,8 @@ public struct TodoDrawerView: View {
                         },
                         presentation: .inline(expandsUpward: false, alignTrailing: true),
                         panelWidth: 164,
-                        panelMaxHeight: 200
+                        panelMaxHeight: 200,
+                        triggerHeight: 20
                     ) {
                         HStack(spacing: 3) {
                             Text(selectedDraftListTitle)
@@ -562,7 +582,7 @@ public struct TodoDrawerView: View {
                                 .foregroundColor(podColor.opacity(0.8))
                         }
                         .padding(.horizontal, 5.5)
-                        .padding(.vertical, 2.5)
+                        .frame(height: 20)
                         .background(podColor.opacity(0.14))
                         .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
                     }
@@ -575,7 +595,8 @@ public struct TodoDrawerView: View {
                     entries: draftDueDateEntries,
                     presentation: .inline(expandsUpward: false, alignTrailing: true),
                     panelWidth: 176,
-                    panelMaxHeight: 220
+                    panelMaxHeight: 220,
+                    triggerHeight: 20
                 ) {
                     Image(systemName: draftDueDate != nil ? "calendar.badge.clock" : "calendar")
                         .font(.system(size: 10, weight: .semibold))
@@ -871,7 +892,19 @@ public struct TodoDrawerView: View {
     }
 
     @ViewBuilder
-    private func todoCard(todo: TodoItem) -> some View {
-        TodoOverviewRow(todo: todo, state: state, store: store)
+    private func todoCard(todo: TodoItem, expandsUpward: Bool = false) -> some View {
+        TodoOverviewRow(
+            todo: todo,
+            state: state,
+            store: store,
+            expandsUpward: expandsUpward,
+            onDropdownExpandedChange: { expanded in
+                if expanded {
+                    activeRowDropdownTodoId = todo.id
+                } else if activeRowDropdownTodoId == todo.id {
+                    activeRowDropdownTodoId = nil
+                }
+            }
+        )
     }
 }

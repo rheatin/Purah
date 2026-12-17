@@ -215,6 +215,7 @@ public struct PurahDropdown<Trigger: View>: View {
     public var triggerHeight: CGFloat
     public var startsExpanded: Bool
     public var tokensOverride: PurahSurfaceTokens?
+    public var onExpandedChange: ((Bool) -> Void)?
     @ViewBuilder public var trigger: () -> Trigger
 
     @Environment(\.colorScheme) private var colorScheme
@@ -238,6 +239,7 @@ public struct PurahDropdown<Trigger: View>: View {
         triggerHeight: CGFloat = 22,
         startsExpanded: Bool = false,
         tokensOverride: PurahSurfaceTokens? = nil,
+        onExpandedChange: ((Bool) -> Void)? = nil,
         @ViewBuilder trigger: @escaping () -> Trigger
     ) {
         self.entries = entries
@@ -247,6 +249,7 @@ public struct PurahDropdown<Trigger: View>: View {
         self.triggerHeight = triggerHeight
         self.startsExpanded = startsExpanded
         self.tokensOverride = tokensOverride
+        self.onExpandedChange = onExpandedChange
         self.trigger = trigger
         _isExpanded = State(initialValue: startsExpanded)
     }
@@ -332,6 +335,7 @@ public struct PurahDropdown<Trigger: View>: View {
                 )
             }
             .onChange(of: isExpanded) { _, expanded in
+                onExpandedChange?(expanded)
                 if expanded {
                     PurahContextMenuController.shared.dismiss()
                     NotificationCenter.default.post(
@@ -381,6 +385,7 @@ public struct PurahDropdown<Trigger: View>: View {
                     }
             }
             .onChange(of: isExpanded) { _, expanded in
+                onExpandedChange?(expanded)
                 if expanded {
                     PurahContextMenuController.shared.dismiss()
                     NotificationCenter.default.post(

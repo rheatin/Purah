@@ -63,7 +63,10 @@ public struct PurahRecessedWellModifier: ViewModifier {
                 .clipShape(shape)
                 .allowsHitTesting(false)
             )
-            .clipShape(shape)
+            // Never `.clipShape(shape)` `content` itself: inline `PurahDropdown`
+            // panels mounted inside a recessed well (such as TodoDrawerView's
+            // quick-add bar) extend below the well and would be clipped out of
+            // view and hit-testing.
             .overlay(
                 ZStack {
                     PurahStrokeStackOverlay(
