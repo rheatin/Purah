@@ -12,12 +12,12 @@ Last reviewed: 2026-12-17 (v0.10.9)
 
 | Area | State |
 |---|---|
-| Features | 10 built-in plugins (`Vitals` + hardened `PurahSMCHelper` via shared `PurahSMCProtocol`, folder-backed `Notes` with editable Markdown tables and inline images, Perl-free fallback `Music`, `Shelf`, login-shell concurrent `Scripts`, writable `Calendar` with per-calendar filters, full-CRUD `Todos`, shortcut/OSC-7/Bash+Fish `Terminal`, opt-in privacy `Clipboard`, and personal-assistant `AI` with `AmbientPerceptionService`, `PurahMCPClient`, `AIToolOrchestrator`, `AISessionTranscriptStore`, SQLite FTS5 `PersonalMemoryStore`, multi-turn Apple Intelligence, named HTTP profiles, and `PurahPluginAIBridge`), 4 built-in themes, 3-zone Sculptor snapping, full 10-pod Cross-Pod Handoff with rail drag badges, configurable `.fullScreenAuxiliary` Spaces, `purah://` URL scheme, and native `AppIntents` |
-| Quality | 1,816 tests across 194 suites, Swift 6 strict concurrency with warnings-as-errors, zero-exemption test isolation guardrail (all 156 bare store calls eliminated), `PurahWorkspaceStore.swift` decomposed from 4,617 LOC to 391 LOC (-91.5%), `PurahSMCProtocol` and mock multi-display CI tests, and live-service CI `PerformanceBudgetTests` (+0.10% idle CPU, 0.05ms median MainActor hop) |
+| Features | 10 built-in plugins (`Vitals` + hardened `PurahSMCHelper` via shared `PurahSMCProtocol`, folder-backed `Notes` with editable Markdown tables and inline images, Perl-free fallback `Music`, `Shelf`, login-shell concurrent `Scripts`, writable `Calendar` with per-calendar filters, full-CRUD `Todos`, shortcut/OSC-7/Bash+Fish `Terminal`, opt-in privacy `Clipboard`, and personal-assistant `AI` with two-stage `CLITemplateProbe`, three-slot `AIModelRouter`, input-first `AIAssistantThreadView` timeline with `RoleIntentSuggester` and `AIChapterBoundaryReason`, `AmbientPerceptionService`, `PurahMCPClient`, `AIToolOrchestrator`, `AISessionTranscriptStore`, namespaced tri-partite SQLite FTS5 `PersonalMemoryStore`, prompt-cache prefix stability, multi-turn Apple Intelligence, keyless loopback and named HTTP profiles, and `PurahPluginAIBridge`), 4 built-in themes, 3-zone Sculptor snapping, full 10-pod Cross-Pod Handoff with rail drag badges, configurable `.fullScreenAuxiliary` Spaces, `purah://` URL scheme, and native `AppIntents` |
+| Quality | 1,844 tests across 199 suites, Swift 6 strict concurrency with warnings-as-errors, zero-exemption test isolation guardrail (all 156 bare store calls eliminated), `PurahWorkspaceStore.swift` decomposed from 4,617 LOC to 391 LOC (-91.5%), `PurahSMCProtocol` and mock multi-display CI tests, and live-service CI `PerformanceBudgetTests` (+0.10% idle CPU, 0.05ms median MainActor hop) |
 | Distribution | Apple Silicon only. Pinned self-signed certificate (`SigningIdentity.lock`), distributed via self-hosted Homebrew tap (`rheatin/tap/purah`). Ed25519 `ManifestSignatureVerifier` supports signed `release-info.json` & `catalog.json`. Long-term no Apple Developer ID ($99/yr) |
 | Ecosystem | Versioned zero-dependency SwiftPM SDK (`Packages/PurahPluginSDK`), Track 1 off-MainActor JS runtime (domain-allowlisted `fetch`, scheme-allowlisted `openURL`, `setAlert`, `secretField`, 7 rich declarative UI primitives, `.purahplugin` packaging, hot-reload watcher, 5 curated starter JS plugins + `scripts/validate_market_catalog.py`), Track 2 out-of-process `PurahPluginHost` crash/privilege isolation, multi-track scaffold generator, wired remote Market plugin installer, and per-plugin Developer Console |
 | Trust | Static `manifest.json` pre-consent before any `swift build`/`dlopen` (Pods, Track 2 Themes, Rebuilds), immutable SHA-256 `0444` dylib staging in both `PluginDynamicLoader` & `ThemeDynamicLoader`, fail-closed explicit preference allowlist in `PurahConfigBackupManager` + portable `.purahbackup` archive, `audit_token_t` + SHA-256 auth in `PurahSMCHelper`, and Ed25519 manifest signature verification |
-| Localization | `en`, `zh-Hans`, and `zh-Hant` (1,664 keys each) 100% synced and pinned by `LocalizationTests`, including all 5 acts of `OnboardingWorkbenchView` (guarded against hardcoded CJK) |
+| Localization | `en`, `zh-Hans`, and `zh-Hant` (1,749 keys each) 100% synced and pinned by `LocalizationTests`, including all 5 acts of `OnboardingWorkbenchView` (guarded against hardcoded CJK) |
 | Resources | ~33–46 MB idle `phys_footprint`, +0.10% live-service idle CPU, 0.05ms median MainActor hop. `HardwareVitalsService` 1Hz IOKit/SMC/CoreWLAN probes offloaded to non-main actor `VitalsHardwareProbeWorker`; idle Music 2s heartbeat paused when no player runs; ScriptRunway `TimelineView` capped at 30Hz |
 | Diagnostics | Async-signal-safe local crash reporter with UTC timestamps & size rotation (`crash-log.txt`, never uploaded), surfaced directly in `DiagnosticReportView` with Clear / Reveal `.ips` / 1-click Report on GitHub, actionable `LaunchHealthMarker` alerts, per-plugin `PluginDiagnosticConsole`, and `runway.lastOutput` redaction |
 
@@ -285,6 +285,48 @@ Three parallel product tracks elevating daily retention:
       (`revert`). `MemoryConsolidator` extracts facts after assistant turns
       without spawning CLI subprocesses, and AI Settings includes a searchable
       Personal Memory Manager.
+
+## Phase 9 (`v0.12.x`) — Agent Harness, Input-First Timeline & Namespaced Memory
+
+- [x] **9.1 Two-stage `--help` CLI capability probe, unified HTTP profiles, and three-slot `AIModelRouter`** —
+      completed. `CLITemplateProbe.probeCapabilities` inspects `<binary> --help`
+      and `<binary> <subcommand> --help` to build a `CLIDiscoveredContract` for
+      stream protocols, session flags, model flags, file flags, and MCP config
+      flags. Named HTTP profiles accept keyless loopback endpoints (`localhost`,
+      `127.0.0.1`, `[::1]`, and `.local`). `AIModelRouter` routes
+      `mainAssistant`, `fastWorkflow`, and `backgroundMemory` slots across
+      providers with automatic fallback. HTTP image requests send optimistic
+      vision payloads first and retry with local `Vision` OCR text on HTTP 400
+      or 422 errors.
+- [x] **9.2 Input-first single continuous timeline, invisible chapters, and stateless workflows** —
+      completed. `AIAssistantThreadView` replaces multi-tab role switching with
+      one continuous timeline and removes the top mode strip and duplicate
+      header settings button. `AIChapterBoundaryReason` resets inference context
+      after a two-hour idle gap, on a new calendar day, or on **New Topic**
+      while keeping prior messages visible in the scrollback.
+      `RoleIntentSuggester` scores draft text and offers contextual role pills
+      above the composer for stateless transform turns.
+      `AISearchAndSavedOverlayView` searches full transcripts and starred
+      replies, and AI Settings collapses **Local Skills** into a single summary
+      row with on-demand search.
+- [x] **9.3 Memory namespaces, CoALA tri-partite memory types, and CLI batch consolidation** —
+      completed. `PersonalMemoryStore` migrates Phase 8 SQLite tables in place,
+      partitions entries by `PersonalMemoryNamespace` (`global`, `app:<bundle>`,
+      and `role:<id>`), and classifies entries with `PersonalMemoryType`
+      (`procedural`, `semantic`, and `episodic`). `AIMemoryReadScope` and
+      `AIMemoryWritePolicy` enforce per-role read and write boundaries.
+      `MemoryConsolidator` batches uncaptured chapter turns into a single
+      background CLI extraction guarded by `CancellableCLIProcessBox` when no
+      HTTP or on-device extractor is configured.
+- [x] **9.4 Prompt cache prefix stability and old-turn tool clearing** —
+      completed. `AIActionDraftParser.staticInstructions` and
+      `PersonalMemoryStore.staticCoreProfileBlock` keep the system prompt prefix
+      byte-identical across turns and move live workspace state, ambient window
+      context, and BM25 recall into the final user turn trailer. Anthropic HTTP
+      requests mark system and tool prefixes with `ephemeral` `cache_control`
+      breakpoints. `AIContextBudget.clearingStaleToolOutputs` replaces old
+      multi-round tool outputs outside the recent retention window with compact
+      placeholders before fitting the token budget.
 
 ---
 

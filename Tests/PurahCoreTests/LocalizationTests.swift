@@ -210,7 +210,12 @@ struct LocalizationTests {
             // +10: Phase 8.2 collapsible tool trace strip, context-aware skill recommendations, and MCP tool discovery controls (ai.tools.trace.*, ai.skills.suggested.*, ai.settings.mcpDiscover*).
             // +33: Phase 8.3 quiet memory turn receipt with 1-click undo, memory categories, and Settings Personal Memory manager (ai.memory.*, ai.settings.memory.*).
             // +1: Notes editor themed context menu Cut entry (contextMenu.notes.cut).
-            .traditionalChinese: 1665
+            // +30: Phase 9.1 universal two-stage CLI capability badges, unified HTTP API / Local CLI provider modes, and three-slot AIModelRouter controls.
+            // +22: Phase 9.2 continuous personal assistant timeline, invisible chapter dividers, stateless workflow handoff, and Search & Starred overlay.
+            // +9: Phase 9.3 CoALA tri-partite memory type labels, filter pills, and episodic digest metadata.
+            // +22: Phase 9.4 continuous timeline maintenance, stepped chip controls, and Calendar/Todo/Notes polish.
+            // +1: Phase 9.5 UX simplification (-8 retired maxTokens/capabilities/topbar keys, +9 collapsible Local Skills & input-first role suggestion keys).
+            .traditionalChinese: 1749
         ]
 
         for (language, expected) in pinnedCoverage {

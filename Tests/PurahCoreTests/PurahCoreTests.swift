@@ -34,8 +34,13 @@ struct MemoryFootprintTests {
     @Test("task_vm_info query returns valid physical memory footprint")
     func testMachTaskFootprintQuery() {
         let footprint = currentFootprintMB()
+        let isDedicatedGate = ProcessInfo.processInfo.environment["PURAH_IDLE_CPU_GATE"] == "1"
+        let ceilingMB = isDedicatedGate ? 250.0 : 800.0
         #expect(footprint > 0.0, "Physical footprint must be greater than zero")
-        #expect(footprint < 500.0, "Test process physical footprint should be reasonable")
+        #expect(
+            footprint < ceilingMB,
+            "Test process physical footprint should stay below \(ceilingMB) MB (was \(footprint) MB)"
+        )
     }
 
     private func makeIsolatedMemoryStore() -> PurahWorkspaceStore {

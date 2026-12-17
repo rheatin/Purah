@@ -1632,31 +1632,31 @@ struct AIAssistantPluginTests {
 
         #expect(state.currentViewedAssistantMessage?.content == "Initial Output Content")
 
-        // 1. Test chainOutputWithRole
+        // 1. Test chainOutputWithRole (polish is a stateless transform role -> executes in workflowMessages!)
         let polishRole = AIRolePreset.from(action: .polish)
         state.chainOutputWithRole(polishRole)
 
         #expect(state.currentInputText == "Initial Output Content")
         #expect(state.selectedRoleId == polishRole.id)
 
-        // Verify newly added user message uses the chained previous output
-        let chainedUserMsg = state.activeSession?.messages.last(where: { $0.role == .user })
+        // Verify newly added user message uses the chained previous output in workflowMessages without polluting activeSession
+        let chainedUserMsg = state.workflowMessages.last(where: { $0.role == .user })
         #expect(chainedUserMsg?.content == "Initial Output Content")
         #expect(chainedUserMsg?.originalSelection == "Initial Output Content")
         #expect(chainedUserMsg?.roleId == polishRole.id)
+        #expect(state.activeSession?.messages.count == 2)
 
         // 2. Test refineCurrentOutput
         // Simulate completion of polish step
-        if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }),
-           let lastAssistantIdx = state.sessions[sIdx].messages.lastIndex(where: { $0.role == .assistant }) {
-            state.sessions[sIdx].messages[lastAssistantIdx].content = "Polished Content Draft"
+        if let lastAssistantIdx = state.workflowMessages.lastIndex(where: { $0.role == .assistant }) {
+            state.workflowMessages[lastAssistantIdx].content = "Polished Content Draft"
         }
 
         #expect(state.currentViewedAssistantMessage?.content == "Polished Content Draft")
 
         state.refineCurrentOutput(instruction: "Make it more concise and formal")
 
-        let refinedUserMsg = state.activeSession?.messages.last(where: { $0.role == .user })
+        let refinedUserMsg = state.workflowMessages.last(where: { $0.role == .user })
         #expect(refinedUserMsg != nil)
         // A follow-up is sent as written: the previous answer rides along in the
         // history, so wrapping it into the prompt only made ordinary questions
@@ -1956,14 +1956,15 @@ struct AIAssistantPluginTests {
 
         // 1. User enters new text to translate like "今天天气好晴朗" (NOT a meta-instruction)
         state.refineCurrentOutput(instruction: "今天天气好晴朗")
-        // Should treat as new source text to translate
+        // Should treat as new source text to translate in stateless workflowMessages
         #expect(state.currentInputText == "今天天气好晴朗")
-        let lastUser = state.sessions[0].messages.dropLast().last(where: { $0.role == .user })
+        let lastUser = state.workflowMessages.dropLast().last(where: { $0.role == .user })
         #expect(lastUser?.content == "今天天气好晴朗")
+        #expect(state.sessions[0].messages.count == 2)
 
         // 2. User enters a refinement meta-instruction like "更口语化一点"
         state.refineCurrentOutput(instruction: "更口语化一点")
-        let refinementUser = state.sessions[0].messages.dropLast().last(where: { $0.role == .user })
+        let refinementUser = state.workflowMessages.dropLast().last(where: { $0.role == .user })
         #expect(refinementUser?.content.contains("User refinement instruction:") == true)
         #expect(refinementUser?.systemPromptOverride?.contains("You are a translator.") == true)
     }

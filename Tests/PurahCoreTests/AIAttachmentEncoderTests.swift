@@ -94,15 +94,14 @@ struct AIAttachmentEncoderTests {
 
     // MARK: - Which providers can see
 
-    @Test("Vision support follows the model, not the vendor")
+    @Test("HTTP providers accept images optimistically and fall back to OCR on 400/422")
     func testAcceptsImages() {
         #expect(AIProviderKind.httpAnthropic.acceptsImages(model: "claude-sonnet-5-5"))
         #expect(AIProviderKind.httpOllama.acceptsImages(model: "llama3.2"))
-        // A proxy can serve any model name, so the OpenAI switch is the name.
         #expect(AIProviderKind.httpOpenAI.acceptsImages(model: "gpt-4o-mini"))
-        #expect(AIProviderKind.httpOpenAI.acceptsImages(model: "qwen2.5-vl-7b"))
-        #expect(!AIProviderKind.httpOpenAI.acceptsImages(model: "deepseek-chat"))
-        #expect(!AIProviderKind.httpOpenAI.acceptsImages(model: nil))
+        #expect(AIProviderKind.httpOpenAI.acceptsImages(model: "auto/hy4flash-free"))
+        #expect(AIProviderKind.httpOpenAI.acceptsImages(model: "deepseek-chat"))
+        #expect(AIProviderKind.httpOpenAI.acceptsImages(model: nil))
         // Neither the on-device model nor a CLI agent receives image bytes here.
         #expect(!AIProviderKind.appleIntelligence.acceptsImages(model: nil))
         #expect(!AIProviderKind.localCLI.acceptsImages(model: nil))

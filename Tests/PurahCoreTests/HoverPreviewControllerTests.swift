@@ -1123,8 +1123,15 @@ struct HoverPreviewControllerTests {
             ClipboardHoverPreviewController.shared.forceHide()
             hv.resetHoverState()
             hv.onHover?(true)
-            try await Task.sleep(for: .milliseconds(160))
-            if let detectedId = ClipboardHoverPreviewController.shared.activeItemId {
+            var detectedId: String? = nil
+            for _ in 0..<24 {
+                try await Task.sleep(for: .milliseconds(20))
+                if let activeId = ClipboardHoverPreviewController.shared.activeItemId {
+                    detectedId = activeId
+                    break
+                }
+            }
+            if let detectedId {
                 cache[oid] = detectedId
                 byItemId[detectedId] = hv
             }

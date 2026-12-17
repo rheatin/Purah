@@ -56,15 +56,35 @@ struct Phase8AmbientPerceptionTests {
     private final class CapturedRequestBox: @unchecked Sendable {
         private let lock = NSLock()
         private var stored: AIExecutionRequest?
+        private var recordedCount: Int = 0
         func set(_ req: AIExecutionRequest) {
             lock.lock()
             stored = req
+            recordedCount += 1
             lock.unlock()
         }
         var current: AIExecutionRequest? {
             lock.lock()
             defer { lock.unlock() }
             return stored
+        }
+        var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return recordedCount
+        }
+    }
+
+    private func waitForRequestCount(
+        _ expectedCount: Int,
+        in box: CapturedRequestBox,
+        state: AIAssistantPluginState
+    ) async throws {
+        for _ in 0..<67 {
+            if box.count >= expectedCount && !state.isStreaming {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(15))
         }
     }
 
@@ -150,15 +170,15 @@ struct Phase8AmbientPerceptionTests {
         let openAITextLocal = AIProviderCapabilities.resolve(
             provider: .httpOpenAI,
             cliExecutable: .claude,
-            model: "deepseek-chat",
+            model: "auto/hy4flash-free",
             baseURL: "http://127.0.0.1:8000/v1"
         )
-        #expect(!openAITextLocal.supportsVision)
+        #expect(openAITextLocal.supportsVision)
         #expect(openAITextLocal.supportsNativeMCP)
         #expect(openAITextLocal.supportsInAppToolLoop)
         #expect(openAITextLocal.supportsBackgroundMemoryExtraction)
         #expect(openAITextLocal.isLocalPrivacySafe)
-        #expect(openAITextLocal.visualTransport == .ocrOnly)
+        #expect(openAITextLocal.visualTransport == .inlineImage)
 
         // Anthropic remote vs loopback
         let anthropicRemote = AIProviderCapabilities.resolve(
@@ -478,7 +498,7 @@ struct Phase8AmbientPerceptionTests {
         state.liveScreenContext = l2Context
         state.isScreenContextAttached = true
         state.sendPrompt("Hello world", role: AIRolePreset.from(action: .translate))
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForRequestCount(1, in: captured, state: state)
         let translateReq = try #require(captured.current)
         let translateUserText = translateReq.messages.last?.content ?? ""
         #expect(!translateUserText.contains("Active App: Xcode"))
@@ -488,7 +508,7 @@ struct Phase8AmbientPerceptionTests {
 
         // 2. Ask (assistant) role with inlineImage vision model: gets screen context + image attachment + action draft instructions, then downgrades L2 -> L1
         state.sendPrompt("What error is shown?", role: AIRolePreset.from(action: .ask))
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForRequestCount(2, in: captured, state: state)
         let askReq = try #require(captured.current)
         let askUserMsg = try #require(askReq.messages.last)
         #expect(askUserMsg.content.contains("Active App: Xcode"))
@@ -500,7 +520,7 @@ struct Phase8AmbientPerceptionTests {
         // 3. Muting screen context suppresses injection on next assistant turn
         state.isScreenContextAttached = false
         state.sendPrompt("Second question", role: AIRolePreset.from(action: .ask))
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForRequestCount(3, in: captured, state: state)
         let mutedReq = try #require(captured.current)
         #expect(!(mutedReq.messages.last?.content.contains("Active App: Xcode") ?? false))
     }

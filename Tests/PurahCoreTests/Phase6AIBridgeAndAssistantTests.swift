@@ -82,7 +82,7 @@ struct Phase6AIBridgeAndAssistantTests {
         #expect(openAIProfile.id == AIHTTPProviderProfile.defaultOpenAIProfileId)
         #expect(openAIProfile.baseURL == "https://proxy.example.invalid/v1")
         #expect(openAIProfile.model == "gpt-4.1-mini")
-        #expect(openAIProfile.maxTokens == 4096)
+        #expect(openAIProfile.maxTokens == nil)
         #expect(state.apiKey(for: openAIProfile) == "sk-legacy-openai")
 
         let anthropicProfile = state.activeHTTPProfile(for: .anthropic)
@@ -95,7 +95,7 @@ struct Phase6AIBridgeAndAssistantTests {
         #expect(snapshot.endpoint == "https://proxy.example.invalid/v1")
         #expect(snapshot.model == "gpt-4.1-mini")
         #expect(snapshot.apiKey == "sk-legacy-openai")
-        #expect(snapshot.maxTokens == 4096)
+        #expect(snapshot.maxTokens == nil)
     }
 
     @Test("Supports multiple named HTTP profiles (OpenRouter, DeepSeek, Custom Anthropic) with isolated secrets and custom baseURL/maxTokens")

@@ -526,38 +526,43 @@ struct Phase8MemoryAndSessionStorageTests {
         )
         state.selectedProvider = .appleIntelligence
 
-        // Seed a core preference so we can observe whether each role injects `<personal_memory>`.
+        // Seed a core preference (static core profile) and a non-core project memory (dynamic recall)
+        // so we can observe role-gated memory injection across static system prefix and dynamic user envelope.
         _ = state.addManualMemory(category: .preference, content: "Respond with concise bullet points", isPinned: true)
 
-        // Translate role: must NOT read `<personal_memory>` and must NOT write memory
+        // Translate role: must NOT read `<personal_core_profile>` or user `<personal_memory>` and must NOT write general memory
         state.sendPrompt("Remember that I use Vim keybindings", role: AIRolePreset.from(action: .translate))
         for _ in 0..<50 where state.isStreaming {
             try await Task.sleep(for: .milliseconds(15))
         }
         await state.waitForPendingMemoryConsolidation()
         let translateSentPrompt = try #require(transportCalls.prompts.last)
-        #expect(!translateSentPrompt.contains("<personal_memory>"), "Transform role must never read personal memory")
+        let translateSentSystem = try #require(transportCalls.systemPrompts.last)
+        #expect(!translateSentPrompt.contains("<personal_memory>"), "Transform role must never read personal memory in user prompt")
+        #expect(!translateSentSystem.contains("<personal_core_profile>"), "Transform role must never read full personal core profile")
         #expect(!state.personalMemories.contains(where: { $0.content.contains("Vim keybindings") }))
 
-        // Explain role: MUST read `<personal_memory>` and must NOT write memory
+        // Explain role: MUST read static `<personal_core_profile>` in system prefix and must NOT write biography memory
         state.sendPrompt("Remember that I use Emacs keybindings", role: AIRolePreset.from(action: .explainCode))
         for _ in 0..<50 where state.isStreaming {
             try await Task.sleep(for: .milliseconds(15))
         }
         await state.waitForPendingMemoryConsolidation()
-        let explainSentPrompt = try #require(transportCalls.prompts.last)
-        #expect(explainSentPrompt.contains("<personal_memory>"), "Interpreter role (explain) must read personal memory")
+        let explainSentSystem = try #require(transportCalls.systemPrompts.last)
+        #expect(explainSentSystem.contains("<personal_core_profile>"), "Interpreter role (explain) must read personal core profile")
+        #expect(explainSentSystem.contains("Respond with concise bullet points"))
         #expect(!state.personalMemories.contains(where: { $0.content.contains("Emacs keybindings") }),
                 "Interpreter role (explain) must never write personal memory")
 
-        // Ask role: MUST read `<personal_memory>` AND write memory + attach receipt + support 1-click Undo!
+        // Ask role: MUST read `<personal_core_profile>` AND write memory + attach receipt + support 1-click Undo!
         state.sendPrompt("Remember that I use Helix keybindings", role: AIRolePreset.from(action: .ask))
         for _ in 0..<50 where state.isStreaming {
             try await Task.sleep(for: .milliseconds(15))
         }
         await state.waitForPendingMemoryConsolidation()
-        let askSentPrompt = try #require(transportCalls.prompts.last)
-        #expect(askSentPrompt.contains("<personal_memory>"))
+        let askSentSystem = try #require(transportCalls.systemPrompts.last)
+        #expect(askSentSystem.contains("<personal_core_profile>"))
+        #expect(askSentSystem.contains("Respond with concise bullet points"))
         #expect(state.personalMemories.contains(where: { $0.content.contains("Helix keybindings") }))
 
         let assistantTurn = try #require(state.activeSession?.messages.last(where: { $0.role == .assistant }))
