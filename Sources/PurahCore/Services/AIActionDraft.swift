@@ -189,11 +189,76 @@ public enum AIActionDraftParser {
         6. Omit the block entirely when the person is not asking for an action.
         """
 
-        let pluginBlock = AIContextFormatter.pluginActionsPromptBlock(pluginActions)
+        let sortedActions = pluginActions.sorted { lhs, rhs in
+            if lhs.id != rhs.id { return lhs.id < rhs.id }
+            return lhs.title < rhs.title
+        }
+        let pluginBlock = AIContextFormatter.pluginActionsPromptBlock(sortedActions)
         if !pluginBlock.isEmpty {
             text += "\n\n" + pluginBlock
         }
         return text
+    }
+
+    /// Turn-invariant action draft contract with zero clock or date interpolation,
+    /// sorting `pluginActions` deterministically by `id` so the system prompt prefix
+    /// stays byte-identical across turns.
+    public static func staticInstructions(
+        pluginActions: [PurahAIActionDescriptor] = []
+    ) -> String {
+        var text = """
+        Personal assistant actions
+
+        When — and only when — the person is asking you to create an entry or run an action in one of their pods, add one or more fenced blocks after your answer (or a JSON array inside a single block when proposing multiple actions):
+        ```purah-action
+        {"kind":"event","title":"…","start":"ISO-8601 with offset","end":"ISO-8601 with offset","allDay":false,"notes":"…","container":"calendar name or null"}
+        ```
+        or, for a reminder or to-do:
+        ```purah-action
+        {"kind":"task","title":"…","start":"ISO-8601 due date or null","notes":"…","container":"list name or null"}
+        ```
+        or, to save a note:
+        ```purah-action
+        {"kind":"note","title":"…","notes":"markdown body"}
+        ```
+        or, to invoke any installed plugin action:
+        ```purah-action
+        {"kind":"plugin_action","podId":"…","actionId":"…","title":"short confirmation title","parameters":{"key":"value"}}
+        ```
+
+        Rules:
+        1. Answer normally in prose first; each block is a proposal the person confirms, not the answer itself.
+        2. Resolve relative dates ("明天", "周五下午三点", "next Tuesday") against the current date and time provided in the latest turn context.
+        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, and "plugin_action" for any installed plugin capability below.
+        4. When the person asks for multiple things at once (e.g. an event, a reminder, and a plugin action), emit one action per item so each gets its own approval card.
+        5. Never invent a calendar, list, podId, or actionId; use null when the person does not name a calendar or list.
+        6. Omit the block entirely when the person is not asking for an action.
+        """
+
+        let sortedActions = pluginActions.sorted { lhs, rhs in
+            if lhs.id != rhs.id { return lhs.id < rhs.id }
+            return lhs.title < rhs.title
+        }
+        let pluginBlock = AIContextFormatter.pluginActionsPromptBlock(sortedActions)
+        if !pluginBlock.isEmpty {
+            text += "\n\n" + pluginBlock
+        }
+        return text
+    }
+
+    /// Dynamic per-turn clock anchor placed in the outgoing user message envelope
+    /// so relative dates resolve accurately without invalidating the static system prefix.
+    public static func clockContextLine(
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm (EEEE)"
+        let stamp = formatter.string(from: now)
+        let zone = timeZone.identifier
+        return "[Current date and time: \(stamp), time zone \(zone)]"
     }
 
     /// The first draft inside an ordinary answer, if it carries one.

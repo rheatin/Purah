@@ -39,6 +39,95 @@ public enum PersonalMemoryCategory: String, Codable, CaseIterable, Sendable, Ide
     public var displayName: String {
         localizationKey.localized
     }
+
+    public var defaultMemoryType: PersonalMemoryType {
+        PersonalMemoryType.defaultType(for: self)
+    }
+}
+
+public enum PersonalMemoryType: String, Codable, CaseIterable, Sendable, Identifiable {
+    case semantic
+    case episodic
+    case procedural
+
+    public var id: String { rawValue }
+
+    public static func defaultType(for category: PersonalMemoryCategory) -> PersonalMemoryType {
+        switch category {
+        case .preference, .workflow:
+            return .procedural
+        case .profile, .project, .relationship, .decision:
+            return .semantic
+        }
+    }
+
+    public var systemIcon: String {
+        switch self {
+        case .procedural: return "slider.horizontal.3"
+        case .semantic: return "person.text.rectangle"
+        case .episodic: return "clock.arrow.circlepath"
+        }
+    }
+
+    public var localizationKey: String {
+        switch self {
+        case .procedural: return "ai.memory.type.procedural"
+        case .semantic: return "ai.memory.type.semantic"
+        case .episodic: return "ai.memory.type.episodic"
+        }
+    }
+
+    @MainActor
+    public var displayName: String {
+        localizationKey.localized
+    }
+
+    var deterministicSortRank: Int {
+        switch self {
+        case .procedural: return 0
+        case .semantic: return 1
+        case .episodic: return 2
+        }
+    }
+}
+
+public enum PersonalMemoryNamespace {
+    public static let global = "global"
+
+    public static func role(_ roleId: String) -> String {
+        let sanitized = sanitizeIdentifier(roleId)
+        return sanitized.isEmpty ? global : "role:\(sanitized)"
+    }
+
+    public static func app(_ bundleId: String) -> String {
+        let sanitized = sanitizeIdentifier(bundleId)
+        return sanitized.isEmpty ? global : "app:\(sanitized)"
+    }
+
+    public static func normalize(_ raw: String?) -> String {
+        guard let raw else { return global }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.lowercased() == global {
+            return global
+        }
+        if trimmed.lowercased().hasPrefix("role:") {
+            return role(String(trimmed.dropFirst(5)))
+        }
+        if trimmed.lowercased().hasPrefix("app:") {
+            return app(String(trimmed.dropFirst(4)))
+        }
+        let clean = sanitizeIdentifier(trimmed)
+        return clean.isEmpty ? global : clean
+    }
+
+    private static func sanitizeIdentifier(_ value: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        let scalars = value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .unicodeScalars
+            .filter { allowed.contains($0) }
+        return String(String.UnicodeScalarView(scalars))
+    }
 }
 
 public enum PersonalMemoryStatus: String, Codable, Equatable, Sendable {
@@ -51,6 +140,8 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
     public var category: PersonalMemoryCategory
     public var content: String
     public var keywords: [String]
+    public var namespace: String
+    public var memoryType: PersonalMemoryType
     public var relatedAppBundleId: String?
     public var sourceSessionId: String?
     public var isPinned: Bool
@@ -67,6 +158,8 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
         category: PersonalMemoryCategory,
         content: String,
         keywords: [String] = [],
+        namespace: String = PersonalMemoryNamespace.global,
+        memoryType: PersonalMemoryType? = nil,
         relatedAppBundleId: String? = nil,
         sourceSessionId: String? = nil,
         isPinned: Bool = false,
@@ -82,6 +175,8 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
         self.category = category
         self.content = content
         self.keywords = keywords
+        self.namespace = PersonalMemoryNamespace.normalize(namespace)
+        self.memoryType = memoryType ?? PersonalMemoryType.defaultType(for: category)
         self.relatedAppBundleId = relatedAppBundleId
         self.sourceSessionId = sourceSessionId
         self.isPinned = isPinned
@@ -94,8 +189,73 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
         self.lastRecalledAt = lastRecalledAt
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case category
+        case content
+        case keywords
+        case namespace
+        case memoryType
+        case relatedAppBundleId
+        case sourceSessionId
+        case isPinned
+        case salience
+        case status
+        case supersededById
+        case previousContentSnapshot
+        case createdAt
+        case updatedAt
+        case lastRecalledAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedCategory = try container.decodeIfPresent(PersonalMemoryCategory.self, forKey: .category) ?? .project
+        self.id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.category = decodedCategory
+        self.content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        self.keywords = try container.decodeIfPresent([String].self, forKey: .keywords) ?? []
+        let rawNamespace = try container.decodeIfPresent(String.self, forKey: .namespace)
+        self.namespace = PersonalMemoryNamespace.normalize(rawNamespace)
+        self.memoryType = try container.decodeIfPresent(PersonalMemoryType.self, forKey: .memoryType)
+            ?? PersonalMemoryType.defaultType(for: decodedCategory)
+        self.relatedAppBundleId = try container.decodeIfPresent(String.self, forKey: .relatedAppBundleId)
+        self.sourceSessionId = try container.decodeIfPresent(String.self, forKey: .sourceSessionId)
+        self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.salience = max(1, try container.decodeIfPresent(Int.self, forKey: .salience) ?? 2)
+        self.status = try container.decodeIfPresent(PersonalMemoryStatus.self, forKey: .status) ?? .active
+        self.supersededById = try container.decodeIfPresent(String.self, forKey: .supersededById)
+        self.previousContentSnapshot = try container.decodeIfPresent(String.self, forKey: .previousContentSnapshot)
+        self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        self.lastRecalledAt = try container.decodeIfPresent(Date.self, forKey: .lastRecalledAt)
+    }
+
     public var isCoreMemory: Bool {
         isPinned || category == .profile || category == .preference
+    }
+}
+
+public struct PersonalMemoryRecallResult: Equatable, Sendable {
+    public var proceduralRules: [PersonalMemoryItem]
+    public var semanticFacts: [PersonalMemoryItem]
+    public var episodicItems: [PersonalMemoryItem]
+    public var episodicDigests: [AISessionEpisodicDigest]
+
+    public init(
+        proceduralRules: [PersonalMemoryItem] = [],
+        semanticFacts: [PersonalMemoryItem] = [],
+        episodicItems: [PersonalMemoryItem] = [],
+        episodicDigests: [AISessionEpisodicDigest] = []
+    ) {
+        self.proceduralRules = proceduralRules
+        self.semanticFacts = semanticFacts
+        self.episodicItems = episodicItems
+        self.episodicDigests = episodicDigests
+    }
+
+    public var isEmpty: Bool {
+        proceduralRules.isEmpty && semanticFacts.isEmpty && episodicItems.isEmpty && episodicDigests.isEmpty
     }
 }
 
@@ -380,6 +540,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             content TEXT NOT NULL,
             keywords_json TEXT NOT NULL,
             keywords_text TEXT NOT NULL,
+            namespace TEXT NOT NULL DEFAULT 'global',
+            memory_type TEXT NOT NULL DEFAULT 'semantic',
             related_app_bundle_id TEXT,
             source_session_id TEXT,
             is_pinned INTEGER NOT NULL DEFAULT 0,
@@ -393,20 +555,19 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         );
         """)
 
+        migrateMemoriesSchemaIfNeededLocked(handle)
+
         executeRawLocked("""
         CREATE INDEX IF NOT EXISTS idx_memories_status_updated
         ON memories(status, is_pinned DESC, salience DESC, updated_at DESC);
         """)
 
         executeRawLocked("""
-        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-            memory_id UNINDEXED,
-            content,
-            keywords_text,
-            category UNINDEXED,
-            tokenize = 'unicode61'
-        );
+        CREATE INDEX IF NOT EXISTS idx_memories_ns_type_status
+        ON memories(namespace, memory_type, status, is_pinned DESC, salience DESC, updated_at DESC);
         """)
+
+        ensureMemoriesFTSSchemaLocked(handle)
 
         executeRawLocked("""
         CREATE TABLE IF NOT EXISTS episodic_digests (
@@ -439,13 +600,141 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         return handle
     }
 
+    private func tableColumnNamesLocked(_ db: OpaquePointer, table: String) -> Set<String> {
+        var columns = Set<String>()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table));", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            return columns
+        }
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let colName = Self.columnString(stmt, index: 1) {
+                columns.insert(colName.lowercased())
+            }
+        }
+        return columns
+    }
+
+    private func migrateMemoriesSchemaIfNeededLocked(_ db: OpaquePointer) {
+        let existingColumns = tableColumnNamesLocked(db, table: "memories")
+        let addedNamespace = !existingColumns.contains("namespace")
+        let addedMemoryType = !existingColumns.contains("memory_type")
+
+        if addedNamespace {
+            executeRawLocked("ALTER TABLE memories ADD COLUMN namespace TEXT NOT NULL DEFAULT 'global';")
+        }
+        if addedMemoryType {
+            executeRawLocked("ALTER TABLE memories ADD COLUMN memory_type TEXT NOT NULL DEFAULT 'semantic';")
+            executeRawLocked("""
+            UPDATE memories
+            SET memory_type = 'procedural'
+            WHERE category IN ('preference', 'workflow');
+            """)
+        }
+
+        executeRawLocked("""
+        UPDATE memories
+        SET namespace = 'global'
+        WHERE namespace IS NULL OR TRIM(namespace) = '';
+        """)
+
+        executeRawLocked("""
+        UPDATE memories
+        SET memory_type = CASE
+            WHEN category IN ('preference', 'workflow') THEN 'procedural'
+            ELSE 'semantic'
+        END
+        WHERE memory_type NOT IN ('semantic', 'episodic', 'procedural');
+        """)
+    }
+
+    private func ensureMemoriesFTSSchemaLocked(_ db: OpaquePointer) {
+        let ftsColumns = tableColumnNamesLocked(db, table: "memories_fts")
+        let needsRebuild = !ftsColumns.isEmpty
+            && (!ftsColumns.contains("namespace") || !ftsColumns.contains("memory_type"))
+
+        if needsRebuild {
+            executeRawLocked("DROP TABLE IF EXISTS memories_fts;")
+        }
+
+        executeRawLocked("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+            memory_id UNINDEXED,
+            content,
+            keywords_text,
+            category UNINDEXED,
+            namespace UNINDEXED,
+            memory_type UNINDEXED,
+            tokenize = 'unicode61'
+        );
+        """)
+
+        if needsRebuild {
+            rebuildMemoriesFTSLocked(db)
+        }
+    }
+
+    private func rebuildMemoriesFTSLocked(_ db: OpaquePointer) {
+        executeRawLocked("DELETE FROM memories_fts;")
+        let selectSQL = """
+        SELECT id, content, keywords_text, category, namespace, memory_type
+        FROM memories
+        WHERE status = 'active';
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, selectSQL, -1, &stmt, nil) == SQLITE_OK, let stmt else { return }
+        defer { sqlite3_finalize(stmt) }
+
+        let insertSQL = """
+        INSERT INTO memories_fts (memory_id, content, keywords_text, category, namespace, memory_type)
+        VALUES (?, ?, ?, ?, ?, ?);
+        """
+        var ftsStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, insertSQL, -1, &ftsStmt, nil) == SQLITE_OK, let ftsStmt else { return }
+        defer { sqlite3_finalize(ftsStmt) }
+
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let id = Self.columnString(stmt, index: 0),
+                  let content = Self.columnString(stmt, index: 1),
+                  let keywordsText = Self.columnString(stmt, index: 2),
+                  let category = Self.columnString(stmt, index: 3) else {
+                continue
+            }
+            let namespace = PersonalMemoryNamespace.normalize(Self.columnString(stmt, index: 4))
+            let memoryType = Self.columnString(stmt, index: 5) ?? "semantic"
+            sqlite3_reset(ftsStmt)
+            sqlite3_clear_bindings(ftsStmt)
+            Self.bindText(ftsStmt, index: 1, id)
+            Self.bindText(ftsStmt, index: 2, Self.indexableText(from: content))
+            Self.bindText(ftsStmt, index: 3, keywordsText)
+            Self.bindText(ftsStmt, index: 4, category)
+            Self.bindText(ftsStmt, index: 5, namespace)
+            Self.bindText(ftsStmt, index: 6, memoryType)
+            sqlite3_step(ftsStmt)
+        }
+    }
+
     private func executeRawLocked(_ sql: String) {
         guard let db else { return }
         sqlite3_exec(db, sql, nil, nil, nil)
     }
 
-    public func activeItems() -> [PersonalMemoryItem] {
-        allItems(includeSuperseded: false)
+    public func activeItems(
+        allowedNamespaces: Set<String>? = nil,
+        allowedTypes: Set<PersonalMemoryType>? = nil
+    ) -> [PersonalMemoryItem] {
+        let base = allItems(includeSuperseded: false)
+        guard allowedNamespaces != nil || allowedTypes != nil else { return base }
+        let normalizedNS = allowedNamespaces.map { Set($0.map(PersonalMemoryNamespace.normalize)) }
+        return base.filter { item in
+            if let normalizedNS, !normalizedNS.contains(item.namespace) {
+                return false
+            }
+            if let allowedTypes, !allowedTypes.contains(item.memoryType) {
+                return false
+            }
+            return true
+        }
     }
 
     public func allItems(includeSuperseded: Bool = false) -> [PersonalMemoryItem] {
@@ -461,7 +750,7 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             sql = """
             SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                    is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-                   created_at, updated_at, last_recalled_at
+                   created_at, updated_at, last_recalled_at, namespace, memory_type
             FROM memories
             ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
             """
@@ -469,7 +758,7 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             sql = """
             SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                    is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-                   created_at, updated_at, last_recalled_at
+                   created_at, updated_at, last_recalled_at, namespace, memory_type
             FROM memories
             WHERE status = 'active'
             ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
@@ -526,6 +815,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         category: PersonalMemoryCategory,
         content: String,
         keywords: [String] = [],
+        namespace: String = PersonalMemoryNamespace.global,
+        memoryType: PersonalMemoryType? = nil,
         relatedAppBundleId: String? = nil,
         isPinned: Bool = false,
         salience: Int = 3,
@@ -539,6 +830,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             category: category,
             content: trimmed,
             keywords: resolvedKeywords,
+            namespace: namespace,
+            memoryType: memoryType,
             relatedAppBundleId: relatedAppBundleId,
             sourceSessionId: nil,
             isPinned: isPinned,
@@ -561,6 +854,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         id: String,
         content: String,
         category: PersonalMemoryCategory? = nil,
+        memoryType: PersonalMemoryType? = nil,
+        namespace: String? = nil,
         keywords: [String]? = nil,
         now: Date = Date()
     ) -> PersonalMemoryItem? {
@@ -574,6 +869,15 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         existing.content = trimmed
         if let category {
             existing.category = category
+            if memoryType == nil {
+                existing.memoryType = PersonalMemoryType.defaultType(for: category)
+            }
+        }
+        if let memoryType {
+            existing.memoryType = memoryType
+        }
+        if let namespace {
+            existing.namespace = PersonalMemoryNamespace.normalize(namespace)
         }
         existing.keywords = keywords ?? Self.extractKeywords(from: trimmed)
         existing.updatedAt = now
@@ -687,11 +991,14 @@ public final class PersonalMemoryStore: @unchecked Sendable {
     @discardableResult
     public func applyActions(
         _ actions: [MemoryConsolidationAction],
+        namespace: String = PersonalMemoryNamespace.global,
+        memoryTypeOverride: PersonalMemoryType? = nil,
         sourceSessionId: String? = nil,
         relatedAppBundleId: String? = nil,
         now: Date = Date()
     ) -> MemoryTurnReceipt? {
         guard !actions.isEmpty else { return nil }
+        let resolvedNamespace = PersonalMemoryNamespace.normalize(namespace)
 
         lock.lock()
         defer { lock.unlock() }
@@ -712,17 +1019,20 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                 guard !trimmed.isEmpty else { continue }
                 let normalizedNew = Self.normalizeForComparison(trimmed)
                 let existingDup = fetchAllActiveLocked().first {
-                    Self.normalizeForComparison($0.content) == normalizedNew
+                    $0.namespace == resolvedNamespace && Self.normalizeForComparison($0.content) == normalizedNew
                 }
                 if existingDup != nil {
                     continue
                 }
                 let resolvedKeywords = keywords.isEmpty ? Self.extractKeywords(from: trimmed) : keywords
+                let resolvedType = memoryTypeOverride ?? PersonalMemoryType.defaultType(for: category)
                 let newItem = PersonalMemoryItem(
                     id: UUID().uuidString,
                     category: category,
                     content: trimmed,
                     keywords: resolvedKeywords,
+                    namespace: resolvedNamespace,
+                    memoryType: resolvedType,
                     relatedAppBundleId: relatedAppBundleId,
                     sourceSessionId: sourceSessionId,
                     isPinned: isCore,
@@ -766,11 +1076,15 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                 let oldItem = fetchItemLocked(id: oldId)
                 let resolvedKeywords = keywords.isEmpty ? Self.extractKeywords(from: trimmed) : keywords
                 let inheritedPin = oldItem?.isPinned ?? (category == .profile || category == .preference)
+                let inheritedNamespace = oldItem?.namespace ?? resolvedNamespace
+                let resolvedType = memoryTypeOverride ?? PersonalMemoryType.defaultType(for: category)
                 let replacement = PersonalMemoryItem(
                     id: UUID().uuidString,
                     category: category,
                     content: trimmed,
                     keywords: resolvedKeywords,
+                    namespace: inheritedNamespace,
+                    memoryType: resolvedType,
                     relatedAppBundleId: relatedAppBundleId ?? oldItem?.relatedAppBundleId,
                     sourceSessionId: sourceSessionId,
                     isPinned: inheritedPin,
@@ -860,11 +1174,241 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         }
     }
 
+    public func recallStructured(
+        query: String,
+        activeAppBundleId: String? = nil,
+        roleId: String? = nil,
+        allowedNamespaces: Set<String>? = nil,
+        allowedTypes: Set<PersonalMemoryType>? = nil,
+        markRecalled: Bool = false,
+        now: Date = Date()
+    ) -> PersonalMemoryRecallResult {
+        lock.lock()
+        defer { lock.unlock() }
+        return recallStructuredLocked(
+            query: query,
+            activeAppBundleId: activeAppBundleId,
+            roleId: roleId,
+            allowedNamespaces: allowedNamespaces,
+            allowedTypes: allowedTypes,
+            markRecalled: markRecalled,
+            now: now
+        )
+    }
+
+    private func recallStructuredLocked(
+        query: String,
+        activeAppBundleId: String?,
+        roleId: String?,
+        allowedNamespaces: Set<String>?,
+        allowedTypes: Set<PersonalMemoryType>?,
+        markRecalled: Bool,
+        now: Date
+    ) -> PersonalMemoryRecallResult {
+        guard db != nil || FileManager.default.fileExists(atPath: databaseURL.path),
+              ensureDatabaseOpenLocked() != nil else {
+            return PersonalMemoryRecallResult()
+        }
+
+        if let allowedTypes, allowedTypes.isEmpty {
+            return PersonalMemoryRecallResult()
+        }
+        if let allowedNamespaces, allowedNamespaces.isEmpty {
+            return PersonalMemoryRecallResult()
+        }
+
+        let normalizedAllowedNS = allowedNamespaces.map { Set($0.map(PersonalMemoryNamespace.normalize)) }
+        let normalizedApp = activeAppBundleId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetAppNS = (normalizedApp?.isEmpty == false) ? PersonalMemoryNamespace.app(normalizedApp!) : nil
+        let targetRoleNS = (roleId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? PersonalMemoryNamespace.role(roleId!)
+            : nil
+
+        let onlyProceduralFastPath = (allowedTypes == [.procedural])
+        let activeCandidates = onlyProceduralFastPath
+            ? fetchActiveProceduralLocked()
+            : fetchAllActiveLocked()
+
+        let wantsEpisodic = allowedTypes == nil || allowedTypes?.contains(.episodic) == true
+        let allDigests = wantsEpisodic ? fetchAllDigestsLocked() : []
+
+        if activeCandidates.isEmpty && allDigests.isEmpty {
+            return PersonalMemoryRecallResult()
+        }
+
+        let ftsMemoryIds = onlyProceduralFastPath ? Set<String>() : ftsMatchedMemoryIdsLocked(query: query)
+        let ftsDigestIds = wantsEpisodic ? ftsMatchedDigestIdsLocked(query: query) : Set<String>()
+        let queryTerms = Self.searchTerms(from: query)
+
+        var proceduralScored: [(item: PersonalMemoryItem, score: Double)] = []
+        var semanticScored: [(item: PersonalMemoryItem, score: Double)] = []
+        var episodicItemScored: [(item: PersonalMemoryItem, score: Double)] = []
+
+        for item in activeCandidates {
+            if let normalizedAllowedNS, !normalizedAllowedNS.contains(item.namespace) {
+                continue
+            }
+            if let allowedTypes, !allowedTypes.contains(item.memoryType) {
+                continue
+            }
+
+            let isFTS = ftsMemoryIds.contains(item.id)
+            let overlap = Self.termOverlapRatio(
+                queryTerms: queryTerms,
+                candidateText: "\(item.content) \(item.keywords.joined(separator: " "))"
+            )
+            let ftsScore = (isFTS ? 2.5 : 0.0) + (overlap * 2.0)
+
+            let relatedAppMatch: Bool = {
+                guard let app = normalizedApp, !app.isEmpty,
+                      let itemApp = item.relatedAppBundleId, !itemApp.isEmpty else { return false }
+                return app == itemApp
+            }()
+            let namespaceAppMatch = (targetAppNS != nil && item.namespace == targetAppNS)
+            let namespaceRoleMatch = (targetRoleNS != nil && item.namespace == targetRoleNS)
+
+            let appBoost = (relatedAppMatch || namespaceAppMatch) ? 1.8 : 0.0
+            let namespaceBoost: Double = {
+                if namespaceRoleMatch { return 1.6 }
+                if namespaceAppMatch { return 1.4 }
+                if item.namespace == PersonalMemoryNamespace.global { return 0.6 }
+                if normalizedAllowedNS == nil && item.namespace.hasPrefix("role:") { return 0.5 }
+                return 0.0
+            }()
+
+            let daysOld = max(0.0, now.timeIntervalSince(item.updatedAt) / 86_400.0)
+            let recencySalience = log(Double(max(1, item.salience)) + 1.0) * exp(-daysOld / 45.0)
+            let totalScore = ftsScore + appBoost + namespaceBoost + recencySalience + (item.isPinned ? 1.0 : 0.0)
+
+            switch item.memoryType {
+            case .procedural:
+                let shouldInclude = item.isCoreMemory
+                    || item.namespace.hasPrefix("role:")
+                    || onlyProceduralFastPath
+                    || ftsScore > 0.0
+                    || appBoost > 0.0
+                if shouldInclude {
+                    proceduralScored.append((item, totalScore))
+                }
+
+            case .semantic:
+                if item.isCoreMemory || ftsScore > 0.0 || appBoost > 0.0 {
+                    semanticScored.append((item, totalScore))
+                }
+
+            case .episodic:
+                if item.isPinned || ftsScore > 0.0 || appBoost > 0.0 {
+                    episodicItemScored.append((item, totalScore))
+                }
+            }
+        }
+
+        let sortScored: ((item: PersonalMemoryItem, score: Double), (item: PersonalMemoryItem, score: Double)) -> Bool = { lhs, rhs in
+            if lhs.item.isPinned != rhs.item.isPinned { return lhs.item.isPinned }
+            if abs(lhs.score - rhs.score) > 0.001 { return lhs.score > rhs.score }
+            return lhs.item.updatedAt > rhs.item.updatedAt
+        }
+
+        proceduralScored.sort(by: sortScored)
+        semanticScored.sort(by: sortScored)
+        episodicItemScored.sort(by: sortScored)
+
+        var digestScored: [(digest: AISessionEpisodicDigest, score: Double)] = []
+        if wantsEpisodic {
+            for digest in allDigests {
+                if let normalizedAllowedNS {
+                    let digestAppNS = digest.relatedAppBundleId.map(PersonalMemoryNamespace.app)
+                    let matchesGlobal = normalizedAllowedNS.contains(PersonalMemoryNamespace.global)
+                    let matchesApp = digestAppNS != nil && normalizedAllowedNS.contains(digestAppNS!)
+                    guard matchesGlobal || matchesApp else { continue }
+                }
+
+                let isFTS = ftsDigestIds.contains(digest.id)
+                let overlap = Self.termOverlapRatio(
+                    queryTerms: queryTerms,
+                    candidateText: "\(digest.title) \(digest.summary) \(digest.keywords.joined(separator: " "))"
+                )
+                let ftsScore = (isFTS ? 2.2 : 0.0) + (overlap * 1.8)
+                let appBoost: Double = {
+                    guard let app = normalizedApp, !app.isEmpty,
+                          let itemApp = digest.relatedAppBundleId, !itemApp.isEmpty else { return 0.0 }
+                    return app == itemApp ? 1.5 : 0.0
+                }()
+                guard ftsScore > 0.0 || appBoost > 0.0 else { continue }
+                let daysOld = max(0.0, now.timeIntervalSince(digest.updatedAt) / 86_400.0)
+                let recency = log(Double(max(1, digest.turnCount)) + 1.0) * exp(-daysOld / 45.0)
+                digestScored.append((digest, ftsScore + appBoost + recency))
+            }
+            digestScored.sort {
+                if abs($0.score - $1.score) > 0.001 { return $0.score > $1.score }
+                return $0.digest.updatedAt > $1.digest.updatedAt
+            }
+        }
+
+        let procedural = Array(proceduralScored.prefix(12).map(\.item))
+        let semantic = Array(semanticScored.prefix(10).map(\.item))
+        let episodicItems = Array(episodicItemScored.prefix(4).map(\.item))
+        let digests = Array(digestScored.prefix(4).map(\.digest))
+
+        if markRecalled {
+            let ids = (procedural + semantic + episodicItems).map(\.id)
+            if !ids.isEmpty {
+                markRecalledLocked(ids: ids, at: now)
+            }
+        }
+
+        return PersonalMemoryRecallResult(
+            proceduralRules: procedural,
+            semanticFacts: semantic,
+            episodicItems: episodicItems,
+            episodicDigests: digests
+        )
+    }
+
     public func recallPromptBlock(
         query: String,
         activeAppBundleId: String? = nil,
+        roleId: String? = nil,
+        allowedNamespaces: Set<String>? = nil,
+        allowedTypes: Set<PersonalMemoryType>? = nil,
         maxChars: Int = 2_400,
         now: Date = Date()
+    ) -> String {
+        guard maxChars > 0 else { return "" }
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        let recalled = recallStructuredLocked(
+            query: query,
+            activeAppBundleId: activeAppBundleId,
+            roleId: roleId,
+            allowedNamespaces: allowedNamespaces,
+            allowedTypes: allowedTypes,
+            markRecalled: false,
+            now: now
+        )
+        if recalled.isEmpty {
+            return ""
+        }
+
+        var recalledIds: [String] = []
+        let formatted = Self.formatTriPartiteMemoryBlock(
+            recalled,
+            maxChars: maxChars,
+            recalledIdsOut: &recalledIds
+        )
+        if !formatted.isEmpty && !recalledIds.isEmpty {
+            markRecalledLocked(ids: recalledIds, at: now)
+        }
+        return formatted
+    }
+
+    /// Deterministic, timestamp-free block of pinned/core `procedural` and `profile` memories
+    /// suitable for placement in a KV-cache-stable system prompt prefix.
+    public func staticCoreProfileBlock(
+        allowedNamespaces: Set<String>? = [PersonalMemoryNamespace.global],
+        maxChars: Int = 900
     ) -> String {
         guard maxChars > 0 else { return "" }
 
@@ -875,86 +1419,127 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             return ""
         }
 
-        let allActive = fetchAllActiveLocked()
-        let allDigests = fetchAllDigestsLocked()
-        if allActive.isEmpty && allDigests.isEmpty {
-            return ""
-        }
-
-        let normalizedApp = activeAppBundleId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ftsMemoryIds = ftsMatchedMemoryIdsLocked(query: query)
-        let ftsDigestIds = ftsMatchedDigestIdsLocked(query: query)
-        let queryTerms = Self.searchTerms(from: query)
-
-        var coreCandidates: [(item: PersonalMemoryItem, score: Double)] = []
-        var contextualCandidates: [(item: PersonalMemoryItem, score: Double)] = []
-
-        for item in allActive {
-            let isFTS = ftsMemoryIds.contains(item.id)
-            let overlap = Self.termOverlapRatio(
-                queryTerms: queryTerms,
-                candidateText: "\(item.content) \(item.keywords.joined(separator: " "))"
-            )
-            let ftsScore = (isFTS ? 2.5 : 0.0) + (overlap * 2.0)
-            let appBoost: Double = {
-                guard let app = normalizedApp, !app.isEmpty,
-                      let itemApp = item.relatedAppBundleId, !itemApp.isEmpty else { return 0.0 }
-                return app == itemApp ? 1.8 : 0.0
-            }()
-            let daysOld = max(0.0, now.timeIntervalSince(item.updatedAt) / 86_400.0)
-            let recencySalience = log(Double(max(1, item.salience)) + 1.0) * exp(-daysOld / 45.0)
-            let totalScore = ftsScore + appBoost + recencySalience + (item.isPinned ? 1.0 : 0.0)
-
-            if item.isCoreMemory {
-                coreCandidates.append((item, totalScore))
-            } else if ftsScore > 0.0 || appBoost > 0.0 {
-                contextualCandidates.append((item, totalScore))
+        let normalizedAllowedNS = allowedNamespaces.map { Set($0.map(PersonalMemoryNamespace.normalize)) }
+        let staticItems = fetchAllActiveLocked()
+            .filter { item in
+                if let normalizedAllowedNS, !normalizedAllowedNS.contains(item.namespace) {
+                    return false
+                }
+                return Self.isStaticCoreItem(item)
             }
+            .sorted { lhs, rhs in
+                if lhs.memoryType.deterministicSortRank != rhs.memoryType.deterministicSortRank {
+                    return lhs.memoryType.deterministicSortRank < rhs.memoryType.deterministicSortRank
+                }
+                if lhs.isPinned != rhs.isPinned {
+                    return lhs.isPinned && !rhs.isPinned
+                }
+                if lhs.salience != rhs.salience {
+                    return lhs.salience > rhs.salience
+                }
+                if lhs.namespace != rhs.namespace {
+                    return lhs.namespace < rhs.namespace
+                }
+                if lhs.category.rawValue != rhs.category.rawValue {
+                    return lhs.category.rawValue < rhs.category.rawValue
+                }
+                return lhs.id < rhs.id
+            }
+
+        guard !staticItems.isEmpty else { return "" }
+
+        let procedural = staticItems.filter { $0.memoryType == .procedural }
+        let semanticProfile = staticItems.filter { $0.memoryType == .semantic }
+        let result = PersonalMemoryRecallResult(
+            proceduralRules: procedural,
+            semanticFacts: semanticProfile,
+            episodicItems: [],
+            episodicDigests: []
+        )
+        var unusedIds: [String] = []
+        return Self.formatTriPartiteMemoryBlock(
+            result,
+            envelopeTag: "personal_core_profile",
+            maxChars: maxChars,
+            recalledIdsOut: &unusedIds
+        )
+    }
+
+    /// Query-contextual dynamic recall block excluding items already covered by `staticCoreProfileBlock()`,
+    /// suitable for injection near the latest turn without invalidating the static system prefix cache.
+    public func dynamicRecallBlock(
+        query: String,
+        activeAppBundleId: String? = nil,
+        roleId: String? = nil,
+        allowedNamespaces: Set<String>? = nil,
+        maxChars: Int = 1_600,
+        now: Date = Date()
+    ) -> String {
+        guard maxChars > 0 else { return "" }
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        var recalled = recallStructuredLocked(
+            query: query,
+            activeAppBundleId: activeAppBundleId,
+            roleId: roleId,
+            allowedNamespaces: allowedNamespaces,
+            allowedTypes: nil,
+            markRecalled: false,
+            now: now
+        )
+        recalled.proceduralRules.removeAll {
+            $0.namespace == PersonalMemoryNamespace.global && Self.isStaticCoreItem($0)
+        }
+        recalled.semanticFacts.removeAll {
+            $0.namespace == PersonalMemoryNamespace.global && Self.isStaticCoreItem($0)
         }
 
-        coreCandidates.sort {
-            if $0.item.isPinned != $1.item.isPinned { return $0.item.isPinned }
-            if abs($0.score - $1.score) > 0.001 { return $0.score > $1.score }
-            return $0.item.updatedAt > $1.item.updatedAt
-        }
-        contextualCandidates.sort {
-            if abs($0.score - $1.score) > 0.001 { return $0.score > $1.score }
-            return $0.item.updatedAt > $1.item.updatedAt
-        }
-
-        var digestCandidates: [(digest: AISessionEpisodicDigest, score: Double)] = []
-        for digest in allDigests {
-            let isFTS = ftsDigestIds.contains(digest.id)
-            let overlap = Self.termOverlapRatio(
-                queryTerms: queryTerms,
-                candidateText: "\(digest.title) \(digest.summary) \(digest.keywords.joined(separator: " "))"
-            )
-            let ftsScore = (isFTS ? 2.2 : 0.0) + (overlap * 1.8)
-            let appBoost: Double = {
-                guard let app = normalizedApp, !app.isEmpty,
-                      let itemApp = digest.relatedAppBundleId, !itemApp.isEmpty else { return 0.0 }
-                return app == itemApp ? 1.5 : 0.0
-            }()
-            guard ftsScore > 0.0 || appBoost > 0.0 else { continue }
-            let daysOld = max(0.0, now.timeIntervalSince(digest.updatedAt) / 86_400.0)
-            let recency = log(Double(max(1, digest.turnCount)) + 1.0) * exp(-daysOld / 45.0)
-            digestCandidates.append((digest, ftsScore + appBoost + recency))
-        }
-        digestCandidates.sort {
-            if abs($0.score - $1.score) > 0.001 { return $0.score > $1.score }
-            return $0.digest.updatedAt > $1.digest.updatedAt
-        }
-
-        if coreCandidates.isEmpty && contextualCandidates.isEmpty && digestCandidates.isEmpty {
+        if recalled.isEmpty {
             return ""
         }
 
-        let header = "<personal_memory>\n"
-        let footer = "\n</personal_memory>"
-        let budget = max(120, maxChars - header.count - footer.count)
+        var recalledIds: [String] = []
+        let formatted = Self.formatTriPartiteMemoryBlock(
+            recalled,
+            maxChars: maxChars,
+            recalledIdsOut: &recalledIds
+        )
+        if !formatted.isEmpty && !recalledIds.isEmpty {
+            markRecalledLocked(ids: recalledIds, at: now)
+        }
+        return formatted
+    }
+
+    private static func isStaticCoreItem(_ item: PersonalMemoryItem) -> Bool {
+        if item.memoryType == .procedural {
+            return item.isPinned || item.category == .preference
+        }
+        if item.memoryType == .semantic {
+            return item.category == .profile
+        }
+        return false
+    }
+
+    private static func formatMemoryLine(_ item: PersonalMemoryItem) -> String {
+        if item.namespace == PersonalMemoryNamespace.global {
+            return "- [\(item.category.rawValue)] \(item.content)"
+        }
+        return "- [\(item.category.rawValue) · \(item.namespace)] \(item.content)"
+    }
+
+    private static func formatTriPartiteMemoryBlock(
+        _ recalled: PersonalMemoryRecallResult,
+        envelopeTag: String = "personal_memory",
+        maxChars: Int,
+        recalledIdsOut: inout [String]
+    ) -> String {
+        let header = "<\(envelopeTag)>\n"
+        let footer = "\n</\(envelopeTag)>"
+        let budget = max(96, maxChars - header.count - footer.count)
         var used = 0
         var sections: [String] = []
-        var recalledIds: [String] = []
 
         func appendSection(heading: String, lines: [(text: String, memoryId: String?)]) {
             guard !lines.isEmpty else { return }
@@ -968,7 +1553,7 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                 kept.append(entry.text)
                 localUsed += cost
                 if let memoryId = entry.memoryId {
-                    recalledIds.append(memoryId)
+                    recalledIdsOut.append(memoryId)
                 }
             }
             if !kept.isEmpty {
@@ -978,24 +1563,26 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         }
 
         appendSection(
-            heading: "Core profile & preferences:",
-            lines: coreCandidates.prefix(12).map { ("- [\($0.item.category.rawValue)] \($0.item.content)", $0.item.id) }
+            heading: "Procedural Rules:",
+            lines: recalled.proceduralRules.map { (formatMemoryLine($0), $0.id) }
         )
         appendSection(
-            heading: "Relevant workspace memory:",
-            lines: contextualCandidates.prefix(8).map { ("- [\($0.item.category.rawValue)] \($0.item.content)", $0.item.id) }
+            heading: "Semantic Facts:",
+            lines: recalled.semanticFacts.map { (formatMemoryLine($0), $0.id) }
         )
+
+        var episodicLines: [(text: String, memoryId: String?)] = recalled.episodicItems.map {
+            (formatMemoryLine($0), $0.id)
+        }
+        episodicLines.append(contentsOf: recalled.episodicDigests.map {
+            ("- [Episode: \($0.title)] \($0.summary)", nil)
+        })
         appendSection(
-            heading: "Past session digests:",
-            lines: digestCandidates.prefix(4).map { ("- [Episode: \($0.digest.title)] \($0.digest.summary)", nil) }
+            heading: "Episodic History:",
+            lines: episodicLines
         )
 
         guard !sections.isEmpty else { return "" }
-
-        if !recalledIds.isEmpty {
-            markRecalledLocked(ids: recalledIds, at: now)
-        }
-
         return header + sections.joined(separator: "\n") + footer
     }
 
@@ -1020,7 +1607,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             lines.append("")
             for item in group {
                 let pinPrefix = item.isPinned ? "[Pinned] " : ""
-                lines.append("- \(pinPrefix)\(item.content)")
+                let nsPrefix = item.namespace == PersonalMemoryNamespace.global ? "" : "[\(item.namespace)] "
+                lines.append("- \(pinPrefix)\(nsPrefix)\(item.content)")
             }
             lines.append("")
         }
@@ -1039,11 +1627,13 @@ public final class PersonalMemoryStore: @unchecked Sendable {
 
     public static func makeEpisodicDigest(
         from session: AIChatSession,
-        messages overrideMessages: [AIChatMessage]? = nil
+        messages overrideMessages: [AIChatMessage]? = nil,
+        digestId: String? = nil,
+        updatedAt: Date? = nil
     ) -> AISessionEpisodicDigest? {
         let messages = overrideMessages ?? session.messages
         let substantive = messages.filter {
-            !$0.isError && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !$0.isError && !$0.isChapterBoundary && $0.role != .system && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         guard substantive.count >= 2 else { return nil }
 
@@ -1065,20 +1655,26 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let summary = String(parts.joined(separator: " | ").prefix(600))
         guard !summary.isEmpty else { return nil }
 
-        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? singleLineSnippet(firstUser, maxChars: 36)
-            : session.title
+        let resolvedTitle: String
+        let trimmedSessionTitle = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if digestId != nil, !firstUser.isEmpty {
+            resolvedTitle = singleLineSnippet(firstUser, maxChars: 36)
+        } else if trimmedSessionTitle.isEmpty || trimmedSessionTitle == "New Chat" {
+            resolvedTitle = singleLineSnippet(firstUser, maxChars: 36)
+        } else {
+            resolvedTitle = trimmedSessionTitle
+        }
 
-        let keywords = extractKeywords(from: "\(title) \(summary)")
+        let keywords = extractKeywords(from: "\(resolvedTitle) \(summary)")
         return AISessionEpisodicDigest(
-            id: session.id,
-            title: title,
+            id: digestId ?? session.id,
+            title: resolvedTitle,
             summary: summary,
             keywords: keywords,
             relatedAppBundleId: nil,
             turnCount: substantive.count,
-            createdAt: session.createdAt,
-            updatedAt: session.updatedAt
+            createdAt: substantive.first?.timestamp ?? session.createdAt,
+            updatedAt: updatedAt ?? substantive.last?.timestamp ?? session.updatedAt
         )
     }
 
@@ -1090,7 +1686,7 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let sql = """
         SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-               created_at, updated_at, last_recalled_at
+               created_at, updated_at, last_recalled_at, namespace, memory_type
         FROM memories
         WHERE id = ?
         LIMIT 1;
@@ -1111,9 +1707,34 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let sql = """
         SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-               created_at, updated_at, last_recalled_at
+               created_at, updated_at, last_recalled_at, namespace, memory_type
         FROM memories
         WHERE status = 'active'
+        ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        var rows: [PersonalMemoryItem] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let row = Self.readMemoryRow(stmt) {
+                rows.append(row)
+            }
+        }
+        return rows
+    }
+
+    private func fetchActiveProceduralLocked() -> [PersonalMemoryItem] {
+        guard db != nil || FileManager.default.fileExists(atPath: databaseURL.path),
+              let db = ensureDatabaseOpenLocked() else {
+            return []
+        }
+        let sql = """
+        SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
+               is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
+               created_at, updated_at, last_recalled_at, namespace, memory_type
+        FROM memories
+        WHERE status = 'active' AND memory_type = 'procedural'
         ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
         """
         var stmt: OpaquePointer?
@@ -1154,14 +1775,16 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         guard let db = ensureDatabaseOpenLocked() else { return }
         let keywordsJSON = Self.encodeStringArray(item.keywords)
         let searchableTokens = Self.indexableText(from: "\(item.content) \(item.keywords.joined(separator: " "))")
+        let normalizedNS = PersonalMemoryNamespace.normalize(item.namespace)
 
         let sql = """
         INSERT OR REPLACE INTO memories (
             id, category, content, keywords_json, keywords_text,
+            namespace, memory_type,
             related_app_bundle_id, source_session_id, is_pinned, salience,
             status, superseded_by_id, previous_content_snapshot,
             created_at, updated_at, last_recalled_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
@@ -1170,19 +1793,21 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             Self.bindText(stmt, index: 3, item.content)
             Self.bindText(stmt, index: 4, keywordsJSON)
             Self.bindText(stmt, index: 5, searchableTokens)
-            Self.bindOptionalText(stmt, index: 6, item.relatedAppBundleId)
-            Self.bindOptionalText(stmt, index: 7, item.sourceSessionId)
-            sqlite3_bind_int(stmt, 8, item.isPinned ? 1 : 0)
-            sqlite3_bind_int(stmt, 9, Int32(max(1, item.salience)))
-            Self.bindText(stmt, index: 10, item.status.rawValue)
-            Self.bindOptionalText(stmt, index: 11, item.supersededById)
-            Self.bindOptionalText(stmt, index: 12, item.previousContentSnapshot)
-            sqlite3_bind_double(stmt, 13, item.createdAt.timeIntervalSince1970)
-            sqlite3_bind_double(stmt, 14, item.updatedAt.timeIntervalSince1970)
+            Self.bindText(stmt, index: 6, normalizedNS)
+            Self.bindText(stmt, index: 7, item.memoryType.rawValue)
+            Self.bindOptionalText(stmt, index: 8, item.relatedAppBundleId)
+            Self.bindOptionalText(stmt, index: 9, item.sourceSessionId)
+            sqlite3_bind_int(stmt, 10, item.isPinned ? 1 : 0)
+            sqlite3_bind_int(stmt, 11, Int32(max(1, item.salience)))
+            Self.bindText(stmt, index: 12, item.status.rawValue)
+            Self.bindOptionalText(stmt, index: 13, item.supersededById)
+            Self.bindOptionalText(stmt, index: 14, item.previousContentSnapshot)
+            sqlite3_bind_double(stmt, 15, item.createdAt.timeIntervalSince1970)
+            sqlite3_bind_double(stmt, 16, item.updatedAt.timeIntervalSince1970)
             if let recalled = item.lastRecalledAt {
-                sqlite3_bind_double(stmt, 15, recalled.timeIntervalSince1970)
+                sqlite3_bind_double(stmt, 17, recalled.timeIntervalSince1970)
             } else {
-                sqlite3_bind_null(stmt, 15)
+                sqlite3_bind_null(stmt, 17)
             }
             sqlite3_step(stmt)
             sqlite3_finalize(stmt)
@@ -1197,13 +1822,18 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         }
 
         if item.status == .active {
-            let insertFTS = "INSERT INTO memories_fts (memory_id, content, keywords_text, category) VALUES (?, ?, ?, ?);"
+            let insertFTS = """
+            INSERT INTO memories_fts (memory_id, content, keywords_text, category, namespace, memory_type)
+            VALUES (?, ?, ?, ?, ?, ?);
+            """
             var ftsStmt: OpaquePointer?
             if sqlite3_prepare_v2(db, insertFTS, -1, &ftsStmt, nil) == SQLITE_OK, let ftsStmt {
                 Self.bindText(ftsStmt, index: 1, item.id)
                 Self.bindText(ftsStmt, index: 2, Self.indexableText(from: item.content))
                 Self.bindText(ftsStmt, index: 3, searchableTokens)
                 Self.bindText(ftsStmt, index: 4, item.category.rawValue)
+                Self.bindText(ftsStmt, index: 5, normalizedNS)
+                Self.bindText(ftsStmt, index: 6, item.memoryType.rawValue)
                 sqlite3_step(ftsStmt)
                 sqlite3_finalize(ftsStmt)
             }
@@ -1336,12 +1966,20 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         } else {
             lastRecalledAt = nil
         }
+        let colCount = sqlite3_column_count(stmt)
+        let rawNamespace = colCount > 14 ? columnString(stmt, index: 14) : nil
+        let namespace = PersonalMemoryNamespace.normalize(rawNamespace)
+        let rawMemoryType = colCount > 15 ? columnString(stmt, index: 15) : nil
+        let memoryType = rawMemoryType.flatMap(PersonalMemoryType.init(rawValue:))
+            ?? PersonalMemoryType.defaultType(for: category)
 
         return PersonalMemoryItem(
             id: id,
             category: category,
             content: content,
             keywords: keywords,
+            namespace: namespace,
+            memoryType: memoryType,
             relatedAppBundleId: appId,
             sourceSessionId: sessionId,
             isPinned: isPinned,

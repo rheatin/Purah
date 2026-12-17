@@ -8,6 +8,32 @@ public enum AIRoleTier: String, Codable, Equatable, Sendable {
     case transform
 }
 
+/// Scoped namespace & tri-partite memory read visibility per role tier.
+public enum AIMemoryReadScope: String, Codable, Equatable, Sendable {
+    /// Cross-namespace aggregate read (`nil` filter) across `global`, `role:*`, and `app:*`.
+    case allNamespaces
+    /// Reads `global` + `role:<id>` + `app:<bundleId>` across all CoALA memory types.
+    case roleAndAppScoped
+    /// Fast-reads compact `.procedural` rules only from `global` + `role:<id>`.
+    case proceduralRulesOnly
+    /// Memory reading disabled.
+    case none
+}
+
+/// Scoped namespace & untrusted-passage write policy per role tier.
+public enum AIMemoryWritePolicy: String, Codable, Equatable, Sendable {
+    /// Writes `.semantic` + `.procedural` into `global` (or `app:<bundleId>` when app-specific).
+    case assistantFull
+    /// Writes explicit directives + durable user stack/style `.procedural` signals into `role:<id>`,
+    /// never summarizing third-party input documents as user biography.
+    case interpreterRoleScoped
+    /// Writes ONLY explicit `.procedural` terminology/style directives into `role:<id>`,
+    /// never invoking background LLM extraction on translated/polished passages.
+    case transformExplicitProceduralOnly
+    /// Memory writing disabled.
+    case none
+}
+
 /// Typed capability policy resolved once per role.
 public struct AIRoleCapabilityPolicy: Equatable, Sendable {
     public let tier: AIRoleTier
@@ -17,6 +43,8 @@ public struct AIRoleCapabilityPolicy: Equatable, Sendable {
     public let allowsToolsAndActionDrafts: Bool
     public let readsLongTermMemory: Bool
     public let writesLongTermMemory: Bool
+    public let memoryReadScope: AIMemoryReadScope
+    public let memoryWritePolicy: AIMemoryWritePolicy
 
     public init(
         tier: AIRoleTier,
@@ -25,7 +53,9 @@ public struct AIRoleCapabilityPolicy: Equatable, Sendable {
         allowsVisualCapture: Bool,
         allowsToolsAndActionDrafts: Bool,
         readsLongTermMemory: Bool,
-        writesLongTermMemory: Bool
+        writesLongTermMemory: Bool,
+        memoryReadScope: AIMemoryReadScope? = nil,
+        memoryWritePolicy: AIMemoryWritePolicy? = nil
     ) {
         self.tier = tier
         self.attachesWorkspaceContext = attachesWorkspaceContext
@@ -34,6 +64,93 @@ public struct AIRoleCapabilityPolicy: Equatable, Sendable {
         self.allowsToolsAndActionDrafts = allowsToolsAndActionDrafts
         self.readsLongTermMemory = readsLongTermMemory
         self.writesLongTermMemory = writesLongTermMemory
+        self.memoryReadScope = memoryReadScope ?? Self.defaultReadScope(for: tier)
+        self.memoryWritePolicy = memoryWritePolicy ?? Self.defaultWritePolicy(for: tier)
+    }
+
+    private static func defaultReadScope(for tier: AIRoleTier) -> AIMemoryReadScope {
+        switch tier {
+        case .assistant: return .allNamespaces
+        case .interpreter: return .roleAndAppScoped
+        case .transform: return .proceduralRulesOnly
+        }
+    }
+
+    private static func defaultWritePolicy(for tier: AIRoleTier) -> AIMemoryWritePolicy {
+        switch tier {
+        case .assistant: return .assistantFull
+        case .interpreter: return .interpreterRoleScoped
+        case .transform: return .transformExplicitProceduralOnly
+        }
+    }
+
+    public var participatesInScopedMemoryRead: Bool {
+        memoryReadScope != .none
+    }
+
+    public var participatesInScopedMemoryWrite: Bool {
+        memoryWritePolicy != .none
+    }
+
+    public var allowedReadTypes: Set<PersonalMemoryType>? {
+        switch memoryReadScope {
+        case .allNamespaces, .roleAndAppScoped:
+            return nil
+        case .proceduralRulesOnly:
+            return [.procedural]
+        case .none:
+            return []
+        }
+    }
+
+    public func allowedReadNamespaces(
+        roleId: String?,
+        activeAppBundleId: String? = nil
+    ) -> Set<String>? {
+        switch memoryReadScope {
+        case .allNamespaces:
+            return nil
+        case .roleAndAppScoped:
+            var namespaces: Set<String> = [PersonalMemoryNamespace.global]
+            if let roleId, !roleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                namespaces.insert(PersonalMemoryNamespace.role(roleId))
+            }
+            if let activeAppBundleId, !activeAppBundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                namespaces.insert(PersonalMemoryNamespace.app(activeAppBundleId))
+            }
+            return namespaces
+        case .proceduralRulesOnly:
+            var namespaces: Set<String> = [PersonalMemoryNamespace.global]
+            if let roleId, !roleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                namespaces.insert(PersonalMemoryNamespace.role(roleId))
+            }
+            return namespaces
+        case .none:
+            return []
+        }
+    }
+
+    public func targetWriteNamespace(
+        roleId: String?,
+        activeAppBundleId: String? = nil,
+        isAppSpecific: Bool = false
+    ) -> String {
+        switch memoryWritePolicy {
+        case .assistantFull:
+            if isAppSpecific,
+               let bundleId = activeAppBundleId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !bundleId.isEmpty {
+                return PersonalMemoryNamespace.app(bundleId)
+            }
+            return PersonalMemoryNamespace.global
+        case .interpreterRoleScoped, .transformExplicitProceduralOnly:
+            if let roleId, !roleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return PersonalMemoryNamespace.role(roleId)
+            }
+            return PersonalMemoryNamespace.global
+        case .none:
+            return PersonalMemoryNamespace.global
+        }
     }
 
     public static let assistant = AIRoleCapabilityPolicy(
@@ -43,7 +160,9 @@ public struct AIRoleCapabilityPolicy: Equatable, Sendable {
         allowsVisualCapture: true,
         allowsToolsAndActionDrafts: true,
         readsLongTermMemory: true,
-        writesLongTermMemory: true
+        writesLongTermMemory: true,
+        memoryReadScope: .allNamespaces,
+        memoryWritePolicy: .assistantFull
     )
 
     public static let interpreter = AIRoleCapabilityPolicy(
@@ -53,7 +172,9 @@ public struct AIRoleCapabilityPolicy: Equatable, Sendable {
         allowsVisualCapture: true,
         allowsToolsAndActionDrafts: false,
         readsLongTermMemory: true,
-        writesLongTermMemory: false
+        writesLongTermMemory: false,
+        memoryReadScope: .roleAndAppScoped,
+        memoryWritePolicy: .interpreterRoleScoped
     )
 
     public static let transform = AIRoleCapabilityPolicy(
@@ -63,7 +184,9 @@ public struct AIRoleCapabilityPolicy: Equatable, Sendable {
         allowsVisualCapture: false,
         allowsToolsAndActionDrafts: false,
         readsLongTermMemory: false,
-        writesLongTermMemory: false
+        writesLongTermMemory: false,
+        memoryReadScope: .proceduralRulesOnly,
+        memoryWritePolicy: .transformExplicitProceduralOnly
     )
 
     /// Resolves the capability policy for a role preset.
@@ -140,18 +263,18 @@ public struct AIProviderCapabilities: Equatable, Sendable {
         provider: AIProviderKind,
         cliExecutable: AICLIExecutable = .claude,
         model: String = "",
-        baseURL: String? = nil
+        baseURL: String? = nil,
+        discoveredContract: CLIDiscoveredContract? = nil
     ) -> AIProviderCapabilities {
         switch provider {
         case .httpOpenAI, .httpAnthropic:
-            let vision = provider.acceptsImages(model: model)
             return AIProviderCapabilities(
-                supportsVision: vision,
+                supportsVision: true,
                 supportsNativeMCP: true,
                 supportsInAppToolLoop: true,
                 supportsBackgroundMemoryExtraction: true,
                 isLocalPrivacySafe: isLoopbackURL(baseURL),
-                visualTransport: vision ? .inlineImage : .ocrOnly
+                visualTransport: .inlineImage
             )
 
         case .httpOllama:
@@ -169,7 +292,7 @@ public struct AIProviderCapabilities: Equatable, Sendable {
         case .localCLI:
             return AIProviderCapabilities(
                 supportsVision: false,
-                supportsNativeMCP: cliExecutable == .claude,
+                supportsNativeMCP: cliExecutable == .claude || discoveredContract?.mcpConfigFlag != nil,
                 supportsInAppToolLoop: false,
                 supportsBackgroundMemoryExtraction: false,
                 isLocalPrivacySafe: false,

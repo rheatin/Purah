@@ -132,6 +132,139 @@ public enum AIContextBudget {
         )
     }
 
+    /// Compacts verbose tool previews and stale ephemeral context blocks (`> 600` chars)
+    /// in turns older than the newest `preserveRecentAssistantTurns` assistant turns.
+    /// Pure projection: never mutates stored `AIChatMessage` instances in session state.
+    public static func clearingStaleToolOutputs(
+        in messages: [AIChatMessage],
+        preserveRecentAssistantTurns: Int = 2
+    ) -> [AIChatMessage] {
+        guard !messages.isEmpty else { return [] }
+        let clampedPreserve = max(0, preserveRecentAssistantTurns)
+        let assistantIndices = messages.indices.filter {
+            messages[$0].role == .assistant && !messages[$0].isChapterBoundary
+        }
+        let olderAssistantCount = assistantIndices.count - clampedPreserve
+        guard olderAssistantCount > 0 else { return messages }
+
+        let cutoffIndex = assistantIndices[olderAssistantCount - 1]
+        var projected = messages
+        for idx in 0...cutoffIndex {
+            var msg = projected[idx]
+            guard !msg.isChapterBoundary else { continue }
+            switch msg.role {
+            case .assistant:
+                if !msg.toolSteps.isEmpty {
+                    for sIdx in msg.toolSteps.indices {
+                        let step = msg.toolSteps[sIdx]
+                        msg.toolSteps[sIdx].resultPreview = "[Cleared; \(step.qualifiedName) (\(step.durationMs)ms)]"
+                    }
+                    projected[idx] = msg
+                }
+            case .user:
+                let compacted = compactStaleEphemeralBlocks(in: msg.content, minBlockChars: 600)
+                if compacted != msg.content {
+                    msg.content = compacted
+                    projected[idx] = msg
+                }
+            case .system:
+                break
+            }
+        }
+        return projected
+    }
+
+    private static func compactStaleEphemeralBlocks(
+        in content: String,
+        minBlockChars: Int
+    ) -> String {
+        guard content.count > minBlockChars else { return content }
+        let lines = content.components(separatedBy: "\n")
+        var output: [String] = []
+        var i = 0
+
+        while i < lines.count {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            let lower = trimmed.lowercased()
+
+            if let closingCandidates = ephemeralBlockClosingMarkers(forHeaderLowercased: lower) {
+                let endIdx = findEphemeralBlockEnd(
+                    lines: lines,
+                    startIndex: i,
+                    closingMarkersLowercased: closingCandidates
+                )
+                let slice = lines[i...endIdx]
+                let blockText = slice.joined(separator: "\n")
+                if blockText.count > minBlockChars {
+                    output.append("[Earlier window/file context cleared]")
+                } else {
+                    output.append(contentsOf: slice)
+                }
+                i = endIdx + 1
+            } else {
+                output.append(lines[i])
+                i += 1
+            }
+        }
+
+        return output.joined(separator: "\n")
+    }
+
+    private static func ephemeralBlockClosingMarkers(forHeaderLowercased lower: String) -> [String]? {
+        if lower.hasPrefix("[ambient screen context") {
+            return ["[end of ambient screen context]", "[/ambient screen context]"]
+        }
+        if lower.hasPrefix("[active window context") {
+            return ["[/active window context]", "[end of active window context]"]
+        }
+        if lower.hasPrefix("[workspace context") {
+            return ["[end of workspace context]", "[/workspace context]"]
+        }
+        if lower.hasPrefix("[file:") || lower.hasPrefix("[attached local file:") {
+            return ["[/file]", "[end of file]"]
+        }
+        if lower.hasPrefix("[directory:") || lower.hasPrefix("[built-in skill: directory listing") {
+            return ["[/directory]", "[end of directory]"]
+        }
+        return nil
+    }
+
+    private static func findEphemeralBlockEnd(
+        lines: [String],
+        startIndex: Int,
+        closingMarkersLowercased: [String]
+    ) -> Int {
+        if startIndex + 1 < lines.count {
+            for j in (startIndex + 1)..<lines.count {
+                let candidate = lines[j].trimmingCharacters(in: .whitespaces).lowercased()
+                if closingMarkersLowercased.contains(candidate) {
+                    return j
+                }
+            }
+        }
+
+        if startIndex + 1 < lines.count,
+           lines[startIndex + 1].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+            if startIndex + 2 < lines.count {
+                for j in (startIndex + 2)..<lines.count {
+                    if lines[j].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                        return j
+                    }
+                }
+            }
+            return lines.count - 1
+        }
+
+        var j = startIndex + 1
+        while j < lines.count {
+            if lines[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                return j - 1
+            }
+            j += 1
+        }
+        return lines.count - 1
+    }
+
     public static func fittingWithRollingSummary(
         _ messages: [AIChatMessage],
         existingSummary: String? = nil,
@@ -151,9 +284,10 @@ public enum AIContextBudget {
             )
         }
 
+        let projectedMessages = clearingStaleToolOutputs(in: messages)
         let summaryReserveTokens = min(max(32, tokenBudget / 4), max(40, maxSummaryChars / charactersPerToken))
-        let initialFit = fitting(messages, systemPrompt: systemPrompt, tokenBudget: tokenBudget)
-        let droppedCountInitial = messages.count - initialFit.count
+        let initialFit = fitting(projectedMessages, systemPrompt: systemPrompt, tokenBudget: tokenBudget)
+        let droppedCountInitial = projectedMessages.count - initialFit.count
 
         if droppedCountInitial == 0, (existingSummary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             return BudgetedConversation(
@@ -167,12 +301,12 @@ public enum AIContextBudget {
 
         let adjustedBudget = max(64, tokenBudget - summaryReserveTokens)
         let kept = droppedCountInitial > 0
-            ? fitting(messages, systemPrompt: systemPrompt, tokenBudget: adjustedBudget)
+            ? fitting(projectedMessages, systemPrompt: systemPrompt, tokenBudget: adjustedBudget)
             : initialFit
 
         let keptIds = Set(kept.map(\.id))
-        let firstKeptIndex = messages.firstIndex(where: { keptIds.contains($0.id) }) ?? messages.count
-        let allDroppedPrefix = Array(messages.prefix(firstKeptIndex))
+        let firstKeptIndex = projectedMessages.firstIndex(where: { keptIds.contains($0.id) }) ?? projectedMessages.count
+        let allDroppedPrefix = Array(projectedMessages.prefix(firstKeptIndex))
         let clampedPrevCount = min(max(0, previouslyConsolidatedCount), allDroppedPrefix.count)
         let newlyDropped = Array(allDroppedPrefix.dropFirst(clampedPrevCount))
 
@@ -204,7 +338,7 @@ public enum AIContextBudget {
         }
 
         for message in newlyDroppedMessages {
-            guard !message.isError else { continue }
+            guard !message.isError, !message.isChapterBoundary, message.role != .system else { continue }
             let clean = message.content
                 .components(separatedBy: .newlines)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -256,6 +390,9 @@ public enum AIContextBudget {
         let attachmentChars = message.attachments.reduce(0) { partial, attachment in
             partial + (attachment.textPreview?.count ?? 0)
         }
-        return message.content + String(repeating: " ", count: min(attachmentChars, 20_000))
+        let toolStepChars = message.toolSteps.reduce(0) { partial, step in
+            partial + step.qualifiedName.count + step.argumentsSummary.count + step.resultPreview.count
+        }
+        return message.content + String(repeating: " ", count: min(attachmentChars + toolStepChars, 20_000))
     }
 }

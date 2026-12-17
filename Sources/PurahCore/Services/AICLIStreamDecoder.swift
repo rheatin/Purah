@@ -60,8 +60,27 @@ public enum AICLIStreamDecoder {
             return nil
         case "turn.completed":
             return .finished
+        case "step_start":
+            guard let id = (object["sessionID"] as? String) ?? (object["session_id"] as? String),
+                  !id.isEmpty else { return nil }
+            return .session(id)
         default:
             return nil
         }
+    }
+
+    /// Extracts an OpenCode/Optimus session identifier (`sessionID` or `session_id`)
+    /// from any NDJSON event line when present.
+    public static func extractOpenCodeSessionID(from line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"), trimmed.hasSuffix("}"),
+              let data = trimmed.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        if let id = (object["sessionID"] as? String) ?? (object["session_id"] as? String),
+           !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return id
+        }
+        return nil
     }
 }

@@ -106,6 +106,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
     public let customCLIPath: String?
     public let customCLIArguments: String?
     public let customCLIArgumentsAreInferred: Bool
+    public let discoveredCLIContract: CLIDiscoveredContract?
     public let apiKey: String?
     public let endpoint: String?
     public let model: String?
@@ -119,6 +120,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         customCLIPath: String? = nil,
         customCLIArguments: String? = nil,
         customCLIArgumentsAreInferred: Bool = false,
+        discoveredCLIContract: CLIDiscoveredContract? = nil,
         apiKey: String? = nil,
         endpoint: String? = nil,
         model: String? = nil,
@@ -131,6 +133,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         self.customCLIPath = customCLIPath
         self.customCLIArguments = customCLIArguments
         self.customCLIArgumentsAreInferred = customCLIArgumentsAreInferred
+        self.discoveredCLIContract = discoveredCLIContract
         self.apiKey = apiKey
         self.endpoint = endpoint
         self.model = model
@@ -148,6 +151,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         customCLIPath: String? = nil,
         customCLIArguments: String? = nil,
         customCLIArgumentsAreInferred: Bool = false,
+        discoveredCLIContract: CLIDiscoveredContract? = nil,
         openAIAPIKey: String? = nil,
         anthropicAPIKey: String? = nil,
         openAIBaseURL: String? = nil,
@@ -214,6 +218,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             customCLIPath: customCLIPath,
             customCLIArguments: customCLIArguments,
             customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
+            discoveredCLIContract: discoveredCLIContract,
             apiKey: apiKey,
             endpoint: endpoint,
             model: model,
@@ -246,6 +251,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
                     customCLIPath: harness.path,
                     customCLIArguments: harness.arguments,
                     customCLIArgumentsAreInferred: harness.argumentsAreInferred,
+                    discoveredCLIContract: harness.discoveredContract,
                     openAIAPIKey: secretStore.secret(forKey: active.secretKey),
                     openAIBaseURL: active.baseURL,
                     openAIModel: active.model,
@@ -266,6 +272,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
                     customCLIPath: harness.path,
                     customCLIArguments: harness.arguments,
                     customCLIArgumentsAreInferred: harness.argumentsAreInferred,
+                    discoveredCLIContract: harness.discoveredContract,
                     anthropicAPIKey: secretStore.secret(forKey: active.secretKey),
                     anthropicBaseURL: active.baseURL,
                     anthropicModel: active.model,
@@ -282,6 +289,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             customCLIPath: harness.path,
             customCLIArguments: harness.arguments,
             customCLIArgumentsAreInferred: harness.argumentsAreInferred,
+            discoveredCLIContract: harness.discoveredContract,
             openAIAPIKey: secretStore.secret(forKey: "ai.openAIAPIKey"),
             anthropicAPIKey: secretStore.secret(forKey: "ai.anthropicAPIKey"),
             openAIBaseURL: storage.string(forKey: "openAIBaseURL"),

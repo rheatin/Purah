@@ -349,7 +349,14 @@ public enum AIToolOrchestrator {
             })
         }
 
-        for (server, mcpTool) in discoveredMCPTools {
+        let sortedMCPTools = discoveredMCPTools.sorted { lhs, rhs in
+            if lhs.1.qualifiedName != rhs.1.qualifiedName {
+                return lhs.1.qualifiedName < rhs.1.qualifiedName
+            }
+            return lhs.0.id < rhs.0.id
+        }
+
+        for (server, mcpTool) in sortedMCPTools {
             let schema = AIToolSchema(
                 qualifiedName: mcpTool.qualifiedName,
                 displayTitle: mcpTool.toolName,

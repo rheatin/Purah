@@ -32,34 +32,21 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
         }
     }
 
-    /// Whether this provider can carry an image to the model.
+    /// Whether this provider can carry inline image blocks over its wire protocol.
     ///
-    /// The model is chosen by name, and the name is the only evidence the host
-    /// has: an OpenAI-compatible endpoint may front a vision model or a text
-    /// one, and nothing in the protocol enumerates which. The markers below are
-    /// deliberately an allowlist — a wrong "yes" sends an image to a model that
-    /// cannot read it and the person blames Purah, while a wrong "no" costs one
-    /// sentence in the prompt saying the image was not sent.
+    /// HTTP endpoints (OpenAI-compatible routers/proxies, Anthropic, Ollama) are
+    /// treated optimistically because custom proxy model IDs (e.g. `auto/hy4flash-free`)
+    /// cannot be inferred from static name substrings; if a text-only upstream model
+    /// rejects `image_url` with HTTP 400/422, `AIAssistantService` retries once using
+    /// on-device Vision OCR text.
     public func acceptsImages(model: String? = nil) -> Bool {
         switch self {
-        case .httpAnthropic, .httpOllama:
+        case .httpOpenAI, .httpAnthropic, .httpOllama:
             return true
         case .appleIntelligence, .localCLI:
-            // Apple's on-device model takes text only, and a CLI agent is handed
-            // a prompt string — it can read files itself, but not because of us.
             return false
-        case .httpOpenAI:
-            let name = (model ?? "").lowercased()
-            guard !name.isEmpty else { return false }
-            return Self.visionModelMarkers.contains { name.contains($0) }
         }
     }
-
-    static let visionModelMarkers = [
-        "gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o3", "o4",
-        "claude", "gemini", "llava", "qwen-vl", "qwen2-vl", "qwen2.5-vl",
-        "glm-4v", "pixtral", "internvl", "minicpm-v", "moondream", "vision",
-    ]
 
     public var shortTitle: String {
         switch self {
@@ -495,6 +482,12 @@ public enum AISkillDelivery: Sendable, Equatable {
 }
 
 // MARK: - Chat Messages & Sessions
+public enum AIChapterBoundaryReason: String, Codable, Equatable, Sendable {
+    case manualNewTopic
+    case idleGap
+    case newDay
+}
+
 public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
     public enum Role: String, Codable, Sendable {
         case user
@@ -543,6 +536,13 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
     /// Quiet receipt recorded when background or explicit memory consolidation mutated `PersonalMemoryStore`.
     public var memoryReceipt: MemoryTurnReceipt?
 
+    /// Marks an invisible chapter divider in the single continuous timeline.
+    public var isChapterBoundary: Bool
+    public var chapterReason: AIChapterBoundaryReason?
+
+    /// Per-turn bookmark in the single continuous timeline.
+    public var isStarred: Bool
+
     public init(
         id: UUID = UUID(),
         role: Role,
@@ -561,7 +561,10 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         providerKind: AIProviderKind? = nil,
         isError: Bool = false,
         toolSteps: [AIToolInvocationStep] = [],
-        memoryReceipt: MemoryTurnReceipt? = nil
+        memoryReceipt: MemoryTurnReceipt? = nil,
+        isChapterBoundary: Bool = false,
+        chapterReason: AIChapterBoundaryReason? = nil,
+        isStarred: Bool = false
     ) {
         self.id = id
         self.role = role
@@ -581,12 +584,16 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.isError = isError
         self.toolSteps = toolSteps
         self.memoryReceipt = memoryReceipt
+        self.isChapterBoundary = isChapterBoundary
+        self.chapterReason = chapterReason
+        self.isStarred = isStarred
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, role, content, reasoningContent, choices, attachments
         case timestamp, quickAction, originalSelection, systemPromptOverride
         case roleTitle, roleId, skillInvocation, resolvedModel, providerKind, isError, toolSteps, memoryReceipt
+        case isChapterBoundary, chapterReason, isStarred
     }
 
     /// Tolerant decode so sessions written before skills existed still load.
@@ -613,6 +620,9 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.isError = try container.decodeIfPresent(Bool.self, forKey: .isError) ?? false
         self.toolSteps = try container.decodeIfPresent([AIToolInvocationStep].self, forKey: .toolSteps) ?? []
         self.memoryReceipt = try container.decodeIfPresent(MemoryTurnReceipt.self, forKey: .memoryReceipt)
+        self.isChapterBoundary = try container.decodeIfPresent(Bool.self, forKey: .isChapterBoundary) ?? false
+        self.chapterReason = try container.decodeIfPresent(AIChapterBoundaryReason.self, forKey: .chapterReason)
+        self.isStarred = try container.decodeIfPresent(Bool.self, forKey: .isStarred) ?? false
     }
 }
 
@@ -632,6 +642,20 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
     public var messageCount: Int
     public var cachedAnsweredModels: [String]
     public var cachedAssetPaths: [String]
+
+    public static let defaultChapterIdleInterval: TimeInterval = 2 * 3600
+
+    /// Returns only non-boundary messages strictly after the last `isChapterBoundary == true` message.
+    public static func activeChapterMessages(in messages: [AIChatMessage]) -> [AIChatMessage] {
+        if let lastBoundaryIdx = messages.lastIndex(where: \.isChapterBoundary) {
+            return messages[(lastBoundaryIdx + 1)...].filter { !$0.isChapterBoundary }
+        }
+        return messages.filter { !$0.isChapterBoundary }
+    }
+
+    public var activeChapterMessages: [AIChatMessage] {
+        Self.activeChapterMessages(in: messages)
+    }
 
     /// Retention tracks active use (`updatedAt`), never initial creation (`createdAt`),
     /// so active multi-day conversations survive cleanup.
@@ -1181,13 +1205,14 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
     public static let defaultOpenAIProfileId = "default-openai"
     public static let defaultAnthropicProfileId = "default-anthropic"
     public static let defaultMaxTokens = 4096
+    public static let defaultAnthropicMaxTokens = 8192
 
     public var id: String
     public var name: String
     public var protocolKind: AIHTTPProviderProtocol
     public var baseURL: String
     public var model: String
-    public var maxTokens: Int
+    public var maxTokens: Int?
     public var secretKey: String
     public var isDefault: Bool
 
@@ -1197,7 +1222,7 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
         protocolKind: AIHTTPProviderProtocol,
         baseURL: String,
         model: String,
-        maxTokens: Int = AIHTTPProviderProfile.defaultMaxTokens,
+        maxTokens: Int? = nil,
         secretKey: String? = nil,
         isDefault: Bool = false
     ) {
@@ -1206,7 +1231,7 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
         self.protocolKind = protocolKind
         self.baseURL = baseURL
         self.model = model
-        self.maxTokens = max(256, maxTokens)
+        self.maxTokens = maxTokens.map { max(256, $0) }
         self.secretKey = secretKey ?? Self.defaultSecretKey(forProfileId: id, protocolKind: protocolKind)
         self.isDefault = isDefault
     }
@@ -1226,8 +1251,8 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
             ?? (decodedProtocol == .anthropic ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1")
         self.model = try container.decodeIfPresent(String.self, forKey: .model)
             ?? (decodedProtocol == .anthropic ? "claude-3-7-sonnet-latest" : "gpt-4o-mini")
-        let tokens = try container.decodeIfPresent(Int.self, forKey: .maxTokens) ?? Self.defaultMaxTokens
-        self.maxTokens = max(256, tokens)
+        let tokens = try container.decodeIfPresent(Int.self, forKey: .maxTokens)
+        self.maxTokens = tokens.map { max(256, $0) }
         self.secretKey = try container.decodeIfPresent(String.self, forKey: .secretKey)
             ?? Self.defaultSecretKey(forProfileId: decodedId, protocolKind: decodedProtocol)
         self.isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
@@ -1245,7 +1270,7 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
     public static func defaultOpenAI(
         baseURL: String = "https://api.openai.com/v1",
         model: String = "gpt-4o-mini",
-        maxTokens: Int = defaultMaxTokens
+        maxTokens: Int? = nil
     ) -> AIHTTPProviderProfile {
         AIHTTPProviderProfile(
             id: defaultOpenAIProfileId,
@@ -1262,7 +1287,7 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
     public static func defaultAnthropic(
         baseURL: String = "https://api.anthropic.com/v1",
         model: String = "claude-3-7-sonnet-latest",
-        maxTokens: Int = defaultMaxTokens
+        maxTokens: Int? = defaultAnthropicMaxTokens
     ) -> AIHTTPProviderProfile {
         AIHTTPProviderProfile(
             id: defaultAnthropicProfileId,
@@ -1283,7 +1308,7 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
             protocolKind: .openAICompatible,
             baseURL: "https://openrouter.ai/api/v1",
             model: "anthropic/claude-3.7-sonnet",
-            maxTokens: 4096
+            maxTokens: nil
         )
     }
 
@@ -1294,7 +1319,7 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
             protocolKind: .openAICompatible,
             baseURL: "https://api.deepseek.com/v1",
             model: "deepseek-chat",
-            maxTokens: 4096
+            maxTokens: nil
         )
     }
 
@@ -1305,7 +1330,21 @@ public struct AIHTTPProviderProfile: Identifiable, Codable, Equatable, Sendable 
             protocolKind: .anthropic,
             baseURL: "https://api.anthropic.com/v1",
             model: "claude-sonnet-4-20250514",
-            maxTokens: 8192
+            maxTokens: defaultAnthropicMaxTokens
+        )
+    }
+
+    public static func localOllamaPreset(
+        id: String = "ollama-\(UUID().uuidString.prefix(6).lowercased())",
+        model: String = "llama3.2"
+    ) -> AIHTTPProviderProfile {
+        AIHTTPProviderProfile(
+            id: id,
+            name: "Local Ollama",
+            protocolKind: .openAICompatible,
+            baseURL: "http://127.0.0.1:11434/v1",
+            model: model,
+            maxTokens: nil
         )
     }
 }

@@ -1,6 +1,87 @@
 // Sources/PurahCore/Services/CLITemplateProbe.swift
 import Foundation
 
+/// Structured output wire format spoken by a local CLI agent.
+public enum CLIStreamProtocol: String, Codable, Equatable, Sendable {
+    case plainText
+    case claudeStreamJSON
+    case codexJSONLines
+    case opencodeNDJSON
+}
+
+/// Complete invocation and capability contract discovered from a CLI binary's
+/// two-stage `--help` output (`<binary> --help` + `<binary> <subcommand> --help`).
+public struct CLIDiscoveredContract: Codable, Equatable, Sendable {
+    public var subcommand: String?
+    public var freshTemplate: String
+    public var resumedTemplate: String?
+    public var streamProtocol: CLIStreamProtocol
+    public var sessionIDSource: SessionIDSource
+    public var modelFlag: String?
+    public var fileAttachmentFlag: String?
+    public var mcpConfigFlag: String?
+    public var supportsThinkingFlag: Bool
+    public var supportsACPSubcommand: Bool
+    public var summaryBadges: [String]
+
+    public init(
+        subcommand: String? = nil,
+        freshTemplate: String = "{prompt}",
+        resumedTemplate: String? = nil,
+        streamProtocol: CLIStreamProtocol = .plainText,
+        sessionIDSource: SessionIDSource = .none,
+        modelFlag: String? = nil,
+        fileAttachmentFlag: String? = nil,
+        mcpConfigFlag: String? = nil,
+        supportsThinkingFlag: Bool = false,
+        supportsACPSubcommand: Bool = false,
+        summaryBadges: [String] = []
+    ) {
+        self.subcommand = subcommand
+        self.freshTemplate = freshTemplate
+        self.resumedTemplate = resumedTemplate
+        self.streamProtocol = streamProtocol
+        self.sessionIDSource = sessionIDSource
+        self.modelFlag = modelFlag
+        self.fileAttachmentFlag = fileAttachmentFlag
+        self.mcpConfigFlag = mcpConfigFlag
+        self.supportsThinkingFlag = supportsThinkingFlag
+        self.supportsACPSubcommand = supportsACPSubcommand
+        self.summaryBadges = summaryBadges
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case subcommand
+        case freshTemplate
+        case resumedTemplate
+        case streamProtocol
+        case sessionIDSource
+        case modelFlag
+        case fileAttachmentFlag
+        case mcpConfigFlag
+        case supportsThinkingFlag
+        case supportsACPSubcommand
+        case summaryBadges
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.subcommand = try container.decodeIfPresent(String.self, forKey: .subcommand)
+        self.freshTemplate = try container.decodeIfPresent(String.self, forKey: .freshTemplate) ?? "{prompt}"
+        self.resumedTemplate = try container.decodeIfPresent(String.self, forKey: .resumedTemplate)
+        self.streamProtocol = try container.decodeIfPresent(CLIStreamProtocol.self, forKey: .streamProtocol) ?? .plainText
+        self.sessionIDSource = try container.decodeIfPresent(SessionIDSource.self, forKey: .sessionIDSource) ?? .none
+        self.modelFlag = try container.decodeIfPresent(String.self, forKey: .modelFlag)
+        self.fileAttachmentFlag = try container.decodeIfPresent(String.self, forKey: .fileAttachmentFlag)
+        self.mcpConfigFlag = try container.decodeIfPresent(String.self, forKey: .mcpConfigFlag)
+        self.supportsThinkingFlag = try container.decodeIfPresent(Bool.self, forKey: .supportsThinkingFlag) ?? false
+        self.supportsACPSubcommand = try container.decodeIfPresent(Bool.self, forKey: .supportsACPSubcommand) ?? false
+        self.summaryBadges = try container.decodeIfPresent([String].self, forKey: .summaryBadges) ?? []
+    }
+}
+
+public typealias CLICapabilityProbe = CLITemplateProbe
+
 /// A candidate arguments template for a custom CLI, with where it came from.
 public struct CLITemplateCandidate: Identifiable, Equatable, Sendable {
     /// The template as it would be typed, e.g. `-p {prompt}`.
@@ -360,5 +441,388 @@ public enum CLITemplateProbe {
             reason: "the binary was not readable, so nothing could be inferred",
             score: 0
         )]
+    }
+
+    private static let executionSubcommandPreference = ["run", "exec", "ask"]
+    private static let recognizedSubcommandNames: Set<String> = ["run", "exec", "ask", "acp", "resume"]
+
+    /// Two-stage bounded `--help` capability probe:
+    /// Stage 1 runs `<binary> --help` (fallback `-h`) to discover subcommands (`run`, `exec`, `ask`, `acp`)
+    /// and top-level options; Stage 2 runs `<binary> <subcommand> --help` when an execution subcommand
+    /// is present to extract structured streaming, session continuation, model, file, and MCP flags.
+    public static func probeCapabilities(
+        executablePath: String,
+        timeout: TimeInterval = 4.0
+    ) async -> (inference: Inference, contract: CLIDiscoveredContract) {
+        let path = (executablePath as NSString).expandingTildeInPath
+        let binaryName = (path as NSString).lastPathComponent
+        let known = knownFamily(for: path)
+
+        guard FileManager.default.isExecutableFile(atPath: path) else {
+            let fallbackTemplate = known?.template ?? "{prompt}"
+            var candidates: [CLITemplateCandidate] = []
+            if let known {
+                candidates.append(CLITemplateCandidate(
+                    template: known.template,
+                    reason: "\(known.family) takes its prompt this way",
+                    score: 100
+                ))
+            }
+            for item in fallbackCandidates() where !candidates.contains(where: { $0.template == item.template }) {
+                candidates.append(item)
+            }
+            let inference = Inference(
+                candidates: Array(candidates.prefix(4)),
+                didTimeOut: false,
+                knownFamily: known
+            )
+            return (inference, CLIDiscoveredContract(freshTemplate: fallbackTemplate))
+        }
+
+        var stage1 = await runHelpBounded(path: path, arguments: ["--help"], timeout: timeout)
+        var stage1Candidates = inferTemplates(from: stage1.text)
+        if stage1Candidates.count <= 1, !stage1.didTimeOut {
+            let shortForm = await runHelpBounded(path: path, arguments: ["-h"], timeout: timeout)
+            let shortCandidates = inferTemplates(from: shortForm.text)
+            if shortCandidates.count > stage1Candidates.count || stage1.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                stage1 = shortForm
+                stage1Candidates = shortCandidates
+            }
+        }
+
+        let topSubcommands = detectSubcommands(in: stage1.text, binaryName: binaryName)
+        let detectedSubcommand = executionSubcommandPreference.first { topSubcommands.contains($0) }
+
+        var subcommandHelp: String? = nil
+        var stage2TimedOut = false
+        if let sub = detectedSubcommand, !stage1.didTimeOut {
+            var stage2 = await runHelpBounded(path: path, arguments: [sub, "--help"], timeout: timeout)
+            if stage2.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !stage2.didTimeOut {
+                let shortSub = await runHelpBounded(path: path, arguments: [sub, "-h"], timeout: timeout)
+                if !shortSub.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    stage2 = shortSub
+                }
+            }
+            stage2TimedOut = stage2.didTimeOut
+            if !stage2.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                subcommandHelp = stage2.text
+            }
+        }
+
+        let contract = discoverContract(
+            binaryName: binaryName,
+            topLevelHelp: stage1.text,
+            subcommand: detectedSubcommand,
+            subcommandHelp: subcommandHelp
+        )
+
+        var mergedCandidates: [CLITemplateCandidate] = []
+        var seen = Set<String>()
+        func appendCandidate(_ item: CLITemplateCandidate) {
+            guard !seen.contains(item.template) else { return }
+            seen.insert(item.template)
+            mergedCandidates.append(item)
+        }
+
+        if let known {
+            appendCandidate(CLITemplateCandidate(
+                template: known.template,
+                reason: "\(known.family) takes its prompt this way",
+                score: 100
+            ))
+        }
+        if contract.freshTemplate != "{prompt}" {
+            appendCandidate(CLITemplateCandidate(
+                template: contract.freshTemplate,
+                reason: "Discovered from --help capability contract",
+                score: 95
+            ))
+        }
+        for candidate in stage1Candidates {
+            appendCandidate(candidate)
+        }
+
+        let inference = Inference(
+            candidates: Array(mergedCandidates.prefix(4)),
+            didTimeOut: stage1.didTimeOut || stage2TimedOut,
+            knownFamily: known
+        )
+        return (inference, contract)
+    }
+
+    /// Pure deterministic parser turning Stage 1 (`topLevelHelp`) and optional Stage 2 (`subcommandHelp`)
+    /// help text into a typed `CLIDiscoveredContract` without spawning any processes.
+    public static func discoverContract(
+        binaryName: String,
+        topLevelHelp: String,
+        subcommand: String? = nil,
+        subcommandHelp: String? = nil
+    ) -> CLIDiscoveredContract {
+        let topSubcommands = detectSubcommands(in: topLevelHelp, binaryName: binaryName)
+        let supportsACP = topSubcommands.contains("acp")
+
+        let resolvedSubcommand: String? = {
+            if let explicit = subcommand?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            return executionSubcommandPreference.first { topSubcommands.contains($0) }
+        }()
+
+        let targetHelp: String = {
+            if resolvedSubcommand != nil,
+               let subHelp = subcommandHelp?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !subHelp.isEmpty {
+                return subHelp
+            }
+            return topLevelHelp
+        }()
+
+        let options = parseOptionEntries(from: targetHelp)
+        func findOption(_ flag: String) -> ParsedOptionEntry? {
+            options.first { $0.flags.contains(flag) }
+        }
+        func hasFlag(_ flag: String) -> Bool {
+            findOption(flag) != nil
+        }
+
+        let supportsThinking = hasFlag("--thinking")
+
+        let streamProtocol: CLIStreamProtocol
+        let streamArgs: [String]
+        if let outFmt = findOption("--output-format"),
+           outFmt.fullText.lowercased().contains("stream-json") {
+            streamProtocol = .claudeStreamJSON
+            streamArgs = hasFlag("--verbose")
+                ? ["--output-format", "stream-json", "--verbose"]
+                : ["--output-format", "stream-json"]
+        } else if let fmt = findOption("--format"),
+                  fmt.fullText.lowercased().contains("json") {
+            streamProtocol = .opencodeNDJSON
+            streamArgs = supportsThinking
+                ? ["--thinking", "--format", "json"]
+                : ["--format", "json"]
+        } else if hasFlag("--json") {
+            streamProtocol = .codexJSONLines
+            streamArgs = hasFlag("--skip-git-repo-check")
+                ? ["--json", "--skip-git-repo-check"]
+                : ["--json"]
+        } else {
+            streamProtocol = .plainText
+            streamArgs = supportsThinking ? ["--thinking"] : []
+        }
+
+        let promptTokens: [String] = {
+            if resolvedSubcommand != nil {
+                return ["{prompt}"]
+            }
+            if let printOpt = options.first(where: { $0.flags.contains("--print") || $0.flags.contains("-p") }) {
+                let lowered = printOpt.fullText.lowercased()
+                let isPrintOrPrompt = printOpt.flags.contains("--print")
+                    || lowered.contains("print")
+                    || lowered.contains("prompt")
+                    || lowered.contains("non-interactive")
+                if isPrintOrPrompt {
+                    let chosen = printOpt.flags.contains("-p") ? "-p" : "--print"
+                    return [chosen, "{prompt}"]
+                }
+            }
+            let explicitPromptFlags = ["--prompt", "--message", "--query", "--ask", "-q"]
+            for flag in explicitPromptFlags where hasFlag(flag) {
+                return [flag, "{prompt}"]
+            }
+            if let mOpt = findOption("-m"),
+               !mOpt.flags.contains("--model"),
+               (mOpt.fullText.lowercased().contains("message") || mOpt.fullText.lowercased().contains("prompt")),
+               !mOpt.fullText.lowercased().contains("model") {
+                return ["-m", "{prompt}"]
+            }
+            return ["{prompt}"]
+        }()
+
+        var freshTokens: [String] = []
+        if let sub = resolvedSubcommand {
+            freshTokens.append(sub)
+        }
+        freshTokens.append(contentsOf: streamArgs)
+        freshTokens.append(contentsOf: promptTokens)
+        let freshTemplate = freshTokens.joined(separator: " ")
+
+        let sessionFlag: String? = {
+            if hasFlag("--resume") { return "--resume" }
+            if hasFlag("--session-id") { return "--session-id" }
+            if hasFlag("--session") { return "--session" }
+            if let sOpt = findOption("-s"), sOpt.fullText.lowercased().contains("session") {
+                return "-s"
+            }
+            return nil
+        }()
+
+        let resumedTemplate: String? = {
+            if let sFlag = sessionFlag {
+                var tokens: [String] = []
+                if let sub = resolvedSubcommand {
+                    tokens.append(sub)
+                }
+                tokens.append(contentsOf: [sFlag, "{session}"])
+                tokens.append(contentsOf: streamArgs)
+                tokens.append(contentsOf: promptTokens)
+                return tokens.joined(separator: " ")
+            }
+            if let sub = resolvedSubcommand,
+               detectSubcommands(in: targetHelp, binaryName: binaryName).contains("resume") {
+                var tokens: [String] = [sub, "resume", "{session}"]
+                tokens.append(contentsOf: streamArgs)
+                tokens.append(contentsOf: promptTokens)
+                return tokens.joined(separator: " ")
+            }
+            return nil
+        }()
+
+        let sessionIDSource: SessionIDSource = {
+            guard resumedTemplate != nil else { return .none }
+            switch streamProtocol {
+            case .claudeStreamJSON:
+                return .claudeStreamJSON
+            case .codexJSONLines:
+                return .codexJSONLines
+            case .opencodeNDJSON:
+                return .opencodeJSONSession
+            case .plainText:
+                if sessionFlag == "--session-id" || sessionFlag == "--session" || sessionFlag == "-s" {
+                    return .callerSupplied
+                }
+                return .none
+            }
+        }()
+
+        let modelFlag: String? = {
+            if hasFlag("--model") { return "--model" }
+            if let mOpt = findOption("-m"), mOpt.fullText.lowercased().contains("model") {
+                return "-m"
+            }
+            return nil
+        }()
+
+        let fileAttachmentFlag: String? = {
+            if hasFlag("--file") { return "--file" }
+            if hasFlag("--attach") { return "--attach" }
+            if hasFlag("--image") { return "--image" }
+            if let fOpt = findOption("-f") {
+                let lower = fOpt.fullText.lowercased()
+                if lower.contains("file") || lower.contains("attach") || lower.contains("image") {
+                    return "-f"
+                }
+            }
+            return nil
+        }()
+
+        let mcpConfigFlag: String? = hasFlag("--mcp-config") ? "--mcp-config" : nil
+
+        var badges: [String] = []
+        if streamProtocol != .plainText { badges.append("json-stream") }
+        if resumedTemplate != nil { badges.append("session") }
+        if fileAttachmentFlag != nil { badges.append("file") }
+        if modelFlag != nil { badges.append("model") }
+        if mcpConfigFlag != nil { badges.append("mcp") }
+        if supportsACP { badges.append("acp") }
+
+        return CLIDiscoveredContract(
+            subcommand: resolvedSubcommand,
+            freshTemplate: freshTemplate,
+            resumedTemplate: resumedTemplate,
+            streamProtocol: streamProtocol,
+            sessionIDSource: sessionIDSource,
+            modelFlag: modelFlag,
+            fileAttachmentFlag: fileAttachmentFlag,
+            mcpConfigFlag: mcpConfigFlag,
+            supportsThinkingFlag: supportsThinking,
+            supportsACPSubcommand: supportsACP,
+            summaryBadges: badges
+        )
+    }
+
+    private struct ParsedOptionEntry: Sendable {
+        var flags: [String]
+        var fullText: String
+    }
+
+    private static func parseOptionEntries(from help: String) -> [ParsedOptionEntry] {
+        var entries: [ParsedOptionEntry] = []
+        for rawLine in help.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            let leadingSpaces = rawLine.prefix(while: { $0 == " " || $0 == "\t" }).count
+
+            if trimmed.hasPrefix("-"), trimmed != "-", trimmed != "--" {
+                let flags = extractLeadingFlags(from: trimmed)
+                if !flags.isEmpty {
+                    entries.append(ParsedOptionEntry(flags: flags, fullText: trimmed))
+                    continue
+                }
+            }
+
+            if leadingSpaces >= 4,
+               !trimmed.hasSuffix(":"),
+               !entries.isEmpty {
+                entries[entries.count - 1].fullText += " " + trimmed
+            }
+        }
+        return entries
+    }
+
+    private static func extractLeadingFlags(from trimmedLine: String) -> [String] {
+        var flags: [String] = []
+        for rawToken in trimmedLine.split(whereSeparator: \.isWhitespace) {
+            let cleaned = rawToken.trimmingCharacters(in: CharacterSet(charactersIn: ",;|"))
+            guard cleaned.hasPrefix("-"), cleaned != "-", cleaned != "--" else { break }
+            for piece in cleaned.split(separator: ",") {
+                let bareEq = piece.split(separator: "=", maxSplits: 1).first.map(String.init) ?? String(piece)
+                let bareBracket = bareEq.split(separator: "[", maxSplits: 1).first.map(String.init) ?? bareEq
+                let bareAngle = bareBracket.split(separator: "<", maxSplits: 1).first.map(String.init) ?? bareBracket
+                if bareAngle.hasPrefix("-"), bareAngle.count >= 2 {
+                    flags.append(bareAngle)
+                }
+            }
+        }
+        return flags
+    }
+
+    static func detectSubcommands(in help: String, binaryName: String) -> Set<String> {
+        let cleanBinary = (binaryName as NSString).lastPathComponent
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .lowercased()
+        var found = Set<String>()
+        var inCommandsSection = false
+
+        for rawLine in help.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            let lowered = trimmed.lowercased()
+
+            if lowered.hasSuffix(":") {
+                inCommandsSection = lowered.contains("command")
+                continue
+            }
+            guard !trimmed.hasPrefix("-") else { continue }
+
+            let leadingSpaces = rawLine.prefix(while: { $0 == " " || $0 == "\t" }).count
+            let words = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard let first = words.first else { continue }
+
+            if (inCommandsSection || leadingSpaces >= 2),
+               recognizedSubcommandNames.contains(first) {
+                found.insert(first)
+            }
+
+            if words.count >= 2 {
+                let firstNorm = first.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                let second = words[1]
+                let matchesBinary = !cleanBinary.isEmpty && (firstNorm == cleanBinary || cleanBinary.hasPrefix(firstNorm))
+                if (matchesBinary || inCommandsSection) && recognizedSubcommandNames.contains(second) {
+                    found.insert(second)
+                }
+            }
+        }
+        return found
     }
 }

@@ -575,6 +575,22 @@ public final class AmbientPerceptionService {
         return context.makeImage()
     }
 
+    /// Performs on-device `Vision` OCR on a local image file when an HTTP endpoint
+    /// rejects inline multimodal image payloads.
+    public nonisolated static func recognizeTextFromFile(
+        atPath path: String,
+        maxChars: Int = maxOCRChars
+    ) -> String? {
+        let expanded = (path as NSString).expandingTildeInPath
+        guard !expanded.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: expanded)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        return recognizeText(in: cgImage, maxChars: maxChars)
+    }
+
     private nonisolated static func recognizeText(in cgImage: CGImage, maxChars: Int) -> String? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate

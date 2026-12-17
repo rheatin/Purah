@@ -7,16 +7,20 @@ public enum MemoryExtractionBackend: Equatable, Sendable {
 
 public final class MemoryConsolidator: Sendable {
     public typealias LLMExtractor = @Sendable (_ prompt: String, _ systemPrompt: String) async throws -> String
+    public typealias CLIBatchRunner = @Sendable (_ prompt: String, _ systemPrompt: String, _ cliSnapshot: AISettingsSnapshot) async throws -> String
 
     public let store: PersonalMemoryStore
     public let llmExtractor: LLMExtractor?
+    public let cliBatchRunner: CLIBatchRunner?
 
     public init(
         store: PersonalMemoryStore,
-        llmExtractor: LLMExtractor? = nil
+        llmExtractor: LLMExtractor? = nil,
+        cliBatchRunner: CLIBatchRunner? = nil
     ) {
         self.store = store
         self.llmExtractor = llmExtractor
+        self.cliBatchRunner = cliBatchRunner
     }
 
     public static func resolveBackend(
@@ -33,7 +37,14 @@ public final class MemoryConsolidator: Sendable {
 
         if capabilities.supportsBackgroundMemoryExtraction {
             switch settings.provider {
-            case .httpOpenAI, .httpAnthropic:
+            case .httpOpenAI:
+                let key = settings.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if hasInjectedExtractor || !key.isEmpty || AIProviderCapabilities.isLoopbackURL(settings.endpoint) {
+                    return .snapshot(settings)
+                }
+                return .deterministicOnly
+
+            case .httpAnthropic:
                 let key = settings.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if hasInjectedExtractor || !key.isEmpty {
                     return .snapshot(settings)
@@ -60,6 +71,84 @@ public final class MemoryConsolidator: Sendable {
     }
 
     @discardableResult
+    public func consolidateDeterministicTurn(
+        userMessage: String,
+        role: AIRolePreset? = nil,
+        action: AIQuickActionType? = nil,
+        isLongTermMemoryEnabled: Bool = true,
+        namespaceOverride: String? = nil,
+        hasUntrustedSelectionPassage: Bool = false,
+        sourceSessionId: String? = nil,
+        activeAppBundleId: String? = nil,
+        now: Date = Date()
+    ) -> MemoryTurnReceipt? {
+        guard isLongTermMemoryEnabled else { return nil }
+        let policy = AIRoleCapabilityPolicy.resolve(for: role, action: action)
+        guard policy.participatesInScopedMemoryWrite else { return nil }
+
+        let trimmedUser = userMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedUser.isEmpty else { return nil }
+
+        let resolvedRoleId = role?.id ?? action?.id
+        let writePolicy = policy.memoryWritePolicy
+
+        switch writePolicy {
+        case .none:
+            return nil
+
+        case .transformExplicitProceduralOnly, .interpreterRoleScoped:
+            if hasUntrustedSelectionPassage {
+                return nil
+            }
+            let targetNS = namespaceOverride.map(PersonalMemoryNamespace.normalize)
+                ?? policy.targetWriteNamespace(roleId: resolvedRoleId, activeAppBundleId: activeAppBundleId)
+            let scopedExisting = store.activeItems(allowedNamespaces: [targetNS])
+            guard let explicitActions = Self.detectExplicitIntentActions(
+                in: trimmedUser,
+                existingItems: scopedExisting
+            ) else {
+                return nil
+            }
+            let filtered = Self.filterActionsForWritePolicy(
+                explicitActions,
+                writePolicy: writePolicy,
+                scopedExisting: scopedExisting
+            )
+            guard !filtered.isEmpty else { return nil }
+            return store.applyActions(
+                filtered,
+                namespace: targetNS,
+                memoryTypeOverride: .procedural,
+                sourceSessionId: sourceSessionId,
+                relatedAppBundleId: activeAppBundleId,
+                now: now
+            )
+
+        case .assistantFull:
+            let existingItems = store.activeItems()
+            let resolvedDefaultNS = namespaceOverride.map(PersonalMemoryNamespace.normalize)
+                ?? policy.targetWriteNamespace(
+                    roleId: resolvedRoleId,
+                    activeAppBundleId: activeAppBundleId,
+                    isAppSpecific: Self.looksAppSpecificDirective(trimmedUser, activeAppBundleId: activeAppBundleId)
+                )
+            guard let explicitActions = Self.detectExplicitIntentActions(
+                in: trimmedUser,
+                existingItems: existingItems
+            ), !explicitActions.isEmpty else {
+                return nil
+            }
+            return store.applyActions(
+                explicitActions,
+                namespace: resolvedDefaultNS,
+                sourceSessionId: sourceSessionId,
+                relatedAppBundleId: activeAppBundleId,
+                now: now
+            )
+        }
+    }
+
+    @discardableResult
     public func consolidateTurn(
         userMessage: String,
         assistantMessage: String,
@@ -68,6 +157,8 @@ public final class MemoryConsolidator: Sendable {
         isLongTermMemoryEnabled: Bool = true,
         settings: AISettingsSnapshot = AISettingsSnapshot(provider: .httpOpenAI, cli: .claude),
         fallbackSettings: AISettingsSnapshot? = nil,
+        namespaceOverride: String? = nil,
+        hasUntrustedSelectionPassage: Bool = false,
         sourceSessionId: String? = nil,
         activeAppBundleId: String? = nil,
         aiService: AIAssistantService? = nil,
@@ -75,73 +166,346 @@ public final class MemoryConsolidator: Sendable {
     ) async -> MemoryTurnReceipt? {
         guard isLongTermMemoryEnabled else { return nil }
         let policy = AIRoleCapabilityPolicy.resolve(for: role, action: action)
-        guard policy.writesLongTermMemory else { return nil }
+        guard policy.participatesInScopedMemoryWrite else { return nil }
 
         let trimmedUser = userMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedUser.isEmpty else { return nil }
 
-        let existingItems = store.activeItems()
+        let resolvedRoleId = role?.id ?? action?.id
+        let writePolicy = policy.memoryWritePolicy
 
-        if let explicitActions = Self.detectExplicitIntentActions(
-            in: trimmedUser,
-            existingItems: existingItems
-        ), !explicitActions.isEmpty {
-            return store.applyActions(
+        switch writePolicy {
+        case .none:
+            return nil
+
+        case .transformExplicitProceduralOnly:
+            if hasUntrustedSelectionPassage {
+                return nil
+            }
+            let targetNS = namespaceOverride.map(PersonalMemoryNamespace.normalize)
+                ?? policy.targetWriteNamespace(roleId: resolvedRoleId, activeAppBundleId: activeAppBundleId)
+            let scopedExisting = store.activeItems(allowedNamespaces: [targetNS])
+            guard let explicitActions = Self.detectExplicitIntentActions(
+                in: trimmedUser,
+                existingItems: scopedExisting
+            ) else {
+                return nil
+            }
+            let filtered = Self.filterActionsForWritePolicy(
                 explicitActions,
+                writePolicy: .transformExplicitProceduralOnly,
+                scopedExisting: scopedExisting
+            )
+            guard !filtered.isEmpty else { return nil }
+            return store.applyActions(
+                filtered,
+                namespace: targetNS,
+                memoryTypeOverride: .procedural,
                 sourceSessionId: sourceSessionId,
                 relatedAppBundleId: activeAppBundleId,
                 now: now
             )
-        }
 
-        let backend = Self.resolveBackend(
-            settings: settings,
-            fallbackSettings: fallbackSettings,
-            hasInjectedExtractor: llmExtractor != nil
-        )
-        guard case .snapshot(let routedSnapshot) = backend else {
+        case .interpreterRoleScoped:
+            if hasUntrustedSelectionPassage {
+                return nil
+            }
+            let targetNS = namespaceOverride.map(PersonalMemoryNamespace.normalize)
+                ?? policy.targetWriteNamespace(roleId: resolvedRoleId, activeAppBundleId: activeAppBundleId)
+            let scopedExisting = store.activeItems(allowedNamespaces: [targetNS])
+
+            if let explicitActions = Self.detectExplicitIntentActions(
+                in: trimmedUser,
+                existingItems: scopedExisting
+            ) {
+                let filtered = Self.filterActionsForWritePolicy(
+                    explicitActions,
+                    writePolicy: .interpreterRoleScoped,
+                    scopedExisting: scopedExisting
+                )
+                guard !filtered.isEmpty else { return nil }
+                return store.applyActions(
+                    filtered,
+                    namespace: targetNS,
+                    memoryTypeOverride: .procedural,
+                    sourceSessionId: sourceSessionId,
+                    relatedAppBundleId: activeAppBundleId,
+                    now: now
+                )
+            }
+
+            let backend = Self.resolveBackend(
+                settings: settings,
+                fallbackSettings: fallbackSettings,
+                hasInjectedExtractor: llmExtractor != nil
+            )
+            guard case .snapshot(let routedSnapshot) = backend else {
+                return nil
+            }
+
+            let candidates = Self.selectCandidateMemories(
+                query: "\(trimmedUser) \(assistantMessage)",
+                from: scopedExisting,
+                limit: 10
+            )
+            let extractionPrompt = Self.buildConsolidationUserPrompt(
+                userMessage: trimmedUser,
+                assistantMessage: assistantMessage,
+                candidateMemories: candidates
+            )
+
+            do {
+                let rawJSON: String
+                if let llmExtractor {
+                    rawJSON = try await llmExtractor(extractionPrompt, Self.interpreterConsolidationSystemPrompt)
+                } else if !PurahPluginFileStorage.isRunningTests {
+                    rawJSON = try await Self.executeQuietHTTPExtraction(
+                        prompt: extractionPrompt,
+                        systemPrompt: Self.interpreterConsolidationSystemPrompt,
+                        snapshot: routedSnapshot
+                    )
+                } else {
+                    return nil
+                }
+
+                let parsed = Self.parseConsolidationActions(from: rawJSON)
+                let filtered = Self.filterActionsForWritePolicy(
+                    parsed,
+                    writePolicy: .interpreterRoleScoped,
+                    scopedExisting: scopedExisting
+                )
+                guard !filtered.isEmpty else { return nil }
+
+                return store.applyActions(
+                    filtered,
+                    namespace: targetNS,
+                    memoryTypeOverride: .procedural,
+                    sourceSessionId: sourceSessionId,
+                    relatedAppBundleId: activeAppBundleId,
+                    now: now
+                )
+            } catch {
+                DiagnosticLogger.shared.warn("Memory", "Interpreter role memory consolidation skipped: \(error.localizedDescription)")
+                return nil
+            }
+
+        case .assistantFull:
+            let existingItems = store.activeItems()
+            let resolvedDefaultNS = namespaceOverride.map(PersonalMemoryNamespace.normalize)
+                ?? policy.targetWriteNamespace(
+                    roleId: resolvedRoleId,
+                    activeAppBundleId: activeAppBundleId,
+                    isAppSpecific: Self.looksAppSpecificDirective(trimmedUser, activeAppBundleId: activeAppBundleId)
+                )
+
+            if let explicitActions = Self.detectExplicitIntentActions(
+                in: trimmedUser,
+                existingItems: existingItems
+            ), !explicitActions.isEmpty {
+                return store.applyActions(
+                    explicitActions,
+                    namespace: resolvedDefaultNS,
+                    sourceSessionId: sourceSessionId,
+                    relatedAppBundleId: activeAppBundleId,
+                    now: now
+                )
+            }
+
+            let backend = Self.resolveBackend(
+                settings: settings,
+                fallbackSettings: fallbackSettings,
+                hasInjectedExtractor: llmExtractor != nil
+            )
+            guard case .snapshot(let routedSnapshot) = backend else {
+                return nil
+            }
+
+            let candidates = Self.selectCandidateMemories(
+                query: "\(trimmedUser) \(assistantMessage)",
+                from: existingItems,
+                limit: 12
+            )
+            let extractionPrompt = Self.buildConsolidationUserPrompt(
+                userMessage: trimmedUser,
+                assistantMessage: assistantMessage,
+                candidateMemories: candidates
+            )
+
+            do {
+                let rawJSON: String
+                if let llmExtractor {
+                    rawJSON = try await llmExtractor(extractionPrompt, Self.consolidationSystemPrompt)
+                } else if !PurahPluginFileStorage.isRunningTests {
+                    rawJSON = try await Self.executeQuietHTTPExtraction(
+                        prompt: extractionPrompt,
+                        systemPrompt: Self.consolidationSystemPrompt,
+                        snapshot: routedSnapshot
+                    )
+                } else {
+                    return nil
+                }
+
+                let actions = Self.parseConsolidationActions(from: rawJSON)
+                let actionable = actions.filter { $0 != .noop }
+                guard !actionable.isEmpty else { return nil }
+
+                return store.applyActions(
+                    actionable,
+                    namespace: resolvedDefaultNS,
+                    sourceSessionId: sourceSessionId,
+                    relatedAppBundleId: activeAppBundleId,
+                    now: now
+                )
+            } catch {
+                DiagnosticLogger.shared.warn("Memory", "Background memory consolidation skipped: \(error.localizedDescription)")
+                return nil
+            }
+        }
+    }
+
+    @discardableResult
+    public func consolidateBatch(
+        turns: [(user: String, assistant: String)],
+        cliSnapshot: AISettingsSnapshot,
+        isLongTermMemoryEnabled: Bool = true,
+        namespace: String = PersonalMemoryNamespace.global,
+        sourceSessionId: String? = nil,
+        activeAppBundleId: String? = nil,
+        allowSubprocessInTests: Bool = false,
+        now: Date = Date()
+    ) async -> MemoryTurnReceipt? {
+        guard isLongTermMemoryEnabled,
+              cliSnapshot.provider == .localCLI,
+              !Task.isCancelled else {
             return nil
         }
 
+        let substantiveTurns = turns.compactMap { pair -> (user: String, assistant: String)? in
+            let u = pair.user.trimmingCharacters(in: .whitespacesAndNewlines)
+            let a = pair.assistant.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !u.isEmpty else { return nil }
+            return (u, a)
+        }
+        guard !substantiveTurns.isEmpty else { return nil }
+
+        let existingItems = store.activeItems()
+        let combinedQuery = substantiveTurns
+            .suffix(4)
+            .map { "\($0.user) \($0.assistant)" }
+            .joined(separator: " ")
         let candidates = Self.selectCandidateMemories(
-            query: "\(trimmedUser) \(assistantMessage)",
+            query: combinedQuery,
             from: existingItems,
             limit: 12
         )
-        let extractionPrompt = Self.buildConsolidationUserPrompt(
-            userMessage: trimmedUser,
-            assistantMessage: assistantMessage,
+        let batchPrompt = Self.buildBatchConsolidationUserPrompt(
+            turns: substantiveTurns,
             candidateMemories: candidates
         )
 
         do {
+            try Task.checkCancellation()
             let rawJSON: String
-            if let llmExtractor {
-                rawJSON = try await llmExtractor(extractionPrompt, Self.consolidationSystemPrompt)
-            } else if !PurahPluginFileStorage.isRunningTests {
-                rawJSON = try await Self.executeQuietHTTPExtraction(
-                    prompt: extractionPrompt,
+            if let cliBatchRunner {
+                rawJSON = try await cliBatchRunner(batchPrompt, Self.consolidationSystemPrompt, cliSnapshot)
+            } else if let llmExtractor {
+                rawJSON = try await llmExtractor(batchPrompt, Self.consolidationSystemPrompt)
+            } else if !PurahPluginFileStorage.isRunningTests || allowSubprocessInTests {
+                rawJSON = try await Self.executeQuietCLIBatchExtraction(
+                    prompt: batchPrompt,
                     systemPrompt: Self.consolidationSystemPrompt,
-                    snapshot: routedSnapshot
+                    snapshot: cliSnapshot
                 )
             } else {
                 return nil
             }
 
+            try Task.checkCancellation()
             let actions = Self.parseConsolidationActions(from: rawJSON)
             let actionable = actions.filter { $0 != .noop }
-            guard !actionable.isEmpty else { return nil }
+            guard !actionable.isEmpty, !Task.isCancelled else { return nil }
 
             return store.applyActions(
                 actionable,
+                namespace: PersonalMemoryNamespace.normalize(namespace),
                 sourceSessionId: sourceSessionId,
                 relatedAppBundleId: activeAppBundleId,
                 now: now
             )
+        } catch is CancellationError {
+            return nil
         } catch {
-            DiagnosticLogger.shared.warn("Memory", "Background memory consolidation skipped: \(error.localizedDescription)")
+            if !Task.isCancelled {
+                DiagnosticLogger.shared.warn("Memory", "CLI batch memory consolidation skipped: \(error.localizedDescription)")
+            }
             return nil
         }
+    }
+
+    private static func filterActionsForWritePolicy(
+        _ actions: [MemoryConsolidationAction],
+        writePolicy: AIMemoryWritePolicy,
+        scopedExisting: [PersonalMemoryItem]
+    ) -> [MemoryConsolidationAction] {
+        let scopedIds = Set(scopedExisting.map(\.id))
+        var result: [MemoryConsolidationAction] = []
+
+        for action in actions {
+            switch writePolicy {
+            case .assistantFull:
+                if action != .noop {
+                    result.append(action)
+                }
+
+            case .interpreterRoleScoped, .transformExplicitProceduralOnly:
+                switch action {
+                case .noop:
+                    continue
+                case .add(let category, let content, let keywords, let isCore):
+                    guard PersonalMemoryType.defaultType(for: category) == .procedural else {
+                        continue
+                    }
+                    result.append(.add(category: category, content: content, keywords: keywords, isCore: isCore))
+                case .supersede(let oldId, let category, let newContent, let keywords):
+                    guard scopedIds.contains(oldId),
+                          PersonalMemoryType.defaultType(for: category) == .procedural else {
+                        continue
+                    }
+                    result.append(.supersede(oldId: oldId, category: category, newContent: newContent, keywords: keywords))
+                case .update(let targetId, let content, let keywords):
+                    guard scopedIds.contains(targetId) else { continue }
+                    result.append(.update(targetId: targetId, content: content, keywords: keywords))
+                case .delete(let targetId):
+                    guard scopedIds.contains(targetId) else { continue }
+                    result.append(.delete(targetId: targetId))
+                }
+
+            case .none:
+                continue
+            }
+        }
+        return result
+    }
+
+    private static func looksAppSpecificDirective(_ text: String, activeAppBundleId: String?) -> Bool {
+        guard let bundle = activeAppBundleId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !bundle.isEmpty else {
+            return false
+        }
+        let lower = text.lowercased()
+        let appMarkers = [
+            "in this app", "for this app", "when in ", "inside this app",
+            "在此应用中", "在这个应用中", "在此軟體中", "在当前应用中"
+        ]
+        if appMarkers.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        if let appShort = bundle.split(separator: ".").last?.lowercased(),
+           appShort.count >= 3,
+           lower.contains("in \(appShort)") || lower.contains("在 \(appShort)") || lower.contains("在\(appShort)") {
+            return true
+        }
+        return false
     }
 
     public static func detectExplicitIntentActions(
@@ -327,7 +691,10 @@ public final class MemoryConsolidator: Sendable {
         let preferenceMarkers = [
             "prefer", "default", "always use", "never use", "concise", "tone", "dark mode",
             "light mode", "language", "style", "indent", "tab", "spaces",
-            "喜欢", "偏好", "默认", "預設", "习惯", "習慣", "风格", "風格", "语气", "語氣", "中文", "英文"
+            "glossary", "terminology", "untranslated", "do not translate", "don't translate",
+            "translate as", "always keep", "format as", "explain with",
+            "喜欢", "偏好", "默认", "預設", "习惯", "習慣", "风格", "風格", "语气", "語氣", "中文", "英文",
+            "术语", "術語", "译为", "譯為", "不翻译", "不翻譯", "保留原文", "直译", "意译", "润色", "潤飾", "优先", "優先"
         ]
         if preferenceMarkers.contains(where: { lower.contains($0) }) {
             return .preference
@@ -387,6 +754,54 @@ public final class MemoryConsolidator: Sendable {
     4. If a new fact contradicts an existing memory, emit "supersede" with oldId instead of duplicating.
     5. Output raw JSON only, with no prose.
     """
+
+    public static let interpreterConsolidationSystemPrompt = """
+    You are Purah's role-scoped procedural memory consolidator for code explanation and summarization roles.
+    Given existing role-scoped procedural rules and the latest User/Assistant exchange, output ONLY valid JSON matching:
+    {"actions": [ ... ]}
+
+    Allowed action objects:
+    - {"type": "add", "category": "preference|workflow", "content": "concise durable user stack/style rule", "keywords": ["k1", "k2"], "isCore": false}
+    - {"type": "update", "targetId": "<existing_id>", "content": "refined rule", "keywords": ["k1", "k2"]}
+    - {"type": "supersede", "oldId": "<existing_id>", "category": "preference|workflow", "newContent": "new rule", "keywords": ["k1", "k2"]}
+    - {"type": "delete", "targetId": "<existing_id>"}
+    - {"type": "noop"}
+
+    Strict rules:
+    1. NEVER summarize third-party input documents, pasted articles, or foreign codebases as user biography.
+    2. ONLY extract durable user preferences about explanation style, summary format, or the user's own stated coding stack/workflow conventions.
+    3. Return {"actions": [{"type": "noop"}]} when no durable user rule or preference is expressed.
+    4. Never store passwords, API keys, tokens, or secrets.
+    5. Output raw JSON only, with no prose.
+    """
+
+    public static func buildBatchConsolidationUserPrompt(
+        turns: [(user: String, assistant: String)],
+        candidateMemories: [PersonalMemoryItem]
+    ) -> String {
+        let existingBlock: String
+        if candidateMemories.isEmpty {
+            existingBlock = "(none)"
+        } else {
+            existingBlock = candidateMemories.map { item in
+                "[\(item.id)] (\(item.category.rawValue)) \(item.content)"
+            }.joined(separator: "\n")
+        }
+
+        let turnsBlock = turns.suffix(8).enumerated().map { idx, pair in
+            let u = String(pair.user.prefix(900))
+            let a = String(pair.assistant.prefix(600))
+            return "Turn \(idx + 1) User: \(u)\nTurn \(idx + 1) Assistant: \(a)"
+        }.joined(separator: "\n\n")
+
+        return """
+        Existing active memories:
+        \(existingBlock)
+
+        Conversation chapter turns:
+        \(turnsBlock)
+        """
+    }
 
     public static func buildConsolidationUserPrompt(
         userMessage: String,
@@ -566,5 +981,152 @@ public final class MemoryConsolidator: Sendable {
         case .appleIntelligence, .localCLI:
             return #"{"actions":[{"type":"noop"}]}"#
         }
+    }
+
+    private static func executeQuietCLIBatchExtraction(
+        prompt: String,
+        systemPrompt: String,
+        snapshot: AISettingsSnapshot
+    ) async throws -> String {
+        guard let cliPath = AIAssistantService.resolveCLIPathStatic(
+            for: snapshot.cli,
+            customPath: snapshot.customCLIPath
+        ) else {
+            return #"{"actions":[{"type":"noop"}]}"#
+        }
+
+        let fullPrompt = "\(systemPrompt)\n\n\(prompt)"
+        let args = AIAssistantService.resolveCLIArguments(
+            executable: snapshot.cli,
+            cliPath: cliPath,
+            customCLIArguments: snapshot.customCLIArguments,
+            customCLIArgumentsAreInferred: snapshot.customCLIArgumentsAreInferred,
+            discoveredContract: snapshot.discoveredCLIContract,
+            promptText: fullPrompt,
+            model: snapshot.model,
+            resumeSessionId: nil
+        )
+
+        let processBox = CancellableCLIProcessBox()
+
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            let rawStdout = try await processBox.run(executablePath: cliPath, arguments: args)
+            try Task.checkCancellation()
+            return unwrapCLIOutputToPlainText(rawStdout)
+        } onCancel: {
+            processBox.terminateIfRunning()
+        }
+    }
+
+    private static func unwrapCLIOutputToPlainText(_ raw: String) -> String {
+        var collected: [String] = []
+        for line in raw.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let event = AICLIStreamDecoder.decode(line: trimmed) {
+                if case .text(let chunk) = event, !chunk.hasPrefix("<think>") {
+                    collected.append(chunk)
+                }
+                continue
+            }
+            if trimmed.hasPrefix("{"),
+               let data = trimmed.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let type = obj["type"] as? String {
+                if type == "text",
+                   let part = obj["part"] as? [String: Any],
+                   let text = part["text"] as? String {
+                    collected.append(text)
+                }
+                continue
+            }
+        }
+        if !collected.isEmpty {
+            return collected.joined()
+        }
+        return raw
+    }
+}
+
+private final class CancellableCLIProcessBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+
+    func terminateIfRunning() {
+        lock.lock()
+        cancelled = true
+        let proc = process
+        lock.unlock()
+        if let proc, proc.isRunning {
+            proc.terminate()
+        }
+    }
+
+    private func installProcessIfNotCancelled(_ proc: Process) throws {
+        try lock.withLock {
+            if cancelled {
+                throw CancellationError()
+            }
+            self.process = proc
+        }
+    }
+
+    private var isCancelledFlag: Bool {
+        lock.withLock { cancelled }
+    }
+
+    func run(executablePath: String, arguments: [String]) async throws -> String {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executablePath)
+        proc.arguments = arguments
+        proc.qualityOfService = .utility
+        proc.standardInput = FileHandle.nullDevice
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        try installProcessIfNotCancelled(proc)
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let resumed = LockedResumeOnce()
+            proc.terminationHandler = { finished in
+                let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+                _ = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let text = String(data: data, encoding: .utf8) ?? ""
+                if finished.terminationReason == .uncaughtSignal {
+                    resumed.resumeOnce { continuation.resume(throwing: CancellationError()) }
+                } else {
+                    resumed.resumeOnce { continuation.resume(returning: text) }
+                }
+            }
+            do {
+                try proc.run()
+                if self.isCancelledFlag && proc.isRunning {
+                    proc.terminate()
+                }
+            } catch {
+                resumed.resumeOnce { continuation.resume(throwing: error) }
+            }
+        }
+    }
+}
+
+private final class LockedResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didResume = false
+
+    func resumeOnce(_ block: () -> Void) {
+        lock.lock()
+        guard !didResume else {
+            lock.unlock()
+            return
+        }
+        didResume = true
+        lock.unlock()
+        block()
     }
 }

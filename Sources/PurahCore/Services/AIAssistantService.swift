@@ -265,7 +265,10 @@ public final class AIAssistantService {
         return nil
     }
 
-    public func resolveCLIPath(for executable: AICLIExecutable, customPath: String? = nil) -> String? {
+    public nonisolated static func resolveCLIPathStatic(
+        for executable: AICLIExecutable,
+        customPath: String? = nil
+    ) -> String? {
         if let custom = customPath?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
             let expanded = (custom as NSString).expandingTildeInPath
             if FileManager.default.isExecutableFile(atPath: expanded) {
@@ -301,6 +304,10 @@ public final class AIAssistantService {
             }
         }
         return nil
+    }
+
+    public func resolveCLIPath(for executable: AICLIExecutable, customPath: String? = nil) -> String? {
+        Self.resolveCLIPathStatic(for: executable, customPath: customPath)
     }
 
     public nonisolated static func parseArgumentsTemplate(
@@ -480,6 +487,19 @@ public final class AIAssistantService {
     /// it is not the one you picked.
     public static let appleOnDeviceModelName = "Apple Intelligence (on-device)"
 
+    /// True when the provider/endpoint pair requires a non-empty API key before opening a stream.
+    /// Loopback OpenAI-compatible endpoints (local Ollama, LM Studio, mlx-lm, vLLM) run keyless.
+    public nonisolated static func requiresAPIKey(provider: AIProviderKind, endpoint: String?) -> Bool {
+        switch provider {
+        case .httpOpenAI:
+            return !AIProviderCapabilities.isLoopbackURL(endpoint)
+        case .httpAnthropic:
+            return true
+        case .appleIntelligence, .localCLI, .httpOllama:
+            return false
+        }
+    }
+
     /// Primary narrow execution interface taking one resolved `AIExecutionRequest`.
     @discardableResult
     public func streamChat(
@@ -500,6 +520,7 @@ public final class AIAssistantService {
             customCLIPath: request.settings.customCLIPath,
             customCLIArguments: request.settings.customCLIArguments,
             customCLIArgumentsAreInferred: request.settings.customCLIArgumentsAreInferred,
+            discoveredCLIContract: request.settings.discoveredCLIContract,
             apiKey: request.settings.apiKey,
             endpoint: request.settings.endpoint,
             model: request.settings.model,
@@ -524,6 +545,7 @@ public final class AIAssistantService {
         customCLIPath: String? = nil,
         customCLIArguments: String? = nil,
         customCLIArgumentsAreInferred: Bool = false,
+        discoveredCLIContract: CLIDiscoveredContract? = nil,
         apiKey: String? = nil,
         endpoint: String? = nil,
         model: String? = nil,
@@ -545,6 +567,7 @@ public final class AIAssistantService {
                 customCLIPath: customCLIPath,
                 customCLIArguments: customCLIArguments,
                 customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
+                discoveredCLIContract: discoveredCLIContract,
                 apiKey: apiKey,
                 endpoint: endpoint,
                 model: model,
@@ -575,8 +598,9 @@ public final class AIAssistantService {
         let systemPrompt = systemPromptOverride
             ?? messages.last?.systemPromptOverride
             ?? messages.last?.quickAction?.buildSystemPrompt(targetLanguage: targetLanguage)
+        let clearedMessages = AIContextBudget.clearingStaleToolOutputs(in: messages)
         let messages = AIContextBudget.fitting(
-            messages,
+            clearedMessages,
             systemPrompt: systemPrompt,
             provider: provider
         )
@@ -626,7 +650,9 @@ public final class AIAssistantService {
 
             case .httpOpenAI, .httpOllama:
                 let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-                if provider == .httpOpenAI && (key == nil || key?.isEmpty == true) && httpDataTransport == nil {
+                let missingRequiredKey = Self.requiresAPIKey(provider: provider, endpoint: endpoint)
+                    && (key == nil || key?.isEmpty == true)
+                if missingRequiredKey && httpDataTransport == nil {
                     if PurahWorkspaceStore.isTestingEnvironment {
                         result = try await streamSimulatedAppleIntelligence(
                             messages: messages,
@@ -688,6 +714,7 @@ public final class AIAssistantService {
                         executable: cliExecutable,
                         customCLIArguments: customCLIArguments,
                         customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
+                        discoveredContract: discoveredCLIContract,
                         messages: messages,
                         model: model,
                         targetLanguage: targetLanguage,
@@ -777,6 +804,21 @@ public final class AIAssistantService {
         }
     }
 
+    private nonisolated static func wireText(for message: AIChatMessage, expandedText: String) -> String {
+        guard message.role == .assistant, !message.toolSteps.isEmpty else {
+            return expandedText
+        }
+        let stepLines = message.toolSteps.map { step -> String in
+            let argsPart = step.argumentsSummary.isEmpty ? "" : "(\(step.argumentsSummary))"
+            return "- \(step.qualifiedName)\(argsPart): \(step.resultPreview)"
+        }
+        let traceBlock = "[Tool steps]\n" + stepLines.joined(separator: "\n")
+        if expandedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return traceBlock
+        }
+        return expandedText + "\n\n" + traceBlock
+    }
+
     private func streamOpenAICompatible(
         messages: [AIChatMessage],
         provider: AIProviderKind,
@@ -796,45 +838,62 @@ public final class AIAssistantService {
 
         var selectedModel = model?.isEmpty == false ? model! : (provider == .httpOllama ? "llama3.2" : "gpt-4o-mini")
 
-        var formattedMessages: [[String: Any]] = []
         let effectiveSystemPrompt = systemPromptOverride ?? messages.last?.systemPromptOverride ?? messages.last?.quickAction?.buildSystemPrompt(targetLanguage: targetLanguage)
-        if let systemPrompt = effectiveSystemPrompt, !systemPrompt.isEmpty {
-            formattedMessages.append([
-                "role": "system",
-                "content": systemPrompt
-            ])
+
+        func buildWireMessages(acceptsImages: Bool) -> (payload: [[String: Any]], sentInlineImages: Bool) {
+            var built: [[String: Any]] = []
+            var sentImages = false
+            if let systemPrompt = effectiveSystemPrompt, !systemPrompt.isEmpty {
+                built.append([
+                    "role": "system",
+                    "content": systemPrompt
+                ])
+            }
+            for msg in messages {
+                if msg.isChapterBoundary || msg.role == .system { continue }
+                let expansion = AIAttachmentEncoder.expand(msg, modelAcceptsImages: acceptsImages)
+                var expandedText = expansion.text
+                if !acceptsImages {
+                    expandedText = expandedText.replacingOccurrences(
+                        of: "Window Screenshot: Attached inline as an image.",
+                        with: "Window Screenshot: Transcribed locally via OCR."
+                    )
+                }
+                let wireContent = Self.wireText(for: msg, expandedText: expandedText)
+                let trimmedContent = wireContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedContent.isEmpty || (msg.role == .assistant && msg.isError) {
+                    continue
+                }
+                if provider == .httpOllama {
+                    var entry: [String: Any] = ["role": msg.role.rawValue, "content": wireContent]
+                    if !expansion.images.isEmpty {
+                        entry["images"] = expansion.images.map(\.base64)
+                        sentImages = true
+                    }
+                    built.append(entry)
+                } else if expansion.images.isEmpty {
+                    built.append([
+                        "role": msg.role.rawValue,
+                        "content": wireContent
+                    ])
+                } else {
+                    var parts: [[String: Any]] = [["type": "text", "text": wireContent]]
+                    for image in expansion.images {
+                        parts.append([
+                            "type": "image_url",
+                            "image_url": ["url": "data:\(image.mediaType);base64,\(image.base64)"]
+                        ])
+                    }
+                    sentImages = true
+                    built.append(["role": msg.role.rawValue, "content": parts])
+                }
+            }
+            return (built, sentImages)
         }
 
-        let acceptsImages = provider.acceptsImages(model: selectedModel)
-        for msg in messages {
-            let expansion = AIAttachmentEncoder.expand(msg, modelAcceptsImages: acceptsImages)
-            let trimmedContent = expansion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedContent.isEmpty || (msg.role == .assistant && msg.isError) {
-                continue
-            }
-            if provider == .httpOllama {
-                var entry: [String: Any] = ["role": msg.role.rawValue, "content": expansion.text]
-                // Ollama takes images beside the text rather than inside it.
-                if !expansion.images.isEmpty {
-                    entry["images"] = expansion.images.map(\.base64)
-                }
-                formattedMessages.append(entry)
-            } else if expansion.images.isEmpty {
-                formattedMessages.append([
-                    "role": msg.role.rawValue,
-                    "content": expansion.text
-                ])
-            } else {
-                var parts: [[String: Any]] = [["type": "text", "text": expansion.text]]
-                for image in expansion.images {
-                    parts.append([
-                        "type": "image_url",
-                        "image_url": ["url": "data:\(image.mediaType);base64,\(image.base64)"]
-                    ])
-                }
-                formattedMessages.append(["role": msg.role.rawValue, "content": parts])
-            }
-        }
+        let initialWire = buildWireMessages(acceptsImages: provider.acceptsImages(model: selectedModel))
+        var formattedMessages = initialWire.payload
+        var sentInlineImages = initialWire.sentInlineImages
 
         let maxToolRounds = toolSession?.maxRounds ?? AIToolExecutionSession.defaultMaxRounds
         var toolsEnabled = (toolSession?.tools.isEmpty == false)
@@ -864,12 +923,24 @@ public final class AIAssistantService {
                 bodyPayload["tools"] = serializedTools
             }
 
-            request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
+            request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
+
+            func recoverableStatuses(allowToolsFallback: Bool, allowImageFallback: Bool) -> Set<Int> {
+                var statuses: Set<Int> = []
+                if allowToolsFallback { statuses.insert(400) }
+                if allowImageFallback {
+                    statuses.insert(400)
+                    statuses.insert(422)
+                }
+                return statuses
+            }
 
             var streamOutcome = try await openHTTPStream(
                 request,
                 allow404: round == 0,
-                allow400BodyCapture: sendingToolsThisRound && round == 0
+                capturedErrorStatuses: round == 0
+                    ? recoverableStatuses(allowToolsFallback: sendingToolsThisRound, allowImageFallback: sentInlineImages)
+                    : []
             )
 
             // Only a model that the server does not know is healed, which OpenAI reports as 404.
@@ -883,24 +954,65 @@ public final class AIAssistantService {
                     streamOutcome = try await openHTTPStream(
                         request,
                         allow404: false,
-                        allow400BodyCapture: sendingToolsThisRound
+                        capturedErrorStatuses: recoverableStatuses(
+                            allowToolsFallback: sendingToolsThisRound,
+                            allowImageFallback: sentInlineImages
+                        )
                     )
                 }
             }
 
-            if streamOutcome.statusCode == 400 && sendingToolsThisRound && round == 0 {
-                if Self.isToolsUnsupportedErrorBody(streamOutcome.errorBody ?? "") {
-                    DiagnosticLogger.shared.info("AI", "Endpoint rejected 'tools' with HTTP 400; falling back without tools")
+            if streamOutcome.statusCode == 400
+                && sendingToolsThisRound
+                && round == 0
+                && Self.isToolsUnsupportedErrorBody(streamOutcome.errorBody ?? "") {
+                DiagnosticLogger.shared.info("AI", "Endpoint rejected 'tools' with HTTP 400; falling back without tools")
+                toolsEnabled = false
+                bodyPayload.removeValue(forKey: "tools")
+                request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
+                streamOutcome = try await openHTTPStream(
+                    request,
+                    allow404: false,
+                    capturedErrorStatuses: recoverableStatuses(
+                        allowToolsFallback: false,
+                        allowImageFallback: sentInlineImages
+                    )
+                )
+            }
+
+            if (streamOutcome.statusCode == 400 || streamOutcome.statusCode == 422)
+                && sentInlineImages
+                && round == 0 {
+                DiagnosticLogger.shared.info(
+                    "AI",
+                    "Endpoint rejected multimodal payload with HTTP \(streamOutcome.statusCode); retrying once with local Vision OCR text"
+                )
+                let fallbackWire = buildWireMessages(acceptsImages: false)
+                formattedMessages = fallbackWire.payload
+                sentInlineImages = false
+                bodyPayload["messages"] = formattedMessages
+                request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
+                let canStillFallbackTools = toolsEnabled && sendingToolsThisRound
+                streamOutcome = try await openHTTPStream(
+                    request,
+                    allow404: false,
+                    capturedErrorStatuses: recoverableStatuses(
+                        allowToolsFallback: canStillFallbackTools,
+                        allowImageFallback: false
+                    )
+                )
+                if streamOutcome.statusCode == 400
+                    && canStillFallbackTools
+                    && Self.isToolsUnsupportedErrorBody(streamOutcome.errorBody ?? "") {
+                    DiagnosticLogger.shared.info("AI", "Endpoint rejected 'tools' with HTTP 400 after OCR fallback; falling back without tools")
                     toolsEnabled = false
                     bodyPayload.removeValue(forKey: "tools")
-                    request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
+                    request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
                     streamOutcome = try await openHTTPStream(
                         request,
                         allow404: false,
-                        allow400BodyCapture: false
+                        capturedErrorStatuses: []
                     )
-                } else {
-                    throw AIAssistantError.invalidResponse(statusCode: 400)
                 }
             }
 
@@ -1124,17 +1236,18 @@ public final class AIAssistantService {
 
         var formattedMessages: [[String: Any]] = []
         let acceptsImages = AIProviderKind.httpAnthropic.acceptsImages()
-        for msg in messages where msg.role != .system {
+        for msg in messages where msg.role != .system && !msg.isChapterBoundary {
             let expansion = AIAttachmentEncoder.expand(msg, modelAcceptsImages: acceptsImages)
-            let trimmedContent = expansion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let wireContent = Self.wireText(for: msg, expandedText: expansion.text)
+            let trimmedContent = wireContent.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedContent.isEmpty || (msg.role == .assistant && msg.isError) {
                 continue
             }
             let role = msg.role == .assistant ? "assistant" : "user"
             if expansion.images.isEmpty {
-                formattedMessages.append(["role": role, "content": expansion.text])
+                formattedMessages.append(["role": role, "content": wireContent])
             } else {
-                var parts: [[String: Any]] = [["type": "text", "text": expansion.text]]
+                var parts: [[String: Any]] = [["type": "text", "text": wireContent]]
                 for image in expansion.images {
                     parts.append([
                         "type": "image",
@@ -1149,11 +1262,16 @@ public final class AIAssistantService {
             }
         }
 
-        let resolvedMaxTokens = (maxTokens ?? AIHTTPProviderProfile.defaultMaxTokens) > 0
-            ? (maxTokens ?? AIHTTPProviderProfile.defaultMaxTokens)
-            : AIHTTPProviderProfile.defaultMaxTokens
+        let resolvedMaxTokens = (maxTokens ?? AIHTTPProviderProfile.defaultAnthropicMaxTokens) > 0
+            ? (maxTokens ?? AIHTTPProviderProfile.defaultAnthropicMaxTokens)
+            : AIHTTPProviderProfile.defaultAnthropicMaxTokens
         let maxToolRounds = toolSession?.maxRounds ?? AIToolExecutionSession.defaultMaxRounds
-        let anthropicTools: [[String: Any]] = toolSession?.tools.map { $0.toAnthropicToolObject() } ?? []
+        var anthropicTools: [[String: Any]] = toolSession?.tools.map { $0.toAnthropicToolObject() } ?? []
+        if !anthropicTools.isEmpty {
+            var lastTool = anthropicTools[anthropicTools.count - 1]
+            lastTool["cache_control"] = ["type": "ephemeral"]
+            anthropicTools[anthropicTools.count - 1] = lastTool
+        }
 
         var fullAccumulated = ""
         var servedModel: String?
@@ -1171,16 +1289,22 @@ public final class AIAssistantService {
                 "stream": true,
                 "messages": formattedMessages
             ]
-            if let systemPrompt = systemPrompt {
-                bodyPayload["system"] = systemPrompt
+            if let systemPrompt = systemPrompt, !systemPrompt.isEmpty {
+                bodyPayload["system"] = [
+                    [
+                        "type": "text",
+                        "text": systemPrompt,
+                        "cache_control": ["type": "ephemeral"]
+                    ] as [String: Any]
+                ]
             }
             if !anthropicTools.isEmpty {
                 bodyPayload["tools"] = anthropicTools
             }
 
-            request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
+            request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
 
-            let streamOutcome = try await openHTTPStream(request, allow404: false, allow400BodyCapture: false)
+            let streamOutcome = try await openHTTPStream(request, allow404: false, capturedErrorStatuses: [])
             if streamOutcome.statusCode >= 400 {
                 throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
             }
@@ -1341,7 +1465,7 @@ public final class AIAssistantService {
     private func openHTTPStream(
         _ request: URLRequest,
         allow404: Bool = false,
-        allow400BodyCapture: Bool = false
+        capturedErrorStatuses: Set<Int> = []
     ) async throws -> HTTPStreamOutcome {
         var attempt = 0
         while true {
@@ -1352,9 +1476,9 @@ public final class AIAssistantService {
                     if allow404 && http.statusCode == 404 {
                         return HTTPStreamOutcome(statusCode: 404, lines: nil, errorBody: nil)
                     }
-                    if allow400BodyCapture && http.statusCode == 400 {
+                    if capturedErrorStatuses.contains(http.statusCode) {
                         let body = String(data: data.prefix(4_096), encoding: .utf8) ?? ""
-                        return HTTPStreamOutcome(statusCode: 400, lines: nil, errorBody: body)
+                        return HTTPStreamOutcome(statusCode: http.statusCode, lines: nil, errorBody: body)
                     }
                     guard AIRetryPolicy.shouldRetry(statusCode: http.statusCode, attempt: attempt) else {
                         throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
@@ -1388,14 +1512,14 @@ public final class AIAssistantService {
                 if allow404 && http.statusCode == 404 {
                     return HTTPStreamOutcome(statusCode: 404, lines: nil, errorBody: nil)
                 }
-                if allow400BodyCapture && http.statusCode == 400 {
+                if capturedErrorStatuses.contains(http.statusCode) {
                     var errorBytes = Data()
                     for try await b in bytes {
                         errorBytes.append(b)
                         if errorBytes.count >= 4_096 { break }
                     }
                     let body = String(data: errorBytes, encoding: .utf8) ?? ""
-                    return HTTPStreamOutcome(statusCode: 400, lines: nil, errorBody: body)
+                    return HTTPStreamOutcome(statusCode: http.statusCode, lines: nil, errorBody: body)
                 }
                 guard AIRetryPolicy.shouldRetry(statusCode: http.statusCode, attempt: attempt) else {
                     throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
@@ -1439,6 +1563,7 @@ public final class AIAssistantService {
         executable: AICLIExecutable,
         customCLIArguments: String?,
         customCLIArgumentsAreInferred: Bool,
+        discoveredContract: CLIDiscoveredContract? = nil,
         messages: [AIChatMessage],
         model: String?,
         targetLanguage: String,
@@ -1450,6 +1575,7 @@ public final class AIAssistantService {
         onChunk: (@Sendable (String) -> Void)?
     ) async throws -> String {
         let lastMsg = messages.last
+        let attachedFilePaths = Self.extractCLIAttachedFilePaths(from: lastMsg)
         // A CLI agent cannot receive image bytes on stdin, so attachments arrive
         // as text: file contents inline, images named rather than silently dropped.
         let inputText = lastMsg.map { AIAttachmentEncoder.expand($0, modelAcceptsImages: false).text } ?? ""
@@ -1474,7 +1600,8 @@ public final class AIAssistantService {
             executable: executable,
             cliPath: cliPath,
             customCLIArguments: customCLIArguments,
-            customCLIArgumentsAreInferred: customCLIArgumentsAreInferred
+            customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
+            discoveredContract: discoveredContract
         )
         let resolvedExecutable = Self.resolvedCLIExecutable(
             executable: executable,
@@ -1494,22 +1621,31 @@ public final class AIAssistantService {
                 cliPath: cliPath,
                 customCLIArguments: customCLIArguments,
                 customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
+                discoveredContract: discoveredContract,
                 promptText: text,
                 model: model,
                 additionalDirectories: skillDirectories,
                 permissionSettingsPath: Self.permissionSettingsPath(for: resolvedExecutable),
                 mcpConfigPath: mcpConfigPath,
+                attachedFilePaths: attachedFilePaths,
                 resumeSessionId: resuming
             )
         }
 
         func launch(_ args: [String]) async throws -> String {
-            let isOpenCodeFamily = Self.isOpenCodeFamily(cliPath: cliPath)
-            let isNDJSON = isOpenCodeFamily
-                || (hasCustomTemplate && (args.contains("json") || args.contains("--format")))
-            let decodeStreamEvents = hasCustomTemplate
-                ? args.contains("stream-json")
-                : sessionIDSource.reportsSessionIDInOutput
+            let isNDJSON: Bool
+            let decodeStreamEvents: Bool
+            if !hasCustomTemplate, let contract = discoveredContract {
+                isNDJSON = (contract.streamProtocol == .opencodeNDJSON)
+                decodeStreamEvents = (contract.streamProtocol == .claudeStreamJSON || contract.streamProtocol == .codexJSONLines)
+            } else {
+                let isOpenCodeFamily = Self.isOpenCodeFamily(cliPath: cliPath)
+                isNDJSON = isOpenCodeFamily
+                    || (hasCustomTemplate && (args.contains("json") || args.contains("--format")))
+                decodeStreamEvents = hasCustomTemplate
+                    ? args.contains("stream-json")
+                    : (sessionIDSource == .claudeStreamJSON || sessionIDSource == .codexJSONLines)
+            }
 
             // When a run hangs, the first question is always "what did we
             // actually pass?". Answering that from a diagnostics report beats
@@ -1636,11 +1772,39 @@ public final class AIAssistantService {
         return !customCLIArgumentsAreInferred
     }
 
+    nonisolated static func extractCLIAttachedFilePaths(from message: AIChatMessage?) -> [String] {
+        guard let message else { return [] }
+        var paths: [String] = []
+        var seen = Set<String>()
+        for attachment in message.attachments {
+            guard let raw = attachment.filePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { continue }
+            let expanded = (raw as NSString).expandingTildeInPath
+            if seen.insert(expanded).inserted {
+                paths.append(expanded)
+            }
+        }
+        let screenshotPrefix = "Window Screenshot File: "
+        for line in message.content.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix(screenshotPrefix) else { continue }
+            let rawPath = String(trimmed.dropFirst(screenshotPrefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawPath.isEmpty else { continue }
+            let expanded = (rawPath as NSString).expandingTildeInPath
+            if seen.insert(expanded).inserted {
+                paths.append(expanded)
+            }
+        }
+        return paths
+    }
+
     nonisolated static func cliSessionIDSource(
         executable: AICLIExecutable,
         cliPath: String,
         customCLIArguments: String?,
-        customCLIArgumentsAreInferred: Bool
+        customCLIArgumentsAreInferred: Bool,
+        discoveredContract: CLIDiscoveredContract? = nil
     ) -> SessionIDSource {
         guard !hasCustomCLITemplate(
             customCLIArguments,
@@ -1649,6 +1813,9 @@ public final class AIAssistantService {
             customCLIArgumentsAreInferred: customCLIArgumentsAreInferred
         ) else {
             return .none
+        }
+        if let contract = discoveredContract {
+            return contract.sessionIDSource
         }
         return resolvedCLIExecutable(
             executable: executable,
@@ -1679,11 +1846,13 @@ public final class AIAssistantService {
         cliPath: String,
         customCLIArguments: String? = nil,
         customCLIArgumentsAreInferred: Bool = false,
+        discoveredContract: CLIDiscoveredContract? = nil,
         promptText: String,
         model: String? = nil,
         additionalDirectories: [String] = [],
         permissionSettingsPath: String? = nil,
         mcpConfigPath: String? = nil,
+        attachedFilePaths: [String] = [],
         resumeSessionId: String? = nil
     ) -> [String] {
         var args: [String] = []
@@ -1712,9 +1881,60 @@ public final class AIAssistantService {
         // overriding that.
         let canRoutePermissions = !hasCustomTemplate
 
-        if resolvedExecutable == .custom || hasCustomTemplate {
-            let template = hasCustomTemplate ? trimmedCustomArgs! : "{prompt}"
-            args = parseArgumentsTemplate(template: template, prompt: promptText, model: trimmedModel)
+        if !hasCustomTemplate, let contract = discoveredContract {
+            let template = (resumeSessionId?.isEmpty == false ? contract.resumedTemplate : nil)
+                ?? contract.freshTemplate
+            args = parseArgumentsTemplate(
+                template: template,
+                prompt: promptText,
+                session: resumeSessionId,
+                model: trimmedModel
+            )
+
+            func insertionIndex() -> Int {
+                if let sub = contract.subcommand, args.first == sub {
+                    if args.count >= 2 && args[1] == "resume" {
+                        return min(3, args.count)
+                    }
+                    return 1
+                }
+                return 0
+            }
+
+            if let fileFlag = contract.fileAttachmentFlag, !attachedFilePaths.isEmpty {
+                for filePath in attachedFilePaths.reversed() where !args.contains(filePath) {
+                    args.insert(contentsOf: [fileFlag, filePath], at: insertionIndex())
+                }
+            }
+
+            if let mcpFlag = contract.mcpConfigFlag,
+               let mcpConfigPath,
+               !mcpConfigPath.isEmpty,
+               !args.contains(mcpFlag) {
+                args.insert(contentsOf: [mcpFlag, mcpConfigPath], at: insertionIndex())
+            }
+
+            if let mFlag = contract.modelFlag,
+               let trimmedModel,
+               !args.contains("--model"),
+               !args.contains("-m") {
+                args.insert(contentsOf: [mFlag, trimmedModel], at: insertionIndex())
+            }
+        } else if resolvedExecutable == .custom || hasCustomTemplate {
+            let template: String
+            if hasCustomTemplate {
+                template = trimmedCustomArgs!
+            } else if let inferred = trimmedCustomArgs, !inferred.isEmpty {
+                template = inferred
+            } else {
+                template = "{prompt}"
+            }
+            args = parseArgumentsTemplate(
+                template: template,
+                prompt: promptText,
+                session: resumeSessionId,
+                model: trimmedModel
+            )
         } else {
             args = resolvedExecutable.convention.arguments(prompt: promptText, session: resumeSessionId)
         }
@@ -1722,6 +1942,7 @@ public final class AIAssistantService {
         // Pass `--model` for known CLI conventions when a model is configured
         // and the caller did not already include a model flag.
         if !hasCustomTemplate,
+           discoveredContract == nil,
            resolvedExecutable != .custom,
            let trimmedModel,
            !args.contains("--model"),
@@ -1759,7 +1980,7 @@ public final class AIAssistantService {
         }
 
         let isOpenCodeFamily = Self.isOpenCodeFamily(cliPath: cliPath)
-        if isOpenCodeFamily {
+        if isOpenCodeFamily, discoveredContract == nil {
             if !hasCustomTemplate {
                 if args.first != "run" {
                     args = ["run", "--thinking", "--format", "json"] + args
@@ -1783,7 +2004,7 @@ public final class AIAssistantService {
             args.insert(contentsOf: ["--settings", permissionSettingsPath, "--permission-mode", "manual"], at: 0)
         }
 
-        if resolvedExecutable == .claude, canRoutePermissions, let mcpConfigPath {
+        if resolvedExecutable == .claude, canRoutePermissions, let mcpConfigPath, !args.contains("--mcp-config") {
             args.insert(contentsOf: ["--mcp-config", mcpConfigPath], at: 0)
         }
 
@@ -2308,6 +2529,9 @@ public final class AIAssistantService {
                         let lines = lineBuffer.extractLines()
 
                         for line in lines {
+                            if let sid = AICLIStreamDecoder.extractOpenCodeSessionID(from: line) {
+                                onSessionID?(sid)
+                            }
                             if let parsed = Self.parseNDJSONLine(line) {
                                 buffer.append(parsed)
                                 onChunk?(parsed)
@@ -2367,6 +2591,9 @@ public final class AIAssistantService {
                     } else if isNDJSON {
                         let leftover = lineBuffer.flushRemaining()
                         if !leftover.isEmpty {
+                            if let sid = AICLIStreamDecoder.extractOpenCodeSessionID(from: leftover) {
+                                onSessionID?(sid)
+                            }
                             if let parsed = Self.parseNDJSONLine(leftover) {
                                 buffer.append(parsed)
                                 onChunk?(parsed)

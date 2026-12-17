@@ -1,6 +1,8 @@
 // Sources/PurahCore/Services/CLIHarnessSettings.swift
 import Foundation
 
+public typealias CLIHarness = CLIHarnessSettings
+
 /// One CLI pill's harness: where its binary lives and how it is invoked.
 ///
 /// The old single `customCLIPath`/`customCLIArguments` pair was shared by all
@@ -10,17 +12,39 @@ public struct CLIHarnessSettings: Codable, Sendable, Equatable {
     public var path: String
     public var arguments: String
     public var argumentsAreInferred: Bool
+    public var discoveredContract: CLIDiscoveredContract?
 
-    public init(path: String = "", arguments: String = "", argumentsAreInferred: Bool = false) {
+    public init(
+        path: String = "",
+        arguments: String = "",
+        argumentsAreInferred: Bool = false,
+        discoveredContract: CLIDiscoveredContract? = nil
+    ) {
         self.path = path
         self.arguments = arguments
         self.argumentsAreInferred = argumentsAreInferred
+        self.discoveredContract = discoveredContract
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case path
+        case arguments
+        case argumentsAreInferred
+        case discoveredContract
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = try container.decodeIfPresent(String.self, forKey: .path) ?? ""
+        self.arguments = try container.decodeIfPresent(String.self, forKey: .arguments) ?? ""
+        self.argumentsAreInferred = try container.decodeIfPresent(Bool.self, forKey: .argumentsAreInferred) ?? false
+        self.discoveredContract = try container.decodeIfPresent(CLIDiscoveredContract.self, forKey: .discoveredContract)
     }
 
     public static let empty = CLIHarnessSettings()
 
     public var isEmpty: Bool {
-        path.isEmpty && arguments.isEmpty && !argumentsAreInferred
+        path.isEmpty && arguments.isEmpty && !argumentsAreInferred && discoveredContract == nil
     }
 }
 

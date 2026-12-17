@@ -77,10 +77,27 @@ public enum AIAttachmentEncoder {
                         )
                     }
                 } else {
-                    sections.append(
-                        "The image \(attachment.name) was attached, but the selected model cannot "
-                            + "accept images, so its contents were not sent."
-                    )
+                    let cachedOCR = attachment.textPreview?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fallbackOCR: String?
+                    if let cachedOCR, !cachedOCR.isEmpty {
+                        fallbackOCR = cachedOCR
+                    } else if let path = attachment.filePath {
+                        fallbackOCR = AmbientPerceptionService.recognizeTextFromFile(atPath: path)
+                    } else {
+                        fallbackOCR = nil
+                    }
+                    if let ocr = fallbackOCR, !ocr.isEmpty {
+                        let sanitized = ProcessLaunchSanitizer.argument(ocr)
+                        let clipped = sanitized.count > maxInlineChars
+                            ? String(sanitized.prefix(maxInlineChars)) + "\n… (truncated)"
+                            : sanitized
+                        sections.append("Image OCR (\(attachment.name)):\n\(clipped)")
+                    } else {
+                        sections.append(
+                            "The image \(attachment.name) was attached, but the selected model cannot "
+                                + "accept images, so its contents were not sent."
+                        )
+                    }
                 }
             case .file:
                 sections.append(

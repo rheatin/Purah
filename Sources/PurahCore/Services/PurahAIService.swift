@@ -89,10 +89,11 @@ public enum PurahAIService {
             provider: settings.provider,
             cliExecutable: settings.cli,
             model: settings.model ?? "",
-            baseURL: settings.endpoint
+            baseURL: settings.endpoint,
+            discoveredContract: settings.discoveredCLIContract
         )
         let isLocalAllowed = settings.provider == .appleIntelligence
-            || (settings.provider == .httpOllama && capabilities.isLocalPrivacySafe)
+            || ((settings.provider == .httpOllama || settings.provider == .httpOpenAI) && capabilities.isLocalPrivacySafe)
         if privacy == .localOnly, !isLocalAllowed {
             throw Failure.localModelRequired(provider: settings.provider)
         }
@@ -108,6 +109,8 @@ public enum PurahAIService {
             cliExecutable: settings.cli,
             customCLIPath: settings.customCLIPath,
             customCLIArguments: settings.customCLIArguments,
+            customCLIArgumentsAreInferred: settings.customCLIArgumentsAreInferred,
+            discoveredCLIContract: settings.discoveredCLIContract,
             apiKey: settings.apiKey,
             endpoint: settings.endpoint,
             model: settings.model,

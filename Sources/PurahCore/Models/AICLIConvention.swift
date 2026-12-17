@@ -1,16 +1,17 @@
 import Foundation
 
-public enum SessionIDSource: Sendable, Equatable {
+public enum SessionIDSource: String, Codable, Sendable, Equatable {
     case none
     case claudeStreamJSON
     case codexJSONLines
+    case opencodeJSONSession
     /// The host chooses the id before launch; the CLI does not report it.
     case callerSupplied
 
     /// Whether the CLI writes its session id to stdout for the host to decode.
     public var reportsSessionIDInOutput: Bool {
         switch self {
-        case .claudeStreamJSON, .codexJSONLines: return true
+        case .claudeStreamJSON, .codexJSONLines, .opencodeJSONSession: return true
         case .none, .callerSupplied: return false
         }
     }

@@ -138,7 +138,8 @@ public struct AIAssistantAvailability: Sendable, Equatable {
     ) -> AIAssistantAvailability {
         let hasEndpoint = !(endpoint ?? "").isEmpty
         let hasKey = !(secretStore.secret(forKey: secretKey) ?? "").isEmpty
-        guard hasEndpoint, hasKey else {
+        let isLoopback = provider == .httpOpenAI && AIProviderCapabilities.isLoopbackURL(endpoint)
+        guard hasEndpoint, (hasKey || isLoopback) else {
             return AIAssistantAvailability(provider: provider, state: .unavailable, detail: model)
         }
         return AIAssistantAvailability(provider: provider, state: .configuredUnverified, detail: model)
