@@ -55,6 +55,7 @@ struct TodoOverviewRow: View {
                 }
                 .buttonStyle(.tactile)
                 .help("todo.toggleDone".localized)
+                .accessibilityLabel("todo.toggleDone".localized)
 
                 VStack(alignment: .leading, spacing: 2) {
                     if isEditingTitle {
@@ -155,6 +156,7 @@ struct TodoOverviewRow: View {
                     }
                     .buttonStyle(.tactile)
                     .help("todo.delete".localized)
+                    .accessibilityLabel("todo.delete".localized)
                     .transition(.opacity)
                 }
             }
@@ -642,8 +644,8 @@ public struct TodoDrawerView: View {
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.tactile)
-                .help("todo.due.cancel".localized)
-                .accessibilityLabel("todo.due.cancel".localized)
+                .help("help.dismiss".localized)
+                .accessibilityLabel("help.dismiss".localized)
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 5)
@@ -833,8 +835,8 @@ public struct TodoDrawerView: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(.tactile)
-            .help("todo.due.cancel".localized)
-            .accessibilityLabel("todo.due.cancel".localized)
+            .help("help.dismiss".localized)
+            .accessibilityLabel("help.dismiss".localized)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4.5)

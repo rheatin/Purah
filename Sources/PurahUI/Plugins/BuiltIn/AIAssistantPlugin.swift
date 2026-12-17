@@ -134,16 +134,41 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                 showsCheckmark: false
             )))
         }
-        entries.append(.separator("provider-settings"))
-        entries.append(contentsOf: AIProviderKind.allCases.map { provider in
-            .item(PurahDropdownItem(
-                id: provider.rawValue,
-                title: provider.displayName,
-                systemImage: provider.systemIcon,
-                isSelected: state.selectedProvider == provider,
-                action: { state.selectedProvider = provider }
-            ))
-        })
+        entries.append(.separator("provider-http-profiles"))
+        for profile in state.httpProviderProfiles {
+            let targetProvider = profile.protocolKind.providerKind
+            let activeId = profile.protocolKind == .openAICompatible
+                ? state.activeOpenAIProfileId
+                : state.activeAnthropicProfileId
+            let isSelected = state.selectedProvider == targetProvider && activeId == profile.id
+            let isLoopback = AIProviderCapabilities.isLoopbackURL(profile.baseURL)
+            let icon = isLoopback ? "desktopcomputer" : targetProvider.systemIcon
+            entries.append(.item(PurahDropdownItem(
+                id: "http-profile-\(profile.id)",
+                title: "\(profile.name) · \(profile.model)",
+                systemImage: icon,
+                isSelected: isSelected,
+                action: {
+                    state.selectHTTPProfile(profile.id, for: profile.protocolKind)
+                    state.selectedProvider = targetProvider
+                }
+            )))
+        }
+        entries.append(.separator("provider-local-engines"))
+        entries.append(.item(PurahDropdownItem(
+            id: AIProviderKind.localCLI.rawValue,
+            title: AIProviderKind.localCLI.displayName,
+            systemImage: AIProviderKind.localCLI.systemIcon,
+            isSelected: state.selectedProvider == .localCLI,
+            action: { state.selectedProvider = .localCLI }
+        )))
+        entries.append(.item(PurahDropdownItem(
+            id: AIProviderKind.appleIntelligence.rawValue,
+            title: AIProviderKind.appleIntelligence.displayName,
+            systemImage: AIProviderKind.appleIntelligence.systemIcon,
+            isSelected: state.selectedProvider == .appleIntelligence,
+            action: { state.selectedProvider = .appleIntelligence }
+        )))
         return entries
     }
 
@@ -203,30 +228,29 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     }
 
     public func makeHeaderTrailingView(context: PurahPluginContext) -> AnyView? {
-        let isFavorite = state.activeSession?.isFavorite == true
+        let isWorkflow = AIRoleCapabilityPolicy.resolve(for: state.selectedRole).tier == .transform
         return AnyView(
             PurahHeaderGroup {
                 PurahHeaderButton(
-                    systemImage: "square.and.pencil",
-                    help: "help.newChat".localized,
+                    systemImage: "plus.bubble",
+                    help: isWorkflow ? "ai.header.resetWorkflow".localized : "ai.header.newTopic".localized,
                     tint: context.accentColor,
                     isEmphasized: true
                 ) {
-                    state.createNewSession()
+                    if isWorkflow {
+                        withAnimation(PurahMotionPolicy.surfaceSoft) {
+                            state.resetWorkflowBuffer()
+                        }
+                    } else {
+                        withAnimation(PurahMotionPolicy.surfaceSoft) {
+                            _ = state.startNewTopic()
+                        }
+                    }
                 }
 
                 PurahHeaderButton(
-                    systemImage: isFavorite ? "star.fill" : "star",
-                    help: "help.favoriteSession".localized,
-                    tint: context.palette.warningAccent,
-                    isActive: isFavorite
-                ) {
-                    state.toggleFavoriteSession(id: state.activeSessionId)
-                }
-
-                PurahHeaderButton(
-                    systemImage: "clock.arrow.circlepath",
-                    help: "help.chatHistory".localized,
+                    systemImage: "text.magnifyingglass",
+                    help: "ai.header.searchAndSaved".localized,
                     tint: context.accentColor,
                     isActive: state.isShowingHistoryPanel
                 ) {
@@ -265,23 +289,23 @@ public struct AIAssistantPlugin: PurahPodPlugin {
 
     // MARK: - Capability Provider & Layout
     public var supportedDrawerModes: Set<PurahDrawerMode> { [.composite, .stepped] }
-    public var supportedDropTypes: [UTType] { AIWorkbenchSplitDropDelegate.acceptedTypes }
+    public var supportedDropTypes: [UTType] { AISingleZoneDropDelegate.acceptedTypes }
 
     public func onDrop(providers: [NSItemProvider], context: PurahPluginContext) -> Bool {
-        // Rail drops have no 50/50 split: they always stage into a new session.
-        // The synchronous pasteboard path is preferred because the drag pasteboard is only valid
-        // inside the drop callback.
         let activateForDrop: () -> Void = {
             let firstChipId: String? = (self.isDecomposed(store: context.store) && self.subItemCount(store: context.store) > 0)
                 ? self.steppedItems(context: context).first?.id
                 : nil
             context.store.activateDrawerForHandoff(podId: self.manifest.id, itemId: firstChipId)
         }
-        if state.ingestDropFromDrag(target: .newSession) {
+        let dropTarget: AIDropZoneTarget = AIRoleCapabilityPolicy.resolve(for: state.selectedRole).tier == .transform
+            ? .newSession
+            : .timelineComposer
+        if state.ingestDropFromDrag(target: dropTarget) {
             activateForDrop()
             return true
         }
-        return state.handleDroppedProviders(providers) {
+        return state.handleDroppedProviders(providers, target: dropTarget) {
             activateForDrop()
         }
     }
@@ -479,6 +503,7 @@ public struct AIAssistantPluginSettingsView: View {
     @State private var autoInferTask: Task<Void, Never>? = nil
 
     @State private var memorySearchQuery: String = ""
+    @State private var selectedMemoryTypeFilter: PersonalMemoryType? = nil
     @State private var selectedMemoryCategoryFilter: PersonalMemoryCategory? = nil
     @State private var newMemoryCategory: PersonalMemoryCategory = .preference
     @State private var newMemoryContent: String = ""
@@ -487,6 +512,12 @@ public struct AIAssistantPluginSettingsView: View {
     @State private var didCopyMemoriesMarkdown: Bool = false
     @FocusState private var isMemorySearchFocused: Bool
     @FocusState private var isNewMemoryFieldFocused: Bool
+
+    @State private var isLocalSkillsExpanded: Bool = false
+    @State private var localSkillSearchQuery: String = ""
+    @State private var selectedSkillSourceFilter: AILocalSkillSource? = nil
+    @State private var skillDisplayLimit: Int = 15
+    @FocusState private var isLocalSkillSearchFocused: Bool
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
@@ -535,6 +566,8 @@ public struct AIAssistantPluginSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             // Card 1: AI Provider & Engine Configuration
             providerConfigurationCard
+
+            modelRoutingCard
 
             // Card 2: Rail Mode & Role Prompts Manager
             rolesAndPromptsCard
@@ -636,6 +669,15 @@ public struct AIAssistantPluginSettingsView: View {
     }
 
     // MARK: - Card 1: AI Provider & Engine Configuration
+    private var isHTTPModeSelected: Bool {
+        switch state.selectedProvider {
+        case .httpOpenAI, .httpAnthropic, .httpOllama:
+            return true
+        case .localCLI, .appleIntelligence:
+            return false
+        }
+    }
+
     @ViewBuilder
     private var providerConfigurationCard: some View {
         settingsSectionCard(
@@ -645,38 +687,56 @@ public struct AIAssistantPluginSettingsView: View {
             iconColor: palette.primaryAccent
         ) {
             VStack(alignment: .leading, spacing: 12) {
-                // 5-Tile Provider Bar
                 HStack(spacing: 6) {
-                    ForEach(AIProviderKind.allCases) { provider in
-                        let isSelected = state.selectedProvider == provider
-                        Button {
-                            withAnimation(PurahMotionPolicy.tabSwitch) {
-                                state.selectedProvider = provider
+                    primaryProviderModeButton(
+                        title: "ai.settings.mode.httpAPI".localized,
+                        icon: "network",
+                        isSelected: isHTTPModeSelected
+                    ) {
+                        withAnimation(PurahMotionPolicy.tabSwitch) {
+                            if !isHTTPModeSelected {
+                                state.selectedProvider = .httpOpenAI
                             }
-                        } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: provider.systemIcon)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
-
-                                Text(provider.shortTitle)
-                                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                                    .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.5 : 0.8)
-                            )
                         }
-                        .buttonStyle(.plain)
                     }
+
+                    primaryProviderModeButton(
+                        title: "ai.settings.mode.localCLI".localized,
+                        icon: "terminal.fill",
+                        isSelected: state.selectedProvider == .localCLI
+                    ) {
+                        withAnimation(PurahMotionPolicy.tabSwitch) {
+                            state.selectedProvider = .localCLI
+                        }
+                    }
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.tabSwitch) {
+                            state.selectedProvider = .appleIntelligence
+                        }
+                    } label: {
+                        let isSelected = state.selectedProvider == .appleIntelligence
+                        HStack(spacing: 5) {
+                            Image(systemName: "apple.intelligence")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(isSelected ? palette.secondaryAccent : tokens.hudSecondaryInk)
+                            Text("ai.settings.mode.appleIntelligence".localized)
+                                .font(tokens.bodyFont(size: 10, weight: .semibold))
+                                .foregroundColor(isSelected ? palette.secondaryAccent : tokens.hudPrimaryInk)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                                .fill(isSelected ? palette.secondaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                                .stroke(isSelected ? palette.secondaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.5 : 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 // Provider Detail Sub-Panel
@@ -687,63 +747,286 @@ public struct AIAssistantPluginSettingsView: View {
                 case .localCLI:
                     localCLIPanel
 
-                case .httpOpenAI:
-                    openAIPanel
-
-                case .httpAnthropic:
-                    anthropicPanel
-
-                case .httpOllama:
-                    ollamaPanel
+                case .httpOpenAI, .httpAnthropic, .httpOllama:
+                    unifiedHTTPProfilesPanel
                 }
-
-                providerCapabilityBadgesRow
             }
         }
     }
 
     @ViewBuilder
-    private var providerCapabilityBadgesRow: some View {
-        let caps = state.currentProviderCapabilities
+    private func primaryProviderModeButton(
+        title: String,
+        icon: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
+
+                Text(title)
+                    .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                    .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                    .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.5 : 0.8)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var modelRoutingCard: some View {
+        settingsSectionCard(
+            title: "ai.settings.routing.title".localized,
+            subtitle: "ai.settings.routing.subtitle".localized,
+            icon: "arrow.triangle.branch",
+            iconColor: palette.secondaryAccent
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                routingSlotRow(
+                    slot: .mainAssistant,
+                    title: "ai.settings.routing.slot.main".localized,
+                    subtitle: "ai.settings.routing.slot.mainDesc".localized
+                )
+
+                routingSlotRow(
+                    slot: .fastWorkflow,
+                    title: "ai.settings.routing.slot.fast".localized,
+                    subtitle: "ai.settings.routing.slot.fastDesc".localized
+                )
+
+                routingSlotRow(
+                    slot: .backgroundMemory,
+                    title: "ai.settings.routing.slot.memory".localized,
+                    subtitle: "ai.settings.routing.slot.memoryDesc".localized
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routingSlotRow(
+        slot: AIExecutionSlot,
+        title: String,
+        subtitle: String
+    ) -> some View {
+        let selection = state.routeSelection(for: slot)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        let badges: [(label: String, icon: String, enabled: Bool, accent: Color)] = [
-            ("ai.settings.capabilities.vision".localized, "eye.fill", caps.supportsVision, palette.primaryAccent),
-            ("ai.settings.capabilities.mcp".localized, "puzzlepiece.extension.fill", caps.supportsNativeMCP, palette.secondaryAccent),
-            ("ai.settings.capabilities.tools".localized, "wrench.and.screwdriver.fill", caps.supportsInAppToolLoop, palette.primaryAccent),
-            ("ai.settings.capabilities.memory".localized, "brain.head.profile", caps.supportsBackgroundMemoryExtraction, palette.secondaryAccent),
-            ("ai.settings.capabilities.local".localized, "lock.shield.fill", caps.isLocalPrivacySafe, tokens.successAccent)
-        ]
 
-        HStack(spacing: 6) {
-            Text("ai.settings.capabilities.title".localized)
-                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                .foregroundColor(tokens.hudSecondaryInk)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: slot.systemIcon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(palette.secondaryAccent)
+                    .frame(width: 16)
 
-            HStack(spacing: 5) {
-                ForEach(badges, id: \.label) { item in
-                    HStack(spacing: 3) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 8, weight: .semibold))
-                        Text(item.label)
-                            .font(tokens.monoFont(size: 8.5, weight: item.enabled ? .bold : .medium))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                    Text(subtitle)
+                        .font(tokens.bodyFont(size: 9))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+
+                if slot == .mainAssistant {
+                    Text(mainSlotSummaryLabel)
+                        .font(tokens.monoFont(size: 9, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.primaryAccent.opacity(0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(palette.primaryAccent.opacity(0.3), lineWidth: 0.7)
+                        )
+                } else {
+                    PurahDropdown(
+                        entries: slotDropdownEntries(for: slot, current: selection),
+                        presentation: .popover(),
+                        panelWidth: 250
+                    ) {
+                        HStack(spacing: 4) {
+                            Text(slotSelectionLabel(selection, for: slot))
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 7, weight: .semibold))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4.5)
+                        .background(tokens.hudPrimaryInk.opacity(0.06))
+                        .cornerRadius(controlRadius)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(palette.borderColor.opacity(0.3), lineWidth: 0.8)
+                        )
+                        .foregroundColor(tokens.hudPrimaryInk)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(item.enabled ? item.accent.opacity(0.14) : tokens.hudPrimaryInk.opacity(0.035))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .stroke(item.enabled ? item.accent.opacity(0.35) : tokens.cardBorder, lineWidth: 0.7)
-                    )
-                    .foregroundColor(item.enabled ? item.accent : tokens.hudSecondaryInk.opacity(0.45))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.settings.routing.selectHelp".localized)
+                    .accessibilityLabel(title)
                 }
             }
 
-            Spacer(minLength: 0)
+            if slot != .mainAssistant,
+               case .httpProfile(let profileId, let modelOverride) = selection {
+                HStack(spacing: 6) {
+                    Spacer().frame(width: 24)
+                    customInputCapsule {
+                        TextField(
+                            "ai.settings.routing.modelOverridePlaceholder".localized,
+                            text: Binding(
+                                get: { modelOverride ?? "" },
+                                set: { raw in
+                                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    state.setRouteSelection(
+                                        .httpProfile(profileId: profileId, modelOverride: trimmed.isEmpty ? nil : trimmed),
+                                        for: slot
+                                    )
+                                }
+                            )
+                        )
+                        .textFieldStyle(.plain)
+                        .font(tokens.monoFont(size: 10))
+                    }
+                }
+            }
         }
-        .padding(.top, 2)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.hudPrimaryInk.opacity(0.025))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: 0.7)
+        )
+    }
+
+    private var mainSlotSummaryLabel: String {
+        let snap = state.currentSettingsSnapshot
+        if let profileName = snap.profileName, !profileName.isEmpty {
+            if let model = snap.model, !model.isEmpty {
+                return "\(profileName) · \(model)"
+            }
+            return profileName
+        }
+        if snap.provider == .localCLI {
+            return "CLI · \(snap.cli.rawValue)"
+        }
+        return snap.provider.shortTitle
+    }
+
+    private func slotSelectionLabel(_ selection: AISlotRouteSelection, for slot: AIExecutionSlot) -> String {
+        switch selection {
+        case .followMain:
+            return slot == .backgroundMemory
+                ? "ai.settings.routing.autoMemory".localized
+                : "ai.settings.routing.followMain".localized
+        case .httpProfile(let profileId, let override):
+            let name = state.httpProviderProfiles.first(where: { $0.id == profileId })?.name ?? profileId
+            if let override, !override.isEmpty {
+                return "\(name) · \(override)"
+            }
+            return name
+        case .localCLI:
+            return "ai.settings.mode.localCLI".localized
+        case .appleIntelligence:
+            return "ai.settings.mode.appleIntelligence".localized
+        case .disabled:
+            return "ai.settings.routing.deterministicOnly".localized
+        }
+    }
+
+    private func slotDropdownEntries(
+        for slot: AIExecutionSlot,
+        current: AISlotRouteSelection
+    ) -> [PurahDropdownEntry] {
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "follow-main",
+                title: slot == .backgroundMemory
+                    ? "ai.settings.routing.autoMemory".localized
+                    : "ai.settings.routing.followMain".localized,
+                systemImage: "arrow.turn.down.right",
+                isSelected: current == .followMain,
+                action: { state.setRouteSelection(.followMain, for: slot) }
+            )),
+            .separator("slot-http-profiles")
+        ]
+
+        for profile in state.httpProviderProfiles {
+            let isSelected: Bool = {
+                if case .httpProfile(let id, _) = current { return id == profile.id }
+                return false
+            }()
+            let existingOverride: String? = {
+                if case .httpProfile(let id, let ov) = current, id == profile.id { return ov }
+                return nil
+            }()
+            let isLoopback = AIProviderCapabilities.isLoopbackURL(profile.baseURL)
+            entries.append(.item(PurahDropdownItem(
+                id: "slot-profile-\(profile.id)",
+                title: "\(profile.name) · \(profile.model)",
+                systemImage: isLoopback ? "desktopcomputer" : profile.protocolKind.providerKind.systemIcon,
+                isSelected: isSelected,
+                action: {
+                    state.setRouteSelection(
+                        .httpProfile(profileId: profile.id, modelOverride: existingOverride),
+                        for: slot
+                    )
+                }
+            )))
+        }
+
+        entries.append(.separator("slot-other"))
+        if slot == .fastWorkflow {
+            entries.append(.item(PurahDropdownItem(
+                id: "slot-local-cli",
+                title: "ai.settings.mode.localCLI".localized,
+                systemImage: "terminal.fill",
+                isSelected: current == .localCLI,
+                action: { state.setRouteSelection(.localCLI, for: slot) }
+            )))
+        }
+        entries.append(.item(PurahDropdownItem(
+            id: "slot-apple-intelligence",
+            title: "ai.settings.mode.appleIntelligence".localized,
+            systemImage: "apple.intelligence",
+            isSelected: current == .appleIntelligence,
+            action: { state.setRouteSelection(.appleIntelligence, for: slot) }
+        )))
+        if slot == .backgroundMemory {
+            entries.append(.item(PurahDropdownItem(
+                id: "slot-disabled",
+                title: "ai.settings.routing.deterministicOnly".localized,
+                systemImage: "checklist",
+                isSelected: current == .disabled,
+                action: { state.setRouteSelection(.disabled, for: slot) }
+            )))
+        }
+        return entries
     }
 
     // MARK: - Apple Intelligence Panel
@@ -968,42 +1251,39 @@ public struct AIAssistantPluginSettingsView: View {
                             .font(.system(size: 11))
                     }
 
-                    if isCustomCLI {
-                        // A custom CLI's flags are the one thing the user cannot
-                        // guess and the binary will not tell them twice. Reading
-                        // `--help` answers it from the binary itself.
-                        Button {
-                            inferTemplatesFromHelp()
-                        } label: {
-                            HStack(spacing: 4) {
-                                if isInferringTemplates {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .scaleEffect(0.7)
-                                        .frame(width: 9, height: 9)
-                                } else {
-                                    Image(systemName: "wand.and.stars")
-                                        .font(.system(size: 9))
-                                }
-                                Text((isInferringTemplates ? "ai.inferTemplate.running" : "ai.inferTemplate").localized)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .lineLimit(1)
-                                    .fixedSize()
+                    Button {
+                        inferTemplatesFromHelp()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isInferringTemplates {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.7)
+                                    .frame(width: 9, height: 9)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 9, weight: .semibold))
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.primaryAccent.opacity(0.10))
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
-                                    .stroke(palette.primaryAccent.opacity(0.45), lineWidth: 0.8)
-                            )
+                            Text((isInferringTemplates ? "ai.cli.probingHelp" : "ai.cli.probeHelp").localized)
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                                .fixedSize()
                         }
-                        .buttonStyle(.tactile)
-                        .disabled(isInferringTemplates)
-                        .help("help.inferTemplate".localized)
-                        .accessibilityLabel("ai.inferTemplate".localized)
-                    } else if state.hasCustomCLIHarnessOverride {
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(palette.primaryAccent.opacity(0.10))
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
+                                .stroke(palette.primaryAccent.opacity(0.45), lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.tactile)
+                    .disabled(isInferringTemplates)
+                    .help("ai.cli.probeHelpTooltip".localized)
+                    .accessibilityLabel("ai.cli.probeHelp".localized)
+
+                    if !isCustomCLI && state.hasCustomCLIHarnessOverride {
                         Button {
                             state.resetCurrentCLIHarness()
                         } label: {
@@ -1030,49 +1310,39 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                 }
 
-                if isCustomCLI {
-                    if let notice = inferTemplateNotice {
-                        HStack(alignment: .top, spacing: 5) {
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 9))
-                            Text(notice)
-                                .font(.system(size: 9))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .padding(.leading, 118)
+                if let notice = inferTemplateNotice {
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 9))
+                        Text(notice)
+                            .font(.system(size: 9))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.leading, 118)
+                }
 
-                    if inferredTemplates.count > 1 {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("ai.inferTemplate.fromHelp".localized)
-                                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                                .foregroundColor(tokens.hudSecondaryInk)
-                            LazyVGrid(
-                                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
-                                spacing: 5
-                            ) {
-                                ForEach(inferredTemplates) { candidate in
-                                    inferredTemplatePill(candidate)
-                                }
+                if isCustomCLI, inferredTemplates.count > 1 {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("ai.inferTemplate.fromHelp".localized)
+                            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                        LazyVGrid(
+                            columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                            spacing: 5
+                        ) {
+                            ForEach(inferredTemplates) { candidate in
+                                inferredTemplatePill(candidate)
                             }
                         }
-                        .padding(.leading, 118)
                     }
+                    .padding(.leading, 118)
                 }
 
-                // 2x2 Quick-Fill Preset Chips Grid
-                VStack(spacing: 5) {
-                    HStack(spacing: 6) {
-                        cliPresetPill("-p {prompt}", label: "Claude (-p)")
-                        cliPresetPill("run {prompt}", label: "Runner (run)")
-                    }
-                    HStack(spacing: 6) {
-                        cliPresetPill("run --thinking --format json {prompt}", label: "JSON Stream")
-                        cliPresetPill("exec {prompt}", label: "Codex (exec)")
-                    }
+                if let contract = state.discoveredCLIContract, !contract.summaryBadges.isEmpty {
+                    cliDiscoveredContractRow(contract)
+                        .padding(.leading, 118)
                 }
-                .padding(.leading, 118)
             }
 
             // Optional CLI Model Override Row (passed via `--model`)
@@ -1125,39 +1395,76 @@ public struct AIAssistantPluginSettingsView: View {
         }
     }
 
-    // MARK: - HTTP Provider Panels
     @ViewBuilder
-    private var openAIPanel: some View {
-        httpProfilePanel(
-            protocolKind: .openAICompatible,
-            provider: .httpOpenAI,
-            urlPlaceholder: "https://api.openai.com/v1",
-            keyPlaceholder: "sk-..."
-        )
+    private func cliDiscoveredContractRow(_ contract: CLIDiscoveredContract) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("ai.cli.discoveredTitle".localized)
+                .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                .foregroundColor(tokens.hudSecondaryInk)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(contract.summaryBadges, id: \.self) { badgeId in
+                        let meta = cliCapabilityBadgeMeta(for: badgeId)
+                        HStack(spacing: 3) {
+                            Image(systemName: meta.icon)
+                                .font(.system(size: 8, weight: .semibold))
+                            Text(meta.label)
+                                .font(tokens.monoFont(size: 8.5, weight: .bold))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(meta.accent.opacity(0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(meta.accent.opacity(0.35), lineWidth: 0.7)
+                        )
+                        .foregroundColor(meta.accent)
+                    }
+                }
+            }
+        }
+    }
+
+    private func cliCapabilityBadgeMeta(for id: String) -> (icon: String, label: String, accent: Color) {
+        switch id {
+        case "json-stream":
+            return ("curlybraces", "ai.cli.cap.jsonStream".localized, palette.primaryAccent)
+        case "session":
+            return ("arrow.trianglehead.clockwise", "ai.cli.cap.sessionResume".localized, palette.secondaryAccent)
+        case "file":
+            return ("paperclip", "ai.cli.cap.fileAttach".localized, palette.primaryAccent)
+        case "model":
+            return ("cpu", "ai.cli.cap.modelFlag".localized, palette.secondaryAccent)
+        case "mcp":
+            return ("puzzlepiece.extension.fill", "ai.cli.cap.mcp".localized, palette.primaryAccent)
+        case "acp":
+            return ("bolt.horizontal.circle", "ai.cli.cap.acp".localized, tokens.successAccent)
+        default:
+            return ("checkmark.circle", id, palette.primaryAccent)
+        }
     }
 
     @ViewBuilder
-    private var anthropicPanel: some View {
-        httpProfilePanel(
-            protocolKind: .anthropic,
-            provider: .httpAnthropic,
-            urlPlaceholder: "https://api.anthropic.com/v1",
-            keyPlaceholder: "sk-ant-..."
-        )
-    }
-
-    @ViewBuilder
-    private func httpProfilePanel(
-        protocolKind: AIHTTPProviderProtocol,
-        provider: AIProviderKind,
-        urlPlaceholder: String,
-        keyPlaceholder: String
-    ) -> some View {
-        let matchingProfiles = state.profiles(for: protocolKind)
-        let activeProfile = state.activeHTTPProfile(for: protocolKind)
+    private var unifiedHTTPProfilesPanel: some View {
+        let activeProtocol: AIHTTPProviderProtocol = state.selectedProvider == .httpAnthropic
+            ? .anthropic
+            : .openAICompatible
+        let activeProfile = state.activeHTTPProfile(for: activeProtocol)
+        let isLoopback = AIProviderCapabilities.isLoopbackURL(activeProfile.baseURL)
+        let urlPlaceholder = activeProtocol == .anthropic
+            ? "https://api.anthropic.com/v1"
+            : "https://api.openai.com/v1"
+        let keyPlaceholder = activeProtocol == .anthropic
+            ? "sk-ant-..."
+            : (isLoopback ? "ai.settings.apiKeyOptionalLoopback".localized : "sk-...")
+        let canDeleteActive = state.profiles(for: activeProtocol).count > 1 && !activeProfile.isDefault
 
         VStack(alignment: .leading, spacing: 8) {
-            // Named Profile Switcher + Quick-Add Presets
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("ai.settings.profiles".localized)
@@ -1167,34 +1474,41 @@ public struct AIAssistantPluginSettingsView: View {
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 5) {
-                            ForEach(matchingProfiles) { profile in
-                                let isSelected = profile.id == activeProfile.id
+                            ForEach(state.httpProviderProfiles) { profile in
+                                let targetProvider = profile.protocolKind.providerKind
+                                let isSelected = state.selectedProvider == targetProvider && profile.id == activeProfile.id
+                                let profileLoopback = AIProviderCapabilities.isLoopbackURL(profile.baseURL)
                                 Button {
                                     withAnimation(PurahMotionPolicy.tabSwitch) {
-                                        state.selectHTTPProfile(profile.id, for: protocolKind)
+                                        state.selectHTTPProfile(profile.id, for: profile.protocolKind)
+                                        state.selectedProvider = targetProvider
                                     }
                                 } label: {
-                                    Text(profile.name)
-                                        .font(.system(size: 9.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .fill(isSelected ? palette.primaryAccent.opacity(0.16) : tokens.hudPrimaryInk.opacity(0.04))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                                .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.25), lineWidth: isSelected ? 1.1 : 0.7)
-                                        )
-                                        .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
+                                    HStack(spacing: 4) {
+                                        Image(systemName: profileLoopback ? "desktopcomputer" : targetProvider.systemIcon)
+                                            .font(.system(size: 8, weight: .semibold))
+                                        Text(profile.name)
+                                            .font(.system(size: 9.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .fill(isSelected ? palette.primaryAccent.opacity(0.16) : tokens.hudPrimaryInk.opacity(0.04))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.25), lineWidth: isSelected ? 1.1 : 0.7)
+                                    )
+                                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                     }
 
-                    if matchingProfiles.count > 1 && !activeProfile.isDefault {
+                    if canDeleteActive {
                         Button {
                             state.deleteHTTPProfile(id: activeProfile.id)
                         } label: {
@@ -1211,28 +1525,31 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                 }
 
-                // Quick-add preset pills
                 HStack(spacing: 5) {
-                    if protocolKind == .openAICompatible {
-                        httpPresetAddButton(title: "+ OpenRouter") {
-                            state.addHTTPProfile(.openRouterPreset())
-                        }
-                        httpPresetAddButton(title: "+ DeepSeek") {
-                            state.addHTTPProfile(.deepSeekPreset())
-                        }
-                        httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
-                            state.addHTTPProfile(AIHTTPProviderProfile(
-                                name: "Custom OpenAI",
-                                protocolKind: .openAICompatible,
-                                baseURL: "https://api.openai.com/v1",
-                                model: "gpt-4o-mini",
-                                maxTokens: 4096
-                            ))
-                        }
-                    } else {
-                        httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
-                            state.addHTTPProfile(.customAnthropicPreset())
-                        }
+                    httpPresetAddButton(title: "ai.settings.preset.localOllama".localized) {
+                        state.addHTTPProfile(.localOllamaPreset())
+                        state.selectedProvider = .httpOpenAI
+                    }
+                    httpPresetAddButton(title: "+ OpenRouter") {
+                        state.addHTTPProfile(.openRouterPreset())
+                        state.selectedProvider = .httpOpenAI
+                    }
+                    httpPresetAddButton(title: "+ DeepSeek") {
+                        state.addHTTPProfile(.deepSeekPreset())
+                        state.selectedProvider = .httpOpenAI
+                    }
+                    httpPresetAddButton(title: "+ Anthropic") {
+                        state.addHTTPProfile(.customAnthropicPreset())
+                        state.selectedProvider = .httpAnthropic
+                    }
+                    httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
+                        state.addHTTPProfile(AIHTTPProviderProfile(
+                            name: "Custom OpenAI",
+                            protocolKind: .openAICompatible,
+                            baseURL: "https://api.openai.com/v1",
+                            model: "gpt-4o-mini"
+                        ))
+                        state.selectedProvider = .httpOpenAI
                     }
                     Spacer()
                 }
@@ -1307,56 +1624,8 @@ public struct AIAssistantPluginSettingsView: View {
                         state.updateHTTPProfile(updated)
                     }
                 ),
-                provider: provider
+                provider: activeProtocol.providerKind
             )
-
-            // Configurable Max Tokens Row
-            HStack(spacing: 8) {
-                Text("ai.settings.maxTokens".localized)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .frame(width: 90, alignment: .leading)
-
-                customInputCapsule {
-                    TextField("4096", text: Binding(
-                        get: { String(activeProfile.maxTokens) },
-                        set: { raw in
-                            let digits = raw.filter(\.isNumber)
-                            if let parsed = Int(digits), parsed >= 256 {
-                                var updated = activeProfile
-                                updated.maxTokens = min(parsed, 200_000)
-                                state.updateHTTPProfile(updated)
-                            }
-                        }
-                    ))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11, design: .monospaced))
-                }
-                .frame(width: 84)
-
-                HStack(spacing: 4) {
-                    ForEach([2048, 4096, 8192, 16384], id: \.self) { preset in
-                        let isChosen = activeProfile.maxTokens == preset
-                        Button {
-                            var updated = activeProfile
-                            updated.maxTokens = preset
-                            state.updateHTTPProfile(updated)
-                        } label: {
-                            Text("\(preset / 1024)K")
-                                .font(.system(size: 8.5, weight: isChosen ? .bold : .medium, design: .monospaced))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .fill(isChosen ? palette.primaryAccent.opacity(0.16) : tokens.hudPrimaryInk.opacity(0.04))
-                                )
-                                .foregroundColor(isChosen ? palette.primaryAccent : tokens.hudSecondaryInk)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                Spacer()
-            }
         }
     }
 
@@ -1407,67 +1676,6 @@ public struct AIAssistantPluginSettingsView: View {
         .padding(.leading, 98)
     }
 
-    @ViewBuilder
-    private var ollamaPanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("ai.settings.baseURL".localized)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .frame(width: 90, alignment: .leading)
-
-                customInputCapsule {
-                    TextField("http://localhost:11434", text: $state.ollamaBaseURL)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11))
-                }
-            }
-
-            modelSelectorRow(
-                title: "Model ID",
-                text: $state.ollamaModel,
-                provider: .httpOllama
-            )
-        }
-    }
-
-    // MARK: - CLI Preset Pill
-    @ViewBuilder
-    private func cliPresetPill(_ template: String, label: String) -> some View {
-        let isSelected = state.customCLIArguments == template
-        Button {
-            state.setCustomCLIArguments(template, inferred: false)
-            if state.selectedCLI != .custom {
-                state.selectedCLI = .custom
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(template)
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                Text(label)
-                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4.5)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .fill(isSelected ? palette.primaryAccent.opacity(0.12) : tokens.hudPrimaryInk.opacity(0.035))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .stroke(isSelected ? palette.primaryAccent.opacity(0.6) : palette.borderColor.opacity(0.2), lineWidth: 0.8)
-            )
-            .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudPrimaryInk)
-        }
-        .buttonStyle(.plain)
-        .help(String(format: "help.quickFillTemplate".localized, template))
-        .accessibilityLabel(String(format: "help.quickFillTemplate".localized, template))
-    }
-
     // MARK: - Inferred Template Probe
 
     /// A template that came out of `<custom CLI> --help`. The help line it came
@@ -1501,10 +1709,6 @@ public struct AIAssistantPluginSettingsView: View {
         .accessibilityLabel(candidate.template)
     }
 
-    /// Asks the custom binary how it takes a prompt, and offers what it said.
-    ///
-    /// Nothing is applied automatically here: the button is a question, and the
-    /// user picks, because the probe can only read what the CLI documents.
     private func inferTemplatesFromHelp() {
         guard !isInferringTemplates else { return }
         inferredTemplates = []
@@ -1520,20 +1724,25 @@ public struct AIAssistantPluginSettingsView: View {
 
         isInferringTemplates = true
         Task {
-            let inference = await CLITemplateProbe.infer(for: path)
+            let result = await CLITemplateProbe.probeCapabilities(executablePath: path)
             isInferringTemplates = false
-            inferredTemplates = inference.candidates
-            if inference.didTimeOut {
+            inferredTemplates = result.inference.candidates
+            state.discoveredCLIContract = result.contract
+            if isCustomCLI {
+                let current = state.customCLIArguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (current.isEmpty || current == "{prompt}" || state.customCLIArgumentsAreInferred),
+                   let best = result.inference.candidates.first {
+                    state.setCustomCLIArguments(best.template, inferred: true, contract: result.contract)
+                }
+            }
+            if result.inference.didTimeOut {
                 inferTemplateNotice = "ai.inferTemplate.timeout".localized
-            } else if inference.candidates.count <= 1 {
+            } else if result.inference.candidates.count <= 1 && result.contract.summaryBadges.isEmpty {
                 inferTemplateNotice = "ai.inferTemplate.none".localized
             }
         }
     }
 
-    /// Picking a file *is* the answer to "how is this called?" — so the template
-    /// is filled in from the binary's name, and from its `--help` when the name
-    /// says nothing. A template the person typed is never replaced.
     private func scheduleTemplateInference() {
         autoInferTask?.cancel()
         let typed = state.customCLIPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1548,14 +1757,15 @@ public struct AIAssistantPluginSettingsView: View {
             let path = (typed as NSString).expandingTildeInPath
             guard FileManager.default.isExecutableFile(atPath: path) else { return }
 
-            let inference = await CLITemplateProbe.infer(for: path)
-            guard !Task.isCancelled, let best = inference.candidates.first else { return }
+            let result = await CLITemplateProbe.probeCapabilities(executablePath: path)
+            guard !Task.isCancelled, let best = result.inference.candidates.first else { return }
 
-            inferredTemplates = inference.candidates
+            inferredTemplates = result.inference.candidates
             inferTemplateNotice = nil
+            state.discoveredCLIContract = result.contract
             let current = state.customCLIArguments.trimmingCharacters(in: .whitespacesAndNewlines)
             if current.isEmpty || current == "{prompt}" || state.customCLIArgumentsAreInferred {
-                state.setCustomCLIArguments(best.template, inferred: true)
+                state.setCustomCLIArguments(best.template, inferred: true, contract: result.contract)
                 inferTemplateNotice = String(format: "ai.inferTemplate.detected".localized, best.template)
             }
         }
@@ -1669,18 +1879,10 @@ public struct AIAssistantPluginSettingsView: View {
                 let isStacked = store.isInSharedMajorPod(podId: "ai")
 
                 if !isStacked && state.isDecomposed {
-                    // Max Visible Roles Slider
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("ai.settings.maxVisibleRoles".localized)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            Spacer()
-                            Text(String(format: "ai.settings.rolesCount".localized, state.maxRailRoles))
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(palette.primaryAccent)
-                        }
-
-                        Slider(
+                    VStack(alignment: .leading, spacing: 6) {
+                        PurahThemedSliderRow(
+                            title: "ai.settings.maxVisibleRoles".localized,
+                            subtitle: "ai.settings.maxVisibleRolesHint".localized,
                             value: Binding(
                                 get: { Double(state.maxRailRoles) },
                                 set: {
@@ -1693,14 +1895,10 @@ public struct AIAssistantPluginSettingsView: View {
                                     store.ensurePodFitsDecomposedChips(podId: "ai")
                                 }
                             ),
-                            in: 2.0...6.0,
-                            step: 1.0
+                            range: 2.0...6.0,
+                            step: 1.0,
+                            valueBadgeText: String(format: "ai.settings.rolesCount".localized, state.maxRailRoles)
                         )
-                        .accessibilityLabel("ai.settings.maxVisibleRoles".localized)
-
-                        Text("ai.settings.maxVisibleRolesHint".localized)
-                            .font(.system(size: 9.5))
-                            .foregroundColor(tokens.hudSecondaryInk)
 
                         let hiddenRoles = max(state.enabledRoles.count - state.maxRailRoles, 0)
                         if hiddenRoles > 0 {
@@ -1708,18 +1906,13 @@ public struct AIAssistantPluginSettingsView: View {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .font(.system(size: 9))
                                 Text(String(format: "ai.settings.hiddenRoles".localized, hiddenRoles))
-                                    .font(.system(size: 9.5, weight: .medium))
+                                    .font(tokens.bodyFont(size: 9.5, weight: .medium))
                             }
                             .foregroundColor(tokens.warningAccent)
                         }
                     }
-                    .padding(9)
-                    .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(CGFloat(tokens.geometry.cardRadius))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius))
-                            .stroke(palette.borderColor.opacity(0.15), lineWidth: 0.8)
-                    )
+                    .padding(10)
+                    .purahRecessedWell(cornerRadius: CGFloat(tokens.geometry.cardRadius))
                 }
 
                 // Header for AI Roles & System Prompts
@@ -1913,11 +2106,20 @@ public struct AIAssistantPluginSettingsView: View {
                             .frame(width: 90)
                         }
 
-                        Toggle("Transform", isOn: Binding(
-                            get: { role.isTransform },
-                            set: { var u = role; u.isTransform = $0; state.updateRole(u) }
-                        ))
-                        .font(.system(size: 9.5))
+                        HStack(spacing: 5) {
+                            Text("ai.settings.transformLabel".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                            PurahThemedToggle(
+                                isOn: Binding(
+                                    get: { role.isTransform },
+                                    set: { var u = role; u.isTransform = $0; state.updateRole(u) }
+                                ),
+                                accentColor: tokens.primaryAccent,
+                                accessibilityLabel: "ai.settings.transformLabel".localized,
+                                helpText: "ai.settings.transformHelp".localized
+                            )
+                        }
                     }
 
                     Text("ai.settings.systemPromptLabel".localized)
@@ -1973,8 +2175,17 @@ public struct AIAssistantPluginSettingsView: View {
                 }
                 .frame(width: 120)
 
-                Toggle("Transform", isOn: $newRoleIsTransform)
-                    .font(.system(size: 9.5))
+                HStack(spacing: 5) {
+                    Text("ai.settings.transformLabel".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    PurahThemedToggle(
+                        isOn: $newRoleIsTransform,
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: "ai.settings.transformLabel".localized,
+                        helpText: "ai.settings.transformHelp".localized
+                    )
+                }
             }
 
             Text("ai.settings.systemPromptLabel".localized)
@@ -2057,10 +2268,15 @@ public struct AIAssistantPluginSettingsView: View {
                                     .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
-                            Toggle("", isOn: $state.skillConfig.enableFileReadSkill)
-                                .toggleStyle(.switch)
-                                .labelsHidden()
-                                .purahRowAccessibility("ai.skills.builtin.fileRead.title".localized, detail: "ai.skills.builtin.fileRead.desc".localized)
+                            PurahThemedToggle(
+                                isOn: $state.skillConfig.enableFileReadSkill,
+                                accentColor: tokens.primaryAccent,
+                                accessibilityLabel: PurahA11y.rowLabel(
+                                    "ai.skills.builtin.fileRead.title".localized,
+                                    detail: "ai.skills.builtin.fileRead.desc".localized
+                                ),
+                                helpText: "ai.skills.builtin.fileRead.desc".localized
+                            )
                         }
                         .frame(maxWidth: .infinity)
 
@@ -2075,10 +2291,15 @@ public struct AIAssistantPluginSettingsView: View {
                                     .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
-                            Toggle("", isOn: $state.skillConfig.enableDirectoryListSkill)
-                                .toggleStyle(.switch)
-                                .labelsHidden()
-                                .purahRowAccessibility("ai.skills.builtin.dirList.title".localized, detail: "ai.skills.builtin.dirList.desc".localized)
+                            PurahThemedToggle(
+                                isOn: $state.skillConfig.enableDirectoryListSkill,
+                                accentColor: tokens.primaryAccent,
+                                accessibilityLabel: PurahA11y.rowLabel(
+                                    "ai.skills.builtin.dirList.title".localized,
+                                    detail: "ai.skills.builtin.dirList.desc".localized
+                                ),
+                                helpText: "ai.skills.builtin.dirList.desc".localized
+                            )
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -2412,132 +2633,370 @@ public struct AIAssistantPluginSettingsView: View {
     }
 
     // MARK: - Local Skills Sub-Section
+    private var filteredLocalSkills: [AILocalSkill] {
+        let rawQuery = localSkillSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedQuery = rawQuery.hasPrefix("/") ? String(rawQuery.dropFirst()) : rawQuery
+        return state.localSkills.filter { skill in
+            if let sourceFilter = selectedSkillSourceFilter, skill.source != sourceFilter {
+                return false
+            }
+            guard !normalizedQuery.isEmpty else { return true }
+            return skill.name.localizedCaseInsensitiveContains(normalizedQuery)
+                || skill.trigger.localizedCaseInsensitiveContains(normalizedQuery)
+                || skill.description.localizedCaseInsensitiveContains(normalizedQuery)
+        }
+    }
+
+    private var presentLocalSkillSources: [(source: AILocalSkillSource, count: Int)] {
+        var counts: [AILocalSkillSource: Int] = [:]
+        for skill in state.localSkills {
+            counts[skill.source, default: 0] += 1
+        }
+        return AILocalSkillSource.allCases.compactMap { source in
+            let count = counts[source, default: 0]
+            guard count > 0 || selectedSkillSourceFilter == source else { return nil }
+            return (source: source, count: count)
+        }
+    }
+
     @ViewBuilder
     private var localSkillsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Header with title, subtitle & master toggle
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 6) {
-                        Text("ai.skills.local.title".localized)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundColor(tokens.hudPrimaryInk)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let totalCount = state.localSkills.count
+        let enabledCount = state.localSkills.filter(\.isEnabled).count
+        let toggleExpandHelp = (isLocalSkillsExpanded ? "ai.skills.local.collapseHelp" : "ai.skills.local.expandHelp").localized
 
-                        if state.skillConfig.enableLocalSkills {
-                            Text(String(format: "ai.skills.local.count".localized, state.localSkills.count))
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(palette.primaryAccent.opacity(0.14))
-                                .foregroundColor(palette.primaryAccent)
-                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Button {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        isLocalSkillsExpanded.toggle()
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: 7) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(palette.primaryAccent)
+                            .frame(width: 16)
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            HStack(spacing: 6) {
+                                Text("ai.skills.local.title".localized)
+                                    .font(tokens.displayFont(size: 11, weight: .bold))
+                                    .tracking(tokens.titleTracking)
+                                    .foregroundColor(tokens.hudPrimaryInk)
+
+                                Text(String(format: "ai.skills.local.summaryBadge".localized, enabledCount, totalCount))
+                                    .font(tokens.monoFont(size: 8.5, weight: .bold))
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(palette.primaryAccent.opacity(0.14))
+                                    .foregroundColor(palette.primaryAccent)
+                                    .cornerRadius(controlRadius)
+                            }
+
+                            Text("ai.skills.local.subtitle".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .lineLimit(1)
                         }
                     }
-
-                    Text("ai.skills.local.subtitle".localized)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(tokens.hudSecondaryInk)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(toggleExpandHelp)
+                .accessibilityLabel(toggleExpandHelp)
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                Toggle("", isOn: $state.skillConfig.enableLocalSkills)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .purahRowAccessibility("ai.skills.local.title".localized, detail: "ai.skills.local.subtitle".localized)
+                PurahThemedToggle(
+                    isOn: $state.skillConfig.enableLocalSkills,
+                    accentColor: tokens.primaryAccent,
+                    accessibilityLabel: PurahA11y.rowLabel(
+                        "ai.skills.local.title".localized,
+                        detail: "ai.skills.local.subtitle".localized
+                    ),
+                    helpText: "ai.skills.local.subtitle".localized
+                )
+
+                Button {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        isLocalSkillsExpanded.toggle()
+                    }
+                } label: {
+                    Image(systemName: isLocalSkillsExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 22, height: 22)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                }
+                .buttonStyle(.tactile)
+                .help(toggleExpandHelp)
+                .accessibilityLabel(toggleExpandHelp)
             }
 
-            if state.skillConfig.enableLocalSkills {
-                // Action row: Rescan Skills & Add Directory
-                HStack(spacing: 8) {
-                    Button {
-                        state.rescanLocalSkills()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text("ai.skills.local.rescan".localized)
-                                .font(.system(size: 9.5, weight: .medium))
+            if isLocalSkillsExpanded {
+                if state.skillConfig.enableLocalSkills {
+                    // Top toolbar: Search field + Rescan + Add Directory
+                    HStack(spacing: 6) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(tokens.hudSecondaryInk)
+
+                            TextField("ai.skills.local.searchPlaceholder".localized, text: $localSkillSearchQuery)
+                                .textFieldStyle(.plain)
+                                .font(tokens.bodyFont(size: 10, weight: .regular))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                                .focused($isLocalSkillSearchFocused)
+                                .onChange(of: localSkillSearchQuery) { _, _ in
+                                    skillDisplayLimit = 15
+                                }
+
+                            if !localSkillSearchQuery.isEmpty {
+                                Button {
+                                    localSkillSearchQuery = ""
+                                    skillDisplayLimit = 15
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                        .frame(width: 14, height: 14)
+                                        .background(Circle().fill(tokens.controlFill))
+                                }
+                                .buttonStyle(.plain)
+                                .help("help.clearSearch".localized)
+                                .accessibilityLabel("help.clearSearch".localized)
+                            }
                         }
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(tokens.hudPrimaryInk.opacity(0.06))
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    }
-                    .buttonStyle(.plain)
+                        .padding(.vertical, 4.5)
+                        .purahRecessedWell(cornerRadius: controlRadius, isFocused: isLocalSkillSearchFocused)
 
-                    Button {
-                        browseForSkillDirectory()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text("ai.skills.local.addDirectory".localized)
-                                .font(.system(size: 9.5, weight: .medium))
+                        Button {
+                            state.rescanLocalSkills()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text("ai.skills.local.rescan".localized)
+                                    .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(tokens.controlFill)
+                            .foregroundColor(tokens.hudPrimaryInk)
+                            .cornerRadius(controlRadius)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                            )
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(palette.primaryAccent.opacity(0.15))
-                        .foregroundColor(palette.primaryAccent)
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .buttonStyle(.tactile)
+                        .help("ai.skills.local.rescan".localized)
+                        .accessibilityLabel("ai.skills.local.rescan".localized)
+
+                        Button {
+                            browseForSkillDirectory()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "folder.badge.plus")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text("ai.skills.local.addDirectory".localized)
+                                    .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(palette.primaryAccent.opacity(0.15))
+                            .foregroundColor(palette.primaryAccent)
+                            .cornerRadius(controlRadius)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(palette.primaryAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                            )
+                        }
+                        .buttonStyle(.tactile)
+                        .help("ai.skills.local.addDirectory".localized)
+                        .accessibilityLabel("ai.skills.local.addDirectory".localized)
                     }
-                    .buttonStyle(.plain)
 
-                    Spacer()
-                }
+                    // Source Filter Pills
+                    if !state.localSkills.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                localSkillSourceFilterPill(
+                                    title: String(format: "ai.skills.local.sourceAll".localized, totalCount),
+                                    isSelected: selectedSkillSourceFilter == nil
+                                ) {
+                                    withAnimation(PurahMotionPolicy.tabSwitch) {
+                                        selectedSkillSourceFilter = nil
+                                        skillDisplayLimit = 15
+                                    }
+                                }
 
-                // Custom Directories if any
-                if !state.skillConfig.customSkillDirectories.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("ai.skills.local.customDirectories".localized)
-                            .font(.system(size: 9.5, weight: .semibold))
+                                ForEach(presentLocalSkillSources, id: \.source) { item in
+                                    localSkillSourceFilterPill(
+                                        title: "\(item.source.displayName) (\(item.count))",
+                                        isSelected: selectedSkillSourceFilter == item.source
+                                    ) {
+                                        withAnimation(PurahMotionPolicy.tabSwitch) {
+                                            selectedSkillSourceFilter = item.source
+                                            skillDisplayLimit = 15
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Custom Directories if any
+                    if !state.skillConfig.customSkillDirectories.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("ai.skills.local.customDirectories".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                .foregroundColor(tokens.hudSecondaryInk)
+
+                            ForEach(state.skillConfig.customSkillDirectories, id: \.self) { dir in
+                                customSkillDirectoryRow(path: dir)
+                            }
+                        }
+                        .padding(8)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+
+                    // Bounded Scroll List
+                    let filtered = filteredLocalSkills
+                    if state.localSkills.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bolt.slash")
+                                .font(.system(size: 11))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                            Text("ai.skills.local.noSkills".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                    } else if filtered.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                            Text("ai.skills.local.noMatchingSkills".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                    } else {
+                        let visibleSkills = Array(filtered.prefix(skillDisplayLimit))
+                        let remainingCount = max(filtered.count - visibleSkills.count, 0)
+
+                        PurahScrollableBody(indicators: .automatic) {
+                            VStack(spacing: 6) {
+                                ForEach(visibleSkills) { skill in
+                                    localSkillRowView(skill: skill)
+                                }
+
+                                if remainingCount > 0 {
+                                    Button {
+                                        withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                            skillDisplayLimit += 25
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "chevron.down")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                            Text(String(format: "ai.skills.local.showMore".localized, remainingCount))
+                                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .background(tokens.controlFill)
+                                        .foregroundColor(palette.primaryAccent)
+                                        .cornerRadius(controlRadius)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                                        )
+                                    }
+                                    .buttonStyle(.tactile)
+                                    .help(String(format: "ai.skills.local.showMore".localized, remainingCount))
+                                    .accessibilityLabel(String(format: "ai.skills.local.showMore".localized, remainingCount))
+                                }
+                            }
+                            .padding(6)
+                        }
+                        .frame(maxHeight: 220)
+                        .background(tokens.recessedWellFill)
+                        .cornerRadius(controlRadius)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 10))
                             .foregroundColor(tokens.hudSecondaryInk)
-
-                        ForEach(state.skillConfig.customSkillDirectories, id: \.self) { dir in
-                            customSkillDirectoryRow(path: dir)
-                        }
+                        Text("ai.skills.local.disabledNotice".localized)
+                            .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
                     }
                     .padding(8)
-                    .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                }
-
-                // Discovered Skills List
-                if state.localSkills.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bolt.slash")
-                            .font(.system(size: 11))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                        Text("ai.skills.local.noSkills".localized)
-                            .font(.system(size: 9.5))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                    }
-                    .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(tokens.hudPrimaryInk.opacity(0.025))
-                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(state.localSkills) { skill in
-                            localSkillRowView(skill: skill)
-                        }
-                    }
+                    .background(tokens.controlFill)
+                    .cornerRadius(controlRadius)
                 }
-            } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 10))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                    Text("ai.skills.local.disabledNotice".localized)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(tokens.hudPrimaryInk.opacity(0.02))
-                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
             }
         }
+    }
+
+    @ViewBuilder
+    private func localSkillSourceFilterPill(
+        title: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        Button(action: action) {
+            Text(title)
+                .font(tokens.monoFont(size: 8.5, weight: isSelected ? .bold : .medium))
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(isSelected ? palette.primaryAccent.opacity(0.16) : tokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(
+                            isSelected ? palette.primaryAccent.opacity(0.45) : tokens.cardBorder,
+                            lineWidth: tokens.geometry.borderWidth
+                        )
+                )
+                .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     @ViewBuilder
@@ -2719,18 +3178,19 @@ public struct AIAssistantPluginSettingsView: View {
 
                         Spacer()
 
-                        Toggle("", isOn: Binding(
-                            get: { state.contextPreferences.isEnabled(source) },
-                            set: { enabled in
-                                var prefs = state.contextPreferences
-                                prefs.setEnabled(enabled, for: source)
-                                state.contextPreferences = prefs
-                            }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .accessibilityLabel(source.displayName)
+                        PurahThemedToggle(
+                            isOn: Binding(
+                                get: { state.contextPreferences.isEnabled(source) },
+                                set: { enabled in
+                                    var prefs = state.contextPreferences
+                                    prefs.setEnabled(enabled, for: source)
+                                    state.contextPreferences = prefs
+                                }
+                            ),
+                            accentColor: tokens.primaryAccent,
+                            accessibilityLabel: source.displayName,
+                            helpText: source.displayName
+                        )
                     }
                 }
 
@@ -2756,18 +3216,19 @@ public struct AIAssistantPluginSettingsView: View {
 
                             Spacer()
 
-                            Toggle("", isOn: Binding(
-                                get: { state.contextPreferences.isPluginEnabled(entry.podId) },
-                                set: { enabled in
-                                    var prefs = state.contextPreferences
-                                    prefs.setPluginEnabled(enabled, for: entry.podId)
-                                    state.contextPreferences = prefs
-                                }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.mini)
-                            .accessibilityLabel(entry.displayName)
+                            PurahThemedToggle(
+                                isOn: Binding(
+                                    get: { state.contextPreferences.isPluginEnabled(entry.podId) },
+                                    set: { enabled in
+                                        var prefs = state.contextPreferences
+                                        prefs.setPluginEnabled(enabled, for: entry.podId)
+                                        state.contextPreferences = prefs
+                                    }
+                                ),
+                                accentColor: tokens.primaryAccent,
+                                accessibilityLabel: entry.displayName,
+                                helpText: entry.displayName
+                            )
                         }
                     }
                 }
@@ -2793,14 +3254,33 @@ public struct AIAssistantPluginSettingsView: View {
     private var filteredPersonalMemories: [PersonalMemoryItem] {
         let query = memorySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return state.personalMemories.filter { item in
-            if let filterCat = selectedMemoryCategoryFilter, item.category != filterCat {
+            if let filterType = selectedMemoryTypeFilter, item.memoryType != filterType {
+                return false
+            }
+            if selectedMemoryTypeFilter != .episodic,
+               let filterCat = selectedMemoryCategoryFilter,
+               item.category != filterCat {
                 return false
             }
             guard !query.isEmpty else { return true }
             if item.content.localizedCaseInsensitiveContains(query) {
                 return true
             }
+            if item.namespace.localizedCaseInsensitiveContains(query) {
+                return true
+            }
             return item.keywords.contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    private var filteredEpisodicDigests: [AISessionEpisodicDigest] {
+        guard selectedMemoryTypeFilter == .episodic else { return [] }
+        let query = memorySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return state.episodicDigests }
+        return state.episodicDigests.filter { digest in
+            digest.title.localizedCaseInsensitiveContains(query)
+                || digest.summary.localizedCaseInsensitiveContains(query)
+                || digest.keywords.contains { $0.localizedCaseInsensitiveContains(query) }
         }
     }
 
@@ -2889,23 +3369,69 @@ public struct AIAssistantPluginSettingsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         memoryFilterPill(
-                            title: "ai.settings.memory.filterAll".localized,
+                            title: "ai.settings.memory.typeFilter.all".localized,
                             icon: nil,
-                            isSelected: selectedMemoryCategoryFilter == nil
+                            isSelected: selectedMemoryTypeFilter == nil
                         ) {
                             withAnimation(PurahMotionPolicy.tabSwitch) {
-                                selectedMemoryCategoryFilter = nil
+                                selectedMemoryTypeFilter = nil
                             }
                         }
 
-                        ForEach(PersonalMemoryCategory.allCases) { category in
+                        memoryFilterPill(
+                            title: "ai.settings.memory.typeFilter.procedural".localized,
+                            icon: PersonalMemoryType.procedural.systemIcon,
+                            isSelected: selectedMemoryTypeFilter == .procedural
+                        ) {
+                            withAnimation(PurahMotionPolicy.tabSwitch) {
+                                selectedMemoryTypeFilter = .procedural
+                            }
+                        }
+
+                        memoryFilterPill(
+                            title: "ai.settings.memory.typeFilter.semantic".localized,
+                            icon: PersonalMemoryType.semantic.systemIcon,
+                            isSelected: selectedMemoryTypeFilter == .semantic
+                        ) {
+                            withAnimation(PurahMotionPolicy.tabSwitch) {
+                                selectedMemoryTypeFilter = .semantic
+                            }
+                        }
+
+                        memoryFilterPill(
+                            title: "ai.settings.memory.typeFilter.episodic".localized,
+                            icon: PersonalMemoryType.episodic.systemIcon,
+                            isSelected: selectedMemoryTypeFilter == .episodic
+                        ) {
+                            withAnimation(PurahMotionPolicy.tabSwitch) {
+                                selectedMemoryTypeFilter = .episodic
+                            }
+                        }
+                    }
+                }
+
+                if selectedMemoryTypeFilter != .episodic {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
                             memoryFilterPill(
-                                title: category.displayName,
-                                icon: category.systemIcon,
-                                isSelected: selectedMemoryCategoryFilter == category
+                                title: "ai.settings.memory.filterAll".localized,
+                                icon: nil,
+                                isSelected: selectedMemoryCategoryFilter == nil
                             ) {
                                 withAnimation(PurahMotionPolicy.tabSwitch) {
-                                    selectedMemoryCategoryFilter = category
+                                    selectedMemoryCategoryFilter = nil
+                                }
+                            }
+
+                            ForEach(PersonalMemoryCategory.allCases) { category in
+                                memoryFilterPill(
+                                    title: category.displayName,
+                                    icon: category.systemIcon,
+                                    isSelected: selectedMemoryCategoryFilter == category
+                                ) {
+                                    withAnimation(PurahMotionPolicy.tabSwitch) {
+                                        selectedMemoryCategoryFilter = category
+                                    }
                                 }
                             }
                         }
@@ -2997,7 +3523,8 @@ public struct AIAssistantPluginSettingsView: View {
                 }
 
                 let items = filteredPersonalMemories
-                if items.isEmpty {
+                let digests = filteredEpisodicDigests
+                if items.isEmpty && digests.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "tray")
                             .font(.system(size: 10.5))
@@ -3016,6 +3543,9 @@ public struct AIAssistantPluginSettingsView: View {
                     VStack(spacing: 6) {
                         ForEach(items) { item in
                             personalMemoryRow(item: item, controlRadius: controlRadius)
+                        }
+                        ForEach(digests) { digest in
+                            episodicDigestRow(digest: digest, controlRadius: controlRadius)
                         }
                     }
                 }
@@ -3118,16 +3648,15 @@ public struct AIAssistantPluginSettingsView: View {
     }
 
     @ViewBuilder
-    private func personalMemoryRow(item: PersonalMemoryItem, controlRadius: CGFloat) -> some View {
-        let isEditing = editingMemoryId == item.id
-        let dateText = formattedMemoryDate(item.updatedAt)
+    private func episodicDigestRow(digest: AISessionEpisodicDigest, controlRadius: CGFloat) -> some View {
+        let dateText = formattedMemoryDate(digest.updatedAt)
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 6) {
                 HStack(spacing: 3) {
-                    Image(systemName: item.category.systemIcon)
+                    Image(systemName: PersonalMemoryType.episodic.systemIcon)
                         .font(.system(size: 8, weight: .semibold))
-                    Text(item.category.displayName)
+                    Text(PersonalMemoryType.episodic.displayName)
                         .font(tokens.monoFont(size: 8, weight: .bold))
                 }
                 .foregroundColor(tokens.primaryAccent)
@@ -3137,6 +3666,104 @@ public struct AIAssistantPluginSettingsView: View {
                     RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                         .fill(tokens.primaryAccent.opacity(0.14))
                 )
+
+                Text(String(format: "ai.settings.memory.digestTurnsMeta".localized, digest.turnCount, dateText))
+                    .font(tokens.monoFont(size: 8.5, weight: .regular))
+                    .foregroundColor(tokens.hudSecondaryInk)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    state.deleteEpisodicDigest(id: digest.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9))
+                        .foregroundColor(tokens.dangerAccent.opacity(0.85))
+                        .frame(width: 20, height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.dangerAccent.opacity(0.10))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("ai.settings.memory.deleteDigestHelp".localized)
+                .accessibilityLabel("ai.settings.memory.deleteDigestHelp".localized)
+            }
+
+            Text(digest.title)
+                .font(tokens.bodyFont(size: 10, weight: .semibold))
+                .foregroundColor(tokens.hudPrimaryInk)
+
+            Text(digest.summary)
+                .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    @ViewBuilder
+    private func personalMemoryRow(item: PersonalMemoryItem, controlRadius: CGFloat) -> some View {
+        let isEditing = editingMemoryId == item.id
+        let dateText = formattedMemoryDate(item.updatedAt)
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
+                HStack(spacing: 3) {
+                    Image(systemName: item.memoryType.systemIcon)
+                        .font(.system(size: 8, weight: .semibold))
+                    Text(item.memoryType.displayName)
+                        .font(tokens.monoFont(size: 8, weight: .bold))
+                }
+                .foregroundColor(tokens.primaryAccent)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.primaryAccent.opacity(0.14))
+                )
+
+                HStack(spacing: 3) {
+                    Image(systemName: item.category.systemIcon)
+                        .font(.system(size: 7.5, weight: .medium))
+                    Text(item.category.displayName)
+                        .font(tokens.monoFont(size: 8, weight: .semibold))
+                }
+                .foregroundColor(tokens.hudSecondaryInk)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                )
+
+                if item.namespace != PersonalMemoryNamespace.global {
+                    Text(item.namespace)
+                        .font(tokens.monoFont(size: 8, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.primaryAccent.opacity(0.08))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.primaryAccent.opacity(0.24), lineWidth: tokens.geometry.borderWidth)
+                        )
+                }
 
                 Text(String(format: "ai.settings.memory.salienceMeta".localized, item.salience, dateText))
                     .font(tokens.monoFont(size: 8.5, weight: .regular))
@@ -3269,16 +3896,15 @@ public struct AIAssistantPluginSettingsView: View {
     @ViewBuilder
     private var sessionRetentionCard: some View {
         settingsSectionCard(
-            title: "Session History & Retention",
-            subtitle: "Manage chat persistence and automated data lifecycle",
+            title: "ai.settings.timeline.cardTitle".localized,
+            subtitle: "ai.settings.timeline.cardSubtitle".localized,
             icon: "clock.arrow.circlepath",
             iconColor: palette.primaryAccent
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                // Retention Period Row
                 VStack(alignment: .leading, spacing: 6) {
                     Text("ai.settings.retentionPeriod".localized)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(tokens.bodyFont(size: 10.5, weight: .semibold))
                         .foregroundColor(tokens.hudSecondaryInk)
 
                     let periods: [(PurahRetentionPeriod, String)] = [
@@ -3286,7 +3912,7 @@ public struct AIAssistantPluginSettingsView: View {
                         (.oneDay, "24h"),
                         (.sevenDays, "7d"),
                         (.thirtyDays, "30d"),
-                        (.never, "Forever")
+                        (.never, "ai.settings.retentionForever".localized)
                     ]
 
                     HStack(spacing: 6) {
@@ -3298,7 +3924,7 @@ public struct AIAssistantPluginSettingsView: View {
                                 }
                             } label: {
                                 Text(item.1)
-                                    .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
+                                    .font(tokens.bodyFont(size: 10, weight: isSelected ? .bold : .medium))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 5)
                                     .background(
@@ -3316,15 +3942,15 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                 }
 
-                // Stats & Clear Action Row
                 HStack {
-                    let starredCount = state.sessions.filter(\.isFavorite).count
+                    let turnCount = state.timelineTurnCount
+                    let starredCount = state.starredTimelineTurnCount
                     HStack(spacing: 5) {
                         Image(systemName: "bubble.left.and.bubble.right.fill")
                             .font(.system(size: 9))
                             .foregroundColor(palette.primaryAccent)
-                        Text(String(format: "ai.settings.sessionsSummary".localized, state.sessions.count, starredCount))
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                        Text(String(format: "ai.settings.timelineTurnsSummary".localized, turnCount, starredCount))
+                            .font(tokens.bodyFont(size: 10, weight: .medium))
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
@@ -3334,22 +3960,21 @@ public struct AIAssistantPluginSettingsView: View {
                     Spacer()
 
                     PurahClearButton(
-                        title: "Clear Unstarred",
+                        title: "ai.settings.clearUnstarredTurns".localized,
                         icon: "trash.fill",
                         isCompact: false,
-                        helpText: "Clear all unstarred AI sessions"
+                        helpText: "ai.settings.clearUnstarredTurnsHelp".localized
                     ) {
-                        state.clearUnstarredSessions()
+                        state.clearUnstarredTimelineTurns()
                     }
                 }
 
-                // Immunity Banner
                 HStack(alignment: .center, spacing: 6) {
                     Image(systemName: "star.fill")
                         .foregroundColor(tokens.warningAccent)
                         .font(.system(size: 10))
-                    Text("ai.settings.starredImmune".localized)
-                        .font(.system(size: 9.5))
+                    Text("ai.settings.starredTurnsImmune".localized)
+                        .font(tokens.bodyFont(size: 9.5))
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .padding(8)

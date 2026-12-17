@@ -6,7 +6,6 @@ import PurahCore
 public struct CalendarDrawerView: View {
     public let state: CalendarPluginState
     public let store: PurahWorkspaceStore
-    @State private var activeIndex: Int = 0
     @State private var agendaAnchorID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -120,8 +119,8 @@ public struct CalendarDrawerView: View {
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.tactile)
-                .help("calendar.editor.cancel".localized)
-                .accessibilityLabel("calendar.editor.cancel".localized)
+                .help("help.dismiss".localized)
+                .accessibilityLabel("help.dismiss".localized)
             }
 
             if calendars.isEmpty {
@@ -566,27 +565,29 @@ public struct CalendarDrawerView: View {
                 .buttonStyle(.tactile)
                 .fixedSize(horizontal: true, vertical: false)
 
-                Button {
-                    state.loadSampleEvents(into: store)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "calendar.badge.plus")
-                            .font(.system(size: 9))
-                        Text("calendar.loadSampleEvents".localized)
-                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                            .lineLimit(1)
+                if !state.isUsingRealCalendar || PermissionManager.shared.calendarStatus != .authorized {
+                    Button {
+                        state.loadSampleEvents(into: store)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "calendar.badge.plus")
+                                .font(.system(size: 9))
+                            Text("calendar.loadSampleEvents".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(podColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(podColor.opacity(0.12)))
+                        .overlay(
+                            Capsule()
+                                .stroke(podColor.opacity(0.35), lineWidth: 0.8)
+                        )
                     }
-                    .foregroundColor(podColor)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
-                    .background(Capsule().fill(podColor.opacity(0.12)))
-                    .overlay(
-                        Capsule()
-                            .stroke(podColor.opacity(0.35), lineWidth: 0.8)
-                    )
+                    .buttonStyle(.tactile)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .buttonStyle(.tactile)
-                .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -1516,7 +1517,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
     }
 
     public var body: some View {
-        let podColor = palette.podColor(for: "calendar")
+        let podColor = palette.podColor(for: "calendar", store: store)
         let batches = orderedBatches
         return PurahOverviewList(
             showsHeader: false,
@@ -1571,7 +1572,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
             },
             footerCaption: store.calendarScope.title,
             actionIcon: "arrow.up.forward.app",
-            actionTitle: "Apple Calendar",
+            actionTitle: "calendar.appleCalendar".localized,
             onAction: { launchAppleCalendar() },
             scrollAnchor: $overviewAnchorID
         )
@@ -1579,7 +1580,7 @@ public struct CalendarAgendaOverviewDrawerView: View {
             [
                 .item(PurahDropdownItem(
                     id: "calendar-configure",
-                    title: String(format: "contextMenu.configure".localized, "Calendar"),
+                    title: String(format: "contextMenu.configure".localized, "pod.calendar".localized),
                     systemImage: "gearshape",
                     showsCheckmark: false,
                     action: { store.openPluginSettings(id: "calendar") }

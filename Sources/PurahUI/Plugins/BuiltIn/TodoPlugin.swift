@@ -605,6 +605,8 @@ public struct TodoPluginSettingsView: View {
                             fillColor: tokens.primaryAccent.opacity(0.12),
                             borderColor: tokens.primaryAccent.opacity(0.35)
                         ))
+                        .help("todo.syncRemindersHelp".localized)
+                        .accessibilityLabel("todo.syncReminders".localized)
                     }
                 }
             }

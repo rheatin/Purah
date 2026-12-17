@@ -25,7 +25,8 @@ public struct QuickNotesPlugin: PurahPodPlugin {
     }
 
     public func railBarDescriptor(context: PurahPluginContext) -> PurahRailBarDescriptor {
-        .solid(color: context.accentColor, hasContent: !state.noteContent.text.isEmpty)
+        let activeText = state.currentDocument?.content ?? state.noteContent.text
+        return .solid(color: context.accentColor, hasContent: !activeText.isEmpty)
     }
 
     public func makeDrawerView(context: PurahPluginContext) -> AnyView {
@@ -264,17 +265,6 @@ struct NotesHeaderNoteMenu: View {
             action: { _ = state.createNote(tag: currentTagName) }
         )))
         return entries
-    }
-
-    @MainActor
-    private static func tagDotImage(hex: String) -> NSImage {
-        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
-            NSColor(Color.readableTagTint(hex: hex)).setFill()
-            NSBezierPath(ovalIn: rect.insetBy(dx: 3, dy: 3)).fill()
-            return true
-        }
-        image.isTemplate = false
-        return image
     }
 }
 
@@ -666,10 +656,10 @@ public struct NotesPluginSettingsView: View {
                 HStack {
                     Spacer()
                     PurahClearButton(
-                        title: "Clear Unstarred",
+                        title: "notes.settings.clearUnstarred".localized,
                         icon: "trash.fill",
                         isCompact: false,
-                        helpText: "Remove all unstarred notes"
+                        helpText: "notes.settings.clearUnstarredHelp".localized
                     ) {
                         state.clearNonFavoriteNotes()
                         store._quickNote = state.noteContent

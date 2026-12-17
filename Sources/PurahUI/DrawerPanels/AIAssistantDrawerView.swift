@@ -51,29 +51,45 @@ public struct AIAssistantDrawerView: View {
 
     public var body: some View {
         let isPinned = store.isItemPinned(id: "ai")
+        let role = state.selectedRole
+        let isTransform = AIRoleCapabilityPolicy.resolve(for: role).tier == .transform
         GeometryReader { geo in
             ZStack {
-                AIAssistantRoleWorkbenchView(
-                    role: state.selectedRole,
-                    state: state,
-                    store: store,
-                    showRoleSwitcher: true,
-                    isPinned: isPinned,
-                    cardHeight: geo.size.height,
-                    onTogglePin: {
-                        withAnimation(PurahMotionPolicy.pin) {
-                            store.togglePinItem(id: "ai")
+                if isTransform {
+                    AIAssistantRoleWorkbenchView(
+                        role: role,
+                        state: state,
+                        store: store,
+                        showRoleSwitcher: true,
+                        isPinned: isPinned,
+                        cardHeight: geo.size.height,
+                        onTogglePin: {
+                            withAnimation(PurahMotionPolicy.pin) {
+                                store.togglePinItem(id: "ai")
+                            }
                         }
-                    }
-                )
+                    )
+                } else {
+                    AIAssistantThreadView(
+                        role: role,
+                        state: state,
+                        store: store,
+                        cardHeight: geo.size.height
+                    )
+                }
 
                 if state.isShowingHistoryPanel {
-                    AISessionHistoryManagerView(state: state, store: store)
+                    AISearchAndSavedOverlayView(state: state, store: store)
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         .zIndex(20)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .onChange(of: store.activeDrawerPodId) { _, newPodId in
+                if newPodId != "ai", !isPinned, !state.isStreaming, state.selectedRole.isTransform {
+                    state.returnToAssistantTimeline()
+                }
+            }
         }
     }
 }
@@ -241,8 +257,8 @@ public struct AIAssistantSteppedDrawerView: View {
                                         .frame(width: 20, height: 20)
                                 }
                                 .buttonStyle(.plain)
-                                .help(roleInput.isEmpty ? "ai.stepped.pasteAndRun".localized : "Run")
-                                .accessibilityLabel(roleInput.isEmpty ? "ai.stepped.pasteAndRun".localized : "Run")
+                                .help(roleInput.isEmpty ? "ai.stepped.pasteAndRun".localized : "ai.stepped.run".localized)
+                                .accessibilityLabel(roleInput.isEmpty ? "ai.stepped.pasteAndRun".localized : "ai.stepped.run".localized)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -358,7 +374,7 @@ public struct AIAssistantSteppedDrawerView: View {
                     .onChange(of: isPreviewAvailable) { _, available in
                         if available { refreshPreview(isContentHovered) }
                     }
-                    .onDrop(of: AIWorkbenchSplitDropDelegate.acceptedTypes, isTargeted: $isSteppedDropTargeted) { _ in
+                    .onDrop(of: AISingleZoneDropDelegate.acceptedTypes, isTargeted: $isSteppedDropTargeted) { _ in
                         handleSteppedTurnFromDrag()
                     }
 
@@ -375,8 +391,8 @@ public struct AIAssistantSteppedDrawerView: View {
                                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                             }
                             .buttonStyle(.plain)
-                            .help("help.resetSession".localized)
-                            .accessibilityLabel("help.resetSession".localized)
+                            .help("ai.stepped.reset".localized)
+                            .accessibilityLabel("ai.stepped.reset".localized)
 
                             Button {
                                 ClipboardHoverPreviewController.shared.togglePin(
@@ -405,7 +421,7 @@ public struct AIAssistantSteppedDrawerView: View {
 
                         PurahDrawerHeaderTools(
                             onSettings: { context.store.openPluginSettings(id: "ai") },
-                            settingsHelp: "Open AI Settings",
+                            settingsHelp: "ai.stepped.openSettings".localized,
                             isPinned: isPinned,
                             tintColor: roleColor,
                             onTogglePin: { context.togglePin(subItemId) }
@@ -476,15 +492,37 @@ public struct AIAssistantSteppedDrawerView: View {
         rawSteppedStream = ""
         currentStreamTask?.cancel()
 
+        let rolePolicy = AIRoleCapabilityPolicy.resolve(for: role, action: nil)
+        let now = Date()
         let (skillEnriched, _) = AIAssistantService.enrichPromptWithLocalSkills(
             trimmed,
             skills: state.skillConfig,
             allowedPaths: nil
         )
-        let context = AIContextInjection.shouldAttach(role: role, action: nil)
-            ? state.workspaceContextSnapshot().promptBlock()
-            : ""
-        let enriched = context.isEmpty ? skillEnriched : context + "\n\n" + skillEnriched
+        var dynamicParts: [String] = []
+        if rolePolicy.allowsToolsAndActionDrafts {
+            dynamicParts.append(AIActionDraftParser.clockContextLine(now: now))
+        }
+        if state.isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+            let allowedNS = rolePolicy.allowedReadNamespaces(roleId: role.id)
+            let dynamicMem = state.memoryStore.dynamicRecallBlock(
+                query: trimmed,
+                roleId: role.id,
+                allowedNamespaces: allowedNS,
+                now: now
+            )
+            if !dynamicMem.isEmpty {
+                dynamicParts.append(dynamicMem)
+            }
+        }
+        if rolePolicy.attachesWorkspaceContext {
+            let context = state.workspaceContextSnapshot(now: now).promptBlock()
+            if !context.isEmpty {
+                dynamicParts.append(context)
+            }
+        }
+        dynamicParts.append(skillEnriched)
+        let enriched = dynamicParts.filter { !$0.isEmpty }.joined(separator: "\n\n")
 
         var systemPrompt = role.systemPrompt
         if role.id == "translate" {
@@ -504,6 +542,20 @@ public struct AIAssistantSteppedDrawerView: View {
                 """
             }
         }
+        if state.isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+            let coreBlock = state.memoryStore.staticCoreProfileBlock()
+            if !coreBlock.isEmpty {
+                systemPrompt = [systemPrompt, coreBlock]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n\n")
+            }
+        }
+        if rolePolicy.allowsToolsAndActionDrafts {
+            let declaredActions = state.pluginAIBridge.allDeclaredActions()
+            systemPrompt = [systemPrompt, AIActionDraftParser.staticInstructions(pluginActions: declaredActions)]
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n\n")
+        }
 
         let userMsg = AIChatMessage(
             role: .user,
@@ -518,6 +570,7 @@ public struct AIAssistantSteppedDrawerView: View {
             do {
                 _ = try await state.streamEphemeralTurn(
                     messages: [userMsg],
+                    role: role,
                     systemPromptOverride: systemPrompt,
                     onChunk: { chunk in
                         Task { @MainActor in
@@ -561,42 +614,29 @@ public struct AIAssistantSteppedDrawerView: View {
     }
 }
 
-// MARK: - AI Workbench Split Drop Delegate
-/// Single drop target for the whole AI card.
-///
-/// The 50/50 New Session / Follow-up split is resolved purely from the pointer location inside
-/// `performDrop`; overlays are decoration only (`.allowsHitTesting(false)`). Nested `.onDrop`
-/// targets inside the overlay used to compete with this one and cancelled each other out, which
-/// is why drops silently never landed.
-public struct AIWorkbenchSplitDropDelegate: DropDelegate {
+public struct AISingleZoneDropDelegate: DropDelegate {
     public static let acceptedTypes: [UTType] = [
         .fileURL, .url, .image, .png, .tiff, .pdf, .utf8PlainText, .plainText
     ]
 
     public let state: AIAssistantPluginState
-    public let cardHeight: CGFloat
-    public let hasExistingConversation: Bool
-    @Binding public var activeDropZone: AIDropZoneTarget?
-    /// Set once `performDrop` runs. AppKit still delivers a trailing `dropUpdated` after a
-    /// successful drop; without this guard it re-armed the hint overlay and left it stuck on
-    /// top of the freshly staged content.
+    public let target: AIDropZoneTarget
+    @Binding public var isDropTargeted: Bool
     @Binding public var dropSessionConcluded: Bool
-    public let onRoute: (AIDropZoneTarget) -> Void
+    public let onDropStaged: () -> Void
 
     public init(
         state: AIAssistantPluginState,
-        cardHeight: CGFloat,
-        hasExistingConversation: Bool,
-        activeDropZone: Binding<AIDropZoneTarget?>,
+        target: AIDropZoneTarget,
+        isDropTargeted: Binding<Bool>,
         dropSessionConcluded: Binding<Bool>,
-        onRoute: @escaping (AIDropZoneTarget) -> Void
+        onDropStaged: @escaping () -> Void
     ) {
         self.state = state
-        self.cardHeight = cardHeight
-        self.hasExistingConversation = hasExistingConversation
-        self._activeDropZone = activeDropZone
+        self.target = target
+        self._isDropTargeted = isDropTargeted
         self._dropSessionConcluded = dropSessionConcluded
-        self.onRoute = onRoute
+        self.onDropStaged = onDropStaged
     }
 
     public func validateDrop(info: DropInfo) -> Bool {
@@ -605,30 +645,21 @@ public struct AIWorkbenchSplitDropDelegate: DropDelegate {
 
     public func dropEntered(info: DropInfo) {
         dropSessionConcluded = false
-        updateTarget(for: info)
+        if !isDropTargeted {
+            isDropTargeted = true
+        }
     }
 
     public func dropUpdated(info: DropInfo) -> DropProposal? {
         guard !dropSessionConcluded else { return DropProposal(operation: .copy) }
-        updateTarget(for: info)
+        if !isDropTargeted {
+            isDropTargeted = true
+        }
         return DropProposal(operation: .copy)
     }
 
     public func dropExited(info: DropInfo) {
-        activeDropZone = nil
-    }
-
-    private func updateTarget(for info: DropInfo) {
-        let next = resolveTarget(at: info.location.y)
-        if activeDropZone != next {
-            activeDropZone = next
-        }
-    }
-
-    private func resolveTarget(at y: CGFloat) -> AIDropZoneTarget {
-        guard hasExistingConversation else { return .newSession }
-        let splitY = max(cardHeight, 1.0) * 0.5
-        return y < splitY ? .newSession : .followUp
+        isDropTargeted = false
     }
 
     private static var dragPasteboardHasPayload: Bool {
@@ -640,23 +671,19 @@ public struct AIWorkbenchSplitDropDelegate: DropDelegate {
     }
 
     public func performDrop(info: DropInfo) -> Bool {
-        let target = resolveTarget(at: info.location.y)
         dropSessionConcluded = true
-        activeDropZone = nil
+        isDropTargeted = false
 
-        // 1. Fast path: read the drag pasteboard synchronously so routing is decided before
-        //    AppKit tears the drag session down.
         if state.ingestDropFromDrag(target: target) {
-            onRoute(target)
+            onDropStaged()
             return true
         }
 
-        // 2. Provider fallback: async load for sources that only vend item providers.
         let accepted = state.handleDroppedProviders(
             info.itemProviders(for: Self.acceptedTypes),
             target: target
-        ) { [onRoute] in
-            onRoute(target)
+        ) { [onDropStaged] in
+            onDropStaged()
         }
         return accepted
     }
@@ -829,17 +856,14 @@ public struct AISlashSuggestionsPopupView: View {
     }
 }
 
-// MARK: - AI Session History Manager View
-public struct AISessionHistoryManagerView: View {
+public struct AISearchAndSavedOverlayView: View {
     @Bindable public var state: AIAssistantPluginState
     public let store: PurahWorkspaceStore
 
     @State private var searchQuery: String = ""
-    @State private var filterStarredOnly: Bool = false
-    @State private var renamingSessionId: String? = nil
-    @State private var renameDraft: String = ""
+    @State private var selectedTab: AISearchFilterTab = .all
     @State private var searchTapNonce: Int = 0
-    @FocusState private var isHistorySearchFocused: Bool
+    @FocusState private var isSearchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     private var effectiveSearchFocusTrigger: Int {
@@ -851,7 +875,7 @@ public struct AISessionHistoryManagerView: View {
         self.store = store
     }
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { tokens.isDark }
     private var ink: Color { tokens.hudPrimaryInk }
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
@@ -860,44 +884,34 @@ public struct AISessionHistoryManagerView: View {
         ThemeManager.shared.palette
     }
 
-    private var filteredSessions: [AIChatSession] {
-        var result = state.sessions
-        if filterStarredOnly {
-            result = result.filter(\.isFavorite)
-        }
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-            result = result.filter { session in
-                state.sessionMatchesSearchQuery(session, query: query)
-            }
-        }
-        return result
+    private var results: [AISearchLookupResult] {
+        state.searchAndSavedResults(query: searchQuery, filter: selectedTab)
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-        return VStack(spacing: 8) {
-            // Top Bar
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        return VStack(spacing: 7) {
             HStack(spacing: 6) {
-                // Search Field
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             searchTapNonce &+= 1
-                            isHistorySearchFocused = true
+                            isSearchFocused = true
                         }
-                    TextField("ai.history.searchPlaceholder".localized, text: $searchQuery)
+                    TextField("ai.search.placeholder".localized, text: $searchQuery)
                         .textFieldStyle(.plain)
                         .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                        .focused($isHistorySearchFocused)
+                        .focused($isSearchFocused)
                     if !searchQuery.isEmpty {
                         Button {
                             searchQuery = ""
                             searchTapNonce &+= 1
-                            isHistorySearchFocused = true
+                            isSearchFocused = true
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 9))
@@ -905,102 +919,101 @@ public struct AISessionHistoryManagerView: View {
                         }
                         .buttonStyle(.plain)
                         .help("help.clearSearch".localized)
+                        .accessibilityLabel("help.clearSearch".localized)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            searchTapNonce &+= 1
-                            isHistorySearchFocused = true
-                        }
-                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4.5)
                 .purahRecessedWell(
-                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
-                    isFocused: isHistorySearchFocused
+                    cornerRadius: controlRadius,
+                    isFocused: isSearchFocused
                 )
                 .purahAutoFocusTextField(trigger: effectiveSearchFocusTrigger, selectAll: false)
 
-                // Filter Pill [All | ★ Starred]
-                HStack(spacing: 2) {
+                if let active = state.activeSession, !active.messages.isEmpty {
                     Button {
-                        filterStarredOnly = false
+                        exportSession(active)
                     } label: {
-                        Text("ai.history.filterAll".localized)
-                            .font(.system(size: 9.5, weight: !filterStarredOnly ? .bold : .medium))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2.5)
-                            .background(!filterStarredOnly ? ink.opacity(0.14) : Color.clear)
-                            .foregroundColor(!filterStarredOnly ? ink : .secondary)
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                            )
                     }
                     .buttonStyle(.plain)
-
-                    Button {
-                        filterStarredOnly = true
-                    } label: {
-                        Text("ai.history.filterStarred".localized)
-                            .font(.system(size: 9.5, weight: filterStarredOnly ? .bold : .medium))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2.5)
-                            .background(filterStarredOnly ? tokens.warningAccent.opacity(0.24) : Color.clear)
-                            .foregroundColor(filterStarredOnly ? tokens.warningAccent : .secondary)
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    }
-                    .buttonStyle(.plain)
+                    .help("help.exportMarkdown".localized)
+                    .accessibilityLabel("help.exportMarkdown".localized)
                 }
-                .padding(2)
-                .background(ink.opacity(0.06))
-                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
 
-                // + New Button
                 Button {
-                    state.createNewSession()
-                    state.historySearchFocusNonce = 0
-                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                        state.isShowingHistoryPanel = false
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(ink)
-                        .padding(5)
-                        .background(ink.opacity(0.08))
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                }
-                .buttonStyle(.plain)
-                .help("ai.history.newChat".localized)
-                .accessibilityLabel("ai.history.newChat".localized)
-
-                // Done Button
-                Button {
-                    state.historySearchFocusNonce = 0
-                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                        state.isShowingHistoryPanel = false
-                    }
+                    closeOverlay()
                 } label: {
                     Text("ai.history.done".localized)
                         .font(tokens.bodyFont(size: 10, weight: .semibold))
                         .foregroundColor(palette.primaryAccent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(palette.primaryAccent.opacity(0.15))
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .padding(.horizontal, 7)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.primaryAccent.opacity(0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(palette.primaryAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                        )
                 }
                 .buttonStyle(.plain)
+                .help("ai.history.done".localized)
+                .accessibilityLabel("ai.history.done".localized)
             }
-            .padding(.horizontal, 4)
 
-            // Session List
-            PurahScrollableBody {
-                LazyVStack(spacing: 5) {
-                    ForEach(filteredSessions) { session in
-                        sessionRow(session)
+            PurahThemedSegmentedPicker(
+                options: AISearchFilterTab.allCases,
+                selection: $selectedTab,
+                titleForOption: { tab in
+                    switch tab {
+                    case .all: return "ai.search.tab.all".localized
+                    case .starred: return "ai.search.tab.starred".localized
+                    case .digests: return "ai.search.tab.digests".localized
+                    }
+                },
+                iconForOption: { tab in
+                    switch tab {
+                    case .all: return "clock"
+                    case .starred: return "star.fill"
+                    case .digests: return "text.book.closed"
                     }
                 }
-                .padding(.horizontal, 2)
+            )
+
+            if results.isEmpty {
+                VStack(spacing: 5) {
+                    Spacer(minLength: 0)
+                    Image(systemName: selectedTab == .starred ? "star" : "text.magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.55))
+                    Text("ai.search.empty".localized)
+                        .font(tokens.bodyFont(size: 10, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                PurahScrollableBody(indicators: .automatic) {
+                    LazyVStack(spacing: 5) {
+                        ForEach(results) { item in
+                            resultRow(item, radius: controlRadius)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
             }
         }
         .padding(8)
@@ -1014,8 +1027,9 @@ public struct AISessionHistoryManagerView: View {
             .shadow(color: tokens.ambientShadow, radius: 10, x: 0, y: 4)
         }
         .onAppear {
+            state.refreshMemorySnapshot()
             if state.historySearchFocusNonce != 0 {
-                isHistorySearchFocused = true
+                isSearchFocused = true
             }
         }
         .onDisappear {
@@ -1023,193 +1037,179 @@ public struct AISessionHistoryManagerView: View {
         }
         .onChange(of: state.historySearchFocusNonce) { _, newValue in
             if newValue != 0 {
-                isHistorySearchFocused = true
+                isSearchFocused = true
             }
+        }
+        .onExitCommand {
+            closeOverlay()
+        }
+    }
+
+    private func closeOverlay() {
+        state.historySearchFocusNonce = 0
+        withAnimation(PurahMotionPolicy.surfaceSoft) {
+            state.isShowingHistoryPanel = false
         }
     }
 
     @ViewBuilder
-    private func sessionRow(_ session: AIChatSession) -> some View {
-        let isSelected = session.id == state.activeSessionId
-        let isRenaming = renamingSessionId == session.id
+    private func resultRow(_ result: AISearchLookupResult, radius: CGFloat) -> some View {
+        switch result {
+        case .timelineMessage(let sessionId, _, let message):
+            let isUser = message.role == .user
+            let roleLabel = isUser ? "ai.search.roleUser".localized : (message.roleTitle ?? "ai.mode.assistant".localized)
+            let cleanSnippet = message.content
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        HStack(spacing: 6) {
-            if isRenaming {
-                TextField("ai.history.sessionTitlePlaceholder".localized, text: $renameDraft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 10.5, weight: .bold))
-                    .padding(4)
-                    .background(ink.opacity(0.1))
-                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    .onSubmit {
-                        commitRename(session.id)
-                    }
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: isUser ? "person.fill" : "sparkles")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(isUser ? tokens.primaryAccent : palette.secondaryAccent)
+                    .frame(width: 16, height: 16)
+                    .padding(.top, 1)
 
-                Button {
-                    commitRename(session.id)
-                } label: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundColor(tokens.successAccent)
-                }
-                .buttonStyle(.plain)
-                .help("help.confirmRename".localized)
-            } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        if session.isFavorite {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundColor(tokens.warningAccent)
-                        }
-                        Text(session.title)
-                            .font(tokens.displayFont(size: 11, weight: isSelected ? .bold : .medium))
+                    HStack(spacing: 5) {
+                        Text(roleLabel)
+                            .font(tokens.displayFont(size: 9.5, weight: .bold))
                             .tracking(tokens.titleTracking)
-                            .foregroundColor(isSelected ? palette.primaryAccent : ink)
+                            .foregroundColor(ink.opacity(0.90))
                             .lineLimit(1)
+
+                        Text(relativeTimeString(from: message.timestamp))
+                            .font(tokens.monoFont(size: 8, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk)
+
+                        Spacer(minLength: 0)
                     }
 
-                    Text(sessionSubtitle(session))
-                        .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    Text(cleanSnippet)
+                        .font(tokens.bodyFont(size: 10, weight: .regular))
+                        .foregroundColor(ink.opacity(0.80))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    state.switchSession(to: session.id)
-                    state.historySearchFocusNonce = 0
-                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                        state.isShowingHistoryPanel = false
-                    }
+                    state.requestScrollToMessage(message.id, inSession: sessionId)
+                    closeOverlay()
                 }
 
-                HStack(spacing: 4) {
-                    // Rename button
-                    Button {
-                        renamingSessionId = session.id
-                        renameDraft = session.title
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 9.5))
+                Button {
+                    state.toggleStarMessage(id: message.id, inSession: sessionId)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Image(systemName: message.isStarred ? "star.fill" : "star")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(message.isStarred ? tokens.warningAccent : tokens.hudSecondaryInk)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(message.isStarred ? tokens.warningAccent.opacity(0.14) : tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("ai.turn.starHelp".localized)
+                .accessibilityLabel("ai.turn.starHelp".localized)
+            }
+            .padding(6.5)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+            )
+
+        case .episodicDigest(let digest):
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "text.book.closed")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(palette.secondaryAccent)
+                    .frame(width: 16, height: 16)
+                    .padding(.top, 1)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(digest.title)
+                            .font(tokens.displayFont(size: 9.5, weight: .bold))
+                            .tracking(tokens.titleTracking)
+                            .foregroundColor(ink.opacity(0.92))
+                            .lineLimit(1)
+
+                        Text("ai.search.digestBadge".localized)
+                            .font(tokens.monoFont(size: 7.5, weight: .bold))
+                            .foregroundColor(palette.secondaryAccent)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(palette.secondaryAccent.opacity(0.14)))
+
+                        Spacer(minLength: 0)
+
+                        Text(relativeTimeString(from: digest.updatedAt))
+                            .font(tokens.monoFont(size: 8, weight: .medium))
                             .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 20, height: 20)
-                            .background(ink.opacity(0.04))
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
-                    .buttonStyle(.plain)
-                    .help("help.rename".localized)
-                    .accessibilityLabel("help.rename".localized)
 
-                    // Star button
-                    Button {
-                        state.toggleFavoriteSession(id: session.id)
-                    } label: {
-                        Image(systemName: session.isFavorite ? "star.fill" : "star")
-                            .font(.system(size: 9.5))
-                            .foregroundColor(session.isFavorite ? .yellow : .secondary)
-                            .frame(width: 20, height: 20)
-                            .background(ink.opacity(0.04))
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                    Text(digest.summary)
+                        .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    state.currentInputText = digest.summary
+                    if state.selectedRole.isTransform,
+                       state.rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+                        state.selectedRoleId = AIQuickActionType.ask.id
                     }
-                    .buttonStyle(.plain)
-                    .help("help.favorite".localized)
-                    .accessibilityLabel("help.favorite".localized)
-
-                    // Export button
-                    Button {
-                        exportSession(session)
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 9))
-                            .foregroundColor(ink.opacity(0.8))
-                            .frame(width: 20, height: 20)
-                            .background(ink.opacity(0.04))
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    }
-                    .buttonStyle(.plain)
-                    .help("help.exportMarkdown".localized)
-                    .accessibilityLabel("help.exportMarkdown".localized)
-
-                    // Delete button
-                    Button {
-                        state.deleteSession(id: session.id)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 9))
-                            .foregroundColor(tokens.dangerAccent.opacity(0.8))
-                            .frame(width: 20, height: 20)
-                            .background(ink.opacity(0.04))
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    }
-                    .buttonStyle(.plain)
-                    .help("help.delete".localized)
-                    .accessibilityLabel("help.delete".localized)
+                    state.focusRequestCounter &+= 1
+                    closeOverlay()
                 }
             }
+            .padding(6.5)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+            )
         }
-        .padding(6)
-        .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                .fill(isSelected ? palette.primaryAccent.opacity(0.12) : ink.opacity(0.03))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                .stroke(isSelected ? palette.primaryAccent.opacity(0.4) : Color.clear, lineWidth: 1)
-        )
-    }
-
-    private func commitRename(_ id: String) {
-        state.renameSession(id: id, newTitle: renameDraft)
-        renamingSessionId = nil
-        renameDraft = ""
     }
 
     private func exportSession(_ session: AIChatSession) {
         guard let url = PurahExportPathManager.exportMarkdown(
             state.exportSessionMarkdown(session: session),
             suggestedTitle: session.title,
-            fallbackName: "ChatSession"
+            fallbackName: "ChatTimeline"
         ) else { return }
 
-        store.onCapacityWarningToast?("Exported to \(url.lastPathComponent)")
+        store.onCapacityWarningToast?(String(format: "ai.search.exportedTo".localized, url.lastPathComponent))
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
     }
 
-    /// `<time> · <n> messages · <models>` — the models are the distinct ones
-    /// that actually answered in this session, newest first.
-    ///
-    /// Distinct rather than "the latest": a session is often a conversation
-    /// across more than one model, and naming only the most recent one would
-    /// misdescribe the rest of it. Long lists are elided so a session that
-    /// wandered through many models still fits on one line.
-    private func sessionSubtitle(_ session: AIChatSession) -> String {
-        var parts = [
-            relativeTimeString(from: session.updatedAt),
-            "\(session.effectiveMessageCount) \("ai.history.messagesSuffix".localized)"
-        ]
-        let models = session.answeredModels
-        if !models.isEmpty {
-            let shown = models.prefix(2).joined(separator: " · ")
-            parts.append(models.count > 2 ? "\(shown) +\(models.count - 2)" : shown)
-        }
-        return parts.joined(separator: " · ")
-    }
-
     private func relativeTimeString(from date: Date) -> String {
-        let seconds = Int(Date().timeIntervalSince(date))
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
         if seconds < 60 {
-            return "Just now"
+            return "ai.time.justNow".localized
         } else if seconds < 3600 {
-            return "\(seconds / 60)m ago"
+            return String(format: "ai.time.minutesAgo".localized, seconds / 60)
         } else if seconds < 86400 {
-            return "\(seconds / 3600)h ago"
+            return String(format: "ai.time.hoursAgo".localized, seconds / 3600)
         } else {
-            return "\(seconds / 86400)d ago"
+            return String(format: "ai.time.daysAgo".localized, seconds / 86400)
         }
     }
 }
+
+public typealias AISessionHistoryManagerView = AISearchAndSavedOverlayView
 
 // MARK: - Single Line Shimmer Skeleton View
 struct AIShimmerSingleLineView: View {

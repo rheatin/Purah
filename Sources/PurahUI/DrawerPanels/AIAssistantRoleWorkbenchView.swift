@@ -28,10 +28,8 @@ public struct AIAssistantRoleWorkbenchView: View {
     @State private var isRefineFocused: Bool = false
     @State private var refineBarHeight: CGFloat = 104
 
-    @State private var activeDropZone: AIDropZoneTarget? = nil
+    @State private var isDropTargeted: Bool = false
     @State private var dropSessionConcluded: Bool = false
-    @State private var isHoveringSaveNotes: Bool = false
-    @State private var isHoveringRetry: Bool = false
     @State private var isReasoningExpanded: Bool = false
     @State private var isToolTraceExpanded: Bool = false
     @State private var isHoveringToolTrace: Bool = false
@@ -89,11 +87,6 @@ public struct AIAssistantRoleWorkbenchView: View {
         tokens.warningAccent.opacity(isDark ? 0.20 : 0.16)
     }
 
-    /// Floating tooltip / popover surface.
-    private var floatingTooltipSurface: Color {
-        tokens.cardFill
-    }
-
     private var roleColor: Color {
         Color(hex: role.colorHex)
     }
@@ -107,11 +100,17 @@ public struct AIAssistantRoleWorkbenchView: View {
     }
 
     private var lastUserMsg: AIChatMessage? {
-        state.currentViewedUserMessage ?? state.latestUserMessage(for: role.id)
+        if rolePolicy.tier == .transform {
+            return state.currentViewedWorkflowUserMessage ?? state.latestUserMessage(for: role.id)
+        }
+        return state.currentViewedUserMessage ?? state.latestUserMessage(for: role.id)
     }
 
     private var lastAssistantMsg: AIChatMessage? {
-        state.currentViewedAssistantMessage ?? state.latestAssistantMessage(for: role.id)
+        if rolePolicy.tier == .transform {
+            return state.currentViewedWorkflowAssistantMessage ?? state.latestAssistantMessage(for: role.id)
+        }
+        return state.currentViewedAssistantMessage ?? state.latestAssistantMessage(for: role.id)
     }
 
     private var sourceText: String {
@@ -206,29 +205,23 @@ public struct AIAssistantRoleWorkbenchView: View {
         )
         .shadow(color: showRoleSwitcher ? .clear : tokens.contactShadow, radius: 14, x: 0, y: 5)
         .overlay {
-            // Decoration only: the single drop target lives on the card so the overlay can never
-            // steal the drag session or cancel the parent target.
-            if let zone = activeDropZone {
-                Group {
-                    if !latestResult.isEmpty || !sourceText.isEmpty {
-                        splitDropOverlayView(activeZone: zone)
-                    } else {
-                        dropOverlayView
-                    }
-                }
-                .allowsHitTesting(false)
+            if isDropTargeted {
+                dropOverlayView
+                    .allowsHitTesting(false)
             }
         }
         .onDrop(
-            of: AIWorkbenchSplitDropDelegate.acceptedTypes,
-            delegate: AIWorkbenchSplitDropDelegate(
+            of: AISingleZoneDropDelegate.acceptedTypes,
+            delegate: AISingleZoneDropDelegate(
                 state: state,
-                cardHeight: showRoleSwitcher ? cardHeight : max(cardHeight, 245.0),
-                hasExistingConversation: !latestResult.isEmpty || !sourceText.isEmpty,
-                activeDropZone: $activeDropZone,
+                target: .newSession,
+                isDropTargeted: $isDropTargeted,
                 dropSessionConcluded: $dropSessionConcluded,
-                onRoute: { target in
-                    routeDrop(to: target)
+                onDropStaged: {
+                    isDropTargeted = false
+                    state.isEditingSource = false
+                    state.isRefiningOutput = false
+                    sourceFocusRequest += 1
                 }
             )
         )
@@ -257,6 +250,10 @@ public struct AIAssistantRoleWorkbenchView: View {
                 withAnimation(PurahMotionPolicy.microLight) {
                     state.isRefiningOutput = false
                     state.isEditingSource = false
+                }
+            } else if rolePolicy.tier == .transform {
+                withAnimation(PurahMotionPolicy.tabSwitch) {
+                    state.returnToAssistantTimeline()
                 }
             }
         }
@@ -470,58 +467,6 @@ public struct AIAssistantRoleWorkbenchView: View {
             }
         }
         .allowsHitTesting(false)
-    }
-
-    // MARK: - Split 50/50 Dual-Zone Drop Overlay
-    /// Purely visual 50/50 hint. Routing is decided by `AIWorkbenchSplitDropDelegate` from the
-    /// pointer Y position, so this overlay never registers a drop target of its own.
-    @ViewBuilder
-    private func splitDropOverlayView(activeZone: AIDropZoneTarget) -> some View {
-        let isTopTargeted = activeZone == .newSession
-        let isBottomTargeted = activeZone == .followUp
-
-        VStack(spacing: 8) {
-            dropZoneBox(
-                isTargeted: isTopTargeted,
-                icon: "plus.bubble.fill",
-                titleKey: "ai.drop.newSessionZone"
-            )
-
-            dropZoneBox(
-                isTargeted: isBottomTargeted,
-                icon: "bubble.left.and.text.bubble.right.fill",
-                titleKey: "ai.drop.followUpZone"
-            )
-        }
-        .padding(6)
-        .background(tokens.surface1.opacity(tokens.isDark ? 0.72 : 0.82))
-        .cornerRadius(CGFloat(tokens.geometry.cardRadius))
-        .allowsHitTesting(false)
-    }
-
-    @ViewBuilder
-    private func dropZoneBox(isTargeted: Bool, icon: String, titleKey: String) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .fill(isTargeted ? roleColor.opacity(0.28) : floatingTooltipSurface)
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .strokeBorder(
-                    style: StrokeStyle(lineWidth: isTargeted ? 2.0 : 1.2, dash: [6, 4])
-                )
-                .foregroundColor(isTargeted ? roleColor : ink.opacity(0.35))
-
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(isTargeted ? roleColor : ink.opacity(0.85))
-                Text(titleKey.localized)
-                    .font(tokens.monoFont(size: 11, weight: .bold))
-                    .foregroundColor(ink)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func activeSkillCapsule(skill: AILocalSkill) -> some View {
@@ -844,9 +789,146 @@ public struct AIAssistantRoleWorkbenchView: View {
         return "\(details.joined(separator: " — "))\n\(toggleHint)"
     }
 
+    private var backToAssistantButton: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return Button {
+            withAnimation(PurahMotionPolicy.tabSwitch) {
+                state.returnToAssistantTimeline()
+            }
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 8, weight: .bold))
+                Text("ai.mode.assistant".localized)
+                    .font(tokens.displayFont(size: 9, weight: .semibold))
+                    .tracking(tokens.titleTracking)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6.5)
+            .frame(height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+            )
+            .foregroundColor(ink.opacity(0.88))
+        }
+        .buttonStyle(.tactile)
+        .help("ai.workflow.backToAssistantHelp".localized)
+        .accessibilityLabel("ai.workflow.backToAssistantHelp".localized)
+    }
+
+    @ViewBuilder
+    private func transformTargetControls(reRunOnChange: Bool) -> some View {
+        if role.id == "translate" || role.id == "polish" {
+            let currentLang = (role.id == "translate") ? state.translateTargetLanguage : state.polishTargetLanguage
+            InDrawerDropdown(
+                triggerHeight: 22,
+                panelWidth: 150,
+                options: AITargetLanguage.allCases.map { lang in
+                    InDrawerDropdownOption(
+                        id: lang.id,
+                        title: lang.displayName(for: role.id),
+                        systemIcon: nil,
+                        isSelected: currentLang == lang
+                    ) {
+                        if role.id == "translate" {
+                            state.translateTargetLanguage = lang
+                        } else {
+                            state.polishTargetLanguage = lang
+                        }
+                        if reRunOnChange, !sourceText.isEmpty {
+                            state.sendPrompt(sourceText, role: role, originalSelection: sourceText)
+                        }
+                    }
+                }
+            ) {
+                HStack(spacing: 2.5) {
+                    Text(currentLang.badgeLabel(sourceText: sourceText, roleId: role.id))
+                        .font(tokens.displayFont(size: 9, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 6, weight: .bold))
+                }
+                .padding(.horizontal, 5)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                        .fill(roleColor.opacity(0.15))
+                )
+                .foregroundColor(roleColor)
+            }
+        }
+
+        if role.id == "polish" {
+            InDrawerDropdown(
+                triggerHeight: 22,
+                panelWidth: 132,
+                options: AIPolishTone.allCases.map { tone in
+                    InDrawerDropdownOption(
+                        id: tone.rawValue,
+                        title: tone.title,
+                        systemIcon: nil,
+                        isSelected: state.selectedPolishTone == tone
+                    ) {
+                        state.selectedPolishTone = tone
+                        if reRunOnChange, !sourceText.isEmpty {
+                            state.sendPrompt(sourceText, role: role, originalSelection: sourceText)
+                        }
+                    }
+                }
+            ) {
+                HStack(spacing: 2.5) {
+                    Text(state.selectedPolishTone.title)
+                        .font(tokens.displayFont(size: 9, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 6, weight: .bold))
+                }
+                .padding(.horizontal, 5)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                        .fill(roleColor.opacity(0.15))
+                )
+                .foregroundColor(roleColor)
+            }
+        }
+    }
+
     // MARK: - Stage 1: Input Stage (When latestResult.isEmpty && !isRoleStreaming)
     private var stage1InputView: some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                backToAssistantButton
+
+                HStack(spacing: 3.5) {
+                    Image(systemName: role.systemIcon)
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text(role.title)
+                        .font(tokens.displayFont(size: 9, weight: .bold))
+                        .tracking(tokens.titleTracking)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 6.5)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                        .fill(roleColor.opacity(isDark ? 0.22 : 0.14))
+                )
+                .foregroundColor(roleColor)
+
+                transformTargetControls(reRunOnChange: false)
+
+                Spacer(minLength: 0)
+            }
+            .frame(height: 22)
+            .zIndex(100)
+
             if rolePolicy.attachesLightScreenContext {
                 ambientContextBar
             }
@@ -985,67 +1067,6 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
             }
             .zIndex(state.isSlashMenuVisible ? 100 : 1)
-
-            // 2. Bottom: Available Roles Bar
-            VStack(alignment: .leading, spacing: 5) {
-                Text("ai.stage1.availableRoles".localized)
-                    .font(tokens.bodyFont(size: 10, weight: .semibold))
-                    .foregroundColor(ink.opacity(0.55))
-                    .padding(.horizontal, 1)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        let hasInput = !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ForEach(state.enabledRoles) { r in
-                            let isSelected = state.selectedRoleId == r.id
-                            let pillColor = Color(hex: r.colorHex)
-                            Button {
-                                state.selectedRoleId = r.id
-                                if hasInput {
-                                    state.sendPrompt(state.currentInputText, role: r, originalSelection: state.currentInputText)
-                                }
-                            } label: {
-                                HStack(spacing: 3.5) {
-                                    Image(systemName: r.systemIcon)
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                    Text(r.title)
-                                        .font(tokens.displayFont(size: 10, weight: (hasInput || isSelected) ? .bold : .medium))
-                                        .tracking(tokens.titleTracking)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .fill(isSelected ? pillColor.opacity(0.30) : ink.opacity(0.08))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .stroke(isSelected ? pillColor : ink.opacity(0.12), lineWidth: 0.8)
-                                )
-                                .foregroundColor(isSelected ? pillColor : ink.opacity(0.85))
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        Button {
-                            store.openPluginSettings(id: "ai")
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(ink.opacity(0.65))
-                                .frame(width: 22, height: 22)
-                                .background(
-                                    Circle().fill(ink.opacity(0.08))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("ai.topbar.configureRoles".localized)
-                        .accessibilityLabel("ai.topbar.configureRoles".localized)
-                    }
-                    .padding(.horizontal, 1)
-                }
-            }
-            .frame(height: 38)
         }
     }
 
@@ -1171,49 +1192,6 @@ public struct AIAssistantRoleWorkbenchView: View {
         (isSlashMenuVisible && slashTarget == .followUp) ? 200 : 1
     }
 
-    private var rolePillLabel: some View {
-        HStack(spacing: 3) {
-            Image(systemName: role.systemIcon)
-                .font(.system(size: 8.5, weight: .semibold))
-            Text(role.title)
-                .font(tokens.displayFont(size: 9.5, weight: .bold))
-                .tracking(tokens.titleTracking)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 6, weight: .bold))
-        }
-        .padding(.horizontal, 6)
-        .frame(height: 22)
-        .background(
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                .fill(roleColor.opacity(0.18))
-        )
-        .foregroundColor(roleColor)
-    }
-
-    private var roleMenuOptions: [InDrawerDropdownOption] {
-        var options: [InDrawerDropdownOption] = state.enabledRoles.map { r in
-            InDrawerDropdownOption(
-                id: r.id,
-                title: r.title,
-                systemIcon: r.systemIcon,
-                isSelected: state.selectedRoleId == r.id
-            ) {
-                let textToRun = !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? sourceText : state.currentInputText
-                state.switchRoleInTopBar(to: r, sourceText: textToRun)
-            }
-        }
-        options.append(InDrawerDropdownOption(
-            id: "__configure",
-            title: "ai.topbar.configureRoles".localized,
-            systemIcon: "gearshape",
-            isSelected: false
-        ) {
-            store.openPluginSettings(id: "ai")
-        })
-        return options
-    }
-
-    // MARK: - Top 3-in-1 Status Bar
     @ViewBuilder
     private var topStatusBar: some View {
         if state.isEditingSource {
@@ -1310,10 +1288,6 @@ public struct AIAssistantRoleWorkbenchView: View {
                     accentColor: roleColor
                 )
                 .overlay(alignment: .topLeading) {
-                    // Rewriting the original prompt is where a skill is most
-                    // likely to be reached for, and `/` did nothing here at
-                    // all. It floats below the field so the card keeps its
-                    // height while the menu is open.
                     if state.isSlashMenuVisible,
                        state.slashTarget == .composer,
                        !state.filteredSlashCommands.isEmpty {
@@ -1336,48 +1310,6 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .zIndex(100)
                     }
                 }
-                // The role pills below this field are a later sibling, so their
-                // row painted over the menu's header strip while the rest of
-                // the panel — which hangs past the card — stayed visible.
-                .zIndex(state.isSlashMenuVisible ? 1 : 0)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(state.enabledRoles) { r in
-                            let isSelected = state.selectedRoleId == r.id
-                            let pillColor = Color(hex: r.colorHex)
-                            Button {
-                                state.selectedRoleId = r.id
-                                let text = state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if !text.isEmpty {
-                                    withAnimation(PurahMotionPolicy.microLight) {
-                                        state.isEditingSource = false
-                                    }
-                                    state.sendPrompt(text, role: r, originalSelection: text)
-                                }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: r.systemIcon)
-                                        .font(.system(size: 8))
-                                    Text(r.title)
-                                        .font(.system(size: 9, weight: isSelected ? .bold : .medium))
-                                }
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .fill(isSelected ? pillColor.opacity(0.25) : ink.opacity(0.08))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .stroke(isSelected ? pillColor.opacity(0.65) : Color.clear, lineWidth: 1.0)
-                                )
-                                .foregroundColor(isSelected ? pillColor : ink.opacity(0.70))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
             }
             .padding(6)
             .background(
@@ -1395,94 +1327,11 @@ public struct AIAssistantRoleWorkbenchView: View {
             }
             .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
         } else {
-            // Collapsed 3-in-1 Compact Status Bar (height: 22pt)
             HStack(spacing: 4) {
-                // Role Menu Pill ([🌐 Translate ▾])
-                InDrawerDropdown(
-                    triggerHeight: 22,
-                    panelWidth: 168,
-                    options: roleMenuOptions
-                ) {
-                    rolePillLabel
-                }
+                backToAssistantButton
 
-                // Language / Tone Menu Pill
-                if role.id == "translate" || role.id == "polish" {
-                    let currentLang = (role.id == "translate") ? state.translateTargetLanguage : state.polishTargetLanguage
-                    InDrawerDropdown(
-                        triggerHeight: 22,
-                        panelWidth: 150,
-                        options: AITargetLanguage.allCases.map { lang in
-                            InDrawerDropdownOption(
-                                id: lang.id,
-                                title: lang.displayName(for: role.id),
-                                systemIcon: nil,
-                                isSelected: currentLang == lang
-                            ) {
-                                if role.id == "translate" {
-                                    state.translateTargetLanguage = lang
-                                } else {
-                                    state.polishTargetLanguage = lang
-                                }
-                                if !sourceText.isEmpty {
-                                    state.sendPrompt(sourceText, role: role, originalSelection: sourceText)
-                                }
-                            }
-                        }
-                    ) {
-                        HStack(spacing: 2.5) {
-                            Text(currentLang.badgeLabel(sourceText: sourceText, roleId: role.id))
-                                .font(tokens.displayFont(size: 9, weight: .semibold))
-                                .tracking(tokens.titleTracking)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 6, weight: .bold))
-                        }
-                        .padding(.horizontal, 5)
-                        .frame(height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(roleColor.opacity(0.15))
-                        )
-                        .foregroundColor(roleColor)
-                    }
-                }
+                transformTargetControls(reRunOnChange: true)
 
-                if role.id == "polish" {
-                    InDrawerDropdown(
-                        triggerHeight: 22,
-                        panelWidth: 132,
-                        options: AIPolishTone.allCases.map { tone in
-                            InDrawerDropdownOption(
-                                id: tone.rawValue,
-                                title: tone.title,
-                                systemIcon: nil,
-                                isSelected: state.selectedPolishTone == tone
-                            ) {
-                                state.selectedPolishTone = tone
-                                if !sourceText.isEmpty {
-                                    state.sendPrompt(sourceText, role: role, originalSelection: sourceText)
-                                }
-                            }
-                        }
-                    ) {
-                        HStack(spacing: 2.5) {
-                            Text(state.selectedPolishTone.title)
-                                .font(tokens.displayFont(size: 9, weight: .semibold))
-                                .tracking(tokens.titleTracking)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 6, weight: .bold))
-                        }
-                        .padding(.horizontal, 5)
-                        .frame(height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(roleColor.opacity(0.15))
-                        )
-                        .foregroundColor(roleColor)
-                    }
-                }
-
-                // Inline Source Preview Pill (| Overall, TDL is... ✏️)
                 if !sourceText.isEmpty {
                     Button {
                         withAnimation(PurahMotionPolicy.surface) {
@@ -1519,47 +1368,37 @@ public struct AIAssistantRoleWorkbenchView: View {
 
                 Spacer(minLength: 2)
 
-                // Step Version Switcher (< 1/2 >)
-                if state.totalStepsCount > 1 {
+                if role.isTransform && (role.id == "polish" || role.id == "grammar") && !sourceText.isEmpty && !latestResult.isEmpty {
                     HStack(spacing: 2) {
                         Button {
-                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                state.stepHistory(by: -1)
-                            }
+                            isDiffMode = true
                         } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 7.5, weight: .bold))
-                                .foregroundColor(state.effectiveStepIndex > 0 ? ink.opacity(0.85) : ink.opacity(0.25))
-                                .frame(width: 14, height: 22)
+                            Text("ai.diff.toggleDiff".localized)
+                                .font(.system(size: 8.5, weight: isDiffMode ? .bold : .medium))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(isDiffMode ? roleColor.opacity(0.25) : Color.clear)
+                                .foregroundColor(isDiffMode ? roleColor : ink.opacity(0.6))
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.plain)
-                        .help("ai.previousStep".localized)
-                        .disabled(state.effectiveStepIndex <= 0)
-
-                        Text("\(state.effectiveStepIndex + 1)/\(state.totalStepsCount)")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(ink.opacity(0.75))
 
                         Button {
-                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                state.stepHistory(by: 1)
-                            }
+                            isDiffMode = false
                         } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 7.5, weight: .bold))
-                                .foregroundColor(state.effectiveStepIndex < state.totalStepsCount - 1 ? ink.opacity(0.85) : ink.opacity(0.25))
-                                .frame(width: 14, height: 22)
+                            Text("ai.diff.toggleMarkdown".localized)
+                                .font(.system(size: 8.5, weight: !isDiffMode ? .bold : .medium))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(!isDiffMode ? roleColor.opacity(0.25) : Color.clear)
+                                .foregroundColor(!isDiffMode ? roleColor : ink.opacity(0.6))
+                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         }
                         .buttonStyle(.plain)
-                        .help("ai.nextStep".localized)
-                        .disabled(state.effectiveStepIndex >= state.totalStepsCount - 1)
                     }
-                    .padding(.horizontal, 4)
-                    .frame(height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .fill(ink.opacity(0.06))
-                    )
+                    .padding(2)
+                    .background(ink.opacity(0.06))
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
 
                 // Secondary Copy Button: only needed when the primary bottom-left
@@ -1614,41 +1453,6 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
 
                 if role.isTransform && (role.id == "polish" || role.id == "grammar") && !sourceText.isEmpty {
-                    // Diff | Markdown toggle pill row
-                    HStack {
-                        Spacer()
-                        HStack(spacing: 2) {
-                            Button {
-                                isDiffMode = true
-                            } label: {
-                                Text("ai.diff.toggleDiff".localized)
-                                    .font(.system(size: 8.5, weight: isDiffMode ? .bold : .medium))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(isDiffMode ? roleColor.opacity(0.25) : Color.clear)
-                                    .foregroundColor(isDiffMode ? roleColor : ink.opacity(0.6))
-                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                isDiffMode = false
-                            } label: {
-                                Text("ai.diff.toggleMarkdown".localized)
-                                    .font(.system(size: 8.5, weight: !isDiffMode ? .bold : .medium))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(!isDiffMode ? roleColor.opacity(0.25) : Color.clear)
-                                    .foregroundColor(!isDiffMode ? roleColor : ink.opacity(0.6))
-                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(2)
-                        .background(ink.opacity(0.06))
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    }
-
                     if isDiffMode {
                         GeometryReader { outerGeo in
                             ScrollViewReader { proxy in
@@ -2426,7 +2230,39 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .buttonStyle(.plain)
                 }
 
-                // 2. Chain Next Role Menu Pill ([→ Process Next ▾])
+                if rolePolicy.tier == .transform && !latestResult.isEmpty {
+                    Button {
+                        withAnimation(PurahMotionPolicy.tabSwitch) {
+                            state.promoteWorkflowResultToAssistant(latestResult, roleTitle: role.title)
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("ai.workflow.continueInAssistant".localized)
+                                .font(tokens.displayFont(size: 9, weight: .semibold))
+                                .tracking(tokens.titleTracking)
+                        }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 7)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .fill(tokens.primaryAccent.opacity(isDark ? 0.20 : 0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.primaryAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+                        )
+                        .foregroundColor(tokens.primaryAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.workflow.continueInAssistantHelp".localized)
+                    .accessibilityLabel("ai.workflow.continueInAssistant".localized)
+                }
+
                 InDrawerDropdown(
                     expandsUpward: true,
                     triggerHeight: 24,
@@ -2470,38 +2306,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .frame(width: 24, height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(isHoveringSaveNotes ? ink.opacity(0.12) : ink.opacity(0.07))
+                                .fill(tokens.controlFill)
                         )
                 }
                 .buttonStyle(.plain)
-                .help("ai.saveToNotes".localized)
                 .frame(width: 24, height: 24)
-                .onHover { isHovering in
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        isHoveringSaveNotes = isHovering
-                    }
-                }
-                .overlay(alignment: .top) {
-                    if isHoveringSaveNotes {
-                        Text("ai.tooltip.saveNote".localized)
-                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                            .foregroundColor(ink)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                    .fill(floatingTooltipSurface)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                    .stroke(ink.opacity(0.18), lineWidth: 0.8)
-                            )
-                            .fixedSize()
-                            .offset(y: -26)
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
-                    }
-                }
                 .help("ai.action.saveToNotes".localized)
                 .accessibilityLabel("ai.action.saveToNotes".localized)
 
@@ -2515,42 +2324,14 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .frame(width: 24, height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(isHoveringRetry ? ink.opacity(0.12) : ink.opacity(0.07))
+                                .fill(tokens.controlFill)
                         )
                 }
                 .buttonStyle(.plain)
-                .help("ai.retry".localized)
                 .frame(width: 24, height: 24)
-                .onHover { isHovering in
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        isHoveringRetry = isHovering
-                    }
-                }
-                .overlay(alignment: .top) {
-                    if isHoveringRetry {
-                        Text("ai.tooltip.retry".localized)
-                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                            .foregroundColor(ink)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                    .fill(floatingTooltipSurface)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                    .stroke(ink.opacity(0.18), lineWidth: 0.8)
-                            )
-                            .fixedSize()
-                            .offset(y: -26)
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
-                    }
-                }
                 .help("ai.action.retry".localized)
                 .accessibilityLabel("ai.action.retry".localized)
 
-                // 5. Expandable Refine Trigger Pill ([✨ Refine / Follow-up... ⬆])
                 Button {
                     withAnimation(PurahMotionPolicy.surface) {
                         state.isRefiningOutput = true
@@ -2594,25 +2375,6 @@ public struct AIAssistantRoleWorkbenchView: View {
         }
     }
 
-    // MARK: - Drop & Focus Routing
-
-    /// Applies the landing zone decided by `AIWorkbenchSplitDropDelegate`.
-    private func routeDrop(to target: AIDropZoneTarget) {
-        activeDropZone = nil
-        switch target {
-        case .newSession:
-            state.isEditingSource = false
-            state.isRefiningOutput = false
-            sourceFocusRequest += 1
-        case .followUp:
-            state.isEditingSource = false
-            withAnimation(PurahMotionPolicy.surface) {
-                state.isRefiningOutput = true
-            }
-            refineFocusRequest += 1
-        }
-    }
-
     /// Restores focus after `state.focusRequestCounter` bumps (drops and external requests).
     private func routeFocus() {
         if state.isRefiningOutput {
@@ -2626,6 +2388,7 @@ public struct AIAssistantRoleWorkbenchView: View {
         let text = state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasVisual = state.isScreenContextAttached && state.liveScreenContext?.level == .visualL2
         guard !text.isEmpty || state.activeSkill != nil || hasVisual else { return }
+        state.stagedDropText = nil
         state.isEditingSource = false
         state.sendPrompt(text, role: role, originalSelection: text.isEmpty ? (state.activeSkill.map { "/\($0.trigger)" } ?? "") : text)
     }

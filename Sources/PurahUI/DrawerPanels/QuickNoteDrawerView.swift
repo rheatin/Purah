@@ -351,6 +351,28 @@ public struct InteractiveMarkdownPreviewView: View {
     }
 
     @ViewBuilder
+    public func inlineDocumentBody() -> some View {
+        let blocks = Self.parseBlocks(from: markdown)
+        VStack(alignment: .leading, spacing: 6) {
+            if !blocks.isEmpty && !blocks.allSatisfy({ isBlockEmpty($0) }) {
+                ForEach(blocks) { block in
+                    renderBlock(block)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .modifier(
+            PurahInlineCodeTextRendererModifier(
+                isDark: colorScheme == .dark,
+                capsuleRadius: max(2, CGFloat(tokens.geometry.controlRadius) - 2)
+            )
+        )
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
     private func renderBlock(_ block: PreviewBlock) -> some View {
         switch block {
         case .table(_, let headers, let rows, let alignments):
@@ -2283,7 +2305,8 @@ public struct QuickNoteDrawerView: View {
                             .fill(noteColor.opacity(0.85))
                             .frame(width: 4.5, height: 4.5)
                     }
-                    Text(String(format: "notes.savedTime".localized, state.noteContent.lastModified.formatted(date: .omitted, time: .shortened)))
+                    let lastSavedAt = state.currentDocument?.timestamp ?? state.noteContent.lastModified
+                    Text(String(format: "notes.savedTime".localized, lastSavedAt.formatted(date: .omitted, time: .shortened)))
                         .font(tokens.monoFont(size: 8, weight: .regular))
                         .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
                         .lineLimit(1)

@@ -22,7 +22,7 @@ public struct TodoItemDrawerView: View {
     }
 
     private var podColor: Color {
-        palette.podInkColor(for: "todo", colorScheme: colorScheme) // Vibrant amber gold for reminders
+        palette.podInkColor(for: "todo", store: store, colorScheme: colorScheme)
     }
 
     public init(
@@ -93,6 +93,7 @@ public struct TodoItemDrawerView: View {
             }
             .buttonStyle(.plain)
             .help("todo.toggleDone".localized)
+            .accessibilityLabel("todo.toggleDone".localized)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
@@ -123,40 +124,11 @@ public struct TodoItemDrawerView: View {
                     }
                 }
 
-                HStack(spacing: 4) {
-                    Image(systemName: todo.dueDate == nil ? "calendar" : "clock")
-                        .font(.system(size: 7.5 * scale, weight: .semibold))
-
-                    if let due = todo.dueDate {
-                        Text(dueLabel(for: due))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .layoutPriority(1)
-                    } else {
-                        Text("todo.noDueDate".localized)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    Text("·")
-                        .opacity(0.55)
-
-                    Circle()
-                        .fill(listColor.opacity(isDone ? 0.35 : 0.9))
-                        .frame(width: 4 * scale, height: 4 * scale)
-
-                    Text(todo.listTitle)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .font(tokens.monoFont(size: 9 * scale, weight: .regular))
-                .foregroundColor(tokens.hudSecondaryInk.opacity(isDone ? 0.45 : 0.82))
-
                 if cardH >= 68 {
                     HStack(spacing: 5) {
                         HStack(spacing: 3) {
                             Circle()
-                                .fill(listColor)
+                                .fill(listColor.opacity(isDone ? 0.35 : 1.0))
                                 .frame(width: 4, height: 4)
                             Text(todo.listTitle)
                                 .font(tokens.bodyFont(size: 8.5, weight: .semibold))
@@ -164,8 +136,8 @@ public struct TodoItemDrawerView: View {
                         }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(listColor.opacity(0.14))
-                        .foregroundColor(listColor)
+                        .background(listColor.opacity(isDone ? 0.08 : 0.14))
+                        .foregroundColor(listColor.opacity(isDone ? 0.45 : 1.0))
                         .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
 
                         if let recurrence = todo.recurrence {
@@ -182,13 +154,49 @@ public struct TodoItemDrawerView: View {
                             .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
                         }
 
-                        if let due = todo.dueDate {
-                            Text(due.formatted(date: .abbreviated, time: .shortened))
-                                .font(tokens.monoFont(size: 8, weight: .regular))
-                                .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
-                                .lineLimit(1)
+                        HStack(spacing: 3) {
+                            Image(systemName: todo.dueDate == nil ? "calendar" : "clock")
+                                .font(.system(size: 7.5, weight: .semibold))
+                            if let due = todo.dueDate {
+                                Text(dueLabel(for: due))
+                                    .lineLimit(1)
+                            } else {
+                                Text("todo.noDueDate".localized)
+                                    .lineLimit(1)
+                            }
                         }
+                        .font(tokens.monoFont(size: 8, weight: .regular))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(isDone ? 0.45 : 0.85))
                     }
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: todo.dueDate == nil ? "calendar" : "clock")
+                            .font(.system(size: 7.5 * scale, weight: .semibold))
+
+                        if let due = todo.dueDate {
+                            Text(dueLabel(for: due))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .layoutPriority(1)
+                        } else {
+                            Text("todo.noDueDate".localized)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        Text("·")
+                            .opacity(0.55)
+
+                        Circle()
+                            .fill(listColor.opacity(isDone ? 0.35 : 0.9))
+                            .frame(width: 4 * scale, height: 4 * scale)
+
+                        Text(todo.listTitle)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .font(tokens.monoFont(size: 9 * scale, weight: .regular))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(isDone ? 0.45 : 0.82))
                 }
             }
             // The text column claims its width before the spacer and the tools
@@ -291,7 +299,7 @@ public struct TodoItemDrawerView: View {
         entries.append(.separator("todo-configure-group"))
         entries.append(.item(PurahDropdownItem(
             id: "todo-configure",
-            title: String(format: "contextMenu.configure".localized, "Todos"),
+            title: String(format: "contextMenu.configure".localized, "pod.todo".localized),
             systemImage: "gearshape",
             showsCheckmark: false,
             action: { store.openPluginSettings(id: "todo") }
@@ -351,7 +359,7 @@ public struct TodoItemDrawerView: View {
     private var pinButton: some View {
         PurahDrawerHeaderTools(
             onSettings: { store.openPluginSettings(id: "todo") },
-            settingsHelp: "Open Reminders Settings",
+            settingsHelp: "todo.openSettings".localized,
             isPinned: isPinned,
             tintColor: podColor,
             onTogglePin: onTogglePin

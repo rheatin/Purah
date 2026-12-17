@@ -213,16 +213,9 @@ public struct CalendarPlugin: PurahPodPlugin {
 
     private func effectiveEvents(store: PurahWorkspaceStore) -> [CalendarEventItem] {
         if state.events.isEmpty {
-            // The plugin state is empty before its first sync (or when its
-            // scoped storage has not been populated yet). This accessor used to
-            // *erase* the store's mirrored events here, so the very first rail
-            // render — before EventKit answers, or before `mount` copies the
-            // store into the state — wiped the calendar instead of showing it.
-            // Reading must never mutate; the sync path owns every store write.
             return store._calendarEvents
         }
         if store._calendarEvents.isEmpty {
-            store._calendarEvents = state.events
             return state.events
         }
         var combined = state.events
@@ -235,12 +228,12 @@ public struct CalendarPlugin: PurahPodPlugin {
     }
 
     public func hasPinnedChild(store: PurahWorkspaceStore) -> Bool {
-        if store.isItemPinned(id: "calendar_more_events") || store.isItemPinned(id: "calendar_more_items") { return true }
+        if store.isItemPinned(id: "calendar_more_events") { return true }
         return effectiveEvents(store: store).contains { store.isItemPinned(id: $0.id) }
     }
 
     public func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool {
-        if itemId == "calendar_more_events" || itemId == "calendar_more_items" { return true }
+        if itemId == "calendar_more_events" || itemId == PurahPluginSubItem.moreItemsID(forPod: manifest.id) { return true }
         return effectiveEvents(store: store).contains { $0.id == itemId }
     }
 

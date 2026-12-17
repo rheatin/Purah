@@ -1,0 +1,1790 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+import PurahCore
+
+public struct AIAssistantThreadView: View {
+    public let role: AIRolePreset
+    @Bindable public var state: AIAssistantPluginState
+    public let store: PurahWorkspaceStore
+    public let cardHeight: CGFloat
+
+    @State private var composerFocusRequest: Int = 0
+    @State private var isComposerFocused: Bool = false
+    @State private var composerBarHeight: CGFloat = 86
+
+    @State private var isDropTargeted: Bool = false
+    @State private var dropSessionConcluded: Bool = false
+    @State private var hoveredUserMessageId: UUID? = nil
+    @State private var hoveredSuggestedSkillId: String? = nil
+    @State private var hoveredSuggestedRoleId: String? = nil
+
+    @State private var expandedReasoningMessageIds: Set<UUID> = []
+    @State private var expandedToolTraceMessageIds: Set<UUID> = []
+    @State private var hoveredToolTraceMessageId: UUID? = nil
+
+    @State private var followsTail: Bool = true
+    @State private var isScrolledUp: Bool = false
+    @State private var isHoveringTimeline: Bool = false
+    @State private var scrollMonitor: Any? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        role: AIRolePreset,
+        state: AIAssistantPluginState,
+        store: PurahWorkspaceStore,
+        cardHeight: CGFloat = 320.0
+    ) {
+        self.role = role
+        self.state = state
+        self.store = store
+        self.cardHeight = cardHeight
+    }
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var palette: ThemePalette {
+        ThemeManager.shared.palette
+    }
+
+    private var isDark: Bool {
+        tokens.isDark
+    }
+
+    private var ink: Color {
+        tokens.hudPrimaryInk
+    }
+
+    private var roleColor: Color {
+        Color(hex: role.colorHex)
+    }
+
+    private var rolePolicy: AIRoleCapabilityPolicy {
+        AIRoleCapabilityPolicy.resolve(for: role)
+    }
+
+    private var timelineMessages: [AIChatMessage] {
+        (state.activeSession?.messages ?? []).filter { msg in
+            if msg.isChapterBoundary { return true }
+            return msg.role != .system
+        }
+    }
+
+    private var hasNonBoundaryMessages: Bool {
+        timelineMessages.contains { !$0.isChapterBoundary }
+    }
+
+    private var latestAssistantMessageId: UUID? {
+        timelineMessages.last(where: { $0.role == .assistant })?.id
+    }
+
+    private var isUltraCompact: Bool {
+        cardHeight < 175
+    }
+
+    public var body: some View {
+        VStack(spacing: isUltraCompact ? 4 : 6) {
+            if let req = state.pendingPermissionRequest {
+                filePermissionBanner(req: req)
+            }
+
+            if let toolReq = state.pendingToolPermission {
+                toolPermissionBanner(req: toolReq)
+            }
+
+            timelineArea
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(1)
+
+            dockedComposerArea
+                .zIndex(state.isSlashMenuVisible ? 200 : 10)
+        }
+        .frame(height: cardHeight)
+        .overlay {
+            if isDropTargeted {
+                dropTargetOverlay
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(
+            of: AISingleZoneDropDelegate.acceptedTypes,
+            delegate: AISingleZoneDropDelegate(
+                state: state,
+                target: .timelineComposer,
+                isDropTargeted: $isDropTargeted,
+                dropSessionConcluded: $dropSessionConcluded,
+                onDropStaged: {
+                    isDropTargeted = false
+                    composerFocusRequest &+= 1
+                }
+            )
+        )
+        .onAppear {
+            if state.currentInputText.isEmpty, let staged = state.stagedDropText, !staged.isEmpty {
+                state.currentInputText = staged
+                state.stagedDropText = nil
+            }
+            state.refreshLightScreenContext(for: role)
+        }
+        .onChange(of: store.activeDrawerPodId) { _, newPodId in
+            if newPodId == "ai" {
+                state.refreshLightScreenContext(for: role)
+            }
+        }
+        .onChange(of: role.id) { _, _ in
+            state.refreshLightScreenContext(for: role)
+        }
+        .onChange(of: state.focusRequestCounter) { _, _ in
+            composerFocusRequest &+= 1
+        }
+        .onExitCommand {
+            if state.isStreaming {
+                state.stopStreaming()
+            } else if state.isSlashMenuVisible {
+                state.dismissSlashMenu()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var timelineArea: some View {
+        if !hasNonBoundaryMessages && !state.isStreaming {
+            emptyWelcomeState
+        } else {
+            GeometryReader { outerGeo in
+                ScrollViewReader { proxy in
+                    ZStack(alignment: .bottomTrailing) {
+                        PurahScrollableBody(indicators: .automatic) {
+                            LazyVStack(alignment: .leading, spacing: 10) {
+                                ForEach(timelineMessages) { message in
+                                    timelineRow(for: message)
+                                        .id(message.id)
+                                }
+
+                                Color.clear
+                                    .frame(height: 1)
+                                    .id("assistantTimelineBottomAnchor")
+                                    .background(
+                                        GeometryReader { geo in
+                                            Color.clear.preference(
+                                                key: BottomAnchorMaxYPreferenceKey.self,
+                                                value: geo.frame(in: .named("assistantTimelineScroll")).maxY
+                                            )
+                                        }
+                                    )
+                            }
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, minHeight: max(36, outerGeo.size.height), alignment: .topLeading)
+                        }
+                        .coordinateSpace(name: "assistantTimelineScroll")
+                        .onHover { hovering in
+                            isHoveringTimeline = hovering
+                        }
+                        .onPreferenceChange(BottomAnchorMaxYPreferenceKey.self) { bottomMaxY in
+                            guard bottomMaxY > 0 && outerGeo.size.height > 0 else { return }
+                            if bottomMaxY > outerGeo.size.height + 28 {
+                                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                    isScrolledUp = true
+                                }
+                            } else if bottomMaxY <= outerGeo.size.height + 16 {
+                                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                    isScrolledUp = false
+                                }
+                                followsTail = true
+                            }
+                        }
+                        .onChange(of: timelineMessages.count) { _, _ in
+                            if followsTail {
+                                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                        .onChange(of: timelineMessages.last?.content) { _, _ in
+                            if followsTail && state.isStreaming {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: state.scrollToMessageNonce) { _, _ in
+                            guard let targetId = state.scrollToMessageId else { return }
+                            followsTail = false
+                            withAnimation(PurahMotionPolicy.surface) {
+                                proxy.scrollTo(targetId, anchor: .center)
+                            }
+                        }
+                        .onAppear {
+                            if let targetId = state.scrollToMessageId {
+                                proxy.scrollTo(targetId, anchor: .center)
+                            } else {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                            if !PurahWorkspaceStore.isTestingEnvironment && scrollMonitor == nil {
+                                scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+                                    if isHoveringTimeline && event.scrollingDeltaY > 1.0 {
+                                        followsTail = false
+                                        withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                            isScrolledUp = true
+                                        }
+                                    }
+                                    return event
+                                }
+                            }
+                        }
+                        .onDisappear {
+                            if let monitor = scrollMonitor {
+                                NSEvent.removeMonitor(monitor)
+                                scrollMonitor = nil
+                            }
+                        }
+
+                        if isScrolledUp {
+                            FloatingScrollToBottomButton(accentColor: roleColor) {
+                                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                    followsTail = true
+                                    isScrolledUp = false
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var emptyWelcomeState: some View {
+        let suggestions: [(icon: String, text: String)] = [
+            ("macwindow", "ai.thread.prompt1".localized),
+            ("calendar", "ai.thread.prompt2".localized),
+            ("chevron.left.forwardslash.chevron.right", "ai.thread.prompt3".localized)
+        ]
+
+        return PurahScrollableBody {
+            VStack(spacing: isUltraCompact ? 4 : 8) {
+                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    Image(systemName: role.id == AIQuickActionType.ask.id ? "sparkles" : role.systemIcon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(roleColor)
+                    Text(role.id == AIQuickActionType.ask.id ? "ai.thread.welcomeTitle".localized : role.title)
+                        .font(tokens.displayFont(size: 11.5, weight: .bold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(ink.opacity(0.90))
+                }
+
+                if !isUltraCompact {
+                    Text("ai.thread.welcomeSubtitle".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+
+                    VStack(spacing: 4) {
+                        ForEach(Array(suggestions.enumerated()), id: \.offset) { _, item in
+                            Button {
+                                state.currentInputText = item.text
+                                composerFocusRequest &+= 1
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundColor(roleColor)
+                                        .frame(width: 14)
+                                    Text(item.text)
+                                        .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                        .foregroundColor(ink.opacity(0.84))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "arrow.up.left")
+                                        .font(.system(size: 7.5, weight: .semibold))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .fill(tokens.controlFill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func timelineRow(for message: AIChatMessage) -> some View {
+        if message.isChapterBoundary {
+            chapterBoundaryRow(message: message)
+        } else if message.role == .user {
+            userTurnBubble(message: message)
+        } else if message.role == .assistant {
+            assistantTurnBlock(message: message)
+        }
+    }
+
+    private func chapterBoundaryRow(message: AIChatMessage) -> some View {
+        let iconName: String = {
+            switch message.chapterReason {
+            case .manualNewTopic:
+                return "text.line.first.and.arrowtriangle.forward"
+            case .idleGap, .newDay, .none:
+                return "clock"
+            }
+        }()
+
+        let labelText: String = {
+            let stamp = message.timestamp.formatted(date: .abbreviated, time: .shortened)
+            switch message.chapterReason {
+            case .manualNewTopic:
+                return "\("ai.chapter.newTopic".localized) · \(stamp)"
+            case .newDay, .idleGap, .none:
+                return stamp
+            }
+        }()
+
+        return HStack(spacing: 6) {
+            Rectangle()
+                .fill(tokens.hairlineBorder)
+                .frame(height: 1)
+
+            HStack(spacing: 4) {
+                Image(systemName: iconName)
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Text(labelText)
+                    .font(tokens.monoFont(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule()
+                    .fill(tokens.controlFill)
+            )
+            .overlay(
+                Capsule()
+                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+            )
+            .fixedSize()
+
+            Rectangle()
+                .fill(tokens.hairlineBorder)
+                .frame(height: 1)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func userTurnBubble(message: AIChatMessage) -> some View {
+        let isHovered = hoveredUserMessageId == message.id
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        return HStack(alignment: .bottom, spacing: 6) {
+            Spacer(minLength: 36)
+
+            if isHovered {
+                HStack(spacing: 4) {
+                    Button {
+                        state.toggleStarMessage(id: message.id)
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        Image(systemName: message.isStarred ? "star.fill" : "star")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(message.isStarred ? tokens.warningAccent : tokens.hudSecondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.turn.starHelp".localized)
+                    .accessibilityLabel("ai.turn.starHelp".localized)
+
+                    Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+                        .font(tokens.monoFont(size: 8, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                }
+                .transition(.opacity)
+            } else if message.isStarred {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(tokens.warningAccent)
+            }
+
+            VStack(alignment: .trailing, spacing: 4) {
+                if !message.attachments.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(message.attachments) { attachment in
+                            userAttachmentPill(attachment, radius: controlRadius)
+                        }
+                    }
+                }
+
+                if !message.content.isEmpty {
+                    Text(message.content)
+                        .font(tokens.bodyFont(size: 11, weight: .regular))
+                        .foregroundColor(ink.opacity(0.95))
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(tokens.primaryAccent.opacity(isDark ? 0.18 : 0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .stroke(tokens.primaryAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+            )
+        }
+        .onHover { hovering in
+            withAnimation(PurahMotionPolicy.hoverSoft) {
+                hoveredUserMessageId = hovering ? message.id : (hoveredUserMessageId == message.id ? nil : hoveredUserMessageId)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func userAttachmentPill(_ attachment: AIAttachmentItem, radius: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            if attachment.kind == .image,
+               let path = attachment.filePath,
+               let nsImg = NSImage(contentsOfFile: path) {
+                Image(nsImage: nsImg)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 18, height: 14)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            } else {
+                Image(systemName: attachment.kind == .code ? "chevron.left.forwardslash.chevron.right" : "doc.text")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(tokens.primaryAccent)
+            }
+
+            Text((attachment.name as NSString).lastPathComponent)
+                .font(tokens.monoFont(size: 8.5, weight: .medium))
+                .foregroundColor(ink.opacity(0.85))
+                .lineLimit(1)
+                .frame(maxWidth: 120)
+        }
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 2.5)
+        .background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    private func assistantTurnBlock(message: AIChatMessage) -> some View {
+        let isLatestTurn = message.id == latestAssistantMessageId
+        let isStreamingThisTurn = state.isStreaming && isLatestTurn
+        let cleanContent = message.content.contains(AIActionDraftParser.actionFenceTag)
+            ? AIActionDraftParser.strippingActionBlock(from: message.content)
+            : message.content
+        let pendingDrafts = message.content.contains(AIActionDraftParser.actionFenceTag)
+            ? AIActionDraftParser.extractAll(from: message.content)
+            : []
+        let toolSteps = (isStreamingThisTurn && !state.liveToolSteps.isEmpty) ? state.liveToolSteps : message.toolSteps
+
+        return VStack(alignment: .leading, spacing: 5) {
+            if !toolSteps.isEmpty {
+                collapsibleToolTraceView(messageId: message.id, steps: toolSteps, isActivelyStreaming: isStreamingThisTurn)
+            }
+
+            if let reasoning = message.reasoningContent,
+               !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                collapsibleReasoningView(messageId: message.id, reasoning: reasoning, isStreamingThisTurn: isStreamingThisTurn && cleanContent.isEmpty)
+            }
+
+            if isStreamingThisTurn && cleanContent.isEmpty {
+                HStack(spacing: 6) {
+                    AIShimmerSingleLineView(roleColor: roleColor, widthFraction: 0.78)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    StreamingCursorPulseView(accentColor: roleColor)
+                }
+                .padding(.vertical, 3)
+            } else if !cleanContent.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    if message.isError {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(tokens.dangerAccent)
+                                .padding(.top, 1.5)
+                            Text(cleanContent)
+                                .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                                .foregroundColor(tokens.dangerAccent)
+                                .textSelection(.enabled)
+                        }
+                        .padding(7)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .fill(tokens.dangerAccent.opacity(isDark ? 0.14 : 0.10))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.dangerAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                        )
+                    } else {
+                        InteractiveMarkdownPreviewView(
+                            markdown: cleanContent,
+                            fontSize: 11.5,
+                            accentColor: roleColor,
+                            showsScrollToBottomButton: false,
+                            autoFollowTail: false,
+                            onToggleChecklist: { lineIndex in
+                                state.toggleChecklistLine(
+                                    at: lineIndex,
+                                    inMessageId: message.id,
+                                    displayedText: cleanContent
+                                )
+                            }
+                        )
+                        .inlineDocumentBody()
+                    }
+
+                    if isStreamingThisTurn {
+                        StreamingCursorPulseView(accentColor: roleColor)
+                    }
+                }
+                .purahContextMenu(store: store) {
+                    guard let payload = AIAssistantDrawerView.replyHandoffPayload(
+                        text: cleanContent,
+                        roleTitle: message.roleTitle ?? role.title
+                    ) else {
+                        return []
+                    }
+                    var entries: [PurahDropdownEntry] = [
+                        .item(PurahDropdownItem(
+                            id: "ai-thread-copy-\(message.id.uuidString)",
+                            title: "ai.action.copy".localized,
+                            systemImage: "doc.on.doc",
+                            showsCheckmark: false
+                        ) {
+                            copyMessageText(cleanContent)
+                        })
+                    ]
+                    if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                        entries.append(.separator("ai-thread-handoff-\(message.id.uuidString)"))
+                        entries.append(sendTo)
+                    }
+                    return entries
+                }
+            }
+
+            if !pendingDrafts.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(Array(pendingDrafts.enumerated()), id: \.offset) { index, draft in
+                        AIActionDraftCard(
+                            draft: draft,
+                            accentColor: roleColor,
+                            isSaved: state.isActionDraftSaved(
+                                messageId: message.id,
+                                index: index,
+                                totalCount: pendingDrafts.count
+                            )
+                        ) { container in
+                            saveDraft(
+                                draft,
+                                container: container,
+                                messageID: message.id,
+                                draftIndex: index,
+                                totalCount: pendingDrafts.count
+                            )
+                        }
+                    }
+                }
+            }
+
+            if let receipt = message.memoryReceipt {
+                AIMemoryReceiptStripView(
+                    receipt: receipt,
+                    accentColor: roleColor
+                ) {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.undoMemoryReceipt(for: message.id)
+                    }
+                }
+            }
+
+            if !isStreamingThisTurn && !cleanContent.isEmpty {
+                assistantTurnFooter(message: message, cleanContent: cleanContent)
+            }
+
+            if isLatestTurn && !state.isStreaming && !message.choices.isEmpty {
+                AIChoiceButtonsView(choices: message.choices, accentColor: roleColor) { choice in
+                    followsTail = true
+                    state.sendPrompt(choice, role: role, includeHistory: true)
+                }
+            }
+        }
+        .padding(.trailing, 14)
+    }
+
+    private func assistantTurnFooter(message: AIChatMessage, cleanContent: String) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return HStack(spacing: 4) {
+            Button {
+                copyMessageText(cleanContent)
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("ai.action.copy".localized)
+            .accessibilityLabel("ai.action.copy".localized)
+
+            Button {
+                state.toggleStarMessage(id: message.id)
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                Image(systemName: message.isStarred ? "star.fill" : "star")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(message.isStarred ? tokens.warningAccent : tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(message.isStarred ? tokens.warningAccent.opacity(0.14) : tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("ai.turn.starHelp".localized)
+            .accessibilityLabel("ai.turn.starHelp".localized)
+
+            Button {
+                saveToQuickNotes(cleanContent)
+            } label: {
+                Image(systemName: "note.text.badge.plus")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("ai.action.saveToNotes".localized)
+            .accessibilityLabel("ai.action.saveToNotes".localized)
+
+            if let model = message.resolvedModel?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !model.isEmpty {
+                Text(model)
+                    .font(tokens.monoFont(size: 8, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.leading, 3)
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func collapsibleReasoningView(
+        messageId: UUID,
+        reasoning: String,
+        isStreamingThisTurn: Bool
+    ) -> some View {
+        let isExpanded = isStreamingThisTurn || expandedReasoningMessageIds.contains(messageId)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                    if expandedReasoningMessageIds.contains(messageId) {
+                        expandedReasoningMessageIds.remove(messageId)
+                    } else {
+                        expandedReasoningMessageIds.insert(messageId)
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text("ai.thought.process".localized)
+                        .font(tokens.displayFont(size: 9, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                    if isStreamingThisTurn {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.60)
+                    }
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 7.5, weight: .bold))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(tokens.controlFill)
+                .foregroundColor(tokens.hudSecondaryInk)
+                .cornerRadius(controlRadius)
+            }
+            .buttonStyle(.plain)
+            .help("ai.thought.process".localized)
+            .accessibilityLabel("ai.thought.process".localized)
+
+            if isExpanded {
+                PurahScrollableBody(indicators: .automatic) {
+                    Text(reasoning)
+                        .font(tokens.monoFont(size: 9.5, weight: .regular))
+                        .foregroundColor(ink.opacity(0.72))
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(6)
+                }
+                .frame(maxHeight: 96)
+                .background(tokens.recessedWellFill)
+                .cornerRadius(controlRadius)
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func collapsibleToolTraceView(
+        messageId: UUID,
+        steps: [AIToolInvocationStep],
+        isActivelyStreaming: Bool
+    ) -> some View {
+        let isExpanded = expandedToolTraceMessageIds.contains(messageId)
+        let isHovered = hoveredToolTraceMessageId == messageId
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let hasError = steps.contains(where: \.isError)
+        let isActivelyRunningTool = isActivelyStreaming && (state.liveRunningToolTitle?.isEmpty == false)
+        let summaryText: String = {
+            if isActivelyStreaming, let running = state.liveRunningToolTitle, !running.isEmpty {
+                return String(format: "ai.tools.trace.running".localized, running)
+            }
+            if steps.count == 1 {
+                return "ai.tools.trace.usedSingle".localized
+            }
+            return String(format: "ai.tools.trace.usedPlural".localized, steps.count)
+        }()
+
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    if expandedToolTraceMessageIds.contains(messageId) {
+                        expandedToolTraceMessageIds.remove(messageId)
+                    } else {
+                        expandedToolTraceMessageIds.insert(messageId)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if isActivelyRunningTool {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.62)
+                            .frame(width: 10, height: 10)
+                    }
+
+                    Image(systemName: "wrench.and.screwdriver.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(hasError ? tokens.warningAccent : tokens.primaryAccent)
+
+                    Text(summaryText)
+                        .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(ink.opacity(0.88))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                }
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(isHovered ? tokens.controlElevatedFill : tokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(
+                            hasError ? tokens.warningAccent.opacity(0.45) : tokens.cardBorder,
+                            lineWidth: tokens.geometry.borderWidth
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    hoveredToolTraceMessageId = hovering ? messageId : (hoveredToolTraceMessageId == messageId ? nil : hoveredToolTraceMessageId)
+                }
+            }
+            .help("ai.tools.trace.help".localized)
+            .accessibilityLabel(summaryText)
+
+            if isExpanded {
+                PurahScrollableBody(indicators: .automatic) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(steps) { step in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: step.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                        .font(.system(size: 8, weight: .semibold))
+                                        .foregroundColor(step.isError ? tokens.warningAccent : tokens.successAccent)
+
+                                    Text("\(step.sourceLabel) · \(step.displayTitle)")
+                                        .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                        .foregroundColor(ink)
+                                        .lineLimit(1)
+
+                                    if !step.argumentsSummary.isEmpty {
+                                        Text(step.argumentsSummary)
+                                            .font(tokens.monoFont(size: 8, weight: .regular))
+                                            .foregroundColor(tokens.hudSecondaryInk)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    Text("\(step.durationMs)ms")
+                                        .font(tokens.monoFont(size: 8, weight: .medium))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                }
+
+                                if !step.resultPreview.isEmpty {
+                                    Text(step.resultPreview)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .regular))
+                                        .foregroundColor(step.isError ? tokens.warningAccent : tokens.hudSecondaryInk)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                        }
+                    }
+                    .padding(5)
+                }
+                .frame(maxHeight: 96)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.recessedWellFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                )
+            }
+        }
+    }
+
+    private var dockedComposerArea: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let canSend = !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || state.activeSkill != nil
+            || !state.stagedAttachments.isEmpty
+            || (state.isScreenContextAttached && state.liveScreenContext?.level == .visualL2)
+
+        let hasActiveNonDefaultRole = role.id != AIQuickActionType.ask.id
+        let suggestedRoles = contextualSuggestedRoles
+
+        return VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
+            if rolePolicy.attachesLightScreenContext && !isUltraCompact {
+                ambientContextBar
+            }
+
+            if !suggestedRoles.isEmpty {
+                contextualRoleSuggestionRow(roles: suggestedRoles, radius: controlRadius)
+            }
+
+            if hasActiveNonDefaultRole || state.activeSkill != nil || !state.stagedAttachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        if hasActiveNonDefaultRole {
+                            activeRoleCapsule(role: role)
+                        }
+
+                        if let skill = state.activeSkill {
+                            activeSkillCapsule(skill: skill)
+                        }
+
+                        ForEach(state.stagedAttachments) { attachment in
+                            stagedAttachmentChip(attachment, radius: controlRadius)
+                        }
+                    }
+                }
+                .frame(height: 22)
+            }
+
+            HStack(alignment: .bottom, spacing: 5) {
+                ZStack(alignment: .topLeading) {
+                    PurahAIComposerEditor(
+                        text: $state.currentInputText,
+                        fontSize: 11,
+                        focusRequest: composerFocusRequest,
+                        isSlashMenuVisible: state.isSlashMenuVisible,
+                        onSlashKeyNavigate: { delta in
+                            state.moveSlashSelection(delta: delta)
+                            return true
+                        },
+                        onSlashKeyCommit: {
+                            let items = state.filteredSlashCommands
+                            guard state.isSlashMenuVisible, !items.isEmpty else { return false }
+                            let idx = min(max(0, state.selectedSlashIndex), items.count - 1)
+                            withAnimation(PurahMotionPolicy.menuCommit) {
+                                state.selectSlashCommand(items[idx])
+                            }
+                            return true
+                        },
+                        onSlashDismiss: {
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                state.dismissSlashMenu()
+                            }
+                        },
+                        onTextAndCursorChange: { newText, cursor in
+                            state.checkSlashTrigger(in: newText, cursorLocation: cursor, editing: .composer)
+                        },
+                        onFocusChange: { focused in
+                            isComposerFocused = focused
+                        },
+                        onPasteAttachments: { state.ingestPasteboardAttachments() },
+                        onSubmit: submitComposerTurn
+                    )
+                    .frame(height: isUltraCompact ? 28 : 38)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
+
+                    if state.currentInputText.isEmpty && state.activeSkill == nil {
+                        Text("ai.thread.composerPlaceholder".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                            .foregroundColor(ink.opacity(0.38))
+                            .padding(.horizontal, 7)
+                            .padding(.top, 5)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .purahRecessedWell(
+                    cornerRadius: controlRadius,
+                    isFocused: isComposerFocused,
+                    accentColor: roleColor
+                )
+
+                if state.isStreaming {
+                    Button {
+                        state.stopStreaming()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(tokens.dangerAccent)
+                            .frame(width: 28, height: isUltraCompact ? 28 : 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.dangerAccent.opacity(0.18))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(tokens.dangerAccent.opacity(0.45), lineWidth: tokens.geometry.borderWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("help.stopGeneration".localized)
+                    .accessibilityLabel("help.stopGeneration".localized)
+                } else {
+                    Button {
+                        submitComposerTurn()
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(canSend ? roleColor : tokens.hudSecondaryInk.opacity(0.38))
+                            .frame(width: 28, height: isUltraCompact ? 28 : 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(canSend ? roleColor.opacity(isDark ? 0.20 : 0.14) : tokens.controlFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(canSend ? roleColor.opacity(0.45) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .help("ai.thread.sendHelp".localized)
+                    .accessibilityLabel("ai.thread.sendHelp".localized)
+                }
+            }
+        }
+        .padding(5)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(tokens.controlElevatedFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(isComposerFocused ? roleColor.opacity(0.50) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { composerBarHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { _, h in composerBarHeight = h }
+            }
+        )
+        .overlay(alignment: .bottomLeading) {
+            if state.isSlashMenuVisible,
+               state.slashTarget == .composer,
+               !state.filteredSlashCommands.isEmpty {
+                AISlashSuggestionsPopupView(
+                    state: state,
+                    palette: palette,
+                    maxListHeight: max(76, min(160, cardHeight - composerBarHeight - 36)),
+                    onSelect: { item in
+                        withAnimation(PurahMotionPolicy.menuCommit) {
+                            state.selectSlashCommand(item)
+                        }
+                    }
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+                .padding(.bottom, composerBarHeight + 4)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .bottomLeading)),
+                    removal: .opacity
+                ))
+                .zIndex(200)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var ambientContextBar: some View {
+        let context = state.liveScreenContext
+        let isAttached = state.isScreenContextAttached
+        let hasWindow = context != nil
+        let isVisualAttached = context?.level == .visualL2 && context?.capturedImagePath != nil
+        let capabilities = state.currentProviderCapabilities
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.isScreenContextAttached.toggle()
+                    }
+                    if state.isScreenContextAttached && state.liveScreenContext == nil {
+                        state.refreshLightScreenContext(for: role)
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: isAttached ? (hasWindow ? "macwindow" : "macwindow.badge.plus") : "eye.slash")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(isAttached && hasWindow ? tokens.primaryAccent : ink.opacity(0.45))
+
+                        Text(context?.compactDisplayLabel.isEmpty == false ? (context?.compactDisplayLabel ?? "") : "ai.perception.noActiveWindow".localized)
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                            .foregroundColor(isAttached && hasWindow ? ink.opacity(0.88) : ink.opacity(0.48))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(isAttached && hasWindow ? tokens.primaryAccent.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(
+                                isAttached && hasWindow ? tokens.primaryAccent.opacity(0.35) : tokens.cardBorder,
+                                lineWidth: tokens.geometry.borderWidth
+                            )
+                    )
+                    .opacity(isAttached ? 1.0 : 0.60)
+                }
+                .buttonStyle(.plain)
+                .help(ambientContextTooltip(context: context, isAttached: isAttached))
+                .accessibilityLabel(ambientContextTooltip(context: context, isAttached: isAttached))
+
+                let suggestedSkills = recommendedContextSkills
+                if !suggestedSkills.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 3.5) {
+                            ForEach(suggestedSkills) { skill in
+                                let isHovered = hoveredSuggestedSkillId == skill.id
+                                let helpText = String(format: "ai.skills.suggested.help".localized, skill.trigger)
+                                Button {
+                                    withAnimation(PurahMotionPolicy.menuCommit) {
+                                        state.activeSkill = skill
+                                    }
+                                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                                } label: {
+                                    HStack(spacing: 2.5) {
+                                        Image(systemName: "bolt.fill")
+                                            .font(.system(size: 7.5, weight: .bold))
+                                            .foregroundColor(tokens.successAccent)
+                                        Text("/\(skill.trigger)")
+                                            .font(tokens.monoFont(size: 8, weight: .semibold))
+                                            .foregroundColor(ink)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 5.5)
+                                    .frame(height: 20)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                            .fill(isHovered ? tokens.successAccent.opacity(isDark ? 0.22 : 0.16) : tokens.controlFill)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                            .stroke(
+                                                isHovered ? tokens.successAccent.opacity(0.55) : tokens.cardBorder,
+                                                lineWidth: tokens.geometry.borderWidth
+                                            )
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .onHover { hovering in
+                                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                                        hoveredSuggestedSkillId = hovering ? skill.id : nil
+                                    }
+                                }
+                                .help(helpText)
+                                .accessibilityLabel(helpText)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                if isVisualAttached, let imagePath = context?.capturedImagePath {
+                    HStack(spacing: 4) {
+                        if let nsImage = NSImage(contentsOfFile: imagePath) {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 18, height: 13)
+                                .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
+                        }
+
+                        let isVision = capabilities.visualTransport == .inlineImage
+                        Text((isVision ? "ai.perception.badge.vision" : "ai.perception.badge.ocr").localized)
+                            .font(tokens.monoFont(size: 8, weight: .bold))
+                            .foregroundColor(isVision ? tokens.successAccent : tokens.primaryAccent)
+
+                        Button {
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                state.clearVisualCapture()
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundColor(ink.opacity(0.65))
+                                .frame(width: 14, height: 14)
+                                .background(Circle().fill(ink.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("ai.perception.detachVisual".localized)
+                        .accessibilityLabel("ai.perception.detachVisual".localized)
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(height: 20)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.successAccent.opacity(isDark ? 0.16 : 0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.successAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+                    )
+                } else if rolePolicy.allowsVisualCapture {
+                    Button {
+                        Task {
+                            await state.captureCurrentWindowVisual()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            if state.isCapturingWindowVisual {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.60)
+                                    .frame(width: 10, height: 10)
+                            } else {
+                                Image(systemName: "camera.viewfinder")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                            }
+                            Text((state.isCapturingWindowVisual ? "ai.perception.capturing" : "ai.perception.captureWindow").localized)
+                                .font(tokens.displayFont(size: 8.5, weight: .semibold))
+                                .tracking(tokens.titleTracking)
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(roleColor)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(roleColor.opacity(isDark ? 0.16 : 0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(roleColor.opacity(0.35), lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.isCapturingWindowVisual)
+                    .help("ai.perception.captureWindowHelp".localized)
+                    .accessibilityLabel("ai.perception.captureWindow".localized)
+                }
+            }
+            .frame(height: 20)
+
+            if let errorMessage = state.screenCaptureErrorMessage, !errorMessage.isEmpty {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundColor(tokens.warningAccent)
+                    Text(errorMessage)
+                        .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                        .foregroundColor(ink.opacity(0.82))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.screenCaptureErrorMessage = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(ink.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.perception.dismissError".localized)
+                    .accessibilityLabel("ai.perception.dismissError".localized)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.warningAccent.opacity(isDark ? 0.16 : 0.12))
+                )
+            }
+        }
+    }
+
+    private var recommendedContextSkills: [AILocalSkill] {
+        guard rolePolicy.allowsToolsAndActionDrafts,
+              state.activeSkill == nil,
+              state.skillConfig.enableLocalSkills else {
+            return []
+        }
+        let effectiveScreen = state.isScreenContextAttached ? state.liveScreenContext : nil
+        return LocalSkillMatcher.recommendedSkills(
+            from: state.localSkills,
+            screenContext: effectiveScreen,
+            inputText: state.currentInputText,
+            limit: 2,
+            activeSkill: state.activeSkill
+        )
+    }
+
+    private func ambientContextTooltip(context: AmbientScreenContext?, isAttached: Bool) -> String {
+        let toggleHint = (isAttached ? "ai.perception.attachHelp" : "ai.perception.mutedHelp").localized
+        guard let context else { return toggleHint }
+        var details = [context.compactDisplayLabel]
+        if let url = context.browserURL, !url.isEmpty {
+            details.append(url)
+        }
+        return "\(details.joined(separator: " · "))\n\(toggleHint)"
+    }
+
+    private var contextualSuggestedRoles: [AIRolePreset] {
+        guard state.activeSkill == nil,
+              role.id == AIQuickActionType.ask.id,
+              !state.isSlashMenuVisible else {
+            return []
+        }
+        return RoleIntentSuggester.suggestedRoles(
+            for: state.currentInputText,
+            enabledRoles: state.enabledRoles,
+            limit: 3
+        )
+    }
+
+    private func contextualRoleSuggestionRow(roles: [AIRolePreset], radius: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(roles) { suggested in
+                    let isHovered = hoveredSuggestedRoleId == suggested.id
+                    let pillColor = Color(hex: suggested.colorHex)
+                    let helpText = String(format: "ai.thread.suggestedRolesHelp".localized, suggested.title)
+
+                    Button {
+                        followsTail = true
+                        isScrolledUp = false
+                        withAnimation(PurahMotionPolicy.tabSwitch) {
+                            state.applySuggestedRole(suggested)
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: suggested.systemIcon)
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundColor(pillColor)
+                            Text(suggested.title)
+                                .font(tokens.displayFont(size: 9, weight: .semibold))
+                                .tracking(tokens.titleTracking)
+                                .foregroundColor(isHovered ? pillColor : ink.opacity(0.88))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(isHovered ? pillColor.opacity(isDark ? 0.22 : 0.15) : tokens.controlFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .stroke(
+                                    isHovered ? pillColor.opacity(0.55) : tokens.cardBorder,
+                                    lineWidth: tokens.geometry.borderWidth
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(PurahMotionPolicy.hoverSoft) {
+                            hoveredSuggestedRoleId = hovering ? suggested.id : (hoveredSuggestedRoleId == suggested.id ? nil : hoveredSuggestedRoleId)
+                        }
+                    }
+                    .help(helpText)
+                    .accessibilityLabel(helpText)
+                }
+            }
+        }
+        .frame(height: 20)
+        .transition(.opacity)
+    }
+
+    private func activeRoleCapsule(role: AIRolePreset) -> some View {
+        let pillColor = Color(hex: role.colorHex)
+        return HStack(spacing: 4) {
+            Image(systemName: role.systemIcon)
+                .font(.system(size: 8, weight: .bold))
+                .foregroundColor(pillColor)
+            Text(role.title)
+                .font(tokens.displayFont(size: 8.5, weight: .semibold))
+                .tracking(tokens.titleTracking)
+                .foregroundColor(ink)
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.selectedRoleId = AIQuickActionType.ask.id
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundColor(ink.opacity(0.60))
+                    .padding(2)
+                    .background(Circle().fill(ink.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .help("ai.action.clear".localized)
+            .accessibilityLabel("ai.action.clear".localized)
+        }
+        .padding(.horizontal, 6.5)
+        .frame(height: 20)
+        .background(Capsule().fill(pillColor.opacity(0.16)))
+        .overlay(Capsule().stroke(pillColor.opacity(0.42), lineWidth: 0.8))
+    }
+
+    private func activeSkillCapsule(skill: AILocalSkill) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundColor(tokens.successAccent)
+            Text("/\(skill.trigger)")
+                .font(tokens.monoFont(size: 8.5, weight: .semibold))
+                .foregroundColor(ink)
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.activeSkill = nil
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundColor(ink.opacity(0.60))
+                    .padding(2)
+                    .background(Circle().fill(ink.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .help("help.removeActiveSkill".localized)
+            .accessibilityLabel("help.removeActiveSkill".localized)
+        }
+        .padding(.horizontal, 6.5)
+        .frame(height: 20)
+        .background(Capsule().fill(tokens.successAccent.opacity(0.16)))
+        .overlay(Capsule().stroke(tokens.successAccent.opacity(0.42), lineWidth: 0.8))
+    }
+
+    private func stagedAttachmentChip(_ attachment: AIAttachmentItem, radius: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: attachment.kind == .image ? "photo" : "doc.text")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundColor(tokens.primaryAccent)
+            Text((attachment.name as NSString).lastPathComponent)
+                .font(tokens.monoFont(size: 8.5, weight: .medium))
+                .foregroundColor(ink.opacity(0.88))
+                .lineLimit(1)
+                .frame(maxWidth: 110)
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.stagedAttachments.removeAll { $0.id == attachment.id }
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundColor(ink.opacity(0.55))
+            }
+            .buttonStyle(.plain)
+            .help("ai.action.clear".localized)
+            .accessibilityLabel("ai.action.clear".localized)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 20)
+        .background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    private func filePermissionBanner(req: PendingFilePermissionRequest) -> some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(tokens.warningAccent)
+                Text("\("ai.permission.requestTitle".localized) \(req.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            HStack(spacing: 5) {
+                Button {
+                    state.approvePendingPermission(allowFolder: false)
+                } label: {
+                    Text("ai.permission.allow".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.successAccent)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    state.approvePendingPermission(allowFolder: true)
+                } label: {
+                    Text("ai.permission.allowFolder".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .semibold))
+                        .foregroundColor(ink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    state.denyPendingPermission()
+                } label: {
+                    Text("ai.permission.deny".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.14))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(tokens.warningAccent.opacity(0.45), lineWidth: 1.0)
+        )
+    }
+
+    private func toolPermissionBanner(req: PendingToolPermissionRequest) -> some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(tokens.warningAccent)
+                Text(req.toolName)
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                Spacer()
+                Text("ai.permission.agentBadge".localized)
+                    .font(tokens.monoFont(size: 7.5, weight: .bold))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(tokens.warningAccent.opacity(0.18))
+                    .foregroundColor(tokens.warningAccent)
+                    .cornerRadius(controlRadius)
+            }
+
+            Text(req.commandPreview)
+                .font(tokens.monoFont(size: 8.5, weight: .regular))
+                .foregroundColor(ink.opacity(0.82))
+                .lineLimit(2)
+
+            HStack(spacing: 5) {
+                Button {
+                    state.resolveToolPermission(.allow)
+                } label: {
+                    Text("ai.permission.allow".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.successAccent)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+
+                if let scope = req.suggestionsDescription {
+                    Button {
+                        state.resolveToolPermission(.alwaysAllow)
+                    } label: {
+                        Text(String(format: "ai.permission.alwaysAllow".localized, scope))
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .foregroundColor(ink)
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(tokens.controlFill)
+                            .cornerRadius(controlRadius)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                Button {
+                    state.resolveToolPermission(.deny)
+                } label: {
+                    Text("ai.permission.deny".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.14))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(tokens.warningAccent.opacity(0.55), lineWidth: 1.0)
+        )
+    }
+
+    private var dropTargetOverlay: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(roleColor.opacity(0.16))
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
+                .foregroundColor(roleColor)
+            VStack(spacing: 5) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(roleColor)
+                Text("ai.drop.activeHint".localized)
+                    .font(tokens.displayFont(size: 10.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+            }
+        }
+    }
+
+    private func submitComposerTurn() {
+        let text = state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasVisual = state.isScreenContextAttached && state.liveScreenContext?.level == .visualL2
+        guard !text.isEmpty || state.activeSkill != nil || !state.stagedAttachments.isEmpty || hasVisual else {
+            return
+        }
+        let chosenRole = role
+        let chosenPolicy = rolePolicy
+        state.currentInputText = ""
+        state.stagedDropText = nil
+        followsTail = true
+        isScrolledUp = false
+        if state.selectedRoleId != AIQuickActionType.ask.id,
+           state.rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+            state.selectedRoleId = AIQuickActionType.ask.id
+        }
+        state.sendPrompt(text, role: chosenRole, includeHistory: chosenPolicy.tier == .assistant)
+    }
+
+    private func copyMessageText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(trimmed, forType: .string)
+        showToast("ai.toast.copied".localized, icon: "doc.on.doc")
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+    }
+
+    private func saveToQuickNotes(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+            _ = notesPlugin.state.createNote(content: trimmed)
+            showToast("ai.toast.savedToNotes".localized, icon: "note.text")
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        }
+    }
+
+    private func showToast(_ message: String, icon: String? = nil) {
+        if let onToast = store.onToast {
+            onToast(message, icon)
+        } else {
+            store.onCapacityWarningToast?(message)
+        }
+    }
+
+    private func saveDraft(
+        _ draft: AIActionDraft,
+        container: String?,
+        messageID: UUID,
+        draftIndex: Int = 0,
+        totalCount: Int = 1
+    ) -> String? {
+        var successToast = "ai.draft.saved".localized
+        do {
+            switch draft.kind {
+            case .event:
+                guard let start = draft.start else {
+                    return AIActionWriteError.noWritableContainer(nil).localizedDescription
+                }
+                try SystemCalendarSyncService.shared.createEvent(
+                    title: draft.title,
+                    start: start,
+                    end: draft.resolvedEnd,
+                    allDay: draft.allDay,
+                    notes: draft.notes,
+                    calendarTitle: container
+                )
+            case .task:
+                try SystemRemindersSyncService.shared.createReminder(
+                    title: draft.title,
+                    dueDate: draft.start,
+                    notes: draft.notes,
+                    listTitle: container
+                )
+            case .note:
+                guard let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
+                    return "The Notes plugin is not available."
+                }
+                _ = notesPlugin.state.createNote(
+                    title: draft.title,
+                    content: draft.notes ?? ""
+                )
+            case .pluginAction:
+                guard let podId = draft.podId, let actionId = draft.actionId else {
+                    return AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription
+                }
+                let result = state.pluginAIBridge.executeAction(
+                    podId: podId,
+                    actionId: actionId,
+                    parameters: draft.parameters,
+                    store: store
+                )
+                guard result.succeeded else {
+                    return result.message.isEmpty ? "Plugin action failed." : result.message
+                }
+                successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
+            }
+        } catch {
+            return error.localizedDescription
+        }
+
+        state.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        showToast(successToast, icon: "checkmark.circle.fill")
+        return nil
+    }
+}
+
+private struct StreamingCursorPulseView: View {
+    let accentColor: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let opacity = reduceMotion ? 0.85 : (0.35 + 0.65 * (0.5 + 0.5 * sin(t * 5.2)))
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(accentColor.opacity(opacity))
+                .frame(width: 6, height: 11)
+        }
+    }
+}
