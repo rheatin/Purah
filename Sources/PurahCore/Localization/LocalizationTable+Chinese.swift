@@ -689,8 +689,6 @@ extension LocalizationTables {
         "ai.composer.enterToSend": "↩ 发送 · ⇧↩ 换行",
         "ai.source.editSource": "编辑原文",
         "ai.stage1.availableRoles": "可用指令角色：",
-        "ai.drop.newSessionZone": "拖到此处：开启新对话处理",
-        "ai.drop.followUpZone": "拖到此处：追加到当前对话继续追问 (Follow-up)",
         "ai.permission.requestTitle": "请求读取本地文件：",
         "ai.permission.allow": "✓ 允许读取",
         "ai.permission.allowFolder": "始终允许该目录",

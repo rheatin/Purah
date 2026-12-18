@@ -2009,46 +2009,53 @@ struct AIAssistantPluginTests {
         #expect(md.contains("Sendable guarantees thread safety."))
     }
 
-    @Test("AIAssistantPluginState ingestDropFromDrag routes properly to new session and follow up")
+    @Test("AIAssistantPluginState ingestDropFromDrag routes cleanly to timelineComposer and workbenchSource")
     func testIngestDropFromDrag() {
         let storage = ScopedPluginStorage(pluginId: "ai_test_drag", defaults: TestDefaults.make("test_ai_drag"))
         let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_test_drag")
         let state = AIAssistantPluginState(storage: storage, repository: repo)
+        let originalSessionId = state.activeSessionId
+        let originalSessionCount = state.sessions.count
 
         let pb = NSPasteboard.withUniqueName()
         pb.clearContents()
         pb.setString("Hello from drag", forType: .string)
 
-        // 1. Ingest for .newSession
+        // 1. Default target routes to .timelineComposer without resetting or spawning a session
         let initialFocus = state.focusRequestCounter
-        let success1 = state.ingestDropFromDrag(pasteboard: pb, target: .newSession)
+        let success1 = state.ingestDropFromDrag(pasteboard: pb)
         #expect(success1 == true)
         #expect(state.currentInputText == "Hello from drag")
+        #expect(state.activeSessionId == originalSessionId)
+        #expect(state.sessions.count == originalSessionCount)
         #expect(state.isEditingSource == false)
         #expect(state.isRefiningOutput == false)
         #expect(state.focusRequestCounter == initialFocus + 1)
 
-        // 2. Ingest for .followUp
+        // 2. Explicit .workbenchSource replaces workbench source input and clears stateless workflow state
+        state.workflowMessages = [AIChatMessage(role: .user, content: "old turn")]
+        state.workflowViewingStepIndex = 0
         let pb2 = NSPasteboard.withUniqueName()
         pb2.clearContents()
-        pb2.setString("Follow up query", forType: .string)
+        pb2.setString("Transform source payload", forType: .string)
 
-        let success2 = state.ingestDropFromDrag(pasteboard: pb2, target: .followUp)
+        let success2 = state.ingestDropFromDrag(pasteboard: pb2, target: .workbenchSource)
         #expect(success2 == true)
-        #expect(state.refineInputText == "Follow up query")
+        #expect(state.currentInputText == "Transform source payload")
+        #expect(state.workflowMessages.isEmpty)
+        #expect(state.workflowViewingStepIndex == nil)
+        #expect(state.activeSessionId == originalSessionId)
         #expect(state.isEditingSource == false)
-        #expect(state.isRefiningOutput == true)
+        #expect(state.isRefiningOutput == false)
         #expect(state.focusRequestCounter == initialFocus + 2)
     }
 
-    @Test("Dropped file keeps its attachment when the drop starts a new session")
-    func testDroppedFileAttachmentSurvivesNewSessionReset() throws {
+    @Test("Dropped file keeps its attachment in timelineComposer and workbenchSource without creating a new session")
+    func testDroppedFileStagesIntoTimelineAndWorkbench() throws {
         let storage = ScopedPluginStorage(pluginId: "ai_test_drop_file", defaults: TestDefaults.make("test_ai_drop_file"))
         let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_test_drop_file")
         let state = AIAssistantPluginState(storage: storage, repository: repo)
-
-        // Starting a session resets `stagedAttachments`, so the drop payload has to be re-applied
-        // after `createNewSession()` or the file is silently dropped from the request.
+        let originalSessionId = state.activeSessionId
         state.stagedAttachments = []
 
         let fileURL = FileManager.default.temporaryDirectory
@@ -2060,34 +2067,73 @@ struct AIAssistantPluginTests {
         pb.clearContents()
         pb.writeObjects([fileURL as NSURL])
 
-        let handled = state.ingestDropFromDrag(pasteboard: pb, target: .newSession)
+        let handledTimeline = state.ingestDropFromDrag(pasteboard: pb, target: .timelineComposer)
 
-        #expect(handled == true)
+        #expect(handledTimeline == true)
+        #expect(state.activeSessionId == originalSessionId)
         #expect(state.currentInputText.contains(fileURL.path))
         #expect(state.stagedAttachments.compactMap(\.filePath) == [fileURL.path])
+
+        // Dropping onto .workbenchSource replaces staged workbench source & attachment
+        let fileURL2 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_workbench_\(UUID().uuidString).txt")
+        try "workbench payload".write(to: fileURL2, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: fileURL2) }
+
+        let pb2 = NSPasteboard.withUniqueName()
+        pb2.clearContents()
+        pb2.writeObjects([fileURL2 as NSURL])
+
+        let handledWorkbench = state.ingestDropFromDrag(pasteboard: pb2, target: .workbenchSource)
+
+        #expect(handledWorkbench == true)
+        #expect(state.activeSessionId == originalSessionId)
+        #expect(state.currentInputText.contains(fileURL2.path))
+        #expect(!state.currentInputText.contains(fileURL.path))
+        #expect(state.stagedAttachments.compactMap(\.filePath) == [fileURL2.path])
     }
 
-    @Test("Dropped file stages into the follow-up composer with its attachment")
-    func testDroppedFileAppendsToFollowUpStaging() throws {
-        let storage = ScopedPluginStorage(pluginId: "ai_test_drop_followup", defaults: TestDefaults.make("test_ai_drop_followup"))
-        let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_test_drop_followup")
+    @Test("Consecutive drops onto timelineComposer append cleanly without resetting the continuous timeline")
+    func testConsecutiveDropsAppendToTimelineComposer() throws {
+        let storage = ScopedPluginStorage(pluginId: "ai_test_drop_append", defaults: TestDefaults.make("test_ai_drop_append"))
+        let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_test_drop_append")
         let state = AIAssistantPluginState(storage: storage, repository: repo)
+        let originalSessionId = state.activeSessionId
+        let originalSessionCount = state.sessions.count
 
-        let fileURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("purah_follow_\(UUID().uuidString).txt")
-        try "follow-up payload".write(to: fileURL, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let fileURL1 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_first_\(UUID().uuidString).txt")
+        let fileURL2 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_second_\(UUID().uuidString).txt")
+        try "first payload".write(to: fileURL1, atomically: true, encoding: .utf8)
+        try "second payload".write(to: fileURL2, atomically: true, encoding: .utf8)
+        defer {
+            try? FileManager.default.removeItem(at: fileURL1)
+            try? FileManager.default.removeItem(at: fileURL2)
+        }
 
-        let pb = NSPasteboard.withUniqueName()
-        pb.clearContents()
-        pb.writeObjects([fileURL as NSURL])
+        let pb1 = NSPasteboard.withUniqueName()
+        pb1.clearContents()
+        pb1.writeObjects([fileURL1 as NSURL])
+        #expect(state.ingestDropFromDrag(pasteboard: pb1, target: .timelineComposer) == true)
 
-        let handled = state.ingestDropFromDrag(pasteboard: pb, target: .followUp)
+        let pb2 = NSPasteboard.withUniqueName()
+        pb2.clearContents()
+        pb2.writeObjects([fileURL2 as NSURL])
+        #expect(state.ingestDropFromDrag(pasteboard: pb2, target: .timelineComposer) == true)
 
-        #expect(handled == true)
-        #expect(state.isRefiningOutput == true)
-        #expect(state.refineInputText.contains(fileURL.path))
-        #expect(state.stagedAttachments.compactMap(\.filePath) == [fileURL.path])
+        let pb3 = NSPasteboard.withUniqueName()
+        pb3.clearContents()
+        pb3.setString("summarize both", forType: .string)
+        #expect(state.ingestDropFromDrag(pasteboard: pb3, target: .timelineComposer) == true)
+
+        #expect(state.activeSessionId == originalSessionId)
+        #expect(state.sessions.count == originalSessionCount)
+        #expect(state.isRefiningOutput == false)
+        #expect(state.currentInputText.contains(fileURL1.path))
+        #expect(state.currentInputText.contains(fileURL2.path))
+        #expect(state.currentInputText.contains("summarize both"))
+        #expect(state.stagedAttachments.compactMap(\.filePath) == [fileURL1.path, fileURL2.path])
     }
 
     @Test("Apple Intelligence status check returns valid status without crashing")

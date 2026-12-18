@@ -339,8 +339,6 @@ extension LocalizationTables {
         "ai.composer.enterToSend": "↩ 發送 · ⇧↩ 換行",
         "ai.source.editSource": "編輯原文",
         "ai.stage1.availableRoles": "可用指令角色：",
-        "ai.drop.newSessionZone": "拖到此處：開啟新對話處理",
-        "ai.drop.followUpZone": "拖到此處：追加到當前對話繼續追問 (Follow-up)",
         "ai.settings.appleOnDevice": "Apple Intelligence（裝置端）",
         "ai.settings.available": "可用",
         "ai.status.configured": "已配置（未驗證連通）",

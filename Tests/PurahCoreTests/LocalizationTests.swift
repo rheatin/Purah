@@ -217,7 +217,8 @@ struct LocalizationTests {
             // +1: Phase 9.5 UX simplification (-8 retired maxTokens/capabilities/topbar keys, +9 collapsible Local Skills & input-first role suggestion keys).
             // -39: Silent autonomous background memory subtraction (-29 ai.settings.memory.*, -4 ai.memory.receipt.*, -4 ai.settings.routing memory slot keys, -2 ai.search digest UI keys).
             // +11: Unit 10.3 ambient Subagent activity strip, queued follow-up pill, and timeline result card strings (ai.subagent.*, ai.thread.queued*, ai.thread.clearQueuedHelp).
-            .traditionalChinese: 1721
+            // -2: Removed legacy split-drop localization keys (ai.drop.newSessionZone, ai.drop.followUpZone).
+            .traditionalChinese: 1719
         ]
 
         for (language, expected) in pinnedCoverage {

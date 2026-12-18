@@ -8,9 +8,8 @@ import UniformTypeIdentifiers
 
 // MARK: - Drop Zone Target
 public enum AIDropZoneTarget: Sendable {
-    case newSession
-    case followUp
     case timelineComposer
+    case workbenchSource
 }
 
 /// Carries the CLI's session id from the process's reader thread back to the
@@ -985,8 +984,6 @@ public final class AIAssistantPluginState: Sendable {
 
     // MARK: - Staged Drop State
     public var stagedDropText: String? = nil
-    public var stagedDropTitle: String? = nil
-    public var isAwaitingRoleForDroppedContent: Bool = false
 
     @ObservationIgnored private var currentStreamingTask: Task<Void, Never>?
     /// Which turn owns `isStreaming`, `activeQuickAction` and
@@ -4634,7 +4631,7 @@ public final class AIAssistantPluginState: Sendable {
     public func ingestDropFromDrag(
         pasteboard: NSPasteboard = NSPasteboard(name: .drag),
         providers: [NSItemProvider] = [],
-        target: AIDropZoneTarget = .newSession
+        target: AIDropZoneTarget = .timelineComposer
     ) -> Bool {
         if let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !fileURLs.isEmpty {
@@ -4731,7 +4728,7 @@ public final class AIAssistantPluginState: Sendable {
         }
     }
 
-    /// Stages a cross-pod handoff payload into a new session without auto-sending.
+    /// Stages a cross-pod handoff payload into the active composer or workbench without auto-sending.
     ///
     /// Prefilling instead of auto-sending keeps token spend strictly under user control
     /// and lets the user adjust the prompt or pick a role before submitting.
@@ -4759,7 +4756,7 @@ public final class AIAssistantPluginState: Sendable {
             return false
         }
         let dropTarget: AIDropZoneTarget = AIRoleCapabilityPolicy.resolve(for: selectedRole).tier == .transform
-            ? .newSession
+            ? .workbenchSource
             : .timelineComposer
         stageDrop(text: resolvedText, attachments: attachments, target: dropTarget)
         return true
@@ -4768,22 +4765,8 @@ public final class AIAssistantPluginState: Sendable {
     private func stageDrop(text: String, attachments: [AIAttachmentItem], target: AIDropZoneTarget) {
         self.stopStreaming()
 
-        if target == .followUp {
-            let budgetSlots = max(AIAttachmentBudget.maxAttachments - self.stagedAttachments.count, 0)
-            let accepted = Array(attachments.prefix(budgetSlots))
-            discardStagedAttachmentFiles(Array(attachments.dropFirst(accepted.count)))
-            self.stagedAttachments.append(contentsOf: accepted)
-            self.refineInputText = text
-            self.stagedDropText = text
-            self.isEditingSource = false
-            self.isRefiningOutput = true
-            self.isAwaitingRoleForDroppedContent = false
-            self.focusRequestCounter += 1
-            return
-        }
-
-        let isTransformRole = AIRoleCapabilityPolicy.resolve(for: selectedRole).tier == .transform
-        if isTransformRole {
+        switch target {
+        case .workbenchSource:
             workflowMessages.removeAll()
             workflowViewingStepIndex = nil
             discardStagedAttachmentFiles(self.stagedAttachments)
@@ -4794,8 +4777,8 @@ public final class AIAssistantPluginState: Sendable {
             self.stagedDropText = text
             self.isEditingSource = false
             self.isRefiningOutput = false
-            self.isAwaitingRoleForDroppedContent = true
-        } else {
+
+        case .timelineComposer:
             if sessions.isEmpty || !sessions.contains(where: { $0.id == activeSessionId }) {
                 createNewSession()
             }
@@ -4808,16 +4791,11 @@ public final class AIAssistantPluginState: Sendable {
             discardStagedAttachmentFiles(Array(deduplicated.dropFirst(accepted.count)))
             self.stagedAttachments.append(contentsOf: accepted)
 
-            if target == .timelineComposer {
-                let existing = self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.currentInputText = existing.isEmpty ? text : "\(self.currentInputText) \(text)"
-            } else {
-                self.currentInputText = text
-            }
+            let existing = self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.currentInputText = existing.isEmpty ? text : "\(self.currentInputText) \(text)"
             self.stagedDropText = self.currentInputText
             self.isEditingSource = false
             self.isRefiningOutput = false
-            self.isAwaitingRoleForDroppedContent = false
         }
         self.focusRequestCounter += 1
     }
@@ -4863,12 +4841,11 @@ public final class AIAssistantPluginState: Sendable {
 
     /// Asynchronous fallback for sources that only vend `NSItemProvider`s.
     ///
-    /// Providers load on a background queue, so staging is funneled back through `stageDrop`
-    /// (which re-applies attachments after a new session is created).
+    /// Providers load on a background queue, so staging is funneled back through `stageDrop`.
     @discardableResult
     public func handleDroppedProviders(
         _ providers: [NSItemProvider],
-        target: AIDropZoneTarget = .newSession,
+        target: AIDropZoneTarget = .timelineComposer,
         onStaged: (@MainActor () -> Void)? = nil
     ) -> Bool {
         var handled = false
@@ -4879,12 +4856,10 @@ public final class AIAssistantPluginState: Sendable {
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { [weak self] item, _ in
                     guard let fileURL = Self.resolveFileURL(from: item) else { return }
                     let filePath = fileURL.standardizedFileURL.path
-                    let fileSize: Int64 = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { Int64($0) } ?? 0
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         let attachment = AIAssistantService.shared.makeAttachment(from: fileURL)
                         self.allowPath(filePath)
-                        self.stagedDropTitle = "\(filePath) (\(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)))"
                         self.stageDrop(
                             text: "\(filePath) ",
                             attachments: attachment.map { [$0] } ?? [],
@@ -4912,7 +4887,6 @@ public final class AIAssistantPluginState: Sendable {
 
                     Task { @MainActor [weak self] in
                         guard let self else { return }
-                        self.stagedDropTitle = "Dropped Text (\(str.count) chars)"
                         self.stageDrop(text: str, attachments: [], target: target)
                         onStaged?()
                     }

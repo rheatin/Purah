@@ -689,8 +689,6 @@ extension LocalizationTables {
         "ai.composer.enterToSend": "↩ Send · ⇧↩ New line",
         "ai.source.editSource": "Edit Source",
         "ai.stage1.availableRoles": "Available Roles:",
-        "ai.drop.newSessionZone": "Drop Here: Start New Session",
-        "ai.drop.followUpZone": "Drop Here: Follow-up in Current Session",
         "ai.permission.requestTitle": "Request to read local file:",
         "ai.permission.allow": "✓ Allow",
         "ai.permission.allowFolder": "Allow Folder",

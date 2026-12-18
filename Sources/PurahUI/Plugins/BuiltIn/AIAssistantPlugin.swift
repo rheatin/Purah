@@ -299,7 +299,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
             context.store.activateDrawerForHandoff(podId: self.manifest.id, itemId: firstChipId)
         }
         let dropTarget: AIDropZoneTarget = AIRoleCapabilityPolicy.resolve(for: state.selectedRole).tier == .transform
-            ? .newSession
+            ? .workbenchSource
             : .timelineComposer
         if state.ingestDropFromDrag(target: dropTarget) {
             activateForDrop()

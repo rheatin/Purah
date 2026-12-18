@@ -214,7 +214,7 @@ public struct AIAssistantRoleWorkbenchView: View {
             of: AISingleZoneDropDelegate.acceptedTypes,
             delegate: AISingleZoneDropDelegate(
                 state: state,
-                target: .newSession,
+                target: .workbenchSource,
                 isDropTargeted: $isDropTargeted,
                 dropSessionConcluded: $dropSessionConcluded,
                 onDropStaged: {
