@@ -163,6 +163,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     private let fontSize: CGFloat
     private let focusRequest: Int
+    private let blurRequest: Int
     private let autoFocus: Bool
     private let isSlashMenuVisible: Bool
     private let onSlashKeyNavigate: ((Int) -> Bool)?
@@ -178,6 +179,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         text: Binding<String>,
         fontSize: CGFloat = 11.5,
         focusRequest: Int = 0,
+        blurRequest: Int = 0,
         autoFocus: Bool = false,
         isSlashMenuVisible: Bool = false,
         onSlashKeyNavigate: ((Int) -> Bool)? = nil,
@@ -192,6 +194,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         self._text = text
         self.fontSize = fontSize
         self.focusRequest = focusRequest
+        self.blurRequest = blurRequest
         self.autoFocus = autoFocus
         self.isSlashMenuVisible = isSlashMenuVisible
         self.onSlashKeyNavigate = onSlashKeyNavigate
@@ -318,18 +321,42 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
                 window.makeFirstResponder(textView)
             }
         }
+        if blurRequest > 0, blurRequest != context.coordinator.lastHandledBlurRequest {
+            context.coordinator.lastHandledBlurRequest = blurRequest
+            if let window = textView.window, window.firstResponder === textView {
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        guard let textView = nsView.documentView as? PurahAIComposerTextView else { return }
+        let onFocusChange = textView.onFocusChange
+        textView.onFocusChange = nil
+        if let window = textView.window ?? nsView.window, window.firstResponder === textView {
+            window.makeFirstResponder(nil)
+        }
+        if let onFocusChange {
+            DispatchQueue.main.async {
+                onFocusChange(false)
+            }
+        }
     }
 
     @MainActor
     public final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: PurahAIComposerEditor
         var lastHandledFocusRequest: Int = 0
+        var lastHandledBlurRequest: Int = 0
 
         init(parent: PurahAIComposerEditor) {
             self.parent = parent
             // Start at zero: a composer created after a focus request (the refine bar appearing
             // inside a drop) must still take focus on its very first update.
             self.lastHandledFocusRequest = 0
+            // Seed blur from the initial value so a freshly mounted editor never replays a
+            // blur request left over from a prior collapsed instance.
+            self.lastHandledBlurRequest = parent.blurRequest
         }
 
         public func textDidChange(_ notification: Notification) {

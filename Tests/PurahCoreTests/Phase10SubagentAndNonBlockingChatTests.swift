@@ -824,4 +824,183 @@ struct Phase10SubagentAndNonBlockingChatTests {
             "Expected readable light text pixels on dark background, found only \(brightNeutralTextPixels) pixels with luminance > 0.55"
         )
     }
+
+    @Test("PurahAIComposerEditor blurRequest and dismantleNSView cleanly resign AppKit first responder")
+    func testComposerEditorBlurAndDismantleResignFirstResponder() async throws {
+        var text = "Hello"
+        var lastFocusState: Bool? = nil
+
+        let size = CGSize(width: 240, height: 48)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+
+        func makeEditor(blurRequest: Int) -> PurahAIComposerEditor {
+            PurahAIComposerEditor(
+                text: Binding(get: { text }, set: { text = $0 }),
+                fontSize: 11,
+                focusRequest: 0,
+                blurRequest: blurRequest,
+                onFocusChange: { focused in lastFocusState = focused },
+                onSubmit: {}
+            )
+        }
+
+        let hosting = NSHostingView(rootView: makeEditor(blurRequest: 0).frame(width: size.width, height: size.height))
+        hosting.frame = NSRect(origin: .zero, size: size)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+
+        func findComposerTextView(in view: NSView) -> PurahAIComposerTextView? {
+            if let tv = view as? PurahAIComposerTextView { return tv }
+            for sub in view.subviews {
+                if let found = findComposerTextView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        let textView = try #require(findComposerTextView(in: hosting))
+        #expect(window.makeFirstResponder(textView))
+        #expect(window.firstResponder === textView)
+
+        // Incrementing blurRequest must resign first responder on updateNSView
+        hosting.rootView = makeEditor(blurRequest: 1).frame(width: size.width, height: size.height)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(window.firstResponder !== textView)
+
+        // Re-focus and verify dismantleNSView also resigns cleanly without dangling first responder
+        #expect(window.makeFirstResponder(textView))
+        #expect(window.firstResponder === textView)
+
+        let scrollView = try #require(textView.enclosingScrollView)
+        let coordinator = makeEditor(blurRequest: 1).makeCoordinator()
+        PurahAIComposerEditor.dismantleNSView(scrollView, coordinator: coordinator)
+        #expect(window.firstResponder !== textView)
+
+        try await waitUntil { lastFocusState == false }
+        #expect(lastFocusState == false)
+    }
+
+    @Test("AIAssistantThreadView renders collapsed resting and expanded active composers cleanly in Dark mode")
+    func testCompactAndExpandedComposerRenderCleanlyInDarkMode() throws {
+        let suiteName = TestDefaults.uniqueName("p10_composer_render")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_p10_composer_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let service = AIAssistantService(transport: { _, _, _, _ in "" })
+        let state = makeIsolatedState(prefix: "composer_render", tempDir: tempDir, defaults: defaults, service: service)
+        state.selectedRoleId = AIQuickActionType.ask.id
+        state.liveScreenContext = AmbientScreenContext(
+            appName: "Xcode",
+            bundleIdentifier: "com.apple.dt.Xcode",
+            windowTitle: "AIAssistantThreadView.swift",
+            level: .lightL1
+        )
+        state.isScreenContextAttached = true
+
+        if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }) {
+            state.sessions[sIdx].messages = [
+                AIChatMessage(role: .user, content: "Summarize the key invariants for the ambient edge-rail drawer."),
+                AIChatMessage(
+                    role: .assistant,
+                    content: "Here are the three core invariants:\n\n- **Click-through**: `AmbientRailWindow` passes pointer events outside active cards.\n- **Co-planar slide**: Drawers slide solidly from the bezel matching bar height.\n- **Motion tokens**: Route springs through `PurahMotionPolicy`.",
+                    roleTitle: "Ask",
+                    roleId: AIQuickActionType.ask.id,
+                    resolvedModel: "gpt-4o-mini",
+                    providerKind: .httpOpenAI
+                )
+            ]
+        }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let role = AIRolePreset.from(action: .ask)
+        let size = CGSize(width: 310, height: 340)
+        let dumpDir = ProcessInfo.processInfo.environment["PURAH_DUMP_COMPOSER_PNG_DIR"]
+
+        func renderDark(
+            expanded: Bool,
+            name: String
+        ) throws -> NSBitmapImageRep {
+            let rootView = AIAssistantThreadView(
+                role: role,
+                state: state,
+                store: store,
+                cardHeight: size.height - 16,
+                initialComposerExpanded: expanded
+            )
+            .padding(8)
+            .frame(width: size.width, height: size.height)
+            .background(Color(hex: "#1A1B20"))
+            .environment(\.colorScheme, .dark)
+
+            let hosting = NSHostingView(rootView: rootView)
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.appearance = NSAppearance(named: .darkAqua)
+            hosting.wantsLayer = true
+
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+
+            let bitmap = try #require(
+                hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds),
+                "Failed to allocate bitmap for \(name)"
+            )
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+
+            if let dumpDir, !dumpDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: dumpDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                if let png = bitmap.representation(using: .png, properties: [:]) {
+                    try png.write(to: dirURL.appendingPathComponent("\(name).png"))
+                }
+            }
+            return bitmap
+        }
+
+        // 1. Collapsed resting state (empty input)
+        state.currentInputText = ""
+        let collapsedBitmap = try renderDark(expanded: false, name: "collapsed_dark")
+        #expect(collapsedBitmap.pixelsWide > 0 && collapsedBitmap.pixelsHigh > 0)
+
+        // 2. Expanded active state (empty input, showing ambient bar + recessed editor + Send)
+        let expandedBitmap = try renderDark(expanded: true, name: "expanded_dark")
+        #expect(expandedBitmap.pixelsWide > 0 && expandedBitmap.pixelsHigh > 0)
+
+        // 3. Collapsed with draft preview + Send button active
+        state.currentInputText = "Refactor the motion spring helper to respect Reduce Motion"
+        let collapsedDraftBitmap = try renderDark(expanded: false, name: "collapsed_draft_dark")
+        #expect(collapsedDraftBitmap.pixelsWide > 0 && collapsedDraftBitmap.pixelsHigh > 0)
+
+        // Verify collapsed vs expanded visibly differ in the bottom composer region
+        let bottomStartY = Int(Double(collapsedBitmap.pixelsHigh) * 0.65)
+        var diffPixels = 0
+        for y in bottomStartY..<collapsedBitmap.pixelsHigh {
+            for x in 0..<collapsedBitmap.pixelsWide {
+                guard let c1 = collapsedBitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      let c2 = expandedBitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let delta = abs(c1.redComponent - c2.redComponent)
+                    + abs(c1.greenComponent - c2.greenComponent)
+                    + abs(c1.blueComponent - c2.blueComponent)
+                if delta > 0.08 {
+                    diffPixels += 1
+                }
+            }
+        }
+        #expect(diffPixels > 200, "Expected clear visual height/layout difference between collapsed and expanded composer states, got \(diffPixels) differing pixels")
+    }
 }

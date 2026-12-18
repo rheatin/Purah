@@ -10,8 +10,11 @@ public struct AIAssistantThreadView: View {
     public let cardHeight: CGFloat
 
     @State private var composerFocusRequest: Int = 0
+    @State private var composerBlurRequest: Int = 0
+    @State private var isComposerExpanded: Bool = false
     @State private var isComposerFocused: Bool = false
-    @State private var composerBarHeight: CGFloat = 86
+    @State private var composerBarHeight: CGFloat = 36
+    @State private var suppressTimelineCollapseUntil: TimeInterval = 0
 
     @State private var isDropTargeted: Bool = false
     @State private var dropSessionConcluded: Bool = false
@@ -37,12 +40,14 @@ public struct AIAssistantThreadView: View {
         role: AIRolePreset,
         state: AIAssistantPluginState,
         store: PurahWorkspaceStore,
-        cardHeight: CGFloat = 320.0
+        cardHeight: CGFloat = 320.0,
+        initialComposerExpanded: Bool = false
     ) {
         self.role = role
         self.state = state
         self.store = store
         self.cardHeight = cardHeight
+        self._isComposerExpanded = State(initialValue: initialComposerExpanded)
     }
 
     private var tokens: PurahSurfaceTokens {
@@ -100,6 +105,18 @@ public struct AIAssistantThreadView: View {
 
             timelineArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        guard isComposerExpanded else { return }
+                        DispatchQueue.main.async {
+                            guard ProcessInfo.processInfo.systemUptime >= suppressTimelineCollapseUntil else { return }
+                            if isComposerExpanded {
+                                collapseComposer()
+                            }
+                        }
+                    }
+                )
                 .zIndex(1)
 
             dockedComposerArea
@@ -121,7 +138,7 @@ public struct AIAssistantThreadView: View {
                 dropSessionConcluded: $dropSessionConcluded,
                 onDropStaged: {
                     isDropTargeted = false
-                    composerFocusRequest &+= 1
+                    expandComposer(focus: true)
                 }
             )
         )
@@ -129,6 +146,11 @@ public struct AIAssistantThreadView: View {
             if state.currentInputText.isEmpty, let staged = state.stagedDropText, !staged.isEmpty {
                 state.currentInputText = staged
                 state.stagedDropText = nil
+            }
+            if !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || state.activeSkill != nil
+                || !state.stagedAttachments.isEmpty {
+                isComposerExpanded = true
             }
             state.refreshLightScreenContext(for: role)
         }
@@ -141,7 +163,7 @@ public struct AIAssistantThreadView: View {
             state.refreshLightScreenContext(for: role)
         }
         .onChange(of: state.focusRequestCounter) { _, _ in
-            composerFocusRequest &+= 1
+            expandComposer(focus: true)
         }
         .onChange(of: state.subagentManager.hasActiveJobs) { _, hasActive in
             if !hasActive {
@@ -187,6 +209,7 @@ public struct AIAssistantThreadView: View {
                             .padding(.horizontal, 4)
                             .padding(.vertical, 4)
                             .frame(maxWidth: .infinity, minHeight: max(36, outerGeo.size.height), alignment: .topLeading)
+                            .contentShape(Rectangle())
                         }
                         .coordinateSpace(name: "assistantTimelineScroll")
                         .onHover { hovering in
@@ -295,8 +318,9 @@ public struct AIAssistantThreadView: View {
                     VStack(spacing: 4) {
                         ForEach(Array(suggestions.enumerated()), id: \.offset) { _, item in
                             Button {
+                                suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
                                 state.currentInputText = item.text
-                                composerFocusRequest &+= 1
+                                expandComposer(focus: true)
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: item.icon)
@@ -333,6 +357,7 @@ public struct AIAssistantThreadView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
     }
 
@@ -1097,6 +1122,27 @@ public struct AIAssistantThreadView: View {
         }
     }
 
+    private func expandComposer(focus: Bool = true) {
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
+            isComposerExpanded = true
+        }
+        if focus {
+            composerFocusRequest &+= 1
+        }
+    }
+
+    private func collapseComposer() {
+        guard isComposerExpanded else { return }
+        if state.isSlashMenuVisible {
+            state.dismissSlashMenu()
+        }
+        composerBlurRequest &+= 1
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+            isComposerExpanded = false
+        }
+        isComposerFocused = false
+    }
+
     private var dockedComposerArea: some View {
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
@@ -1105,8 +1151,10 @@ public struct AIAssistantThreadView: View {
             || !state.stagedAttachments.isEmpty
             || (state.isScreenContextAttached && state.liveScreenContext?.level == .visualL2)
 
-        let hasActiveNonDefaultRole = role.id != AIQuickActionType.ask.id
-        let suggestedRoles = contextualSuggestedRoles
+        let composerTransitionAnimation = PurahMotionPolicy.animation(
+            isComposerExpanded ? PurahMotionPolicy.surfaceSoft : PurahMotionPolicy.microLight,
+            reduceMotion: reduceMotion
+        )
 
         return VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
             if state.subagentManager.hasActiveJobs {
@@ -1117,158 +1165,31 @@ public struct AIAssistantThreadView: View {
                 queuedFollowUpPillView(radius: controlRadius)
             }
 
-            if rolePolicy.attachesLightScreenContext && !isUltraCompact {
-                ambientContextBar
-            }
-
-            if !suggestedRoles.isEmpty {
-                contextualRoleSuggestionRow(roles: suggestedRoles, radius: controlRadius)
-            }
-
-            if hasActiveNonDefaultRole || state.activeSkill != nil || !state.stagedAttachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        if hasActiveNonDefaultRole {
-                            activeRoleCapsule(role: role)
-                        }
-
-                        if let skill = state.activeSkill {
-                            activeSkillCapsule(skill: skill)
-                        }
-
-                        ForEach(state.stagedAttachments) { attachment in
-                            stagedAttachmentChip(attachment, radius: controlRadius)
-                        }
-                    }
+            VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
+                if isComposerExpanded {
+                    expandedComposerContent(controlRadius: controlRadius, canSend: canSend)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    collapsedComposerContent(canSend: canSend)
+                        .transition(.opacity)
                 }
-                .frame(height: 22)
             }
-
-            HStack(alignment: .center, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    PurahAIComposerEditor(
-                        text: $state.currentInputText,
-                        fontSize: 11,
-                        focusRequest: composerFocusRequest,
-                        isSlashMenuVisible: state.isSlashMenuVisible,
-                        onSlashKeyNavigate: { delta in
-                            state.moveSlashSelection(delta: delta)
-                            return true
-                        },
-                        onSlashKeyCommit: {
-                            let items = state.filteredSlashCommands
-                            guard state.isSlashMenuVisible, !items.isEmpty else { return false }
-                            let idx = min(max(0, state.selectedSlashIndex), items.count - 1)
-                            withAnimation(PurahMotionPolicy.menuCommit) {
-                                state.selectSlashCommand(items[idx])
-                            }
-                            return true
-                        },
-                        onSlashDismiss: {
-                            withAnimation(PurahMotionPolicy.microLight) {
-                                state.dismissSlashMenu()
-                            }
-                        },
-                        onTextAndCursorChange: { newText, cursor in
-                            state.checkSlashTrigger(in: newText, cursorLocation: cursor, editing: .composer)
-                        },
-                        onFocusChange: { focused in
-                            isComposerFocused = focused
-                        },
-                        onPasteAttachments: { state.ingestPasteboardAttachments() },
-                        onSubmit: submitComposerTurn
+            .padding(.horizontal, isComposerExpanded ? 5 : 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(tokens.controlElevatedFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .stroke(
+                        isComposerExpanded && isComposerFocused ? roleColor.opacity(0.50) : tokens.cardBorder,
+                        lineWidth: tokens.geometry.borderWidth
                     )
-                    .frame(height: isUltraCompact ? 28 : 38)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 3)
-
-                    if state.currentInputText.isEmpty && state.activeSkill == nil {
-                        Text("ai.thread.composerPlaceholder".localized)
-                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                            .foregroundColor(ink.opacity(0.38))
-                            .padding(.horizontal, 7)
-                            .padding(.top, 5)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .purahRecessedWell(
-                    cornerRadius: controlRadius,
-                    isFocused: isComposerFocused,
-                    accentColor: roleColor
-                )
-
-                if state.isStreaming {
-                    let stopButtonSize: CGFloat = (canSend || isUltraCompact) ? 26 : 28
-                    Button {
-                        state.stopStreaming()
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(tokens.controlFill)
-                            Circle()
-                                .stroke(roleColor.opacity(0.65), lineWidth: 1.25)
-                            RoundedRectangle(cornerRadius: 2.2, style: .continuous)
-                                .fill(tokens.hudPrimaryInk.opacity(0.90))
-                                .frame(width: 8.5, height: 8.5)
-                        }
-                        .frame(width: stopButtonSize, height: stopButtonSize)
-                        .contentShape(Circle())
-                    }
-                    .buttonStyle(TactileButtonStyle())
-                    .help("help.stopGeneration".localized)
-                    .accessibilityLabel("help.stopGeneration".localized)
-                }
-
-                if !state.isStreaming || canSend {
-                    let sendButtonSize: CGFloat = isUltraCompact ? 26 : 28
-                    Button {
-                        submitComposerTurn()
-                    } label: {
-                        ZStack {
-                            if canSend {
-                                Circle()
-                                    .fill(roleColor)
-                                    .shadow(
-                                        color: roleColor.opacity(isDark ? 0.30 : 0.22),
-                                        radius: 2.5,
-                                        x: 0,
-                                        y: 1
-                                    )
-                            } else {
-                                Circle()
-                                    .fill(tokens.controlFill)
-                                Circle()
-                                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-                            }
-
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(
-                                    canSend
-                                        ? roleColor.contrastingSolidInk
-                                        : tokens.hudSecondaryInk.opacity(0.45)
-                                )
-                        }
-                        .frame(width: sendButtonSize, height: sendButtonSize)
-                        .contentShape(Circle())
-                    }
-                    .buttonStyle(TactileButtonStyle())
-                    .disabled(!canSend)
-                    .keyboardShortcut(.return, modifiers: [.command])
-                    .help("ai.thread.sendHelp".localized)
-                    .accessibilityLabel("ai.thread.sendHelp".localized)
-                }
-            }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .animation(composerTransitionAnimation, value: isComposerExpanded)
         }
-        .padding(5)
-        .background(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .fill(tokens.controlElevatedFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .stroke(isComposerFocused ? roleColor.opacity(0.50) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-        )
         .background(
             GeometryReader { proxy in
                 Color.clear
@@ -1277,7 +1198,8 @@ public struct AIAssistantThreadView: View {
             }
         )
         .overlay(alignment: .bottomLeading) {
-            if state.isSlashMenuVisible,
+            if isComposerExpanded,
+               state.isSlashMenuVisible,
                state.slashTarget == .composer,
                !state.filteredSlashCommands.isEmpty {
                 AISlashSuggestionsPopupView(
@@ -1298,6 +1220,285 @@ public struct AIAssistantThreadView: View {
                     removal: .opacity
                 ))
                 .zIndex(200)
+            }
+        }
+    }
+
+    private func collapsedComposerContent(canSend: Bool) -> some View {
+        let trimmedInput = state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return HStack(alignment: .center, spacing: 6) {
+            Button {
+                expandComposer(focus: true)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(roleColor.opacity(0.85))
+                        .frame(width: 14)
+
+                    if !trimmedInput.isEmpty {
+                        Text(trimmedInput.replacingOccurrences(of: "\n", with: " "))
+                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                            .foregroundColor(ink.opacity(0.85))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else if let skill = state.activeSkill {
+                        Text("/\(skill.trigger)")
+                            .font(tokens.monoFont(size: 10, weight: .semibold))
+                            .foregroundColor(roleColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
+                        Text("ai.thread.composerPlaceholder".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                            .foregroundColor(ink.opacity(0.45))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+
+                    if !state.stagedAttachments.isEmpty {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("\(state.stagedAttachments.count)")
+                                .font(tokens.monoFont(size: 8.5, weight: .semibold))
+                        }
+                        .foregroundColor(tokens.primaryAccent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(tokens.primaryAccent.opacity(isDark ? 0.16 : 0.12))
+                        )
+                        .fixedSize()
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("ai.thread.composerPlaceholder".localized)
+
+            if state.isStreaming {
+                Button {
+                    state.stopStreaming()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(tokens.controlFill)
+                        Circle()
+                            .stroke(roleColor.opacity(0.65), lineWidth: 1.25)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(tokens.hudPrimaryInk.opacity(0.90))
+                            .frame(width: 7.5, height: 7.5)
+                    }
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(TactileButtonStyle())
+                .help("help.stopGeneration".localized)
+                .accessibilityLabel("help.stopGeneration".localized)
+            } else if canSend {
+                Button {
+                    submitComposerTurn()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(roleColor)
+                            .shadow(
+                                color: roleColor.opacity(isDark ? 0.30 : 0.22),
+                                radius: 2,
+                                x: 0,
+                                y: 1
+                            )
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(roleColor.contrastingSolidInk)
+                    }
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(TactileButtonStyle())
+                .help("ai.thread.sendHelp".localized)
+                .accessibilityLabel("ai.thread.sendHelp".localized)
+            } else {
+                ZStack {
+                    Circle()
+                        .fill(tokens.controlFill)
+                    Circle()
+                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(ink.opacity(0.32))
+                }
+                .frame(width: 24, height: 24)
+                .contentShape(Circle())
+                .onTapGesture {
+                    expandComposer(focus: true)
+                }
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func expandedComposerContent(controlRadius: CGFloat, canSend: Bool) -> some View {
+        let hasActiveNonDefaultRole = role.id != AIQuickActionType.ask.id
+        let suggestedRoles = contextualSuggestedRoles
+
+        if rolePolicy.attachesLightScreenContext && !isUltraCompact {
+            ambientContextBar
+        }
+
+        if !suggestedRoles.isEmpty {
+            contextualRoleSuggestionRow(roles: suggestedRoles, radius: controlRadius)
+        }
+
+        if hasActiveNonDefaultRole || state.activeSkill != nil || !state.stagedAttachments.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    if hasActiveNonDefaultRole {
+                        activeRoleCapsule(role: role)
+                    }
+
+                    if let skill = state.activeSkill {
+                        activeSkillCapsule(skill: skill)
+                    }
+
+                    ForEach(state.stagedAttachments) { attachment in
+                        stagedAttachmentChip(attachment, radius: controlRadius)
+                    }
+                }
+            }
+            .frame(height: 22)
+        }
+
+        HStack(alignment: .center, spacing: 6) {
+            ZStack(alignment: .topLeading) {
+                PurahAIComposerEditor(
+                    text: $state.currentInputText,
+                    fontSize: 11,
+                    focusRequest: composerFocusRequest,
+                    blurRequest: composerBlurRequest,
+                    isSlashMenuVisible: state.isSlashMenuVisible,
+                    onSlashKeyNavigate: { delta in
+                        state.moveSlashSelection(delta: delta)
+                        return true
+                    },
+                    onSlashKeyCommit: {
+                        let items = state.filteredSlashCommands
+                        guard state.isSlashMenuVisible, !items.isEmpty else { return false }
+                        let idx = min(max(0, state.selectedSlashIndex), items.count - 1)
+                        withAnimation(PurahMotionPolicy.menuCommit) {
+                            state.selectSlashCommand(items[idx])
+                        }
+                        return true
+                    },
+                    onSlashDismiss: {
+                        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                            state.dismissSlashMenu()
+                        }
+                    },
+                    onTextAndCursorChange: { newText, cursor in
+                        state.checkSlashTrigger(in: newText, cursorLocation: cursor, editing: .composer)
+                    },
+                    onEscape: {
+                        if state.isSlashMenuVisible {
+                            withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                                state.dismissSlashMenu()
+                            }
+                        } else {
+                            collapseComposer()
+                        }
+                    },
+                    onFocusChange: { focused in
+                        isComposerFocused = focused
+                    },
+                    onPasteAttachments: { state.ingestPasteboardAttachments() },
+                    onSubmit: submitComposerTurn
+                )
+                .frame(height: isUltraCompact ? 28 : 38)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+
+                if state.currentInputText.isEmpty && state.activeSkill == nil {
+                    Text("ai.thread.composerPlaceholder".localized)
+                        .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                        .foregroundColor(ink.opacity(0.38))
+                        .padding(.horizontal, 7)
+                        .padding(.top, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .purahRecessedWell(
+                cornerRadius: controlRadius,
+                isFocused: isComposerFocused,
+                accentColor: roleColor
+            )
+
+            if state.isStreaming {
+                let stopButtonSize: CGFloat = (canSend || isUltraCompact) ? 26 : 28
+                Button {
+                    state.stopStreaming()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(tokens.controlFill)
+                        Circle()
+                            .stroke(roleColor.opacity(0.65), lineWidth: 1.25)
+                        RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                            .fill(tokens.hudPrimaryInk.opacity(0.90))
+                            .frame(width: 8.5, height: 8.5)
+                    }
+                    .frame(width: stopButtonSize, height: stopButtonSize)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(TactileButtonStyle())
+                .help("help.stopGeneration".localized)
+                .accessibilityLabel("help.stopGeneration".localized)
+            }
+
+            if !state.isStreaming || canSend {
+                let sendButtonSize: CGFloat = isUltraCompact ? 26 : 28
+                Button {
+                    submitComposerTurn()
+                } label: {
+                    ZStack {
+                        if canSend {
+                            Circle()
+                                .fill(roleColor)
+                                .shadow(
+                                    color: roleColor.opacity(isDark ? 0.30 : 0.22),
+                                    radius: 2.5,
+                                    x: 0,
+                                    y: 1
+                                )
+                        } else {
+                            Circle()
+                                .fill(tokens.controlFill)
+                            Circle()
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        }
+
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(
+                                canSend
+                                    ? roleColor.contrastingSolidInk
+                                    : tokens.hudSecondaryInk.opacity(0.45)
+                            )
+                    }
+                    .frame(width: sendButtonSize, height: sendButtonSize)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(TactileButtonStyle())
+                .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: [.command])
+                .help("ai.thread.sendHelp".localized)
+                .accessibilityLabel("ai.thread.sendHelp".localized)
             }
         }
     }
