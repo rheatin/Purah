@@ -37,9 +37,9 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         self.state = state
     }
 
-    /// A streaming answer is the pod's work; the host renders the sweep.
+    /// A streaming answer or active background subagent is the pod's work; the host renders the sweep.
     public func activity(store: PurahWorkspaceStore) -> PurahPodActivity {
-        state.isStreaming ? .working : .idle
+        (state.isStreaming || state.subagentManager.hasActiveJobs) ? .working : .idle
     }
     public var usesActivitySweepForRunningChips: Bool { true }
 
@@ -502,17 +502,6 @@ public struct AIAssistantPluginSettingsView: View {
     /// never overwritten by picking a different binary.
     @State private var autoInferTask: Task<Void, Never>? = nil
 
-    @State private var memorySearchQuery: String = ""
-    @State private var selectedMemoryTypeFilter: PersonalMemoryType? = nil
-    @State private var selectedMemoryCategoryFilter: PersonalMemoryCategory? = nil
-    @State private var newMemoryCategory: PersonalMemoryCategory = .preference
-    @State private var newMemoryContent: String = ""
-    @State private var editingMemoryId: String? = nil
-    @State private var editingMemoryDraft: String = ""
-    @State private var didCopyMemoriesMarkdown: Bool = false
-    @FocusState private var isMemorySearchFocused: Bool
-    @FocusState private var isNewMemoryFieldFocused: Bool
-
     @State private var isLocalSkillsExpanded: Bool = false
     @State private var localSkillSearchQuery: String = ""
     @State private var selectedSkillSourceFilter: AILocalSkillSource? = nil
@@ -578,14 +567,9 @@ public struct AIAssistantPluginSettingsView: View {
             // Card 4: Workspace Context
             workspaceContextCard
 
-            personalMemoryCard
-
             sessionRetentionCard
         }
         .padding(10)
-        .onAppear {
-            state.refreshMemorySnapshot()
-        }
     }
 
     // MARK: - Section Card Container Helper
@@ -806,12 +790,6 @@ public struct AIAssistantPluginSettingsView: View {
                     title: "ai.settings.routing.slot.fast".localized,
                     subtitle: "ai.settings.routing.slot.fastDesc".localized
                 )
-
-                routingSlotRow(
-                    slot: .backgroundMemory,
-                    title: "ai.settings.routing.slot.memory".localized,
-                    subtitle: "ai.settings.routing.slot.memoryDesc".localized
-                )
             }
         }
     }
@@ -866,7 +844,7 @@ public struct AIAssistantPluginSettingsView: View {
                         panelWidth: 250
                     ) {
                         HStack(spacing: 4) {
-                            Text(slotSelectionLabel(selection, for: slot))
+                            Text(slotSelectionLabel(selection))
                                 .font(tokens.bodyFont(size: 9.5, weight: .medium))
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
@@ -938,12 +916,10 @@ public struct AIAssistantPluginSettingsView: View {
         return snap.provider.shortTitle
     }
 
-    private func slotSelectionLabel(_ selection: AISlotRouteSelection, for slot: AIExecutionSlot) -> String {
+    private func slotSelectionLabel(_ selection: AISlotRouteSelection) -> String {
         switch selection {
-        case .followMain:
-            return slot == .backgroundMemory
-                ? "ai.settings.routing.autoMemory".localized
-                : "ai.settings.routing.followMain".localized
+        case .followMain, .disabled:
+            return "ai.settings.routing.followMain".localized
         case .httpProfile(let profileId, let override):
             let name = state.httpProviderProfiles.first(where: { $0.id == profileId })?.name ?? profileId
             if let override, !override.isEmpty {
@@ -954,8 +930,6 @@ public struct AIAssistantPluginSettingsView: View {
             return "ai.settings.mode.localCLI".localized
         case .appleIntelligence:
             return "ai.settings.mode.appleIntelligence".localized
-        case .disabled:
-            return "ai.settings.routing.deterministicOnly".localized
         }
     }
 
@@ -966,9 +940,7 @@ public struct AIAssistantPluginSettingsView: View {
         var entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
                 id: "follow-main",
-                title: slot == .backgroundMemory
-                    ? "ai.settings.routing.autoMemory".localized
-                    : "ai.settings.routing.followMain".localized,
+                title: "ai.settings.routing.followMain".localized,
                 systemImage: "arrow.turn.down.right",
                 isSelected: current == .followMain,
                 action: { state.setRouteSelection(.followMain, for: slot) }
@@ -1017,15 +989,6 @@ public struct AIAssistantPluginSettingsView: View {
             isSelected: current == .appleIntelligence,
             action: { state.setRouteSelection(.appleIntelligence, for: slot) }
         )))
-        if slot == .backgroundMemory {
-            entries.append(.item(PurahDropdownItem(
-                id: "slot-disabled",
-                title: "ai.settings.routing.deterministicOnly".localized,
-                systemImage: "checklist",
-                isSelected: current == .disabled,
-                action: { state.setRouteSelection(.disabled, for: slot) }
-            )))
-        }
         return entries
     }
 
@@ -3249,648 +3212,6 @@ public struct AIAssistantPluginSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private var filteredPersonalMemories: [PersonalMemoryItem] {
-        let query = memorySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return state.personalMemories.filter { item in
-            if let filterType = selectedMemoryTypeFilter, item.memoryType != filterType {
-                return false
-            }
-            if selectedMemoryTypeFilter != .episodic,
-               let filterCat = selectedMemoryCategoryFilter,
-               item.category != filterCat {
-                return false
-            }
-            guard !query.isEmpty else { return true }
-            if item.content.localizedCaseInsensitiveContains(query) {
-                return true
-            }
-            if item.namespace.localizedCaseInsensitiveContains(query) {
-                return true
-            }
-            return item.keywords.contains { $0.localizedCaseInsensitiveContains(query) }
-        }
-    }
-
-    private var filteredEpisodicDigests: [AISessionEpisodicDigest] {
-        guard selectedMemoryTypeFilter == .episodic else { return [] }
-        let query = memorySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return state.episodicDigests }
-        return state.episodicDigests.filter { digest in
-            digest.title.localizedCaseInsensitiveContains(query)
-                || digest.summary.localizedCaseInsensitiveContains(query)
-                || digest.keywords.contains { $0.localizedCaseInsensitiveContains(query) }
-        }
-    }
-
-    private func formattedMemoryDate(_ date: Date) -> String {
-        date.formatted(date: .abbreviated, time: .omitted)
-    }
-
-    private func commitNewMemory() {
-        let trimmed = newMemoryContent.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        _ = state.addManualMemory(
-            category: newMemoryCategory,
-            content: trimmed,
-            isPinned: newMemoryCategory == .preference || newMemoryCategory == .profile
-        )
-        newMemoryContent = ""
-    }
-
-    @ViewBuilder
-    private var personalMemoryCard: some View {
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-
-        PurahSettingsCard(
-            title: "ai.settings.memory.cardTitle".localized,
-            icon: "brain.head.profile"
-        ) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("ai.settings.memory.enableTitle".localized)
-                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
-                            .foregroundColor(tokens.hudPrimaryInk)
-                        Text("ai.settings.memory.enableSubtitle".localized)
-                            .font(tokens.bodyFont(size: 9, weight: .regular))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer()
-
-                    PurahThemedToggle(
-                        isOn: $state.isLongTermMemoryEnabled,
-                        accentColor: tokens.primaryAccent,
-                        accessibilityLabel: PurahA11y.rowLabel(
-                            "ai.settings.memory.enableTitle".localized,
-                            detail: "ai.settings.memory.enableSubtitle".localized
-                        ),
-                        helpText: "ai.settings.memory.enableSubtitle".localized
-                    )
-                }
-                .purahRowAccessibility(
-                    "ai.settings.memory.enableTitle".localized,
-                    detail: "ai.settings.memory.enableSubtitle".localized
-                )
-
-                Divider().opacity(0.3)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10))
-                        .foregroundColor(tokens.hudSecondaryInk)
-
-                    TextField("ai.settings.memory.searchPlaceholder".localized, text: $memorySearchQuery)
-                        .textFieldStyle(.plain)
-                        .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                        .foregroundColor(tokens.hudPrimaryInk)
-                        .focused($isMemorySearchFocused)
-
-                    if !memorySearchQuery.isEmpty {
-                        Button {
-                            memorySearchQuery = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 9.5))
-                                .foregroundColor(tokens.hudSecondaryInk)
-                        }
-                        .buttonStyle(.plain)
-                        .help("help.clearSearch".localized)
-                        .accessibilityLabel("help.clearSearch".localized)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .purahRecessedWell(cornerRadius: controlRadius, isFocused: isMemorySearchFocused)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        memoryFilterPill(
-                            title: "ai.settings.memory.typeFilter.all".localized,
-                            icon: nil,
-                            isSelected: selectedMemoryTypeFilter == nil
-                        ) {
-                            withAnimation(PurahMotionPolicy.tabSwitch) {
-                                selectedMemoryTypeFilter = nil
-                            }
-                        }
-
-                        memoryFilterPill(
-                            title: "ai.settings.memory.typeFilter.procedural".localized,
-                            icon: PersonalMemoryType.procedural.systemIcon,
-                            isSelected: selectedMemoryTypeFilter == .procedural
-                        ) {
-                            withAnimation(PurahMotionPolicy.tabSwitch) {
-                                selectedMemoryTypeFilter = .procedural
-                            }
-                        }
-
-                        memoryFilterPill(
-                            title: "ai.settings.memory.typeFilter.semantic".localized,
-                            icon: PersonalMemoryType.semantic.systemIcon,
-                            isSelected: selectedMemoryTypeFilter == .semantic
-                        ) {
-                            withAnimation(PurahMotionPolicy.tabSwitch) {
-                                selectedMemoryTypeFilter = .semantic
-                            }
-                        }
-
-                        memoryFilterPill(
-                            title: "ai.settings.memory.typeFilter.episodic".localized,
-                            icon: PersonalMemoryType.episodic.systemIcon,
-                            isSelected: selectedMemoryTypeFilter == .episodic
-                        ) {
-                            withAnimation(PurahMotionPolicy.tabSwitch) {
-                                selectedMemoryTypeFilter = .episodic
-                            }
-                        }
-                    }
-                }
-
-                if selectedMemoryTypeFilter != .episodic {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            memoryFilterPill(
-                                title: "ai.settings.memory.filterAll".localized,
-                                icon: nil,
-                                isSelected: selectedMemoryCategoryFilter == nil
-                            ) {
-                                withAnimation(PurahMotionPolicy.tabSwitch) {
-                                    selectedMemoryCategoryFilter = nil
-                                }
-                            }
-
-                            ForEach(PersonalMemoryCategory.allCases) { category in
-                                memoryFilterPill(
-                                    title: category.displayName,
-                                    icon: category.systemIcon,
-                                    isSelected: selectedMemoryCategoryFilter == category
-                                ) {
-                                    withAnimation(PurahMotionPolicy.tabSwitch) {
-                                        selectedMemoryCategoryFilter = category
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    PurahDropdown(
-                        entries: PersonalMemoryCategory.allCases.map { category in
-                            .item(PurahDropdownItem(
-                                id: category.rawValue,
-                                title: category.displayName,
-                                systemImage: category.systemIcon,
-                                isSelected: newMemoryCategory == category,
-                                showsCheckmark: true,
-                                action: { newMemoryCategory = category }
-                            ))
-                        },
-                        presentation: .popover(),
-                        panelWidth: 160
-                    ) {
-                        HStack(spacing: 4) {
-                            Image(systemName: newMemoryCategory.systemIcon)
-                                .font(.system(size: 9, weight: .semibold))
-                            Text(newMemoryCategory.displayName)
-                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 7, weight: .bold))
-                        }
-                        .foregroundColor(tokens.primaryAccent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .fill(tokens.primaryAccent.opacity(0.12))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .stroke(tokens.primaryAccent.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
-                        )
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help("ai.settings.memory.categoryHelp".localized)
-                    .accessibilityLabel("ai.settings.memory.categoryHelp".localized)
-
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(tokens.hudSecondaryInk)
-
-                        TextField("ai.settings.memory.addPlaceholder".localized, text: $newMemoryContent)
-                            .textFieldStyle(.plain)
-                            .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                            .foregroundColor(tokens.hudPrimaryInk)
-                            .focused($isNewMemoryFieldFocused)
-                            .onSubmit {
-                                commitNewMemory()
-                            }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .purahRecessedWell(cornerRadius: controlRadius, isFocused: isNewMemoryFieldFocused)
-
-                    let canAdd = !newMemoryContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    Button {
-                        commitNewMemory()
-                    } label: {
-                        Text("ai.settings.memory.addButton".localized)
-                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                            .foregroundColor(canAdd ? tokens.primaryAccent : tokens.hudSecondaryInk)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(canAdd ? tokens.primaryAccent.opacity(0.15) : tokens.controlFill)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .stroke(
-                                        canAdd ? tokens.primaryAccent.opacity(0.35) : tokens.cardBorder,
-                                        lineWidth: tokens.geometry.borderWidth
-                                    )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canAdd)
-                    .help("ai.settings.memory.addHelp".localized)
-                    .accessibilityLabel("ai.settings.memory.addHelp".localized)
-                }
-
-                let items = filteredPersonalMemories
-                let digests = filteredEpisodicDigests
-                if items.isEmpty && digests.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "tray")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                        Text("ai.settings.memory.empty".localized)
-                            .font(tokens.bodyFont(size: 9.5, weight: .regular))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(tokens.controlFill)
-                    )
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(items) { item in
-                            personalMemoryRow(item: item, controlRadius: controlRadius)
-                        }
-                        ForEach(digests) { digest in
-                            episodicDigestRow(digest: digest, controlRadius: controlRadius)
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text(String(
-                        format: "ai.settings.memory.summaryStats".localized,
-                        state.personalMemories.count,
-                        state.episodicDigests.count
-                    ))
-                    .font(tokens.bodyFont(size: 9.5, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk)
-
-                    Spacer()
-
-                    Button {
-                        let markdown = state.exportMemoriesMarkdown()
-                        if !PurahWorkspaceStore.isTestingEnvironment {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(markdown, forType: .string)
-                        }
-                        withAnimation(PurahMotionPolicy.microLight) {
-                            didCopyMemoriesMarkdown = true
-                        }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.5))
-                            withAnimation(PurahMotionPolicy.microLight) {
-                                didCopyMemoriesMarkdown = false
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: didCopyMemoriesMarkdown ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text((didCopyMemoriesMarkdown ? "ai.settings.memory.copied" : "ai.settings.memory.copyMarkdown").localized)
-                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                        }
-                        .foregroundColor(didCopyMemoriesMarkdown ? tokens.successAccent : tokens.hudPrimaryInk)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .fill(tokens.controlFill)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help("ai.settings.memory.copyMarkdownHelp".localized)
-                    .accessibilityLabel("ai.settings.memory.copyMarkdownHelp".localized)
-
-                    PurahClearButton(
-                        title: "ai.settings.memory.clearAll".localized,
-                        icon: "trash.fill",
-                        isCompact: false,
-                        helpText: "ai.settings.memory.clearAllHelp".localized
-                    ) {
-                        state.clearAllPersonalMemories()
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func memoryFilterPill(
-        title: String,
-        icon: String?,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3.5) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 8.5, weight: .semibold))
-                }
-                Text(title)
-                    .font(tokens.bodyFont(size: 9.5, weight: isSelected ? .bold : .medium))
-                    .lineLimit(1)
-            }
-            .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudSecondaryInk)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(isSelected ? tokens.primaryAccent.opacity(0.15) : tokens.controlFill)
-            )
-            .overlay(
-                Capsule()
-                    .stroke(
-                        isSelected ? tokens.primaryAccent : tokens.cardBorder,
-                        lineWidth: tokens.geometry.borderWidth
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func episodicDigestRow(digest: AISessionEpisodicDigest, controlRadius: CGFloat) -> some View {
-        let dateText = formattedMemoryDate(digest.updatedAt)
-
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 6) {
-                HStack(spacing: 3) {
-                    Image(systemName: PersonalMemoryType.episodic.systemIcon)
-                        .font(.system(size: 8, weight: .semibold))
-                    Text(PersonalMemoryType.episodic.displayName)
-                        .font(tokens.monoFont(size: 8, weight: .bold))
-                }
-                .foregroundColor(tokens.primaryAccent)
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                        .fill(tokens.primaryAccent.opacity(0.14))
-                )
-
-                Text(String(format: "ai.settings.memory.digestTurnsMeta".localized, digest.turnCount, dateText))
-                    .font(tokens.monoFont(size: 8.5, weight: .regular))
-                    .foregroundColor(tokens.hudSecondaryInk)
-
-                Spacer(minLength: 4)
-
-                Button {
-                    state.deleteEpisodicDigest(id: digest.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 9))
-                        .foregroundColor(tokens.dangerAccent.opacity(0.85))
-                        .frame(width: 20, height: 20)
-                        .background(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .fill(tokens.dangerAccent.opacity(0.10))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("ai.settings.memory.deleteDigestHelp".localized)
-                .accessibilityLabel("ai.settings.memory.deleteDigestHelp".localized)
-            }
-
-            Text(digest.title)
-                .font(tokens.bodyFont(size: 10, weight: .semibold))
-                .foregroundColor(tokens.hudPrimaryInk)
-
-            Text(digest.summary)
-                .font(tokens.bodyFont(size: 9.5, weight: .regular))
-                .foregroundColor(tokens.hudSecondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .fill(tokens.controlFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-        )
-    }
-
-    @ViewBuilder
-    private func personalMemoryRow(item: PersonalMemoryItem, controlRadius: CGFloat) -> some View {
-        let isEditing = editingMemoryId == item.id
-        let dateText = formattedMemoryDate(item.updatedAt)
-
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 6) {
-                HStack(spacing: 3) {
-                    Image(systemName: item.memoryType.systemIcon)
-                        .font(.system(size: 8, weight: .semibold))
-                    Text(item.memoryType.displayName)
-                        .font(tokens.monoFont(size: 8, weight: .bold))
-                }
-                .foregroundColor(tokens.primaryAccent)
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                        .fill(tokens.primaryAccent.opacity(0.14))
-                )
-
-                HStack(spacing: 3) {
-                    Image(systemName: item.category.systemIcon)
-                        .font(.system(size: 7.5, weight: .medium))
-                    Text(item.category.displayName)
-                        .font(tokens.monoFont(size: 8, weight: .semibold))
-                }
-                .foregroundColor(tokens.hudSecondaryInk)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                        .fill(tokens.controlFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-                )
-
-                if item.namespace != PersonalMemoryNamespace.global {
-                    Text(item.namespace)
-                        .font(tokens.monoFont(size: 8, weight: .semibold))
-                        .foregroundColor(tokens.hudPrimaryInk)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .fill(tokens.primaryAccent.opacity(0.08))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .stroke(tokens.primaryAccent.opacity(0.24), lineWidth: tokens.geometry.borderWidth)
-                        )
-                }
-
-                Text(String(format: "ai.settings.memory.salienceMeta".localized, item.salience, dateText))
-                    .font(tokens.monoFont(size: 8.5, weight: .regular))
-                    .foregroundColor(tokens.hudSecondaryInk)
-
-                Spacer(minLength: 4)
-
-                if isEditing {
-                    Button {
-                        let trimmed = editingMemoryDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            state.updatePersonalMemory(id: item.id, content: trimmed)
-                        }
-                        editingMemoryId = nil
-                    } label: {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(tokens.successAccent)
-                            .frame(width: 20, height: 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(tokens.successAccent.opacity(0.12))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("ai.settings.memory.saveEditHelp".localized)
-                    .accessibilityLabel("ai.settings.memory.saveEditHelp".localized)
-
-                    Button {
-                        editingMemoryId = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 20, height: 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(tokens.controlFill)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("ai.settings.memory.cancelEditHelp".localized)
-                    .accessibilityLabel("ai.settings.memory.cancelEditHelp".localized)
-                } else {
-                    let pinHelp = (item.isPinned ? "ai.settings.memory.unpinHelp" : "ai.settings.memory.pinHelp").localized
-                    Button {
-                        state.togglePinPersonalMemory(id: item.id)
-                    } label: {
-                        Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(item.isPinned ? tokens.warningAccent : tokens.hudSecondaryInk)
-                            .frame(width: 20, height: 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(item.isPinned ? tokens.warningAccent.opacity(0.12) : tokens.controlFill)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help(pinHelp)
-                    .accessibilityLabel(pinHelp)
-
-                    Button {
-                        editingMemoryId = item.id
-                        editingMemoryDraft = item.content
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 20, height: 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(tokens.controlFill)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("ai.settings.memory.editHelp".localized)
-                    .accessibilityLabel("ai.settings.memory.editHelp".localized)
-
-                    Button {
-                        state.deletePersonalMemory(id: item.id)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 9))
-                            .foregroundColor(tokens.dangerAccent.opacity(0.85))
-                            .frame(width: 20, height: 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(tokens.dangerAccent.opacity(0.10))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("ai.settings.memory.deleteHelp".localized)
-                    .accessibilityLabel("ai.settings.memory.deleteHelp".localized)
-                }
-            }
-
-            if isEditing {
-                TextField("", text: $editingMemoryDraft)
-                    .textFieldStyle(.plain)
-                    .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                    .foregroundColor(tokens.hudPrimaryInk)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .purahRecessedWell(cornerRadius: controlRadius, isFocused: true)
-                    .onSubmit {
-                        let trimmed = editingMemoryDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            state.updatePersonalMemory(id: item.id, content: trimmed)
-                        }
-                        editingMemoryId = nil
-                    }
-            } else {
-                Text(item.content)
-                    .font(tokens.bodyFont(size: 10.5, weight: .regular))
-                    .foregroundColor(tokens.hudPrimaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .fill(tokens.controlFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-        )
     }
 
     @ViewBuilder

@@ -53,6 +53,46 @@ final class ToolInvocationStepsBox: @unchecked Sendable {
     }
 }
 
+final class SubagentDispatchFlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var dispatched: Bool = false
+
+    func markDispatched() {
+        lock.lock()
+        dispatched = true
+        lock.unlock()
+    }
+
+    var didDispatch: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return dispatched
+    }
+}
+
+// MARK: - Queued Follow-Up Prompt
+public struct QueuedMainPrompt: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let prompt: String
+    public let attachments: [AIAttachmentItem]
+    public let activeSkill: AILocalSkill?
+    public let createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        prompt: String,
+        attachments: [AIAttachmentItem] = [],
+        activeSkill: AILocalSkill? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.prompt = prompt
+        self.attachments = attachments
+        self.activeSkill = activeSkill
+        self.createdAt = createdAt
+    }
+}
+
 // MARK: - Pending File Permission Request
 public struct PendingFilePermissionRequest: Equatable, Sendable {
     public let paths: [String]
@@ -90,19 +130,15 @@ public struct PendingFilePermissionRequest: Equatable, Sendable {
 public enum AISearchFilterTab: String, CaseIterable, Sendable, Hashable {
     case all
     case starred
-    case digests
 }
 
 public enum AISearchLookupResult: Identifiable, Equatable, Sendable {
     case timelineMessage(sessionId: String, sessionTitle: String, message: AIChatMessage)
-    case episodicDigest(AISessionEpisodicDigest)
 
     public var id: String {
         switch self {
         case .timelineMessage(let sessionId, _, let message):
             return "msg_\(sessionId)_\(message.id.uuidString)"
-        case .episodicDigest(let digest):
-            return "digest_\(digest.id)"
         }
     }
 
@@ -110,8 +146,6 @@ public enum AISearchLookupResult: Identifiable, Equatable, Sendable {
         switch self {
         case .timelineMessage(_, _, let message):
             return message.timestamp
-        case .episodicDigest(let digest):
-            return digest.updatedAt
         }
     }
 }
@@ -148,6 +182,18 @@ public final class AIAssistantPluginState: Sendable {
     @ObservationIgnored public var allowCLIBatchSubprocessInTests: Bool = false
     public static let cliBatchMinTurnThreshold: Int = 3
 
+    // MARK: - Background Subagents & Follow-up Queue
+    public let subagentManager = AISubagentManager(maxConcurrentJobs: 3)
+    public private(set) var queuedUserPrompts: [QueuedMainPrompt] = []
+
+    public func removeQueuedPrompt(id: UUID) {
+        queuedUserPrompts.removeAll { $0.id == id }
+    }
+
+    public func clearQueuedPrompts() {
+        queuedUserPrompts.removeAll()
+    }
+
     // MARK: - File Permission Control
     public var allowedFilePaths: Set<String> = []
     public var pendingPermissionRequest: PendingFilePermissionRequest? = nil
@@ -158,6 +204,7 @@ public final class AIAssistantPluginState: Sendable {
     /// path — this is the agent deciding, while running, that it needs the
     /// user's consent before touching something.
     public var pendingToolPermission: PendingToolPermissionRequest? = nil
+    public private(set) var pendingToolPermissionQueue: [PendingToolPermissionRequest] = []
 
     // MARK: - Local Skills & Slash Commands
     public var localSkills: [AILocalSkill] = []
@@ -1199,44 +1246,27 @@ public final class AIAssistantPluginState: Sendable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var results: [AISearchLookupResult] = []
 
-        if filter != .digests {
-            for session in sessions {
-                let messages = !session.messages.isEmpty
-                    ? session.messages
-                    : (transcriptStore.loadMessages(sessionId: session.id) ?? [])
-                for msg in messages where !msg.isChapterBoundary && msg.role != .system && !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if filter == .starred && !msg.isStarred {
-                        continue
-                    }
-                    if !trimmed.isEmpty {
-                        let matchesContent = msg.content.localizedCaseInsensitiveContains(trimmed)
-                        let matchesReasoning = msg.reasoningContent?.localizedCaseInsensitiveContains(trimmed) == true
-                        let matchesTitle = session.title.localizedCaseInsensitiveContains(trimmed)
-                        if !matchesContent && !matchesReasoning && !matchesTitle {
-                            continue
-                        }
-                    }
-                    results.append(.timelineMessage(
-                        sessionId: session.id,
-                        sessionTitle: session.title,
-                        message: msg
-                    ))
+        for session in sessions {
+            let messages = !session.messages.isEmpty
+                ? session.messages
+                : (transcriptStore.loadMessages(sessionId: session.id) ?? [])
+            for msg in messages where !msg.isChapterBoundary && msg.role != .system && !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if filter == .starred && !msg.isStarred {
+                    continue
                 }
-            }
-        }
-
-        if filter == .all || filter == .digests {
-            let allDigests = memoryStore.episodicDigests()
-            for digest in allDigests {
                 if !trimmed.isEmpty {
-                    let matchesTitle = digest.title.localizedCaseInsensitiveContains(trimmed)
-                    let matchesSummary = digest.summary.localizedCaseInsensitiveContains(trimmed)
-                    let matchesKeywords = digest.keywords.contains { $0.localizedCaseInsensitiveContains(trimmed) }
-                    if !matchesTitle && !matchesSummary && !matchesKeywords {
+                    let matchesContent = msg.content.localizedCaseInsensitiveContains(trimmed)
+                    let matchesReasoning = msg.reasoningContent?.localizedCaseInsensitiveContains(trimmed) == true
+                    let matchesTitle = session.title.localizedCaseInsensitiveContains(trimmed)
+                    if !matchesContent && !matchesReasoning && !matchesTitle {
                         continue
                     }
                 }
-                results.append(.episodicDigest(digest))
+                results.append(.timelineMessage(
+                    sessionId: session.id,
+                    sessionTitle: session.title,
+                    message: msg
+                ))
             }
         }
 
@@ -1924,11 +1954,8 @@ public final class AIAssistantPluginState: Sendable {
         self.isAutoScreenPerceptionEnabled = autoPerceptionEnabled
         self.isScreenContextAttached = autoPerceptionEnabled
 
-        if storage.string(forKey: "isLongTermMemoryEnabled") != nil {
-            self.isLongTermMemoryEnabled = storage.bool(forKey: "isLongTermMemoryEnabled")
-        } else {
-            self.isLongTermMemoryEnabled = true
-        }
+        // Personal memory runs autonomously in the background without user-facing toggle controls.
+        self.isLongTermMemoryEnabled = true
         self.personalMemories = resolvedMemoryStore.activeItems()
         self.episodicDigests = resolvedMemoryStore.episodicDigests()
 
@@ -1994,6 +2021,247 @@ public final class AIAssistantPluginState: Sendable {
         }
 
         finalizeColdStartTranscriptSplit()
+        configureSubagentManager()
+    }
+
+    // MARK: - Background Subagent Manager Wiring
+    private func configureSubagentManager() {
+        subagentManager.runner = { [weak self] job, callbacks in
+            guard let self else {
+                throw CancellationError()
+            }
+            return try await self.runSubagentWorker(job: job, callbacks: callbacks)
+        }
+        subagentManager.onJobFinished = { [weak self] job in
+            self?.handleSubagentJobFinished(job)
+        }
+    }
+
+    private func runSubagentWorker(
+        job: AISubagentJob,
+        callbacks: AISubagentWorkerCallbacks
+    ) async throws -> AISubagentExecutionOutcome {
+        let settings = resolvedSettingsSnapshot(for: .mainAssistant) ?? currentSettingsSnapshot
+        let capabilities = AIProviderCapabilities.resolve(
+            provider: settings.provider,
+            cliExecutable: settings.cli,
+            model: settings.model ?? "",
+            baseURL: settings.endpoint,
+            discoveredContract: settings.discoveredCLIContract
+        )
+        let now = Date()
+
+        let (skillEnrichedPrompt, _) = AIAssistantService.enrichPromptWithLocalSkills(
+            job.prompt,
+            skills: skillConfig,
+            allowedPaths: allowedFilePaths,
+            activeSkill: nil,
+            availableSkills: localSkills,
+            skillDelivery: AIAssistantService.skillDelivery(for: settings.provider, cli: settings.cli)
+        )
+        let skillDirectories = AIAssistantService.skillDirectories(
+            activeSkill: nil,
+            prompt: job.prompt,
+            availableSkills: localSkills
+        )
+
+        var dynamicParts: [String] = [AIActionDraftParser.clockContextLine(now: now)]
+        if isLongTermMemoryEnabled {
+            let activeAppBundleId = isScreenContextAttached ? liveScreenContext?.bundleIdentifier : nil
+            let askPolicy = AIRoleCapabilityPolicy.resolve(for: nil, action: .ask)
+            let allowedNS = askPolicy.allowedReadNamespaces(
+                roleId: AIQuickActionType.ask.id,
+                activeAppBundleId: activeAppBundleId
+            )
+            let dynamicMemory = memoryStore.dynamicRecallBlock(
+                query: job.prompt,
+                activeAppBundleId: activeAppBundleId,
+                roleId: AIQuickActionType.ask.id,
+                allowedNamespaces: allowedNS,
+                now: now
+            )
+            if !dynamicMemory.isEmpty {
+                dynamicParts.append(dynamicMemory)
+            }
+        }
+
+        let workspaceContext = workspaceContextSnapshot(now: now).promptBlock()
+        if !workspaceContext.isEmpty {
+            dynamicParts.append(workspaceContext)
+        }
+
+        if let workDir = job.workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !workDir.isEmpty {
+            dynamicParts.append("Working directory: \(workDir)")
+        }
+
+        dynamicParts.append(skillEnrichedPrompt)
+        let enrichedPrompt = dynamicParts
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+
+        var systemParts: [String] = [
+            """
+            You are Purah's isolated background subagent worker.
+            Complete the assigned task thoroughly, accurately, and concisely.
+            Lead with a crisp summary of findings or results, followed by supporting details if helpful.
+            CRITICAL: Do NOT emit `purah-subagent` blocks or attempt to spawn recursive subagents.
+            """
+        ]
+        if isLongTermMemoryEnabled {
+            let staticCoreBlock = memoryStore.staticCoreProfileBlock()
+            if !staticCoreBlock.isEmpty {
+                systemParts.append(staticCoreBlock)
+            }
+        }
+        let systemPrompt = systemParts.joined(separator: "\n\n")
+
+        let capturedSkillConfig = skillConfig
+        let capturedAllowedPaths = allowedFilePaths
+        let capturedContextPrefs = contextPreferences
+        let capturedMCPServers = mcpServers
+        let capturedMCPClient = mcpClient
+        let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
+        let hasEnabledMCP = capturedMCPServers.contains {
+            $0.isEnabled && !$0.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id })
+            ?? AIRolePreset.from(action: .ask)
+        let podReader: AIToolOrchestrator.WorkspacePodReader = { [weak self] podId in
+            await MainActor.run {
+                self?.readWorkspacePodContribution(podId: podId)
+            }
+        }
+
+        let toolSession: AIToolExecutionSession?
+        if capabilities.supportsInAppToolLoop {
+            if hasEnabledMCP {
+                toolSession = await AIToolOrchestrator.buildSession(
+                    role: askRole,
+                    action: .ask,
+                    skillConfig: capturedSkillConfig,
+                    allowedPaths: capturedAllowedPaths,
+                    contextPreferences: capturedContextPrefs,
+                    mcpServers: capturedMCPServers,
+                    mcpClient: capturedMCPClient,
+                    workspacePodReader: podReader,
+                    maxRounds: 8,
+                    onStepStarted: { callbacks.onStepStarted($0) },
+                    onStepCompleted: { callbacks.onStepCompleted($0) }
+                )
+            } else {
+                toolSession = AIToolOrchestrator.buildLocalSession(
+                    role: askRole,
+                    action: .ask,
+                    skillConfig: capturedSkillConfig,
+                    allowedPaths: capturedAllowedPaths,
+                    contextPreferences: capturedContextPrefs,
+                    workspacePodReader: podReader,
+                    maxRounds: 8,
+                    onStepStarted: { callbacks.onStepStarted($0) },
+                    onStepCompleted: { callbacks.onStepCompleted($0) }
+                )
+            }
+        } else {
+            toolSession = nil
+        }
+
+        let userMessage = AIChatMessage(
+            role: .user,
+            content: enrichedPrompt,
+            attachments: job.attachments,
+            timestamp: now,
+            quickAction: .ask,
+            roleTitle: job.title,
+            roleId: "subagent"
+        )
+        let request = AIExecutionRequest(
+            messages: [userMessage],
+            settings: settings,
+            systemPromptOverride: systemPrompt,
+            skillDirectories: skillDirectories,
+            mcpConfigPath: capturedMCPConfigPath,
+            resumeCLISessionId: nil,
+            toolSession: toolSession
+        )
+
+        let servedModelBox = CLIStreamSessionIDBox()
+        callbacks.onMetadata(settings.model, settings.provider)
+
+        let rawOutput = try await aiService.streamChat(
+            request,
+            onCLISessionId: nil,
+            onServedModel: { served in
+                servedModelBox.set(served)
+                callbacks.onMetadata(served, settings.provider)
+            },
+            onChunk: { chunk in
+                callbacks.onChunk(chunk)
+            }
+        )
+
+        let parsed = AIThinkAndChoicesParser.parse(raw: rawOutput)
+        let cleanText = AISubagentDispatchParser.strippingSubagentBlocks(parsed.cleanText)
+        let summary = AISubagentManager.summarizeOutput(cleanText)
+        return AISubagentExecutionOutcome(
+            fullOutput: cleanText,
+            summary: summary,
+            resolvedModel: servedModelBox.current ?? settings.model,
+            providerKind: settings.provider
+        )
+    }
+
+    private func handleSubagentJobFinished(_ job: AISubagentJob) {
+        guard job.status == .completed || job.status == .failed else { return }
+
+        if sessions.isEmpty || !sessions.contains(where: { $0.id == activeSessionId }) {
+            createNewSession()
+        }
+        guard let sIdx = sessions.firstIndex(where: { $0.id == activeSessionId }) else { return }
+
+        let payload = job.toResultPayload()
+        let finishedAt = job.completedAt ?? Date()
+        let content = payload.summary.isEmpty ? (job.errorMessage ?? "") : payload.summary
+        let resultMsg = AIChatMessage(
+            role: .assistant,
+            content: content,
+            timestamp: finishedAt,
+            roleTitle: job.title,
+            roleId: "subagent",
+            resolvedModel: job.resolvedModel,
+            providerKind: job.providerKind,
+            isError: job.status == .failed,
+            toolSteps: job.toolSteps,
+            subagentResult: payload
+        )
+        sessions[sIdx].messages.append(resultMsg)
+        sessions[sIdx].updatedAt = finishedAt
+        sessions[sIdx].messageCount = sessions[sIdx].effectiveMessageCount
+        persistSession(sessions[sIdx])
+
+        if job.status == .completed && isLongTermMemoryEnabled {
+            let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id })
+                ?? AIRolePreset.from(action: .ask)
+            if let receipt = memoryConsolidator.consolidateDeterministicTurn(
+                userMessage: job.prompt,
+                role: askRole,
+                action: .ask,
+                isLongTermMemoryEnabled: isLongTermMemoryEnabled,
+                hasUntrustedSelectionPassage: false,
+                sourceSessionId: sessions[sIdx].id,
+                activeAppBundleId: isScreenContextAttached ? liveScreenContext?.bundleIdentifier : nil
+            ) {
+                if let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == resultMsg.id }) {
+                    sessions[sIdx].messages[mIdx].memoryReceipt = receipt
+                    persistSession(sessions[sIdx])
+                }
+                refreshMemorySnapshot()
+            }
+        }
+
+        if let store = boundStore, store.activeDrawerPodId != "ai" {
+            store.triggerAlert(id: "ai")
+        }
     }
 
     // MARK: - File Permission Helpers
@@ -2083,7 +2351,7 @@ public final class AIAssistantPluginState: Sendable {
         bridge.onRequest = { [weak self] request in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.pendingToolPermission = request
+                self.enqueueToolPermissionRequest(request)
                 // Bring the drawer forward: a gate the user never sees is a
                 // hung agent, and the hook is blocking on this answer.
                 self.boundStore?.activateDrawer(podId: "ai")
@@ -2092,18 +2360,37 @@ public final class AIAssistantPluginState: Sendable {
         bridge.start()
     }
 
+    public func enqueueToolPermissionRequest(_ request: PendingToolPermissionRequest) {
+        if !pendingToolPermissionQueue.contains(where: { $0.id == request.id }) {
+            pendingToolPermissionQueue.append(request)
+        }
+        pendingToolPermission = pendingToolPermissionQueue.first
+    }
+
     // MARK: - Tool Permission Decisions
 
     public func resolveToolPermission(_ decision: AIPermissionBridge.Decision) {
-        guard let request = pendingToolPermission else { return }
-        pendingToolPermission = nil
+        let resolvedRequest: PendingToolPermissionRequest?
+        if let active = pendingToolPermission {
+            pendingToolPermissionQueue.removeAll { $0.id == active.id }
+            resolvedRequest = active
+        } else if !pendingToolPermissionQueue.isEmpty {
+            resolvedRequest = pendingToolPermissionQueue.removeFirst()
+        } else {
+            resolvedRequest = nil
+        }
+        pendingToolPermission = pendingToolPermissionQueue.first
+        guard let request = resolvedRequest else { return }
         AIPermissionBridge.shared.resolve(request.id, decision: decision)
     }
 
     public func unmount(store: PurahWorkspaceStore) {
+        subagentManager.cancelAll()
+        queuedUserPrompts.removeAll()
         stopStreaming()
         AIPermissionBridge.shared.onRequest = nil
         AIPermissionBridge.shared.stop()
+        pendingToolPermissionQueue.removeAll()
         pendingToolPermission = nil
         let client = mcpClient
         Task {
@@ -3267,8 +3554,30 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
+        let effectiveRole = role
+        let effectiveAction = quickAction ?? (effectiveRole.flatMap { AIQuickActionType(rawValue: $0.id) })
+        let effectiveRoleTitle = effectiveRole?.title ?? effectiveAction?.title
+        let effectiveRoleId = effectiveRole?.id ?? effectiveAction?.id
+        let rolePolicy = AIRoleCapabilityPolicy.resolve(for: effectiveRole, action: effectiveAction)
+        let isWorkflowTransform = rolePolicy.tier == .transform
+
+        if !isWorkflowTransform && isStreaming {
+            let queued = QueuedMainPrompt(
+                prompt: trimmed,
+                attachments: stagedAttachments,
+                activeSkill: activeSkill,
+                createdAt: now
+            )
+            stagedAttachments.removeAll()
+            activeSkill = nil
+            queuedUserPrompts.append(queued)
+            return
+        }
+
         cancelPendingCLIBatchConsolidation(preserveInFlightTurns: true)
-        stopStreaming()
+        if isWorkflowTransform {
+            stopStreaming()
+        }
         viewingStepIndex = nil
         workflowViewingStepIndex = nil
 
@@ -3283,10 +3592,6 @@ public final class AIAssistantPluginState: Sendable {
             attachReferencedImages(in: trimmed)
         }
 
-        let effectiveRole = role
-        let effectiveAction = quickAction ?? (effectiveRole.flatMap { AIQuickActionType(rawValue: $0.id) })
-        let effectiveRoleTitle = effectiveRole?.title ?? effectiveAction?.title
-        let effectiveRoleId = effectiveRole?.id ?? effectiveAction?.id
         let hasExternalSelection = !(originalSelection?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let skillInvocationTrigger = activeSkill.map { "/\($0.trigger)" }
         let resolvedOriginal: String?
@@ -3306,8 +3611,6 @@ public final class AIAssistantPluginState: Sendable {
             let body = skill.promptTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
             return body.isEmpty ? trigger : "\(trigger)\n\n\(body)"
         }
-        let rolePolicy = AIRoleCapabilityPolicy.resolve(for: effectiveRole, action: effectiveAction)
-        let isWorkflowTransform = rolePolicy.tier == .transform
 
         if !isWorkflowTransform {
             _ = insertChapterBoundaryIfNeeded(now: now, deferCLIBatchToPostStream: true)
@@ -3321,6 +3624,84 @@ public final class AIAssistantPluginState: Sendable {
             baseURL: routedSettings.endpoint,
             discoveredContract: routedSettings.discoveredCLIContract
         )
+
+        // Universal `/task` / `/subagent` offload (all providers) + automatic CLI heavy-task offload.
+        let offloadClassification: AISubagentIntentClassifier.Classification? = {
+            guard !isWorkflowTransform, customSystemPrompt == nil else { return nil }
+            if let explicit = Self.explicitSubagentCommandClassification(for: trimmed) {
+                return explicit
+            }
+            if routedSettings.provider == .localCLI {
+                let classified = AISubagentIntentClassifier.classifyForCLIMainTurn(
+                    prompt: trimmed,
+                    hasAttachments: !stagedAttachments.isEmpty
+                )
+                return classified.shouldOffload ? classified : nil
+            }
+            return nil
+        }()
+
+        if let classification = offloadClassification, classification.shouldOffload {
+            let userMessageContent: String
+            if !trimmed.isEmpty {
+                userMessageContent = trimmed
+            } else if let skillTrigger = skillInvocationTrigger {
+                userMessageContent = skillTrigger
+            } else {
+                userMessageContent = "Sent attachments"
+            }
+            let skillRecord: String? = trimmed.isEmpty ? skillBlocksForHistory : nil
+            activeSkill = nil
+
+            let userMsg = AIChatMessage(
+                role: .user,
+                content: userMessageContent,
+                attachments: stagedAttachments,
+                timestamp: now,
+                quickAction: effectiveAction,
+                originalSelection: resolvedOriginal,
+                roleTitle: effectiveRoleTitle,
+                roleId: effectiveRoleId,
+                skillInvocation: skillRecord
+            )
+            stagedAttachments.removeAll()
+
+            sessions[sessionIdx].messages.append(userMsg)
+            if sessions[sessionIdx].title == "New Chat" || sessions[sessionIdx].title.isEmpty {
+                let firstLine = trimmed.components(separatedBy: .newlines).first(where: { !$0.isEmpty }) ?? trimmed
+                let titleCandidate = String(firstLine.prefix(24)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !titleCandidate.isEmpty {
+                    sessions[sessionIdx].title = titleCandidate
+                }
+            }
+
+            let job = subagentManager.enqueue(
+                title: classification.title,
+                prompt: classification.normalizedPrompt,
+                attachments: userMsg.attachments,
+                workingDirectory: nil,
+                now: now
+            )
+
+            let handoffText = AITargetLanguage.isPrimarilyChinese(trimmed)
+                ? "已将「\(job.title)」交给后台子任务处理，完成后会把结果发回这里，我们可以继续聊。"
+                : "Handed off \"\(job.title)\" to a background subagent — I'll post the result here once it's ready. Feel free to keep chatting."
+
+            let handoffMsg = AIChatMessage(
+                role: .assistant,
+                content: handoffText,
+                timestamp: now,
+                roleTitle: effectiveRoleTitle,
+                roleId: effectiveRoleId,
+                providerKind: routedSettings.provider
+            )
+            sessions[sessionIdx].messages.append(handoffMsg)
+            sessions[sessionIdx].updatedAt = now
+            sessions[sessionIdx].providerKind = routedSettings.provider
+            sessions[sessionIdx].messageCount = sessions[sessionIdx].effectiveMessageCount
+            persistSession(sessions[sessionIdx])
+            return
+        }
 
         let skillEnrichedPrompt: String
         let skillDirectories: [String]
@@ -3350,6 +3731,9 @@ public final class AIAssistantPluginState: Sendable {
         var dynamicContextParts: [String] = []
         if rolePolicy.allowsToolsAndActionDrafts {
             dynamicContextParts.append(AIActionDraftParser.clockContextLine(now: now))
+            if let subagentSummary = subagentManager.runtimeContextSummaryBlock() {
+                dynamicContextParts.append(subagentSummary)
+            }
         }
 
         if isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
@@ -3524,7 +3908,8 @@ public final class AIAssistantPluginState: Sendable {
             let declaredActions = pluginAIBridge.allDeclaredActions()
             effectivePromptOverride = [
                 effectivePromptOverride,
-                AIActionDraftParser.staticInstructions(pluginActions: declaredActions)
+                AIActionDraftParser.staticInstructions(pluginActions: declaredActions),
+                AISubagentDispatchParser.staticInstructionsBlock
             ]
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }
@@ -3664,6 +4049,7 @@ public final class AIAssistantPluginState: Sendable {
         // identity so switching CLIs never passes a foreign session ID.
         let sessionIdBox = CLIStreamSessionIDBox()
         let toolStepsBox = ToolInvocationStepsBox()
+        let didDispatchViaToolBox = SubagentDispatchFlagBox()
         let cliOwnerId = AIAssistantService.cliSessionOwnerId(
             executable: settings.cli,
             cliPath: settings.customCLIPath
@@ -3706,7 +4092,48 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        let syncToolSession: AIToolExecutionSession? = (shouldAttachToolSession && !hasEnabledMCP)
+        let subagentBridge = AISubagentToolBridge(
+            dispatchSubagent: { [weak self] title, prompt, workingDirectory in
+                didDispatchViaToolBox.markDispatched()
+                return await MainActor.run { [weak self] in
+                    guard let self else { return "Subagent manager unavailable." }
+                    let job = self.subagentManager.enqueue(
+                        title: title,
+                        prompt: prompt,
+                        workingDirectory: workingDirectory
+                    )
+                    return "Dispatched background subagent [\(job.id)] \"\(job.title)\" (status: \(job.status.rawValue))."
+                }
+            },
+            listSubagents: { [weak self] in
+                await MainActor.run { [weak self] in
+                    guard let self else { return "No active or recent background subagents." }
+                    return self.subagentManager.runtimeContextSummaryBlock()
+                        ?? "No active or recent background subagents."
+                }
+            },
+            cancelSubagent: { [weak self] jobId in
+                await MainActor.run { [weak self] in
+                    guard let self else { return "Subagent manager unavailable." }
+                    let cancelled = self.subagentManager.cancel(jobId: jobId)
+                    return cancelled
+                        ? "Cancelled background subagent [\(jobId)]."
+                        : "No active background subagent found with id '\(jobId)'."
+                }
+            }
+        )
+
+        let dispatcherSession: AIToolExecutionSession? = (!isWorkflowTransform && shouldAttachToolSession)
+            ? AIToolOrchestrator.buildMainAssistantDispatcherSession(
+                role: capturedRole,
+                action: effectiveAction,
+                subagentBridge: subagentBridge,
+                onStepStarted: stepStartedHandler,
+                onStepCompleted: stepCompletedHandler
+            )
+            : nil
+
+        let syncBaseToolSession: AIToolExecutionSession? = (shouldAttachToolSession && !hasEnabledMCP)
             ? AIToolOrchestrator.buildLocalSession(
                 role: capturedRole,
                 action: effectiveAction,
@@ -3721,9 +4148,9 @@ public final class AIAssistantPluginState: Sendable {
 
         currentStreamingTask = Task { [weak self] in
             guard let self else { return }
-            let resolvedToolSession: AIToolExecutionSession?
+            let baseToolSession: AIToolExecutionSession?
             if shouldAttachToolSession && hasEnabledMCP {
-                resolvedToolSession = await AIToolOrchestrator.buildSession(
+                baseToolSession = await AIToolOrchestrator.buildSession(
                     role: capturedRole,
                     action: effectiveAction,
                     skillConfig: capturedSkillConfig,
@@ -3736,8 +4163,9 @@ public final class AIAssistantPluginState: Sendable {
                     onStepCompleted: stepCompletedHandler
                 )
             } else {
-                resolvedToolSession = syncToolSession
+                baseToolSession = syncBaseToolSession
             }
+            let resolvedToolSession = Self.mergingToolSessions(dispatcherSession, baseToolSession)
 
             let request = AIExecutionRequest(
                 messages: msgsToSend,
@@ -3749,8 +4177,9 @@ public final class AIAssistantPluginState: Sendable {
                 toolSession: resolvedToolSession
             )
 
+            var returnedStreamText = ""
             do {
-                try await self.aiService.streamChat(
+                returnedStreamText = try await self.aiService.streamChat(
                     request,
                     onCLISessionId: { sessionIdBox.set($0) },
                     onServedModel: { [weak self] served in
@@ -3780,6 +4209,7 @@ public final class AIAssistantPluginState: Sendable {
                 }
             }
 
+            let finalReturnedText = returnedStreamText
             Task { @MainActor [weak self] in
                 self?.handleStreamingComplete(
                     forSession: targetSessionId,
@@ -3794,9 +4224,59 @@ public final class AIAssistantPluginState: Sendable {
                     fallbackHTTPSettings: fallbackHTTPSettings,
                     activeAppBundleId: capturedActiveAppBundleId,
                     hasExternalSelection: hasExternalSelection,
+                    didDispatchSubagentViaTool: didDispatchViaToolBox.didDispatch,
+                    streamedReturnText: finalReturnedText,
                     generation: generation
                 )
             }
+        }
+    }
+
+    private static func explicitSubagentCommandClassification(
+        for trimmed: String
+    ) -> AISubagentIntentClassifier.Classification? {
+        let lower = trimmed.lowercased()
+        for prefix in ["/task", "/subagent"] {
+            guard lower.hasPrefix(prefix) else { continue }
+            let afterPrefix = trimmed.index(trimmed.startIndex, offsetBy: prefix.count)
+            guard afterPrefix < trimmed.endIndex, trimmed[afterPrefix].isWhitespace else { continue }
+            let rest = String(trimmed[afterPrefix...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rest.isEmpty else { return nil }
+            return AISubagentIntentClassifier.Classification(
+                shouldOffload: true,
+                title: AISubagentIntentClassifier.deriveTitle(from: rest),
+                normalizedPrompt: rest
+            )
+        }
+        return nil
+    }
+
+    private static func mergingToolSessions(
+        _ primary: AIToolExecutionSession?,
+        _ secondary: AIToolExecutionSession?
+    ) -> AIToolExecutionSession? {
+        switch (primary, secondary) {
+        case (nil, nil):
+            return nil
+        case (let p?, nil):
+            return p
+        case (nil, let s?):
+            return s
+        case (let p?, let s?):
+            let primaryNames = Set(p.tools.map(\.qualifiedName))
+            let combinedTools = p.tools + s.tools.filter { !primaryNames.contains($0.qualifiedName) }
+            return AIToolExecutionSession(
+                maxRounds: max(p.maxRounds, s.maxRounds),
+                tools: combinedTools,
+                execute: { call in
+                    if primaryNames.contains(call.qualifiedName) {
+                        return await p.execute(call)
+                    }
+                    return await s.execute(call)
+                },
+                onStepStarted: p.onStepStarted ?? s.onStepStarted,
+                onStepCompleted: p.onStepCompleted ?? s.onStepCompleted
+            )
         }
     }
 
@@ -3846,6 +4326,7 @@ public final class AIAssistantPluginState: Sendable {
         guard isStreaming, target.generation == streamGeneration else { return }
         lastStreamPaint = Date()
         let parsed = AIThinkAndChoicesParser.parse(raw: accumulatedStreamRaw)
+        let displayContent = AISubagentDispatchParser.strippingSubagentBlocks(parsed.cleanText)
         if target.sessionId == Self.workflowBufferSentinelSessionId {
             if let aIdx = workflowMessages.firstIndex(where: { $0.id == target.assistantMsgId }) {
                 workflowMessages[aIdx].content = parsed.cleanText
@@ -3856,7 +4337,7 @@ public final class AIAssistantPluginState: Sendable {
         }
         if let sIdx = sessions.firstIndex(where: { $0.id == target.sessionId }),
            let aIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == target.assistantMsgId }) {
-            sessions[sIdx].messages[aIdx].content = parsed.cleanText
+            sessions[sIdx].messages[aIdx].content = displayContent
             sessions[sIdx].messages[aIdx].reasoningContent = parsed.reasoning
             sessions[sIdx].messages[aIdx].choices = parsed.choices
         }
@@ -3940,6 +4421,8 @@ public final class AIAssistantPluginState: Sendable {
         fallbackHTTPSettings: AISettingsSnapshot? = nil,
         activeAppBundleId: String? = nil,
         hasExternalSelection: Bool = false,
+        didDispatchSubagentViaTool: Bool = false,
+        streamedReturnText: String = "",
         generation: Int
     ) {
         // A cancelled turn still reaches here after the request that replaced
@@ -3948,6 +4431,7 @@ public final class AIAssistantPluginState: Sendable {
         // The last chunk may still be waiting in the paint window; land it
         // before the turn closes or a fast final token never reaches the text.
         flushPendingStreamPaint()
+        let rawTurnOutput = accumulatedStreamRaw.isEmpty ? streamedReturnText : accumulatedStreamRaw
         isStreaming = false
         liveRunningToolTitle = nil
         liveToolSteps = []
@@ -4000,8 +4484,42 @@ public final class AIAssistantPluginState: Sendable {
                 if !finalToolSteps.isEmpty {
                     sessions[sIdx].messages[aIdx].toolSteps = finalToolSteps
                 }
-                completedAssistantText = sessions[sIdx].messages[aIdx].content
                 completedWithError = sessions[sIdx].messages[aIdx].isError
+                if !completedWithError && rolePolicy.allowsToolsAndActionDrafts {
+                    let parseSource = rawTurnOutput.isEmpty
+                        ? sessions[sIdx].messages[aIdx].content
+                        : rawTurnOutput
+                    let commands = AISubagentDispatchParser.extractAll(from: parseSource)
+                    var dispatchedTitles: [String] = []
+                    for command in commands {
+                        switch command {
+                        case .dispatch(let title, let prompt, let workingDirectory):
+                            guard !didDispatchSubagentViaTool else { continue }
+                            let job = subagentManager.enqueue(
+                                title: title,
+                                prompt: prompt,
+                                workingDirectory: workingDirectory
+                            )
+                            dispatchedTitles.append(job.title)
+                        case .cancel(let jobId):
+                            _ = subagentManager.cancel(jobId: jobId)
+                        }
+                    }
+
+                    let stripped = AISubagentDispatchParser.strippingSubagentBlocks(
+                        sessions[sIdx].messages[aIdx].content
+                    )
+                    if stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let firstTitle = dispatchedTitles.first {
+                        let fallbackHandoff = AITargetLanguage.isPrimarilyChinese(userMessageText)
+                            ? "已将「\(firstTitle)」交给后台子任务处理，完成后会把结果发回这里。"
+                            : "Dispatched \"\(firstTitle)\" to a background subagent — I'll post the result here when it finishes."
+                        sessions[sIdx].messages[aIdx].content = fallbackHandoff
+                    } else {
+                        sessions[sIdx].messages[aIdx].content = stripped
+                    }
+                }
+                completedAssistantText = sessions[sIdx].messages[aIdx].content
             }
             // The id the CLI reported this turn becomes the one the next turn
             // resumes, tagged with the exact CLI executable that issued it.
@@ -4082,6 +4600,13 @@ public final class AIAssistantPluginState: Sendable {
 
         if let store = boundStore, store.activeDrawerPodId != "ai" {
             store.triggerAlert(id: "ai")
+        }
+
+        if !isStreaming && !queuedUserPrompts.isEmpty {
+            let next = queuedUserPrompts.removeFirst()
+            stagedAttachments = next.attachments
+            activeSkill = next.activeSkill
+            sendPrompt(next.prompt, includeHistory: true)
         }
     }
 

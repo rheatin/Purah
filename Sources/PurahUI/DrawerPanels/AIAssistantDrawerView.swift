@@ -981,14 +981,12 @@ public struct AISearchAndSavedOverlayView: View {
                     switch tab {
                     case .all: return "ai.search.tab.all".localized
                     case .starred: return "ai.search.tab.starred".localized
-                    case .digests: return "ai.search.tab.digests".localized
                     }
                 },
                 iconForOption: { tab in
                     switch tab {
                     case .all: return "clock"
                     case .starred: return "star.fill"
-                    case .digests: return "text.book.closed"
                     }
                 }
             )
@@ -1027,7 +1025,6 @@ public struct AISearchAndSavedOverlayView: View {
             .shadow(color: tokens.ambientShadow, radius: 10, x: 0, y: 4)
         }
         .onAppear {
-            state.refreshMemorySnapshot()
             if state.historySearchFocusNonce != 0 {
                 isSearchFocused = true
             }
@@ -1113,64 +1110,6 @@ public struct AISearchAndSavedOverlayView: View {
                 .buttonStyle(.plain)
                 .help("ai.turn.starHelp".localized)
                 .accessibilityLabel("ai.turn.starHelp".localized)
-            }
-            .padding(6.5)
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(tokens.controlFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-            )
-
-        case .episodicDigest(let digest):
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "text.book.closed")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(palette.secondaryAccent)
-                    .frame(width: 16, height: 16)
-                    .padding(.top, 1)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(digest.title)
-                            .font(tokens.displayFont(size: 9.5, weight: .bold))
-                            .tracking(tokens.titleTracking)
-                            .foregroundColor(ink.opacity(0.92))
-                            .lineLimit(1)
-
-                        Text("ai.search.digestBadge".localized)
-                            .font(tokens.monoFont(size: 7.5, weight: .bold))
-                            .foregroundColor(palette.secondaryAccent)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(palette.secondaryAccent.opacity(0.14)))
-
-                        Spacer(minLength: 0)
-
-                        Text(relativeTimeString(from: digest.updatedAt))
-                            .font(tokens.monoFont(size: 8, weight: .medium))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                    }
-
-                    Text(digest.summary)
-                        .font(tokens.bodyFont(size: 9.5, weight: .regular))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    state.currentInputText = digest.summary
-                    if state.selectedRole.isTransform,
-                       state.rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
-                        state.selectedRoleId = AIQuickActionType.ask.id
-                    }
-                    state.focusRequestCounter &+= 1
-                    closeOverlay()
-                }
             }
             .padding(6.5)
             .background(

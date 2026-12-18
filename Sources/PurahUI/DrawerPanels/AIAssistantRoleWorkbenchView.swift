@@ -1152,18 +1152,6 @@ public struct AIAssistantRoleWorkbenchView: View {
                 }
             }
 
-            if let assistantMsg = lastAssistantMsg,
-               let receipt = assistantMsg.memoryReceipt {
-                AIMemoryReceiptStripView(
-                    receipt: receipt,
-                    accentColor: roleColor
-                ) {
-                    withAnimation(PurahMotionPolicy.microLight) {
-                        state.undoMemoryReceipt(for: assistantMsg.id)
-                    }
-                }
-            }
-
             // 3c. The options the answer offered. Choosing one sends it as the
             // next turn, so answering "which one?" never means retyping it.
             if !state.isStreaming,
@@ -2541,82 +2529,5 @@ public struct AIAssistantRoleWorkbenchView: View {
             result.append(part)
         }
         return result
-    }
-}
-
-struct AIMemoryReceiptStripView: View {
-    let receipt: MemoryTurnReceipt
-    let accentColor: Color
-    let onUndo: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHoveringUndo = false
-
-    private var tokens: PurahSurfaceTokens {
-        PurahSurfaceTokens(colorScheme: colorScheme)
-    }
-
-    var body: some View {
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        let summaryText = receipt.isReverted
-            ? "ai.memory.receipt.undone".localized
-            : String(format: "ai.memory.receipt.updated".localized, receipt.summaryLabel)
-
-        HStack(spacing: 6) {
-            Image(systemName: receipt.isReverted ? "arrow.uturn.backward" : "sparkles")
-                .font(.system(size: 8.5, weight: .semibold))
-                .foregroundColor(receipt.isReverted ? tokens.hudSecondaryInk.opacity(0.75) : accentColor.opacity(0.85))
-
-            Text(summaryText)
-                .font(tokens.bodyFont(size: 9.5, weight: .medium))
-                .foregroundColor(tokens.hudSecondaryInk)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: 4)
-
-            if !receipt.isReverted {
-                Button(action: onUndo) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 7.5, weight: .bold))
-                        Text("ai.memory.receipt.undo".localized)
-                            .font(tokens.bodyFont(size: 9, weight: .semibold))
-                    }
-                    .foregroundColor(isHoveringUndo ? accentColor : tokens.hudPrimaryInk.opacity(0.82))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(isHoveringUndo ? accentColor.opacity(0.16) : tokens.controlFill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .stroke(
-                                isHoveringUndo ? accentColor.opacity(0.36) : tokens.cardBorder,
-                                lineWidth: tokens.geometry.borderWidth
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    withAnimation(PurahMotionPolicy.hoverSoft) {
-                        isHoveringUndo = hovering
-                    }
-                }
-                .help("ai.memory.receipt.undoHelp".localized)
-                .accessibilityLabel("ai.memory.receipt.undoHelp".localized)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .fill(tokens.controlFill.opacity(0.65))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .stroke(tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
-        )
     }
 }
