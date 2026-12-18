@@ -1144,7 +1144,7 @@ public struct AIAssistantThreadView: View {
                 .frame(height: 22)
             }
 
-            HStack(alignment: .bottom, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
                 ZStack(alignment: .topLeading) {
                     PurahAIComposerEditor(
                         text: $state.currentInputText,
@@ -1198,45 +1198,61 @@ public struct AIAssistantThreadView: View {
                 )
 
                 if state.isStreaming {
+                    let stopButtonSize: CGFloat = (canSend || isUltraCompact) ? 26 : 28
                     Button {
                         state.stopStreaming()
                     } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: canSend ? 9 : 10, weight: .bold))
-                            .foregroundColor(tokens.dangerAccent)
-                            .frame(width: canSend ? 24 : 28, height: isUltraCompact ? 28 : 32)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(tokens.dangerAccent.opacity(0.18))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .stroke(tokens.dangerAccent.opacity(0.45), lineWidth: tokens.geometry.borderWidth)
-                            )
+                        ZStack {
+                            Circle()
+                                .fill(tokens.controlFill)
+                            Circle()
+                                .stroke(roleColor.opacity(0.65), lineWidth: 1.25)
+                            RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                                .fill(tokens.hudPrimaryInk.opacity(0.90))
+                                .frame(width: 8.5, height: 8.5)
+                        }
+                        .frame(width: stopButtonSize, height: stopButtonSize)
+                        .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileButtonStyle())
                     .help("help.stopGeneration".localized)
                     .accessibilityLabel("help.stopGeneration".localized)
                 }
 
                 if !state.isStreaming || canSend {
+                    let sendButtonSize: CGFloat = isUltraCompact ? 26 : 28
                     Button {
                         submitComposerTurn()
                     } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(canSend ? roleColor : tokens.hudSecondaryInk.opacity(0.38))
-                            .frame(width: 28, height: isUltraCompact ? 28 : 32)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(canSend ? roleColor.opacity(isDark ? 0.20 : 0.14) : tokens.controlFill)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .stroke(canSend ? roleColor.opacity(0.45) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-                            )
+                        ZStack {
+                            if canSend {
+                                Circle()
+                                    .fill(roleColor)
+                                    .shadow(
+                                        color: roleColor.opacity(isDark ? 0.30 : 0.22),
+                                        radius: 2.5,
+                                        x: 0,
+                                        y: 1
+                                    )
+                            } else {
+                                Circle()
+                                    .fill(tokens.controlFill)
+                                Circle()
+                                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                            }
+
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(
+                                    canSend
+                                        ? roleColor.contrastingSolidInk
+                                        : tokens.hudSecondaryInk.opacity(0.45)
+                                )
+                        }
+                        .frame(width: sendButtonSize, height: sendButtonSize)
+                        .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileButtonStyle())
                     .disabled(!canSend)
                     .keyboardShortcut(.return, modifiers: [.command])
                     .help("ai.thread.sendHelp".localized)

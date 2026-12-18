@@ -2,6 +2,7 @@
 import Testing
 import Foundation
 import SwiftUI
+import AppKit
 @testable import PurahCore
 @testable import PurahUI
 
@@ -752,5 +753,75 @@ struct Phase10SubagentAndNonBlockingChatTests {
                 )
             }
         }
+    }
+
+    @Test("InteractiveMarkdownPreviewView.inlineDocumentBody() installs dark colorScheme environment and renders bright readable text pixels on a dark background")
+    func testInlineDocumentBodyRendersLightTextInDarkAppearance() throws {
+        let size = CGSize(width: 260, height: 48)
+        let rootView = InteractiveMarkdownPreviewView(
+            markdown: "- **Item**: Hello world",
+            fontSize: 11.5,
+            accentColor: .pink
+        )
+        .inlineDocumentBody()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(width: size.width, height: size.height, alignment: .leading)
+        .background(Color(hex: "#1E1F24"))
+        .environment(\.colorScheme, .dark)
+
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.frame = NSRect(origin: .zero, size: size)
+        hostingView.appearance = NSAppearance(named: .darkAqua)
+        hostingView.wantsLayer = true
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = hostingView
+        hostingView.layoutSubtreeIfNeeded()
+        hostingView.displayIfNeeded()
+
+        let bitmap = try #require(
+            hostingView.bitmapImageRepForCachingDisplay(in: hostingView.bounds),
+            "Failed to allocate NSBitmapImageRep for dark-appearance inlineDocumentBody()"
+        )
+        hostingView.cacheDisplay(in: hostingView.bounds, to: bitmap)
+
+        var brightNeutralTextPixels = 0
+        var maxTextLuminance: Double = 0
+
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let r = Double(color.redComponent)
+                let g = Double(color.greenComponent)
+                let b = Double(color.blueComponent)
+                let chroma = max(r, g, b) - min(r, g, b)
+                let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                // Exclude the pink bullet by requiring near-neutral text ink
+                if chroma < 0.20 {
+                    if luminance > maxTextLuminance {
+                        maxTextLuminance = luminance
+                    }
+                    if luminance > 0.55 {
+                        brightNeutralTextPixels += 1
+                    }
+                }
+            }
+        }
+
+        #expect(
+            maxTextLuminance > 0.55,
+            "Expected light text ink (luminance > 0.55) on #1E1F24 dark background, got max neutral luminance \(maxTextLuminance)"
+        )
+        #expect(
+            brightNeutralTextPixels >= 40,
+            "Expected readable light text pixels on dark background, found only \(brightNeutralTextPixels) pixels with luminance > 0.55"
+        )
     }
 }

@@ -112,6 +112,7 @@ public struct InteractiveMarkdownPreviewView: View {
     public let assetsDirectory: URL?
     public let onToggleChecklist: ((Int) -> Void)?
     public let onRequestEdit: (() -> Void)?
+    private let rendersInlineDocument: Bool
 
     @State private var followsTail: Bool = true
     @State private var isScrolledUp: Bool = false
@@ -131,6 +132,29 @@ public struct InteractiveMarkdownPreviewView: View {
         )
     }
 
+    private init(
+        markdown: String,
+        fontSize: CGFloat,
+        accentColor: Color,
+        showsScrollToBottomButton: Bool,
+        autoFollowTail: Bool,
+        assetsDirectory: URL?,
+        onToggleChecklist: ((Int) -> Void)?,
+        onRequestEdit: (() -> Void)?,
+        rendersInlineDocument: Bool
+    ) {
+        self.markdown = markdown
+        self.fontSize = fontSize
+        self.accentColor = accentColor
+        self.showsScrollToBottomButton = showsScrollToBottomButton
+        self.autoFollowTail = autoFollowTail
+        self.assetsDirectory = assetsDirectory
+        self.onToggleChecklist = onToggleChecklist
+        self.onRequestEdit = onRequestEdit
+        self.rendersInlineDocument = rendersInlineDocument
+        self._followsTail = State(initialValue: autoFollowTail)
+    }
+
     public init(
         markdown: String,
         fontSize: CGFloat = 11.5,
@@ -141,15 +165,17 @@ public struct InteractiveMarkdownPreviewView: View {
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
     ) {
-        self.markdown = markdown
-        self.fontSize = fontSize
-        self.accentColor = accentColor
-        self.showsScrollToBottomButton = showsScrollToBottomButton
-        self.autoFollowTail = autoFollowTail
-        self.assetsDirectory = assetsDirectory
-        self.onToggleChecklist = onToggleChecklist
-        self.onRequestEdit = onRequestEdit
-        self._followsTail = State(initialValue: autoFollowTail)
+        self.init(
+            markdown: markdown,
+            fontSize: fontSize,
+            accentColor: accentColor,
+            showsScrollToBottomButton: showsScrollToBottomButton,
+            autoFollowTail: autoFollowTail,
+            assetsDirectory: assetsDirectory,
+            onToggleChecklist: onToggleChecklist,
+            onRequestEdit: onRequestEdit,
+            rendersInlineDocument: false
+        )
     }
 
     public init(
@@ -179,15 +205,17 @@ public struct InteractiveMarkdownPreviewView: View {
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
     ) {
-        self.markdown = content.wrappedValue
-        self.fontSize = fontSize
-        self.accentColor = accentColor
-        self.showsScrollToBottomButton = showsScrollToBottomButton
-        self.autoFollowTail = autoFollowTail
-        self.assetsDirectory = assetsDirectory
-        self.onToggleChecklist = onToggleChecklist
-        self.onRequestEdit = onRequestEdit
-        self._followsTail = State(initialValue: autoFollowTail)
+        self.init(
+            markdown: content.wrappedValue,
+            fontSize: fontSize,
+            accentColor: accentColor,
+            showsScrollToBottomButton: showsScrollToBottomButton,
+            autoFollowTail: autoFollowTail,
+            assetsDirectory: assetsDirectory,
+            onToggleChecklist: onToggleChecklist,
+            onRequestEdit: onRequestEdit,
+            rendersInlineDocument: false
+        )
     }
 
     struct ParsedHeading: Equatable {
@@ -214,6 +242,15 @@ public struct InteractiveMarkdownPreviewView: View {
     }
 
     public var body: some View {
+        if rendersInlineDocument {
+            inlineDocumentContent
+        } else {
+            scrollableDocumentContent
+        }
+    }
+
+    @ViewBuilder
+    private var scrollableDocumentContent: some View {
         GeometryReader { outerGeo in
             ScrollViewReader { scrollProxy in
                 ZStack(alignment: .bottomTrailing) {
@@ -351,7 +388,7 @@ public struct InteractiveMarkdownPreviewView: View {
     }
 
     @ViewBuilder
-    public func inlineDocumentBody() -> some View {
+    private var inlineDocumentContent: some View {
         let blocks = Self.parseBlocks(from: markdown)
         VStack(alignment: .leading, spacing: 6) {
             if !blocks.isEmpty && !blocks.allSatisfy({ isBlockEmpty($0) }) {
@@ -370,6 +407,20 @@ public struct InteractiveMarkdownPreviewView: View {
         )
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    public func inlineDocumentBody() -> some View {
+        InteractiveMarkdownPreviewView(
+            markdown: markdown,
+            fontSize: fontSize,
+            accentColor: accentColor,
+            showsScrollToBottomButton: false,
+            autoFollowTail: false,
+            assetsDirectory: assetsDirectory,
+            onToggleChecklist: onToggleChecklist,
+            onRequestEdit: onRequestEdit,
+            rendersInlineDocument: true
+        )
     }
 
     @ViewBuilder
@@ -479,7 +530,7 @@ public struct InteractiveMarkdownPreviewView: View {
                 Rectangle()
                     .fill(accentColor.opacity(0.7))
                     .frame(width: 2.5)
-                renderInlineMarkdown(content, fontSize: max(9, fontSize - 1), isBold: false, baseColor: .secondary)
+                renderInlineMarkdown(content, fontSize: max(9, fontSize - 1), isBold: false, baseColor: tokens.hudSecondaryInk)
             }
             .padding(.vertical, 1)
         } else if let parsedList = QuickNotesMarkdownHelper.parseListLine(line, previousLine: previousSibling),
@@ -1652,7 +1703,7 @@ public struct MarkdownCodeBlockView: View {
                     .padding(.vertical, 2)
                     .background(tokens.controlElevatedFill)
                     .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    .foregroundColor(isCopied ? tokens.successAccent : .secondary)
+                    .foregroundColor(isCopied ? tokens.successAccent : tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
                 .help("notes.copy".localized)
