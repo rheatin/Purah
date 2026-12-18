@@ -215,7 +215,9 @@ struct LocalizationTests {
             // +9: Phase 9.3 CoALA tri-partite memory type labels, filter pills, and episodic digest metadata.
             // +22: Phase 9.4 continuous timeline maintenance, stepped chip controls, and Calendar/Todo/Notes polish.
             // +1: Phase 9.5 UX simplification (-8 retired maxTokens/capabilities/topbar keys, +9 collapsible Local Skills & input-first role suggestion keys).
-            .traditionalChinese: 1749
+            // -39: Silent autonomous background memory subtraction (-29 ai.settings.memory.*, -4 ai.memory.receipt.*, -4 ai.settings.routing memory slot keys, -2 ai.search digest UI keys).
+            // +11: Unit 10.3 ambient Subagent activity strip, queued follow-up pill, and timeline result card strings (ai.subagent.*, ai.thread.queued*, ai.thread.clearQueuedHelp).
+            .traditionalChinese: 1721
         ]
 
         for (language, expected) in pinnedCoverage {

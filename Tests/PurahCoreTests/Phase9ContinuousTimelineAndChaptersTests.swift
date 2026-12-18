@@ -267,7 +267,7 @@ struct Phase9ContinuousTimelineAndChaptersTests {
         #expect(state.activeSession?.messages.count == 2)
     }
 
-    @Test("Per-message isStarred persists across transcript reload and Search & Starred queries match timeline messages and episodic digests")
+    @Test("Per-message isStarred persists across transcript reload and Search & Starred queries match timeline messages without surfacing internal episodic digests")
     func testMessageStarPersistenceAndSearchLookup() throws {
         let tempDir = try makeTempDir("star_search")
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -321,6 +321,8 @@ struct Phase9ContinuousTimelineAndChaptersTests {
         #expect(reloadedMsg2.isStarred == true)
 
         // Search & Starred filtering:
+        #expect(AISearchFilterTab.allCases == [.all, .starred])
+
         // 1. Starred tab returns only msg2 (never unstarred turns or chapter boundaries)
         let starredOnly = reloadedState.searchAndSavedResults(query: "", filter: .starred)
         #expect(starredOnly.count == 1)
@@ -334,14 +336,10 @@ struct Phase9ContinuousTimelineAndChaptersTests {
         let pgHits = reloadedState.searchAndSavedResults(query: "postgresql.conf", filter: .all)
         #expect(pgHits.count == 1)
 
-        // 3. Query matching episodic digest
+        // 3. Episodic digests stay silent in PersonalMemoryStore and are not surfaced in user Search UI
         let digestHits = reloadedState.searchAndSavedResults(query: "Cilium eBPF", filter: .all)
-        #expect(digestHits.count == 1)
-        if case .episodicDigest(let d) = digestHits.first {
-            #expect(d.id == "ep-k8s-1")
-        } else {
-            Issue.record("Expected episodic digest match")
-        }
+        #expect(digestHits.isEmpty)
+        #expect(memoryStore.episodicDigests().contains(where: { $0.id == "ep-k8s-1" }))
 
         // 4. Selecting a message from Search & Starred while in a transform role switches back to Assistant and sets scrollToMessageId
         reloadedState.selectedRoleId = AIQuickActionType.translate.id
@@ -421,10 +419,8 @@ struct Phase9ContinuousTimelineAndChaptersTests {
             "ai.search.placeholder",
             "ai.search.tab.all",
             "ai.search.tab.starred",
-            "ai.search.tab.digests",
             "ai.search.empty",
             "ai.search.roleUser",
-            "ai.search.digestBadge",
             "ai.stepped.run",
             "ai.stepped.reset",
             "ai.stepped.openSettings",

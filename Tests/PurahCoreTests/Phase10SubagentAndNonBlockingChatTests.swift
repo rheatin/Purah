@@ -1,0 +1,756 @@
+// Tests/PurahCoreTests/Phase10SubagentAndNonBlockingChatTests.swift
+import Testing
+import Foundation
+import SwiftUI
+@testable import PurahCore
+@testable import PurahUI
+
+private final class ControlledTransportGate: @unchecked Sendable {
+    struct PendingRequest: @unchecked Sendable {
+        let index: Int
+        let request: AIExecutionRequest
+        let onServedModel: (@Sendable (String) -> Void)?
+        let onChunk: (@Sendable (String) -> Void)?
+        let continuation: CheckedContinuation<String, Error>
+    }
+
+    private let lock = NSLock()
+    private var nextIndex: Int = 0
+    private var pending: [Int: PendingRequest] = [:]
+    private var receivedRequests: [AIExecutionRequest] = []
+
+    func handle(
+        request: AIExecutionRequest,
+        onServedModel: (@Sendable (String) -> Void)?,
+        onChunk: (@Sendable (String) -> Void)?
+    ) async throws -> String {
+        let idx: Int = lock.withLock {
+            let current = nextIndex
+            nextIndex += 1
+            receivedRequests.append(request)
+            return current
+        }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock {
+                    pending[idx] = PendingRequest(
+                        index: idx,
+                        request: request,
+                        onServedModel: onServedModel,
+                        onChunk: onChunk,
+                        continuation: continuation
+                    )
+                }
+            }
+        } onCancel: {
+            let removed: PendingRequest? = lock.withLock {
+                pending.removeValue(forKey: idx)
+            }
+            removed?.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    var receivedCount: Int {
+        lock.withLock { receivedRequests.count }
+    }
+
+    var pendingCount: Int {
+        lock.withLock { pending.count }
+    }
+
+    func receivedSnapshot() -> [AIExecutionRequest] {
+        lock.withLock { receivedRequests }
+    }
+
+    @discardableResult
+    func finish(
+        index: Int,
+        reply: String,
+        servedModel: String? = nil,
+        emitChunk: Bool = true
+    ) -> Bool {
+        let entry: PendingRequest? = lock.withLock {
+            pending.removeValue(forKey: index)
+        }
+        guard let entry else { return false }
+        if let servedModel {
+            entry.onServedModel?(servedModel)
+        }
+        if emitChunk, !reply.isEmpty {
+            entry.onChunk?(reply)
+        }
+        entry.continuation.resume(returning: reply)
+        return true
+    }
+
+    func cancelAllPending() {
+        let all: [PendingRequest] = lock.withLock {
+            let values = Array(pending.values)
+            pending.removeAll()
+            return values
+        }
+        for entry in all {
+            entry.continuation.resume(throwing: CancellationError())
+        }
+    }
+}
+
+private final class ControlledSubagentRunnerGate: @unchecked Sendable {
+    struct ActiveRun: @unchecked Sendable {
+        let jobId: String
+        let callbacks: AISubagentWorkerCallbacks
+        let continuation: CheckedContinuation<AISubagentExecutionOutcome, Error>
+    }
+
+    private let lock = NSLock()
+    private var active: [String: ActiveRun] = [:]
+    private var capturedCallbacks: [String: AISubagentWorkerCallbacks] = [:]
+
+    func run(
+        job: AISubagentJob,
+        callbacks: AISubagentWorkerCallbacks
+    ) async throws -> AISubagentExecutionOutcome {
+        lock.withLock {
+            capturedCallbacks[job.id] = callbacks
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock {
+                    active[job.id] = ActiveRun(
+                        jobId: job.id,
+                        callbacks: callbacks,
+                        continuation: continuation
+                    )
+                }
+            }
+        } onCancel: {
+            let removed: ActiveRun? = lock.withLock {
+                active.removeValue(forKey: job.id)
+            }
+            removed?.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    func isWaiting(jobId: String) -> Bool {
+        lock.withLock { active[jobId] != nil }
+    }
+
+    func callbacks(for jobId: String) -> AISubagentWorkerCallbacks? {
+        lock.withLock { capturedCallbacks[jobId] }
+    }
+
+    @discardableResult
+    func finish(jobId: String, outcome: AISubagentExecutionOutcome) -> Bool {
+        let entry: ActiveRun? = lock.withLock {
+            active.removeValue(forKey: jobId)
+        }
+        guard let entry else { return false }
+        entry.continuation.resume(returning: outcome)
+        return true
+    }
+
+    func cancelAll() {
+        let all: [ActiveRun] = lock.withLock {
+            let values = Array(active.values)
+            active.removeAll()
+            return values
+        }
+        for entry in all {
+            entry.continuation.resume(throwing: CancellationError())
+        }
+    }
+}
+
+@Suite("Phase 10 · Subagent Worker Pool & Non-Blocking Main Chat Tests", .serialized)
+@MainActor
+struct Phase10SubagentAndNonBlockingChatTests {
+
+    private func makeTempDir(_ prefix: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah_p10_\(prefix)_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func waitUntil(
+        timeoutMs: Int = 2_000,
+        pollMs: Int = 10,
+        _ condition: @MainActor () -> Bool
+    ) async throws {
+        let iterations = max(1, timeoutMs / max(1, pollMs))
+        for _ in 0..<iterations {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(pollMs))
+        }
+    }
+
+    private func makeIsolatedState(
+        prefix: String,
+        tempDir: URL,
+        defaults: UserDefaults,
+        service: AIAssistantService
+    ) -> AIAssistantPluginState {
+        let pluginId = "ai_p10_\(prefix)"
+        let storage = ScopedPluginStorage(pluginId: pluginId, defaults: defaults)
+        let fileStorage = PurahPluginFileStorage(pluginId: pluginId, customBaseDirectory: tempDir)
+        let repo = PurahDiskRepository<AIChatSession>(
+            pluginId: pluginId,
+            customStorage: fileStorage,
+            retentionPeriod: .never
+        )
+        let memoryStore = PersonalMemoryStore(fileStorage: fileStorage)
+        let transcriptStore = AISessionTranscriptStore(fileStorage: fileStorage)
+        return AIAssistantPluginState(
+            storage: storage,
+            repository: repo,
+            secretStore: InMemorySecretStore(),
+            aiService: service,
+            memoryStore: memoryStore,
+            transcriptStore: transcriptStore
+        )
+    }
+
+    // MARK: - 1. Concurrent AIAssistantService Stream Reference Counting
+
+    @Test("Concurrent AIAssistantService streamChat requests maintain accurate activeStreamCount and isStreaming without premature reset")
+    func testConcurrentStreamReferenceCounting() async throws {
+        let gate = ControlledTransportGate()
+        let service = AIAssistantService(transport: { request, _, onServedModel, onChunk in
+            try await gate.handle(request: request, onServedModel: onServedModel, onChunk: onChunk)
+        })
+        defer { gate.cancelAllPending() }
+
+        #expect(service.activeStreamCount == 0)
+        #expect(service.isStreaming == false)
+
+        let settings = AISettingsSnapshot.resolve(provider: .httpOpenAI, cli: .claude, openAIModel: "gpt-4o-mini")
+        let req1 = AIExecutionRequest(
+            messages: [AIChatMessage(role: .user, content: "First concurrent request")],
+            settings: settings
+        )
+        let req2 = AIExecutionRequest(
+            messages: [AIChatMessage(role: .user, content: "Second concurrent request")],
+            settings: settings
+        )
+
+        let task1 = Task { @MainActor in
+            try await service.streamChat(req1)
+        }
+        let task2 = Task { @MainActor in
+            try await service.streamChat(req2)
+        }
+
+        try await waitUntil { gate.pendingCount == 2 && service.activeStreamCount == 2 }
+        #expect(service.activeStreamCount == 2)
+        #expect(service.isStreaming == true)
+
+        // Finishing stream 1 must decrement activeStreamCount to 1 and keep isStreaming == true
+        #expect(gate.finish(index: 0, reply: "Reply 1"))
+        let result1 = try await task1.value
+        #expect(result1 == "Reply 1")
+        #expect(service.activeStreamCount == 1)
+        #expect(service.isStreaming == true)
+
+        // Finishing stream 2 drops activeStreamCount to 0 and clears isStreaming
+        #expect(gate.finish(index: 1, reply: "Reply 2"))
+        let result2 = try await task2.value
+        #expect(result2 == "Reply 2")
+        #expect(service.activeStreamCount == 0)
+        #expect(service.isStreaming == false)
+    }
+
+    // MARK: - 2. AISubagentManager Bounded Worker Pool, Queueing, Cancellation & Context Summary
+
+    @Test("AISubagentManager enforces bounded concurrency, ignores stale chunks on cancel, promotes queued jobs, and summarizes completed outcomes")
+    func testSubagentManagerPoolQueueingCancellationAndSummary() async throws {
+        let runnerGate = ControlledSubagentRunnerGate()
+        defer { runnerGate.cancelAll() }
+
+        let manager = AISubagentManager(maxConcurrentJobs: 2) { job, callbacks in
+            try await runnerGate.run(job: job, callbacks: callbacks)
+        }
+
+        var finishedSnapshots: [AISubagentJob] = []
+        manager.onJobFinished = { snapshot in
+            finishedSnapshots.append(snapshot)
+        }
+
+        #expect(manager.runtimeContextSummaryBlock() == nil)
+        #expect(manager.hasActiveJobs == false)
+
+        let job1 = manager.enqueue(title: "Audit networking", prompt: "Inspect HTTP streaming transport")
+        let job2 = manager.enqueue(title: "Inspect Package.swift", prompt: "List package targets and dependencies")
+        let job3 = manager.enqueue(title: "Run smoke checks", prompt: "Verify serialization round-trips")
+
+        try await waitUntil { runnerGate.isWaiting(jobId: job1.id) && runnerGate.isWaiting(jobId: job2.id) }
+
+        #expect(manager.runningCount == 2)
+        #expect(manager.queuedCount == 1)
+        #expect(manager.hasActiveJobs == true)
+        #expect(manager.jobs.first(where: { $0.id == job1.id })?.status == .running)
+        #expect(manager.jobs.first(where: { $0.id == job2.id })?.status == .running)
+        #expect(manager.jobs.first(where: { $0.id == job3.id })?.status == .queued)
+
+        let activeSummary = try #require(manager.runtimeContextSummaryBlock())
+        #expect(activeSummary.contains("<background_subagents>"))
+        #expect(activeSummary.contains("Active:"))
+        #expect(activeSummary.contains(job1.id))
+        #expect(activeSummary.contains(job3.id))
+
+        // Cancel job 1 -> becomes .cancelled, stale callbacks ignored, job 3 promotes immediately
+        let job1Callbacks = try #require(runnerGate.callbacks(for: job1.id))
+        #expect(manager.cancel(jobId: job1.id) == true)
+
+        job1Callbacks.onChunk("STALE OUTPUT AFTER CANCEL")
+        job1Callbacks.onStatus("STALE STATUS AFTER CANCEL")
+
+        try await waitUntil { runnerGate.isWaiting(jobId: job3.id) }
+
+        let cancelledJob1 = try #require(manager.jobs.first(where: { $0.id == job1.id }))
+        #expect(cancelledJob1.status == .cancelled)
+        #expect(cancelledJob1.completedAt != nil)
+        #expect(!cancelledJob1.fullOutput.contains("STALE OUTPUT AFTER CANCEL"))
+        #expect(cancelledJob1.liveStatusText == "Cancelled")
+
+        let promotedJob3 = try #require(manager.jobs.first(where: { $0.id == job3.id }))
+        #expect(promotedJob3.status == .running)
+        #expect(manager.runningCount == 2)
+        #expect(manager.queuedCount == 0)
+
+        // Complete job 2 & job 3
+        let rawJob2Output = """
+        <think>Let me inspect Package.swift carefully before summarizing.</think>
+
+        # Package Targets
+
+        Purah defines PurahSMC, PurahCore, PurahUI, and PurahApp with Swift 6 strict concurrency enabled.
+
+        ```swift
+        let targets = ["PurahSMC", "PurahCore", "PurahUI", "PurahApp"]
+        ```
+        """
+        let expectedJob2Summary = AISubagentManager.summarizeOutput(rawJob2Output)
+        #expect(!expectedJob2Summary.contains("<think>"))
+        #expect(!expectedJob2Summary.contains("let targets"))
+        #expect(expectedJob2Summary.contains("Package Targets"))
+
+        // Verify summarizeOutput truncates cleanly without cutting mid-ASCII-word
+        let truncated = AISubagentManager.summarizeOutput(
+            "One two three four five six seven eight nine ten eleven twelve",
+            maxChars: 24
+        )
+        #expect(truncated.count <= 24)
+        #expect(truncated.hasSuffix("…"))
+
+        #expect(runnerGate.finish(
+            jobId: job2.id,
+            outcome: AISubagentExecutionOutcome(
+                fullOutput: rawJob2Output,
+                resolvedModel: "mock-subagent-model",
+                providerKind: .httpOpenAI
+            )
+        ))
+        #expect(runnerGate.finish(
+            jobId: job3.id,
+            outcome: AISubagentExecutionOutcome(
+                fullOutput: "All 42 serialization checks passed without regressions.",
+                resolvedModel: "mock-cli-worker",
+                providerKind: .localCLI
+            )
+        ))
+
+        try await waitUntil { !manager.hasActiveJobs }
+
+        #expect(manager.hasActiveJobs == false)
+        #expect(manager.runningCount == 0)
+        #expect(manager.queuedCount == 0)
+        #expect(finishedSnapshots.count == 3)
+
+        let completedJob2 = try #require(manager.jobs.first(where: { $0.id == job2.id }))
+        let payload2 = completedJob2.toResultPayload()
+        #expect(payload2.jobId == job2.id)
+        #expect(payload2.status == .completed)
+        #expect(payload2.summary == expectedJob2Summary)
+        #expect(payload2.resolvedModel == "mock-subagent-model")
+        #expect(payload2.providerKind == .httpOpenAI)
+
+        let finalSummary = try #require(manager.runtimeContextSummaryBlock())
+        #expect(!finalSummary.contains("Active:"))
+        #expect(finalSummary.contains("Recent finished:"))
+        #expect(finalSummary.contains(expectedJob2Summary))
+        #expect(finalSummary.contains("All 42 serialization checks passed"))
+    }
+
+    // MARK: - 3. AISubagentDispatchParser & AISubagentIntentClassifier
+
+    @Test("AISubagentDispatchParser extracts valid commands, strips complete and partial fences, ignores malformed JSON, and keeps static instructions byte-identical")
+    func testSubagentDispatchParserAndStaticInstructions() {
+        let reply = """
+        I'll check those in the background while we keep talking.
+
+        ```purah-subagent
+        {"action":"dispatch","title":"Inspect Targets","prompt":"Inspect Package.swift targets","workingDirectory":"/tmp/purah"}
+        ```
+
+        ```purah-subagent
+        {malformed json payload
+        ```
+
+        ```purah-subagent
+        {"action":"unknown_op","foo":"bar"}
+        ```
+
+        ```purah-subagent
+        {"action":"cancel","jobId":"sub_9a8b7c"}
+        ```
+
+        Let me know if you want me to look at anything else.
+        """
+
+        let commands = AISubagentDispatchParser.parse(reply)
+        #expect(commands == [
+            .dispatch(title: "Inspect Targets", prompt: "Inspect Package.swift targets", workingDirectory: "/tmp/purah"),
+            .cancel(jobId: "sub_9a8b7c")
+        ])
+
+        let stripped = AISubagentDispatchParser.strippingSubagentBlocks(reply)
+        #expect(stripped.contains("I'll check those in the background while we keep talking."))
+        #expect(stripped.contains("Let me know if you want me to look at anything else."))
+        #expect(!stripped.contains("purah-subagent"))
+        #expect(!stripped.contains("Inspect Package.swift"))
+        #expect(!stripped.contains("malformed json"))
+
+        // Mid-stream unclosed fence is stripped cleanly for display
+        let partialStream = "Starting that check now.\n```purah-subagent\n{\"action\":\"dispatch\",\"title\":\"Halfway"
+        #expect(AISubagentDispatchParser.strippingSubagentBlocks(partialStream) == "Starting that check now.")
+
+        // Static prompt-cache instructions must be 100% byte-identical across calls
+        let blockA = AISubagentDispatchParser.staticInstructionsBlock
+        let blockB = AISubagentDispatchParser.staticInstructionsBlock
+        #expect(!blockA.isEmpty)
+        #expect(blockA == blockB)
+        #expect(blockA.utf8.elementsEqual(blockB.utf8))
+    }
+
+    @Test("AISubagentIntentClassifier offloads explicit commands, file-path tasks, and EN/ZH heavy imperatives while keeping chat and status queries on Main Assistant")
+    func testSubagentIntentClassifier() {
+        // Explicit commands always offload and strip the prefix
+        let slashTask = AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "/task Inspect Package.swift targets")
+        #expect(slashTask.shouldOffload == true)
+        #expect(slashTask.normalizedPrompt == "Inspect Package.swift targets")
+        #expect(!slashTask.title.isEmpty)
+
+        let slashSubagent = AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "/subagent Run swift test and summarize failures")
+        #expect(slashSubagent.shouldOffload == true)
+        #expect(slashSubagent.normalizedPrompt == "Run swift test and summarize failures")
+
+        // File-path tasks offload
+        let pathTask = AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "Inspect Sources/PurahCore/Services/AISubagentManager.swift for leaks")
+        #expect(pathTask.shouldOffload == true)
+
+        // EN and ZH repo/code/analysis imperatives offload
+        let enImperative = AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "Please refactor the retry policy and run unit tests")
+        #expect(enImperative.shouldOffload == true)
+
+        let zhImperative = AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "帮我分析一下代码并运行测试")
+        #expect(zhImperative.shouldOffload == true)
+
+        // Casual greetings, short Q&A, and task-status questions remain on Main Assistant
+        #expect(AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "hi").shouldOffload == false)
+        #expect(AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "你好！").shouldOffload == false)
+        #expect(AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "What is an actor in Swift?").shouldOffload == false)
+        #expect(AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "翻译：hello world").shouldOffload == false)
+        #expect(AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "刚才的后台任务怎么样了").shouldOffload == false)
+        #expect(AISubagentIntentClassifier.classifyForCLIMainTurn(prompt: "How is the task going?").shouldOffload == false)
+    }
+
+    // MARK: - 4. End-to-End AIAssistantPluginState Non-Blocking Main Chat & Subagent Delivery
+
+    @Test("Follow-up prompts submitted while Main Assistant is streaming queue without cancelling active turn and auto-drain after completion")
+    func testFollowUpQueueDuringActiveStream() async throws {
+        let tempDir = try makeTempDir("followup_queue")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = TestDefaults.uniqueName("p10_followup_queue")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let gate = ControlledTransportGate()
+        defer { gate.cancelAllPending() }
+        let service = AIAssistantService(transport: { req, _, onServedModel, onChunk in
+            try await gate.handle(request: req, onServedModel: onServedModel, onChunk: onChunk)
+        })
+
+        let state = makeIsolatedState(prefix: "followup", tempDir: tempDir, defaults: defaults, service: service)
+        state.selectedProvider = .httpOpenAI
+        state.selectedRoleId = AIQuickActionType.ask.id
+
+        // Start turn 1 and hold its stream open
+        state.sendPrompt("First conversational turn", includeHistory: true)
+        try await waitUntil { state.isStreaming && gate.receivedCount == 1 }
+        #expect(state.isStreaming == true)
+        #expect(gate.receivedCount == 1)
+
+        // Submit follow-up while turn 1 is still streaming -> must NOT cancel turn 1
+        state.sendPrompt("Second follow-up thought", includeHistory: true)
+        #expect(state.isStreaming == true)
+        #expect(state.queuedUserPrompts.count == 1)
+        #expect(state.queuedUserPrompts.first?.prompt == "Second follow-up thought")
+        #expect(gate.receivedCount == 1)
+
+        // Finish turn 1 -> queued prompt must automatically drain into turn 2
+        #expect(gate.finish(index: 0, reply: "First reply complete.", servedModel: "mock-main"))
+        try await waitUntil { gate.receivedCount == 2 }
+
+        #expect(state.queuedUserPrompts.isEmpty)
+        #expect(gate.finish(index: 1, reply: "Second follow-up reply complete.", servedModel: "mock-main"))
+        try await waitUntil { !state.isStreaming }
+
+        let messages = try #require(state.activeSession?.messages)
+        #expect(messages.contains(where: { $0.role == .user && $0.content == "First conversational turn" }))
+        #expect(messages.contains(where: { $0.role == .assistant && $0.content == "First reply complete." }))
+        #expect(messages.contains(where: { $0.role == .user && $0.content == "Second follow-up thought" }))
+        #expect(messages.contains(where: { $0.role == .assistant && $0.content == "Second follow-up reply complete." }))
+    }
+
+    @Test("Subagent offload keeps Main Assistant unblocked, reports .working activity, preserves draft input on completion, and round-trips subagentResult JSON")
+    func testInstantSubagentOffloadAndTimelineDelivery() async throws {
+        let tempDir = try makeTempDir("subagent_delivery")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = TestDefaults.uniqueName("p10_subagent_delivery")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let gate = ControlledTransportGate()
+        defer { gate.cancelAllPending() }
+        let service = AIAssistantService(transport: { req, _, onServedModel, onChunk in
+            try await gate.handle(request: req, onServedModel: onServedModel, onChunk: onChunk)
+        })
+
+        let state = makeIsolatedState(prefix: "subagent_e2e", tempDir: tempDir, defaults: defaults, service: service)
+        state.selectedProvider = .localCLI
+        state.selectedCLI = .claude
+        state.selectedRoleId = AIQuickActionType.ask.id
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let plugin = AIAssistantPlugin(state: state)
+        #expect(plugin.activity(store: store) == .idle)
+
+        // Dispatch via `/task`
+        state.sendPrompt("/task Inspect Package.swift targets", includeHistory: true)
+
+        // Main chat stays immediately unblocked while background worker runs
+        #expect(state.isStreaming == false)
+        #expect(state.subagentManager.hasActiveJobs == true)
+        #expect(plugin.activity(store: store) == .working)
+
+        let messagesAfterHandoff = try #require(state.activeSession?.messages)
+        #expect(messagesAfterHandoff.contains(where: {
+            $0.role == .assistant && $0.content.contains("background subagent")
+        }))
+
+        // User keeps typing a draft while the subagent executes
+        state.currentInputText = "Drafting while subagent works"
+
+        try await waitUntil { gate.pendingCount == 1 }
+        #expect(gate.finish(
+            index: 0,
+            reply: "Package.swift defines PurahSMC, PurahCore, PurahUI, and PurahApp targets.",
+            servedModel: "claude-subagent-test"
+        ))
+
+        try await waitUntil {
+            !state.subagentManager.hasActiveJobs
+                && (state.activeSession?.messages.contains(where: { $0.subagentResult != nil }) == true)
+        }
+
+        #expect(state.subagentManager.hasActiveJobs == false)
+        #expect(plugin.activity(store: store) == .idle)
+        #expect(state.currentInputText == "Drafting while subagent works")
+
+        let resultMessage = try #require(state.activeSession?.messages.last(where: { $0.subagentResult != nil }))
+        let payload = try #require(resultMessage.subagentResult)
+        #expect(resultMessage.role == .assistant)
+        #expect(resultMessage.roleId == "subagent")
+        #expect(payload.status == .completed)
+        #expect(payload.fullOutput.contains("PurahCore"))
+        #expect(payload.resolvedModel == "claude-subagent-test")
+        #expect(payload.providerKind == .localCLI)
+
+        // Verify Codable round-trip preserves subagentResult intact
+        let encoded = try JSONEncoder().encode(resultMessage)
+        let decoded = try JSONDecoder().decode(AIChatMessage.self, from: encoded)
+        #expect(decoded == resultMessage)
+        #expect(decoded.subagentResult == payload)
+    }
+
+    @Test("FIFO tool permission queue advances strictly in arrival order across concurrent subagent or CLI gates")
+    func testFIFOToolPermissionQueue() throws {
+        let tempDir = try makeTempDir("perm_queue")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = TestDefaults.uniqueName("p10_perm_queue")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = AIAssistantService(transport: { _, _, _, _ in "" })
+        let state = makeIsolatedState(prefix: "perm_queue", tempDir: tempDir, defaults: defaults, service: service)
+
+        let req1 = PendingToolPermissionRequest(
+            id: "perm-req-1",
+            toolName: "Bash",
+            commandPreview: "swift test --disable-sandbox"
+        )
+        let req2 = PendingToolPermissionRequest(
+            id: "perm-req-2",
+            toolName: "Edit",
+            commandPreview: "Sources/PurahCore/Services/AISubagentManager.swift"
+        )
+
+        state.enqueueToolPermissionRequest(req1)
+        state.enqueueToolPermissionRequest(req2)
+        // Duplicate enqueue is ignored
+        state.enqueueToolPermissionRequest(req1)
+
+        #expect(state.pendingToolPermissionQueue.count == 2)
+        #expect(state.pendingToolPermission?.id == req1.id)
+
+        state.resolveToolPermission(.deny)
+        #expect(state.pendingToolPermissionQueue.count == 1)
+        #expect(state.pendingToolPermission?.id == req2.id)
+
+        state.resolveToolPermission(.allow)
+        #expect(state.pendingToolPermissionQueue.isEmpty)
+        #expect(state.pendingToolPermission == nil)
+    }
+
+    // MARK: - 5. UI Smoke & Zero-Emoji Invariant
+
+    @Test("AIAssistantDrawerView and AIAssistantThreadView render cleanly with active subagents, queued prompts, and completed subagent cards")
+    func testDrawerAndThreadViewSmokeWithSubagentAndQueueState() async throws {
+        let tempDir = try makeTempDir("ui_smoke")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = TestDefaults.uniqueName("p10_ui_smoke")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let gate = ControlledTransportGate()
+        defer { gate.cancelAllPending() }
+        let service = AIAssistantService(transport: { req, _, onServedModel, onChunk in
+            try await gate.handle(request: req, onServedModel: onServedModel, onChunk: onChunk)
+        })
+
+        let state = makeIsolatedState(prefix: "ui_smoke", tempDir: tempDir, defaults: defaults, service: service)
+        state.selectedProvider = .httpOpenAI
+        state.selectedRoleId = AIQuickActionType.ask.id
+
+        // Hold an active streaming turn and queue a follow-up prompt
+        state.sendPrompt("Primary turn while rendering", includeHistory: true)
+        try await waitUntil { state.isStreaming && gate.receivedCount == 1 }
+        state.sendPrompt("Queued prompt preview", includeHistory: true)
+        #expect(state.queuedUserPrompts.count == 1)
+
+        // Start a live subagent job and append a completed subagent result card into the timeline
+        _ = state.subagentManager.enqueue(title: "Active background audit", prompt: "Inspect modules")
+        try await waitUntil { state.subagentManager.hasActiveJobs }
+
+        if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }) {
+            let resultPayload = AISubagentResultPayload(
+                jobId: "sub_done01",
+                title: "Completed Audit",
+                prompt: "Inspect Package.swift",
+                status: .completed,
+                summary: "All four targets compile cleanly.",
+                fullOutput: "Detailed audit report across PurahSMC, PurahCore, PurahUI, and PurahApp.",
+                durationMs: 1_250,
+                resolvedModel: "gpt-4o-mini",
+                providerKind: .httpOpenAI
+            )
+            state.sessions[sIdx].messages.append(
+                AIChatMessage(
+                    role: .assistant,
+                    content: resultPayload.summary,
+                    roleTitle: resultPayload.title,
+                    roleId: "subagent",
+                    resolvedModel: resultPayload.resolvedModel,
+                    providerKind: resultPayload.providerKind,
+                    subagentResult: resultPayload
+                )
+            )
+        }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let drawerView = AIAssistantDrawerView(state: state, store: store)
+        let threadView = AIAssistantThreadView(
+            role: AIRolePreset.from(action: .ask),
+            state: state,
+            store: store,
+            cardHeight: 340
+        )
+
+        _ = drawerView.body
+        _ = threadView.body
+
+        state.subagentManager.cancelAll()
+        state.clearQueuedPrompts()
+        state.stopStreaming()
+    }
+
+    @Test("Zero Unicode emojis exist in Phase 10 subagent sources and all ai.subagent.* / ai.thread.queued* localizations across en, zh-Hans, and zh-Hant")
+    func testZeroUnicodeEmojisInPhase10SourcesAndLocalizations() throws {
+        let isBannedEmojiScalar: (Unicode.Scalar) -> Bool = { scalar in
+            switch scalar.value {
+            case 0x1F300...0x1FAFF,
+                 0x2600...0x27BF,
+                 0xFE0F:
+                return true
+            default:
+                return false
+            }
+        }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let filesToAudit = [
+            "Sources/PurahCore/Services/AISubagentManager.swift",
+            "Sources/PurahCore/Services/AISubagentDispatch.swift",
+            "Sources/PurahUI/DrawerPanels/AIAssistantThreadView.swift"
+        ]
+
+        var codeViolations: [String] = []
+        for relative in filesToAudit {
+            let url = repoRoot.appendingPathComponent(relative)
+            let raw = try String(contentsOf: url, encoding: .utf8)
+            for (idx, line) in raw.components(separatedBy: .newlines).enumerated() {
+                if line.unicodeScalars.contains(where: isBannedEmojiScalar) {
+                    codeViolations.append("\(relative):\(idx + 1): \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        #expect(codeViolations.isEmpty, "Found Unicode emojis in Phase 10 source files: \(codeViolations)")
+
+        let phase10Keys = LocalizationManager.keys(for: .english)
+            .filter { $0.hasPrefix("ai.subagent.") || $0.hasPrefix("ai.thread.queued") }
+            .sorted()
+        #expect(phase10Keys.count >= 10, "Expected at least 10 Phase 10 subagent/queue localization keys")
+
+        let loc = TestDefaults.makeLocalizationManager("p10_emoji_audit")
+        for lang in [AppLanguage.english, .chinese, .traditionalChinese] {
+            loc.currentLanguage = lang
+            for key in phase10Keys {
+                let value = loc.localized(key)
+                #expect(value != key, "Missing translation for \(key) in \(lang.rawValue)")
+                #expect(
+                    !value.unicodeScalars.contains(where: isBannedEmojiScalar),
+                    "Found Unicode emoji in \(lang.rawValue) localization for \(key): \(value)"
+                )
+            }
+        }
+    }
+}

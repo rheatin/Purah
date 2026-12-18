@@ -525,11 +525,7 @@ struct Phase9ModelRouterAndCLIProbeTests {
             "ai.settings.routing.slot.mainDesc",
             "ai.settings.routing.slot.fast",
             "ai.settings.routing.slot.fastDesc",
-            "ai.settings.routing.slot.memory",
-            "ai.settings.routing.slot.memoryDesc",
             "ai.settings.routing.followMain",
-            "ai.settings.routing.autoMemory",
-            "ai.settings.routing.deterministicOnly",
             "ai.settings.routing.modelOverridePlaceholder",
             "ai.settings.routing.selectHelp"
         ]

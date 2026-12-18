@@ -575,15 +575,9 @@ struct Phase8MemoryAndSessionStorageTests {
         let revertedTurn = try #require(state.activeSession?.messages.first(where: { $0.id == assistantTurn.id }))
         #expect(revertedTurn.memoryReceipt?.isReverted == true)
 
-        // Exercise Settings & Receipt UI construction in isolated workspace store
+        // Exercise Settings UI construction in isolated workspace store
         let workspaceStore = PurahWorkspaceStore(userDefaults: defaults)
         let settingsView = AIAssistantPluginSettingsView(state: state, store: workspaceStore)
-        let receiptView = AIMemoryReceiptStripView(
-            receipt: receipt,
-            accentColor: .purple,
-            onUndo: {}
-        )
         _ = settingsView.body
-        _ = receiptView.body
     }
 }

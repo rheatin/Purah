@@ -2500,6 +2500,8 @@ struct AIAssistantPluginTests {
         // 9. Prompt dispatch with activeSkill resets activeSkill
         state.sendPrompt("Test prompt")
         #expect(state.activeSkill == nil)
+        // Stop step 9's in-flight stream so step 10 sends immediately instead of entering the follow-up queue.
+        state.stopStreaming()
 
         // 10. Empty prompt dispatch with activeSkill records trigger in user message and originalSelection
         state.activeSkill = sampleSkill

@@ -520,9 +520,9 @@ struct Phase9NamespacedTriPartiteMemoryTests {
         #expect(state.activeSession?.messages.last(where: { $0.role == .assistant })?.content.contains("Processed:") == true)
     }
 
-    // MARK: - 5. Settings UI Smoke Render & Zero-Emoji Guardrail
+    // MARK: - 5. Settings UI Smoke Render, Silent Memory Subtraction & Zero-Emoji Guardrail
 
-    @Test("Settings Personal Memory card renders tri-partite type pills & namespace badges, and all Phase 9.3 code/strings contain zero Unicode emojis")
+    @Test("Settings view renders cleanly without Personal Memory controls, always enables background memory on load, and keeps zero Unicode emojis")
     @MainActor
     func testSettingsMemoryCardAndZeroUnicodeEmojis() throws {
         let tempDir = try makeTempDir("ui_emoji_audit")
@@ -533,6 +533,8 @@ struct Phase9NamespacedTriPartiteMemoryTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let storage = ScopedPluginStorage(pluginId: "ai_p93_ui", defaults: defaults)
+        // Even if a legacy user previously toggled the removed switch off, autonomous background memory initializes enabled.
+        storage.set(false, forKey: "isLongTermMemoryEnabled")
         let fileStorage = PurahPluginFileStorage(pluginId: "ai_p93_ui", customBaseDirectory: tempDir)
         let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_p93_ui", customStorage: fileStorage)
         let memoryStore = PersonalMemoryStore(fileStorage: fileStorage)
@@ -541,6 +543,7 @@ struct Phase9NamespacedTriPartiteMemoryTests {
             repository: repo,
             memoryStore: memoryStore
         )
+        #expect(state.isLongTermMemoryEnabled == true)
 
         _ = state.addManualMemory(
             category: .preference,
@@ -588,6 +591,14 @@ struct Phase9NamespacedTriPartiteMemoryTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
 
+        let settingsSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PurahUI/Plugins/BuiltIn/AIAssistantPlugin.swift"),
+            encoding: .utf8
+        )
+        #expect(!settingsSource.contains("personalMemoryCard"), "Personal Memory settings card must stay removed from UI")
+        #expect(!settingsSource.contains("ai.settings.memory."), "Personal Memory settings localization keys must not appear in Settings UI")
+        #expect(!settingsSource.contains(".backgroundMemory"), "Background memory routing slot must not appear in Settings UI")
+
         let auditedFiles = [
             "Sources/PurahCore/Services/PersonalMemoryStore.swift",
             "Sources/PurahCore/Services/MemoryConsolidator.swift",
@@ -612,13 +623,7 @@ struct Phase9NamespacedTriPartiteMemoryTests {
         let phase93Keys = [
             "ai.memory.type.procedural",
             "ai.memory.type.semantic",
-            "ai.memory.type.episodic",
-            "ai.settings.memory.typeFilter.all",
-            "ai.settings.memory.typeFilter.procedural",
-            "ai.settings.memory.typeFilter.semantic",
-            "ai.settings.memory.typeFilter.episodic",
-            "ai.settings.memory.deleteDigestHelp",
-            "ai.settings.memory.digestTurnsMeta"
+            "ai.memory.type.episodic"
         ]
 
         let loc = TestDefaults.makeLocalizationManager("p93_emoji_audit")
@@ -632,6 +637,7 @@ struct Phase9NamespacedTriPartiteMemoryTests {
                     "Forbidden Unicode emoji in \(lang.rawValue) for \(key): \(value)"
                 )
             }
+            #expect(loc.localized("ai.settings.memory.cardTitle") == "ai.settings.memory.cardTitle")
         }
     }
 }
