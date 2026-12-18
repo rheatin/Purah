@@ -481,6 +481,71 @@ public enum AISkillDelivery: Sendable, Equatable {
     case nativeCommand
 }
 
+// MARK: - Subagent Models
+public enum AISubagentStatus: String, Codable, Equatable, Sendable {
+    case queued
+    case running
+    case completed
+    case failed
+    case cancelled
+}
+
+public struct AISubagentResultPayload: Codable, Equatable, Sendable {
+    public var jobId: String
+    public var title: String
+    public var prompt: String
+    public var status: AISubagentStatus
+    public var summary: String
+    public var fullOutput: String
+    public var toolSteps: [AIToolInvocationStep]
+    public var durationMs: Int
+    public var resolvedModel: String?
+    public var providerKind: AIProviderKind?
+
+    public init(
+        jobId: String,
+        title: String,
+        prompt: String,
+        status: AISubagentStatus,
+        summary: String,
+        fullOutput: String,
+        toolSteps: [AIToolInvocationStep] = [],
+        durationMs: Int = 0,
+        resolvedModel: String? = nil,
+        providerKind: AIProviderKind? = nil
+    ) {
+        self.jobId = jobId
+        self.title = title
+        self.prompt = prompt
+        self.status = status
+        self.summary = summary
+        self.fullOutput = fullOutput
+        self.toolSteps = toolSteps
+        self.durationMs = max(0, durationMs)
+        self.resolvedModel = resolvedModel
+        self.providerKind = providerKind
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case jobId, title, prompt, status, summary, fullOutput
+        case toolSteps, durationMs, resolvedModel, providerKind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.jobId = try container.decodeIfPresent(String.self, forKey: .jobId) ?? ""
+        self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.prompt = try container.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        self.status = try container.decodeIfPresent(AISubagentStatus.self, forKey: .status) ?? .completed
+        self.summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.fullOutput = try container.decodeIfPresent(String.self, forKey: .fullOutput) ?? ""
+        self.toolSteps = try container.decodeIfPresent([AIToolInvocationStep].self, forKey: .toolSteps) ?? []
+        self.durationMs = max(0, try container.decodeIfPresent(Int.self, forKey: .durationMs) ?? 0)
+        self.resolvedModel = try container.decodeIfPresent(String.self, forKey: .resolvedModel)
+        self.providerKind = try container.decodeIfPresent(AIProviderKind.self, forKey: .providerKind)
+    }
+}
+
 // MARK: - Chat Messages & Sessions
 public enum AIChapterBoundaryReason: String, Codable, Equatable, Sendable {
     case manualNewTopic
@@ -543,6 +608,9 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
     /// Per-turn bookmark in the single continuous timeline.
     public var isStarred: Bool
 
+    /// Structured completion card payload emitted when a background subagent worker finishes.
+    public var subagentResult: AISubagentResultPayload?
+
     public init(
         id: UUID = UUID(),
         role: Role,
@@ -564,7 +632,8 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         memoryReceipt: MemoryTurnReceipt? = nil,
         isChapterBoundary: Bool = false,
         chapterReason: AIChapterBoundaryReason? = nil,
-        isStarred: Bool = false
+        isStarred: Bool = false,
+        subagentResult: AISubagentResultPayload? = nil
     ) {
         self.id = id
         self.role = role
@@ -587,13 +656,14 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.isChapterBoundary = isChapterBoundary
         self.chapterReason = chapterReason
         self.isStarred = isStarred
+        self.subagentResult = subagentResult
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, role, content, reasoningContent, choices, attachments
         case timestamp, quickAction, originalSelection, systemPromptOverride
         case roleTitle, roleId, skillInvocation, resolvedModel, providerKind, isError, toolSteps, memoryReceipt
-        case isChapterBoundary, chapterReason, isStarred
+        case isChapterBoundary, chapterReason, isStarred, subagentResult
     }
 
     /// Tolerant decode so sessions written before skills existed still load.
@@ -623,6 +693,7 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.isChapterBoundary = try container.decodeIfPresent(Bool.self, forKey: .isChapterBoundary) ?? false
         self.chapterReason = try container.decodeIfPresent(AIChapterBoundaryReason.self, forKey: .chapterReason)
         self.isStarred = try container.decodeIfPresent(Bool.self, forKey: .isStarred) ?? false
+        self.subagentResult = try container.decodeIfPresent(AISubagentResultPayload.self, forKey: .subagentResult)
     }
 }
 

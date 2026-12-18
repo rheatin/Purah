@@ -164,6 +164,24 @@ public struct AIToolExecutionSession: Sendable {
     }
 }
 
+/// Non-blocking bridge connecting the Main Assistant's lightweight dispatcher tool calls
+/// to `AISubagentManager`.
+public struct AISubagentToolBridge: Sendable {
+    public let dispatchSubagent: @Sendable (_ title: String, _ prompt: String, _ workingDirectory: String?) async -> String
+    public let listSubagents: @Sendable () async -> String
+    public let cancelSubagent: @Sendable (_ jobId: String) async -> String
+
+    public init(
+        dispatchSubagent: @escaping @Sendable (_ title: String, _ prompt: String, _ workingDirectory: String?) async -> String,
+        listSubagents: @escaping @Sendable () async -> String,
+        cancelSubagent: @escaping @Sendable (_ jobId: String) async -> String
+    ) {
+        self.dispatchSubagent = dispatchSubagent
+        self.listSubagents = listSubagents
+        self.cancelSubagent = cancelSubagent
+    }
+}
+
 /// Assembles Purah's read-only workspace tools and enabled MCP tools when permitted by
 /// `AIRoleCapabilityPolicy`, while keeping mutating Pod actions strictly behind `AIActionDraft`
 /// user-approval cards.
@@ -171,6 +189,10 @@ public enum AIToolOrchestrator {
     public static let workspacePodToolName = "purah_read_workspace_pod"
     public static let readFileToolName = "purah_read_file"
     public static let listDirectoryToolName = "purah_list_directory"
+
+    public static let dispatchSubagentToolName = "purah_dispatch_subagent"
+    public static let listSubagentsToolName = "purah_list_subagents"
+    public static let cancelSubagentToolName = "purah_cancel_subagent"
 
     public static let maxFileReadChars = 16_000
     public static let maxDirectoryEntries = 60
@@ -180,6 +202,97 @@ public enum AIToolOrchestrator {
     private struct RegisteredTool: Sendable {
         let schema: AIToolSchema
         let run: @Sendable (String) async -> (text: String, isError: Bool)
+    }
+
+    /// Assembles a fast, non-blocking Main Assistant dispatcher session exposing ONLY the 3
+    /// subagent control tools (`purah_dispatch_subagent`, `purah_list_subagents`,
+    /// `purah_cancel_subagent`) so the Main Assistant delegates heavy work in `<5ms` without
+    /// blocking on workspace file or MCP loops. Returns `nil` when `AIRoleCapabilityPolicy`
+    /// disallows tools (e.g. `.transform` or `.interpreter` roles).
+    public static func buildMainAssistantDispatcherSession(
+        role: AIRolePreset?,
+        action: AIQuickActionType? = nil,
+        subagentBridge: AISubagentToolBridge,
+        maxRounds: Int = 3,
+        onStepStarted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
+        onStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)? = nil
+    ) -> AIToolExecutionSession? {
+        let policy = AIRoleCapabilityPolicy.resolve(for: role, action: action)
+        guard policy.allowsToolsAndActionDrafts else {
+            return nil
+        }
+
+        let dispatchSchemaJSON = #"{"type":"object","properties":{"title":{"type":"string","description":"Short human-readable title for the background task (<= 42 chars)."},"prompt":{"type":"string","description":"Complete, self-contained instructions for the background subagent worker."},"workingDirectory":{"type":"string","description":"Optional absolute or ~/ working directory path for the background worker."}},"required":["title","prompt"]}"#
+        let dispatchSchema = AIToolSchema(
+            qualifiedName: dispatchSubagentToolName,
+            displayTitle: "Dispatch Subagent",
+            sourceLabel: "Subagent",
+            description: "Dispatch a multi-step, codebase, file, research, or workspace task to an isolated background subagent worker and return immediately with the queued/running job ID.",
+            inputSchemaJSON: dispatchSchemaJSON,
+            isReadOnly: false
+        )
+
+        let listSchemaJSON = #"{"type":"object","properties":{}}"#
+        let listSchema = AIToolSchema(
+            qualifiedName: listSubagentsToolName,
+            displayTitle: "List Subagents",
+            sourceLabel: "Subagent",
+            description: "List active and recently finished background subagent jobs along with their IDs, statuses, and summaries.",
+            inputSchemaJSON: listSchemaJSON,
+            isReadOnly: true
+        )
+
+        let cancelSchemaJSON = #"{"type":"object","properties":{"jobId":{"type":"string","description":"Background subagent job ID to cancel (e.g. sub_a1b2c3)."}},"required":["jobId"]}"#
+        let cancelSchema = AIToolSchema(
+            qualifiedName: cancelSubagentToolName,
+            displayTitle: "Cancel Subagent",
+            sourceLabel: "Subagent",
+            description: "Cancel a queued or running background subagent job by its job ID.",
+            inputSchemaJSON: cancelSchemaJSON,
+            isReadOnly: false
+        )
+
+        let registered: [RegisteredTool] = [
+            RegisteredTool(schema: dispatchSchema) { rawArgsJSON in
+                let args = parseArgumentsDictionary(rawArgsJSON)
+                let prompt = ((args["prompt"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !prompt.isEmpty else {
+                    return ("Missing required 'prompt' argument.", true)
+                }
+                let rawTitle = ((args["title"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = rawTitle.isEmpty
+                    ? AISubagentIntentClassifier.deriveTitle(from: prompt)
+                    : rawTitle
+                let rawWorkDir = ((args["workingDirectory"] as? String) ?? (args["working_directory"] as? String))?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let workDir = (rawWorkDir?.isEmpty == false) ? rawWorkDir : nil
+                let response = await subagentBridge.dispatchSubagent(title, prompt, workDir)
+                return (response, false)
+            },
+            RegisteredTool(schema: listSchema) { _ in
+                let response = await subagentBridge.listSubagents()
+                return (response, false)
+            },
+            RegisteredTool(schema: cancelSchema) { rawArgsJSON in
+                let args = parseArgumentsDictionary(rawArgsJSON)
+                let jobId = ((args["jobId"] as? String) ?? (args["job_id"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !jobId.isEmpty else {
+                    return ("Missing required 'jobId' argument.", true)
+                }
+                let response = await subagentBridge.cancelSubagent(jobId)
+                return (response, false)
+            }
+        ]
+
+        return makeExecutionSession(
+            registered: registered,
+            maxRounds: maxRounds,
+            onStepStarted: onStepStarted,
+            onStepCompleted: onStepCompleted
+        )
     }
 
     /// Synchronous fast-path builder when zero MCP servers need async discovery.
@@ -387,6 +500,20 @@ public enum AIToolOrchestrator {
             return nil
         }
 
+        return makeExecutionSession(
+            registered: registered,
+            maxRounds: maxRounds,
+            onStepStarted: onStepStarted,
+            onStepCompleted: onStepCompleted
+        )
+    }
+
+    private static func makeExecutionSession(
+        registered: [RegisteredTool],
+        maxRounds: Int,
+        onStepStarted: (@Sendable (AIToolInvocationStep) -> Void)?,
+        onStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)?
+    ) -> AIToolExecutionSession {
         let lookup = Dictionary(uniqueKeysWithValues: registered.map { ($0.schema.qualifiedName, $0) })
         let schemas = registered.map(\.schema)
 

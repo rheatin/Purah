@@ -58,6 +58,7 @@ public final class AIAssistantService {
     public static let shared = AIAssistantService()
 
     public var isStreaming: Bool = false
+    public private(set) var activeStreamCount: Int = 0
     public private(set) var availableCLIs: [AICLIExecutable] = []
     public var lastCapturedSelection: String? = nil
     public var lastCapturedApp: String? = nil
@@ -500,6 +501,16 @@ public final class AIAssistantService {
         }
     }
 
+    private func beginStreamScope() {
+        activeStreamCount += 1
+        isStreaming = activeStreamCount > 0
+    }
+
+    private func endStreamScope() {
+        activeStreamCount = max(0, activeStreamCount - 1)
+        isStreaming = activeStreamCount > 0
+    }
+
     /// Primary narrow execution interface taking one resolved `AIExecutionRequest`.
     @discardableResult
     public func streamChat(
@@ -509,8 +520,8 @@ public final class AIAssistantService {
         onChunk: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
         if let transport {
-            isStreaming = true
-            defer { isStreaming = false }
+            beginStreamScope()
+            defer { endStreamScope() }
             return try await transport(request, onCLISessionId, onServedModel, onChunk)
         }
         return try await streamChat(
@@ -583,12 +594,12 @@ public final class AIAssistantService {
                 resumeCLISessionId: resumeCLISessionId,
                 toolSession: toolSession
             )
-            isStreaming = true
-            defer { isStreaming = false }
+            beginStreamScope()
+            defer { endStreamScope() }
             return try await transport(req, onCLISessionId, onServedModel, onChunk)
         }
-        isStreaming = true
-        defer { isStreaming = false }
+        beginStreamScope()
+        defer { endStreamScope() }
 
         DiagnosticLogger.shared.info("AI", "Request started: provider=\(provider.displayName), model=\(model ?? "default")")
         // Providers that take the whole history (HTTP) fail at the endpoint
