@@ -315,13 +315,15 @@ public final class SystemMusicSyncService {
     public static let supportedMediaPlayerBundleIds: Set<String> = Set(
         knownMediaAppBundleIds + ["com.apple.podcasts"]
     )
+    private static let supportedMediaPlayerLowercasedBundleIds: Set<String> = Set(
+        supportedMediaPlayerBundleIds.map { $0.lowercased() }
+    )
+    private var currentHeartbeatInterval: TimeInterval = 0
 
     public static func isSupportedMediaPlayerBundle(_ bundleId: String) -> Bool {
         let normalized = normalizeBundleIdentifier(bundleId)
         guard !normalized.isEmpty else { return false }
-        return supportedMediaPlayerBundleIds.contains {
-            $0.caseInsensitiveCompare(normalized) == .orderedSame
-        }
+        return supportedMediaPlayerLowercasedBundleIds.contains(normalized.lowercased())
     }
 
     public func isAnySupportedMediaPlayerRunning(activeTrack: MusicTrackInfo? = nil) -> Bool {
@@ -330,15 +332,13 @@ public final class SystemMusicSyncService {
         if let checker = supportedMediaPlayerRunningChecker {
             return checker(activeBundleId)
         }
-        if let activeBundleId {
-            if NSRunningApplication.runningApplications(withBundleIdentifier: activeBundleId)
-                .contains(where: { !$0.isTerminated }) {
-                return true
-            }
-        }
-        for bundleId in Self.supportedMediaPlayerBundleIds {
-            if NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
-                .contains(where: { !$0.isTerminated }) {
+        let activeLower = activeBundleId?.lowercased()
+        // Single pass over NSWorkspace.shared.runningApplications avoids 15+
+        // separate LaunchServices IPC queries per heartbeat tick.
+        for app in NSWorkspace.shared.runningApplications {
+            guard !app.isTerminated, let rawId = app.bundleIdentifier else { continue }
+            let lower = Self.normalizeBundleIdentifier(rawId).lowercased()
+            if lower == activeLower || Self.supportedMediaPlayerLowercasedBundleIds.contains(lower) {
                 return true
             }
         }
@@ -351,6 +351,17 @@ public final class SystemMusicSyncService {
         if isDrawerExpanded { return true }
         if targetStore?._musicTrack.isPlaying == true { return true }
         return isAnySupportedMediaPlayerRunning(activeTrack: targetStore?._musicTrack)
+    }
+
+    private func desiredHeartbeatInterval(store: PurahWorkspaceStore?) -> TimeInterval {
+        if isDrawerExpanded || store?._musicTrack.isPlaying == true {
+            return 2.0
+        }
+        // When a player app is open in the background but paused/idle and the
+        // drawer is closed, MediaRemote & NSWorkspace push notifications already
+        // deliver instant play/launch transitions; a 15s safety-net heartbeat
+        // avoids waking the process every 2s with zero loss of sync.
+        return 15.0
     }
 
     public func setDrawerExpanded(_ expanded: Bool, store: PurahWorkspaceStore? = nil) {
@@ -387,13 +398,20 @@ public final class SystemMusicSyncService {
     private func pauseStatusHeartbeat() {
         statusHeartbeatTimer?.invalidate()
         statusHeartbeatTimer = nil
+        currentHeartbeatInterval = 0
     }
 
     private func rearmStatusHeartbeatIfNeeded(store: PurahWorkspaceStore?) {
         guard isListening, !Self.isTestingEnvironment || allowsStatusHeartbeatInTests else { return }
-        guard statusHeartbeatTimer == nil else { return }
         let targetStore = store ?? listeningStore
-        statusHeartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self, weak targetStore] _ in
+        let interval = desiredHeartbeatInterval(store: targetStore)
+        if statusHeartbeatTimer != nil, abs(currentHeartbeatInterval - interval) < 0.001 {
+            return
+        }
+        statusHeartbeatTimer?.invalidate()
+        statusHeartbeatTimer = nil
+        currentHeartbeatInterval = interval
+        statusHeartbeatTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self, weak targetStore] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let activeStore = targetStore ?? self.listeningStore
@@ -404,10 +422,15 @@ public final class SystemMusicSyncService {
                 guard let store = activeStore, !store.isRailsFrozen else { return }
                 if store._musicTrack.isPlaying && !Self.isSourcePlayerRunning(for: store._musicTrack) {
                     self.haltPlaybackToPaused(store: store)
+                    if !self.shouldRunStatusHeartbeat(store: store) {
+                        self.pauseStatusHeartbeat()
+                        return
+                    }
                 }
-                guard self.shouldRunStatusHeartbeat(store: store) else {
-                    self.pauseStatusHeartbeat()
-                    return
+                // Re-adjust cadence if playback state changed since timer armed
+                let nextInterval = self.desiredHeartbeatInterval(store: store)
+                if abs(self.currentHeartbeatInterval - nextInterval) >= 0.001 {
+                    self.rearmStatusHeartbeatIfNeeded(store: store)
                 }
                 guard !Self.isTestingEnvironment || self.allowsFallbackPollingInTests else { return }
                 if self.isMediaRemoteAvailable {

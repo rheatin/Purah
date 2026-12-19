@@ -1160,7 +1160,12 @@ public struct SwiftTermRepresentable: NSViewRepresentable {
             scrollbackLines: scrollbackLines
         )
         if !manager.isProcessRunning {
-            manager.startShellProcess()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(80))
+                if !manager.isProcessRunning {
+                    manager.startShellProcess()
+                }
+            }
         }
         return manager.containerView
     }

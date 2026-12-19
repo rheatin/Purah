@@ -120,6 +120,10 @@ public struct PersistentTerminalDrawerView: View {
             .padding(.horizontal, 2)
         }
         .task {
+            if aiAvailability != nil {
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled else { return }
+            }
             aiAvailability = .current()
         }
     }

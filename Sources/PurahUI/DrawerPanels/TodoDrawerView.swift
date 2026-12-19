@@ -461,6 +461,10 @@ public struct TodoDrawerView: View {
             }
         }
         .task {
+            if !state.todos.isEmpty {
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { return }
+            }
             await state.syncReminders(into: store)
         }
     }

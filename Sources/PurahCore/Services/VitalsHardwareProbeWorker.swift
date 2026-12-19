@@ -272,6 +272,7 @@ public struct HardwareVitalsProbeOptions: Sendable, Equatable {
     public let includeGPU: Bool
     public let includeDrawerTelemetry: Bool
     public let includeBattery: Bool
+    public let includeDiskSpace: Bool
     public let useLiveDiskIO: Bool
     public let useLiveBattery: Bool
 
@@ -279,12 +280,14 @@ public struct HardwareVitalsProbeOptions: Sendable, Equatable {
         includeGPU: Bool,
         includeDrawerTelemetry: Bool,
         includeBattery: Bool,
+        includeDiskSpace: Bool = true,
         useLiveDiskIO: Bool = true,
         useLiveBattery: Bool = true
     ) {
         self.includeGPU = includeGPU
         self.includeDrawerTelemetry = includeDrawerTelemetry
         self.includeBattery = includeBattery
+        self.includeDiskSpace = includeDiskSpace
         self.useLiveDiskIO = useLiveDiskIO
         self.useLiveBattery = useLiveBattery
     }
@@ -368,7 +371,9 @@ final class VitalsProbeKernelState: @unchecked Sendable {
         let loads = readLoadAverages()
         let gpu = options.includeGPU ? readGPUUsageDetailed() : nil
         let memory = readMemoryBreakdown()
-        let diskSpace = readDiskSpace()
+        let diskSpace: VitalsDiskSpaceReading = options.includeDiskSpace
+            ? readDiskSpace()
+            : VitalsDiskSpaceReading(freeGB: 0.0, totalGB: 0.0)
         let diskIO: VitalsDiskIOReading? = (options.includeDrawerTelemetry && options.useLiveDiskIO)
             ? readDiskIOThroughput()
             : nil

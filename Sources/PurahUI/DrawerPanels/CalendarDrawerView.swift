@@ -73,7 +73,11 @@ public struct CalendarDrawerView: View {
             }
         }
         .task {
-            state.syncEvents(into: store)
+            if !state.events.isEmpty {
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { return }
+            }
+            state.syncEventsIfStale(into: store, minInterval: 15)
         }
     }
 
