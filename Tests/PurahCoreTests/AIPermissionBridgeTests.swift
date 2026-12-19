@@ -29,26 +29,58 @@ struct AIPermissionBridgeTests {
         }
     }
 
-    @Test("Routing arguments are added only when a settings file exists")
+    @Test("Routing arguments map permission modes for Claude, Pi, and Codex")
     func testRoutingArguments() {
-        let routed = AIAssistantService.resolveCLIArguments(
+        let smartAuto = AIAssistantService.resolveCLIArguments(
             executable: .claude,
             cliPath: "/Users/x/.local/bin/claude",
             promptText: "do it",
+            permissionMode: .smartAuto,
             permissionSettingsPath: "/tmp/hooks.json"
         )
-        #expect(routed.contains("--settings"))
-        #expect(routed.contains("/tmp/hooks.json"))
-        #expect(routed.contains("--permission-mode"))
-        #expect(routed.contains("manual"))
+        #expect(smartAuto.contains("--settings"))
+        #expect(smartAuto.contains("/tmp/hooks.json"))
+        #expect(smartAuto.contains("--permission-mode"))
+        #expect(smartAuto.contains("acceptEdits"))
 
-        let unrouted = AIAssistantService.resolveCLIArguments(
+        let confirmAll = AIAssistantService.resolveCLIArguments(
             executable: .claude,
             cliPath: "/Users/x/.local/bin/claude",
-            promptText: "do it"
+            promptText: "do it",
+            permissionMode: .confirmAll,
+            permissionSettingsPath: "/tmp/hooks.json"
         )
-        #expect(!unrouted.contains("--settings"))
-        #expect(!unrouted.contains("manual"))
+        #expect(confirmAll.contains("manual"))
+
+        let fullAuto = AIAssistantService.resolveCLIArguments(
+            executable: .claude,
+            cliPath: "/Users/x/.local/bin/claude",
+            promptText: "do it",
+            permissionMode: .fullAuto,
+            permissionSettingsPath: "/tmp/hooks.json"
+        )
+        #expect(!fullAuto.contains("--settings"))
+        #expect(fullAuto.contains("bypassPermissions"))
+
+        let piGuarded = AIAssistantService.resolveCLIArguments(
+            executable: .pi,
+            cliPath: "/opt/homebrew/bin/pi",
+            promptText: "do it",
+            permissionMode: .smartAuto,
+            piGuardExtensionPath: "/tmp/pi-guard.mjs"
+        )
+        #expect(piGuarded.contains("-e"))
+        #expect(piGuarded.contains("/tmp/pi-guard.mjs"))
+        #expect(!piGuarded.contains("-nt"))
+
+        let piFullAuto = AIAssistantService.resolveCLIArguments(
+            executable: .pi,
+            cliPath: "/opt/homebrew/bin/pi",
+            promptText: "do it",
+            permissionMode: .fullAuto,
+            piGuardExtensionPath: "/tmp/pi-guard.mjs"
+        )
+        #expect(!piFullAuto.contains("-e"))
 
         // A hand-written template is the user's own invocation; do not edit it.
         let custom = AIAssistantService.resolveCLIArguments(

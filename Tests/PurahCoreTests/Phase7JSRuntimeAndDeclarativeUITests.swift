@@ -999,23 +999,30 @@ struct Phase7JSRuntimeAndDeclarativeUITests {
         }
 
         let events = console.events(for: pluginId)
-        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .info && $0.message.contains("hello purah log") }))
-        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .info && $0.message.contains("hello console log") }))
-        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .warning && $0.message.contains("careful warning") }))
-        #expect(events.contains(where: { $0.source == "js.console" && $0.level == .error && $0.message.contains("fatal console error") }))
-        #expect(events.contains(where: { $0.source == "js.runtime" && $0.level == .error && $0.message.contains("boom diagnostic exception") }))
+        let hasPurahLog = events.contains(where: { $0.source == "js.console" && $0.level == .info && $0.message.contains("hello purah log") })
+        let hasConsoleLog = events.contains(where: { $0.source == "js.console" && $0.level == .info && $0.message.contains("hello console log") })
+        let hasCarefulWarning = events.contains(where: { $0.source == "js.console" && $0.level == .warning && $0.message.contains("careful warning") })
+        let hasFatalError = events.contains(where: { $0.source == "js.console" && $0.level == .error && $0.message.contains("fatal console error") })
+        let hasRuntimeException = events.contains(where: { $0.source == "js.runtime" && $0.level == .error && $0.message.contains("boom diagnostic exception") })
+        #expect(hasPurahLog)
+        #expect(hasConsoleLog)
+        #expect(hasCarefulWarning)
+        #expect(hasFatalError)
+        #expect(hasRuntimeException)
 
         let openURLWarnings = events.filter {
             $0.source == "js.capability" && $0.level == .warning && $0.message.contains("Blocked openURL")
         }
         #expect(openURLWarnings.count == 2)
 
-        #expect(events.contains(where: { $0.source == "js.http" && $0.level == .warning }))
-        #expect(events.contains(where: {
+        let hasHttpWarning = events.contains(where: { $0.source == "js.http" && $0.level == .warning })
+        let hasAICapabilityWarning = events.contains(where: {
             $0.source == "js.capability"
                 && $0.level == .warning
                 && $0.message.contains("did not declare AI use")
-        }))
+        })
+        #expect(hasHttpWarning)
+        #expect(hasAICapabilityWarning)
     }
 
     @Test("activateReviewedPlugin and restoreInstalledPlugins start hot-reload watchers and stopAllWatchers/forgetInstalled clean them up")

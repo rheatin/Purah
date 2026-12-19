@@ -2231,6 +2231,7 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
     public let accentColor: Color
     public let editorTypography: NotesEditorTypography
     public let store: PurahWorkspaceStore?
+    public let notesState: NotesPluginState?
     public let onTextChange: (String) -> Void
     public var onTextViewCreated: ((PurahNotesNSTextView) -> Void)? = nil
 
@@ -2240,12 +2241,14 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
         onTextChange: @escaping (String) -> Void,
         typography: NotesEditorTypography = .default,
         store: PurahWorkspaceStore? = nil,
+        notesState: NotesPluginState? = nil,
         onTextViewCreated: ((PurahNotesNSTextView) -> Void)? = nil
     ) {
         self.text = text
         self.accentColor = accentColor
         self.editorTypography = typography
         self.store = store
+        self.notesState = notesState
         self.onTextChange = onTextChange
         self.onTextViewCreated = onTextViewCreated
     }
@@ -2255,6 +2258,47 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
+        let nsAccentColor = NSColor(accentColor)
+
+        if let cached = notesState?.cachedEditorScrollView,
+           cached.superview == nil,
+           let textView = cached.documentView as? PurahNotesNSTextView {
+            textView.delegate = context.coordinator
+            textView.workspaceStore = store
+            textView.assetsDirectoryOverride = notesState?.activeAssetsDirectory
+            notesState?.activeTextView = textView
+
+            let needsRestyle = textView.string != text
+                || textView.accentColor != nsAccentColor
+                || textView.editorTypography != editorTypography
+            if needsRestyle {
+                if textView.string != text {
+                    textView.string = text
+                }
+                textView.accentColor = nsAccentColor
+                textView.editorTypography = editorTypography
+                textView.insertionPointColor = nsAccentColor
+                if let ts = textView.textStorage {
+                    QuickNotesMarkdownHelper.styleAttributedString(
+                        ts,
+                        accentColor: nsAccentColor,
+                        selectedRange: nil,
+                        typography: editorTypography,
+                        ink: textView.editorInk,
+                        isDark: textView.isDarkSurface
+                    )
+                }
+                textView.typingAttributes = [
+                    .font: editorTypography.bodyFont(),
+                    .foregroundColor: textView.resolvedPrimaryTextColor
+                ]
+            }
+            if let onTextViewCreated {
+                onTextViewCreated(textView)
+            }
+            return cached
+        }
+
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
@@ -2277,10 +2321,10 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.delegate = context.coordinator
         textView.workspaceStore = store
+        textView.assetsDirectoryOverride = notesState?.activeAssetsDirectory
         scrollView.documentView = textView
 
         textView.string = text
-        let nsAccentColor = NSColor(accentColor)
         textView.accentColor = nsAccentColor
         textView.editorTypography = editorTypography
         textView.insertionPointColor = nsAccentColor
@@ -2297,11 +2341,26 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             .foregroundColor: textView.resolvedPrimaryTextColor
         ]
 
-        DispatchQueue.main.async {
-            onTextViewCreated?(textView)
+        notesState?.activeTextView = textView
+        if notesState?.cachedEditorScrollView == nil {
+            notesState?.cachedEditorScrollView = scrollView
+        }
+
+        if let onTextViewCreated {
+            onTextViewCreated(textView)
         }
 
         return scrollView
+    }
+
+    public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        if let textView = nsView.documentView as? PurahNotesNSTextView {
+            if textView.delegate === coordinator {
+                textView.delegate = nil
+            }
+            textView.onFindRequested = nil
+        }
+        nsView.removeFromSuperview()
     }
 
     public func updateNSView(_ nsView: NSScrollView, context: Context) {

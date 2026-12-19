@@ -75,6 +75,9 @@ public struct QueuedMainPrompt: Identifiable, Equatable, Sendable {
     public let prompt: String
     public let attachments: [AIAttachmentItem]
     public let activeSkill: AILocalSkill?
+    public let role: AIRolePreset?
+    public let quickAction: AIQuickActionType?
+    public let includeHistory: Bool
     public let createdAt: Date
 
     public init(
@@ -82,13 +85,33 @@ public struct QueuedMainPrompt: Identifiable, Equatable, Sendable {
         prompt: String,
         attachments: [AIAttachmentItem] = [],
         activeSkill: AILocalSkill? = nil,
+        role: AIRolePreset? = nil,
+        quickAction: AIQuickActionType? = nil,
+        includeHistory: Bool = true,
         createdAt: Date = Date()
     ) {
         self.id = id
         self.prompt = prompt
         self.attachments = attachments
         self.activeSkill = activeSkill
+        self.role = role
+        self.quickAction = quickAction
+        self.includeHistory = includeHistory
         self.createdAt = createdAt
+    }
+}
+
+public struct CompletedSubagentNotice: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let sessionId: String
+    public let isFailed: Bool
+
+    public init(id: String, title: String, sessionId: String, isFailed: Bool) {
+        self.id = id
+        self.title = title
+        self.sessionId = sessionId
+        self.isFailed = isFailed
     }
 }
 
@@ -184,6 +207,28 @@ public final class AIAssistantPluginState: Sendable {
     // MARK: - Background Subagents & Follow-up Queue
     public let subagentManager = AISubagentManager(maxConcurrentJobs: 3)
     public private(set) var queuedUserPrompts: [QueuedMainPrompt] = []
+    public var completedSubagentNotice: CompletedSubagentNotice? = nil
+    @ObservationIgnored private var deferredSubagentJobs: [AISubagentJob] = []
+    @ObservationIgnored private var lastAttemptedVisualContext: AmbientScreenContext? = nil
+    /// Cached backend availability so SwiftUI empty-state re-renders never scan PATH on every keystroke.
+    public private(set) var cachedAvailability: AIAssistantAvailability? = nil
+    /// Display name of the provider powering the currently streaming turn when the user switches mid-stream.
+    public var midStreamSwitchedFromProviderName: String? = nil
+
+    // MARK: - Persistent Stepped Chip State (survives rail collapse / page flip)
+    public var steppedInputs: [String: String] = [:]
+    public var steppedOutputs: [String: String] = [:]
+    public var steppedRunningRoleIds: Set<String> = []
+    @ObservationIgnored private var steppedRawStreams: [String: String] = [:]
+    @ObservationIgnored private var steppedRunTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var steppedRunIds: [String: UUID] = [:]
+
+    public func refreshAvailability() {
+        cachedAvailability = AIAssistantAvailability.current(
+            storage: storage,
+            secretStore: secretStore
+        )
+    }
 
     public func removeQueuedPrompt(id: UUID) {
         queuedUserPrompts.removeAll { $0.id == id }
@@ -218,13 +263,39 @@ public final class AIAssistantPluginState: Sendable {
     public var selectedProvider: AIProviderKind {
         didSet {
             storage.set(selectedProvider.rawValue, forKey: "selectedProvider")
+            if oldValue != selectedProvider {
+                AIPermissionBridge.shared.clearSessionApprovals()
+                cachedAvailability = nil
+                if isStreaming {
+                    midStreamSwitchedFromProviderName = oldValue.displayName
+                }
+            }
         }
     }
 
     public var selectedCLI: AICLIExecutable {
         didSet {
             storage.set(selectedCLI.rawValue, forKey: "selectedCLI")
+            if oldValue != selectedCLI {
+                AIPermissionBridge.shared.clearSessionApprovals()
+                cachedAvailability = nil
+                if isStreaming && selectedProvider == .localCLI {
+                    midStreamSwitchedFromProviderName = oldValue.displayName
+                }
+            }
         }
+    }
+
+    public var executionPermissionMode: AIExecutionPermissionMode {
+        didSet {
+            storage.set(executionPermissionMode.rawValue, forKey: "executionPermissionMode")
+            AIPermissionBridge.shared.executionPermissionMode = executionPermissionMode
+        }
+    }
+
+    public func quickEnableCLI(_ cli: AICLIExecutable) {
+        selectedCLI = cli
+        selectedProvider = .localCLI
     }
 
     public var activeCLIExecutable: AICLIExecutable {
@@ -633,7 +704,8 @@ public final class AIAssistantPluginState: Sendable {
             cliModel: cliModel,
             maxTokens: resolvedMaxTokens,
             profileId: resolvedProfileId,
-            profileName: resolvedProfileName
+            profileName: resolvedProfileName,
+            executionPermissionMode: executionPermissionMode
         )
     }
 
@@ -938,6 +1010,8 @@ public final class AIAssistantPluginState: Sendable {
     /// Per-draft completion keys (`"<messageId>#<index>"`) so a single AI response
     /// proposing multiple drafts tracks each approval card independently.
     public var savedActionDraftKeys: Set<String> = []
+    /// Per-draft keys currently executing an async `.shell` draft (prevents duplicate clicks).
+    public var runningActionDraftKeys: Set<String> = []
 
     public static func actionDraftKey(messageId: UUID, index: Int) -> String {
         "\(messageId.uuidString)#\(index)"
@@ -947,13 +1021,29 @@ public final class AIAssistantPluginState: Sendable {
         if savedActionDraftKeys.contains(Self.actionDraftKey(messageId: messageId, index: index)) {
             return true
         }
-        return totalCount == 1 && savedActionDraftIDs.contains(messageId)
+        if totalCount == 1 && savedActionDraftIDs.contains(messageId) {
+            return true
+        }
+        if let msg = sessions.lazy.flatMap(\.messages).first(where: { $0.id == messageId }),
+           msg.savedDraftIndices?.contains(index) == true {
+            return true
+        }
+        return false
     }
 
     public func markActionDraftSaved(messageId: UUID, index: Int, totalCount: Int) {
         savedActionDraftKeys.insert(Self.actionDraftKey(messageId: messageId, index: index))
         if totalCount == 1 {
             savedActionDraftIDs.insert(messageId)
+        }
+        if let sIdx = sessions.firstIndex(where: { $0.messages.contains(where: { $0.id == messageId }) }),
+           let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }) {
+            var indices = sessions[sIdx].messages[mIdx].savedDraftIndices ?? []
+            if !indices.contains(index) {
+                indices.append(index)
+                sessions[sIdx].messages[mIdx].savedDraftIndices = indices
+                persistSession(sessions[sIdx])
+            }
         }
     }
     public var activeSessionId: String = "" {
@@ -973,6 +1063,7 @@ public final class AIAssistantPluginState: Sendable {
     public var isStreaming: Bool = false
     public var liveToolSteps: [AIToolInvocationStep] = []
     public var liveRunningToolTitle: String? = nil
+    public var liveStatusText: String? = nil
     public var mcpDiscoveryCounts: [String: Int] = [:]
     public var mcpDiscoveryErrors: [String: String] = [:]
     public var discoveringMCPServerIds: Set<String> = []
@@ -1049,6 +1140,7 @@ public final class AIAssistantPluginState: Sendable {
     @discardableResult
     public func startNewTopic(now: Date = Date()) -> Bool {
         stopStreaming()
+        AIPermissionBridge.shared.clearSessionApprovals()
         isEditingSource = false
         isRefiningOutput = false
         viewingStepIndex = nil
@@ -1712,11 +1804,40 @@ public final class AIAssistantPluginState: Sendable {
         self.secretStore = secretStore
 
         let storedProviderRaw = storage.string(forKey: "selectedProvider")
+        let storedCLIRaw = storage.string(forKey: "selectedCLI")
+
+        if let rawPerm = storage.string(forKey: "executionPermissionMode"),
+           let parsedPerm = AIExecutionPermissionMode(rawValue: rawPerm) {
+            self.executionPermissionMode = parsedPerm
+        } else {
+            self.executionPermissionMode = .smartAuto
+        }
+
         let initialProvider: AIProviderKind = {
             if let raw = storedProviderRaw, let parsed = AIProviderKind(rawValue: raw) {
                 return parsed
             }
-            return .appleIntelligence
+            if PurahPluginFileStorage.isRunningTests {
+                return .appleIntelligence
+            }
+            // First-launch zero-config auto-selection:
+            // 1. Existing OpenAI-compatible credentials
+            if let key = secretStore.secret(forKey: "ai.openAIAPIKey"),
+               !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .httpOpenAI
+            }
+            // 2. Installed local agent CLI (Pi first, then Claude, then Codex)
+            if AIAssistantService.resolveCLIPathStatic(for: .pi) != nil
+                || AIAssistantService.resolveCLIPathStatic(for: .claude) != nil
+                || AIAssistantService.resolveCLIPathStatic(for: .codex) != nil {
+                return .localCLI
+            }
+            // 3. On-device Apple Intelligence when available
+            if aiService.checkAppleIntelligenceStatus().isAvailable {
+                return .appleIntelligence
+            }
+            // 4. Default to OpenAI Compatible so the user sees actionable setup
+            return .httpOpenAI
         }()
 
         let savedOllamaBaseURL = storage.string(forKey: "ollamaBaseURL") ?? "http://localhost:11434"
@@ -1727,7 +1848,7 @@ public final class AIAssistantPluginState: Sendable {
         // later, deliberate choice and must not be rewritten by this migration.
         let storedCLIPath = storage.string(forKey: "customCLIPath")?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if storage.string(forKey: "selectedCLI") == "ollama", storedCLIPath.isEmpty {
+        if storedCLIRaw == "ollama", storedCLIPath.isEmpty {
             storage.set(AICLIExecutable.custom.rawValue, forKey: "selectedCLI")
 
             // An absolute path, because a custom CLI is launched from one and
@@ -1742,7 +1863,19 @@ public final class AIAssistantPluginState: Sendable {
                 storage.set("inferred", forKey: "customCLIArgumentsSource")
             }
         }
-        let resolvedCLI = AICLIExecutable.resolved(fromStored: storage.string(forKey: "selectedCLI"))
+        let resolvedCLI: AICLIExecutable = {
+            if let stored = storage.string(forKey: "selectedCLI"), !stored.isEmpty {
+                return AICLIExecutable.resolved(fromStored: stored)
+            }
+            if !PurahPluginFileStorage.isRunningTests {
+                for candidate in [AICLIExecutable.pi, .claude, .codex] {
+                    if AIAssistantService.resolveCLIPathStatic(for: candidate) != nil {
+                        return candidate
+                    }
+                }
+            }
+            return AICLIExecutable.resolved(fromStored: nil)
+        }()
         self.selectedCLI = resolvedCLI
 
         var harnesses = CLIHarnessStore.loadAll(from: storage)
@@ -2132,6 +2265,7 @@ public final class AIAssistantPluginState: Sendable {
 
         let toolSession: AIToolExecutionSession?
         if capabilities.supportsInAppToolLoop {
+            callbacks.onStatus("ai.status.runningSubagent".localized)
             if hasEnabledMCP {
                 toolSession = await AIToolOrchestrator.buildSession(
                     role: askRole,
@@ -2142,9 +2276,16 @@ public final class AIAssistantPluginState: Sendable {
                     mcpServers: capturedMCPServers,
                     mcpClient: capturedMCPClient,
                     workspacePodReader: podReader,
-                    maxRounds: 8,
-                    onStepStarted: { callbacks.onStepStarted($0) },
-                    onStepCompleted: { callbacks.onStepCompleted($0) }
+                    maxRounds: AIToolExecutionSession.subagentDefaultMaxRounds,
+                    onStepStarted: {
+                        callbacks.onStepStarted($0)
+                        callbacks.onStatus($0.displayTitle)
+                    },
+                    onStepCompleted: { callbacks.onStepCompleted($0) },
+                    allowLocalExecutionTools: true,
+                    permissionMode: settings.executionPermissionMode,
+                    workingDirectory: job.workingDirectory,
+                    sourceLabel: job.title
                 )
             } else {
                 toolSession = AIToolOrchestrator.buildLocalSession(
@@ -2154,12 +2295,22 @@ public final class AIAssistantPluginState: Sendable {
                     allowedPaths: capturedAllowedPaths,
                     contextPreferences: capturedContextPrefs,
                     workspacePodReader: podReader,
-                    maxRounds: 8,
-                    onStepStarted: { callbacks.onStepStarted($0) },
-                    onStepCompleted: { callbacks.onStepCompleted($0) }
+                    maxRounds: AIToolExecutionSession.subagentDefaultMaxRounds,
+                    onStepStarted: {
+                        callbacks.onStepStarted($0)
+                        callbacks.onStatus($0.displayTitle)
+                    },
+                    onStepCompleted: { callbacks.onStepCompleted($0) },
+                    allowLocalExecutionTools: true,
+                    permissionMode: settings.executionPermissionMode,
+                    workingDirectory: job.workingDirectory,
+                    sourceLabel: job.title
                 )
             }
         } else {
+            if settings.provider == .localCLI {
+                callbacks.onStatus(String(format: "ai.status.startingCLI".localized, settings.cli.displayName))
+            }
             toolSession = nil
         }
 
@@ -2179,7 +2330,8 @@ public final class AIAssistantPluginState: Sendable {
             skillDirectories: skillDirectories,
             mcpConfigPath: capturedMCPConfigPath,
             resumeCLISessionId: nil,
-            toolSession: toolSession
+            toolSession: toolSession,
+            workingDirectory: job.workingDirectory
         )
 
         let servedModelBox = CLIStreamSessionIDBox()
@@ -2191,6 +2343,15 @@ public final class AIAssistantPluginState: Sendable {
             onServedModel: { served in
                 servedModelBox.set(served)
                 callbacks.onMetadata(served, settings.provider)
+            },
+            onStatus: { status in
+                callbacks.onStatus(status)
+            },
+            onToolStepStarted: { step in
+                callbacks.onStepStarted(step)
+            },
+            onToolStepCompleted: { step in
+                callbacks.onStepCompleted(step)
             },
             onChunk: { chunk in
                 callbacks.onChunk(chunk)
@@ -2211,10 +2372,32 @@ public final class AIAssistantPluginState: Sendable {
     private func handleSubagentJobFinished(_ job: AISubagentJob) {
         guard job.status == .completed || job.status == .failed else { return }
 
-        if sessions.isEmpty || !sessions.contains(where: { $0.id == activeSessionId }) {
+        let targetSessionId = job.originSessionId ?? activeSessionId
+        if isStreaming && targetSessionId == activeSessionId {
+            deferredSubagentJobs.append(job)
+            return
+        }
+        deliverFinishedSubagentJob(job)
+    }
+
+    private func flushDeferredSubagentJobs() {
+        guard !deferredSubagentJobs.isEmpty else { return }
+        let pending = deferredSubagentJobs
+        deferredSubagentJobs.removeAll()
+        for job in pending {
+            deliverFinishedSubagentJob(job)
+        }
+    }
+
+    private func deliverFinishedSubagentJob(_ job: AISubagentJob) {
+        let targetSessionId = job.originSessionId ?? activeSessionId
+        if sessions.isEmpty {
             createNewSession()
         }
-        guard let sIdx = sessions.firstIndex(where: { $0.id == activeSessionId }) else { return }
+        let resolvedSessionIdx: Int? = sessions.firstIndex(where: { $0.id == targetSessionId })
+            ?? sessions.firstIndex(where: { $0.id == activeSessionId })
+        guard let sIdx = resolvedSessionIdx else { return }
+        let actualSessionId = sessions[sIdx].id
 
         let payload = job.toResultPayload()
         let finishedAt = job.completedAt ?? Date()
@@ -2245,7 +2428,7 @@ public final class AIAssistantPluginState: Sendable {
                 action: .ask,
                 isLongTermMemoryEnabled: isLongTermMemoryEnabled,
                 hasUntrustedSelectionPassage: false,
-                sourceSessionId: sessions[sIdx].id,
+                sourceSessionId: actualSessionId,
                 activeAppBundleId: isScreenContextAttached ? liveScreenContext?.bundleIdentifier : nil
             ) {
                 if let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == resultMsg.id }) {
@@ -2256,7 +2439,15 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        if let store = boundStore, store.activeDrawerPodId != "ai" {
+        if actualSessionId != activeSessionId {
+            completedSubagentNotice = CompletedSubagentNotice(
+                id: job.id,
+                title: job.title,
+                sessionId: actualSessionId,
+                isFailed: job.status == .failed
+            )
+            boundStore?.triggerAlert(id: "ai")
+        } else if let store = boundStore, store.activeDrawerPodId != "ai" {
             store.triggerAlert(id: "ai")
         }
     }
@@ -2293,6 +2484,8 @@ public final class AIAssistantPluginState: Sendable {
         }
         self.pendingPermissionRequest = nil
         if activeSkill == nil { activeSkill = req.activeSkill }
+        self.currentInputText = ""
+        self.stagedDropText = nil
         sendPrompt(
             req.prompt,
             quickAction: nil,
@@ -2308,6 +2501,8 @@ public final class AIAssistantPluginState: Sendable {
     public func denyPendingPermission() {
         guard let req = pendingPermissionRequest else { return }
         self.pendingPermissionRequest = nil
+        self.currentInputText = ""
+        self.stagedDropText = nil
         sendPrompt(
             req.prompt,
             quickAction: nil,
@@ -2329,9 +2524,10 @@ public final class AIAssistantPluginState: Sendable {
         self.enabledActions = store._aiRolePresets.filter(\.isEnabled).compactMap { AIQuickActionType(rawValue: $0.id) }
         self.localSkills = LocalSkillDiscoveryService.shared.scanSkills(config: self.skillConfig)
         refreshCapturedSelection()
+        refreshAvailability()
         bindPermissionBridge()
 
-        if selectedProvider == .httpOpenAI || selectedProvider == .httpOllama {
+        if selectedProvider == .httpOpenAI {
             Task { [weak self] in
                 await self?.fetchModelsForCurrentProvider()
             }
@@ -2345,16 +2541,31 @@ public final class AIAssistantPluginState: Sendable {
     /// lifecycle suspension).
     private func bindPermissionBridge() {
         let bridge = AIPermissionBridge.shared
+        bridge.executionPermissionMode = executionPermissionMode
         bridge.onRequest = { [weak self] request in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                // Guard against cancellation/expiry racing ahead of this MainActor hop.
+                guard AIPermissionBridge.shared.isPending(request.id) else { return }
                 self.enqueueToolPermissionRequest(request)
-                // Bring the drawer forward: a gate the user never sees is a
-                // hung agent, and the hook is blocking on this answer.
+                // Bring the drawer forward and alert the rail so a waiting gate is unmistakable.
+                self.boundStore?.triggerAlert(id: "ai")
                 self.boundStore?.activateDrawer(podId: "ai")
             }
         }
+        bridge.onRequestExpired = { [weak self] requestId in
+            Task { @MainActor [weak self] in
+                self?.expireToolPermissionRequest(id: requestId)
+            }
+        }
         bridge.start()
+    }
+
+    public func expireToolPermissionRequest(id requestId: String) {
+        pendingToolPermissionQueue.removeAll { $0.id == requestId }
+        if pendingToolPermission?.id == requestId {
+            pendingToolPermission = pendingToolPermissionQueue.first
+        }
     }
 
     public func enqueueToolPermissionRequest(_ request: PendingToolPermissionRequest) {
@@ -2383,9 +2594,15 @@ public final class AIAssistantPluginState: Sendable {
 
     public func unmount(store: PurahWorkspaceStore) {
         subagentManager.cancelAll()
+        for (_, task) in steppedRunTasks { task.cancel() }
+        steppedRunTasks.removeAll()
+        steppedRunningRoleIds.removeAll()
         queuedUserPrompts.removeAll()
+        deferredSubagentJobs.removeAll()
         stopStreaming()
+        AIPermissionBridge.shared.clearSessionApprovals()
         AIPermissionBridge.shared.onRequest = nil
+        AIPermissionBridge.shared.onRequestExpired = nil
         AIPermissionBridge.shared.stop()
         pendingToolPermissionQueue.removeAll()
         pendingToolPermission = nil
@@ -2402,6 +2619,7 @@ public final class AIAssistantPluginState: Sendable {
     public func save() {
         storage.set(selectedProvider.rawValue, forKey: "selectedProvider")
         storage.set(selectedCLI.rawValue, forKey: "selectedCLI")
+        storage.set(executionPermissionMode.rawValue, forKey: "executionPermissionMode")
         storage.set(customCLIPath, forKey: "customCLIPath")
         storage.set(customCLIArguments, forKey: "customCLIArguments")
         storage.set(
@@ -2601,6 +2819,7 @@ public final class AIAssistantPluginState: Sendable {
     public static let defaultSessionTitle = "New Chat"
 
     public func createNewSession() {
+        AIPermissionBridge.shared.clearSessionApprovals()
         for existing in sessions where !existing.messages.isEmpty {
             transcriptStore.saveMessages(existing.messages, sessionId: existing.id)
         }
@@ -3374,15 +3593,15 @@ public final class AIAssistantPluginState: Sendable {
             if !models.isEmpty {
                 switch provider {
                 case .httpOpenAI:
-                    if openAIModel.isEmpty || openAIModel == "gpt-4o-mini" || !models.contains(openAIModel) {
+                    if openAIModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         openAIModel = models[0]
                     }
                 case .httpOllama:
-                    if ollamaModel.isEmpty || !models.contains(ollamaModel) {
+                    if ollamaModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         ollamaModel = models[0]
                     }
                 case .httpAnthropic:
-                    if anthropicModel.isEmpty || !models.contains(anthropicModel) {
+                    if anthropicModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         anthropicModel = models[0]
                     }
                 default:
@@ -3419,11 +3638,25 @@ public final class AIAssistantPluginState: Sendable {
         let policy = AIRoleCapabilityPolicy.resolve(for: effectiveRole)
         guard policy.attachesLightScreenContext else { return }
         guard isAutoScreenPerceptionEnabled else { return }
-        if liveScreenContext?.level == .visualL2 {
+        screenCaptureErrorMessage = nil
+        let freshL1 = perceptionService.captureLightContext(allowAXSelection: true)
+        if let existing = liveScreenContext, existing.level == .visualL2 {
+            if let freshL1 {
+                liveScreenContext = AmbientScreenContext(
+                    appName: freshL1.appName,
+                    bundleIdentifier: freshL1.bundleIdentifier,
+                    windowTitle: freshL1.windowTitle,
+                    browserURL: freshL1.browserURL,
+                    selectedText: freshL1.selectedText,
+                    ocrText: existing.ocrText,
+                    capturedImagePath: existing.capturedImagePath,
+                    capturedAt: freshL1.capturedAt,
+                    level: .visualL2
+                )
+            }
             return
         }
-        screenCaptureErrorMessage = nil
-        liveScreenContext = perceptionService.captureLightContext(allowAXSelection: true)
+        liveScreenContext = freshL1
     }
 
     /// Strips any L2 screenshot / OCR from `liveScreenContext`, returning cleanly to L1 metadata.
@@ -3449,6 +3682,8 @@ public final class AIAssistantPluginState: Sendable {
             let captured = try await perceptionService.captureActiveWindowVisual()
             liveScreenContext = captured
             isScreenContextAttached = true
+        } catch let perceptionError as AmbientPerceptionError {
+            screenCaptureErrorMessage = perceptionError.localizedMessage
         } catch {
             screenCaptureErrorMessage = error.localizedDescription
         }
@@ -3533,8 +3768,9 @@ public final class AIAssistantPluginState: Sendable {
         let hasVisualCapture = isScreenContextAttached && liveScreenContext?.level == .visualL2
         guard !trimmed.isEmpty || !stagedAttachments.isEmpty || activeSkill != nil || hasVisualCapture else { return }
 
-        // Interactive local file access permission check
-        if !bypassFileCheck && !skipFileEnrichment {
+        // Interactive local file access permission check (HTTP non-CLI only; CLI agents
+        // handle local paths natively under Purah's AIPermissionBridge destructive guard).
+        if !bypassFileCheck && !skipFileEnrichment && selectedProvider != .localCLI {
             let referencedPaths = AIAssistantService.extractReferencedLocalPaths(in: trimmed)
             let unapprovedPaths = referencedPaths.filter { !self.isPathAllowed($0) }
             if !unapprovedPaths.isEmpty {
@@ -3563,6 +3799,9 @@ public final class AIAssistantPluginState: Sendable {
                 prompt: trimmed,
                 attachments: stagedAttachments,
                 activeSkill: activeSkill,
+                role: effectiveRole,
+                quickAction: effectiveAction,
+                includeHistory: includeHistory,
                 createdAt: now
             )
             stagedAttachments.removeAll()
@@ -3677,6 +3916,8 @@ public final class AIAssistantPluginState: Sendable {
                 prompt: classification.normalizedPrompt,
                 attachments: userMsg.attachments,
                 workingDirectory: nil,
+                originSessionId: sessions[sessionIdx].id,
+                originRoleId: effectiveRoleId,
                 now: now
             )
 
@@ -3903,14 +4144,29 @@ public final class AIAssistantPluginState: Sendable {
 
         if customSystemPrompt == nil, rolePolicy.allowsToolsAndActionDrafts {
             let declaredActions = pluginAIBridge.allDeclaredActions()
-            effectivePromptOverride = [
-                effectivePromptOverride,
-                AIActionDraftParser.staticInstructions(pluginActions: declaredActions),
-                AISubagentDispatchParser.staticInstructionsBlock
-            ]
-                .compactMap { $0 }
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n\n")
+            if routedSettings.provider == .appleIntelligence {
+                // Keep on-device Apple Intelligence lean: never inject heavy subagent
+                // dispatch instructions, and only inject action-draft syntax when an
+                // external plugin explicitly registered actions.
+                if !declaredActions.isEmpty {
+                    effectivePromptOverride = [
+                        effectivePromptOverride,
+                        AIActionDraftParser.staticInstructions(pluginActions: declaredActions)
+                    ]
+                        .compactMap { $0 }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n\n")
+                }
+            } else {
+                effectivePromptOverride = [
+                    effectivePromptOverride,
+                    AIActionDraftParser.staticInstructions(pluginActions: declaredActions),
+                    AISubagentDispatchParser.staticInstructionsBlock
+                ]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n\n")
+            }
         }
 
         let userMessageContent: String
@@ -3942,7 +4198,10 @@ public final class AIAssistantPluginState: Sendable {
         )
         stagedAttachments.removeAll()
         if attachedVisualForThisTurn, let existing = liveScreenContext {
+            lastAttemptedVisualContext = existing
             liveScreenContext = existing.strippingVisualCapture()
+        } else {
+            lastAttemptedVisualContext = nil
         }
 
         let assistantMsgId = UUID()
@@ -3979,6 +4238,14 @@ public final class AIAssistantPluginState: Sendable {
         isStreaming = true
         liveToolSteps = []
         liveRunningToolTitle = nil
+        switch routedSettings.provider {
+        case .localCLI:
+            liveStatusText = String(format: "ai.status.startingCLI".localized, routedSettings.cli.displayName)
+        case .appleIntelligence:
+            liveStatusText = "ai.status.thinkingOnDevice".localized
+        case .httpOpenAI, .httpAnthropic, .httpOllama:
+            liveStatusText = "ai.status.connecting".localized
+        }
         activeQuickAction = effectiveAction
         activeRole = effectiveRole
         pendingStreamPaint?.cancel()
@@ -4097,7 +4364,9 @@ public final class AIAssistantPluginState: Sendable {
                     let job = self.subagentManager.enqueue(
                         title: title,
                         prompt: prompt,
-                        workingDirectory: workingDirectory
+                        workingDirectory: workingDirectory,
+                        originSessionId: targetSessionId,
+                        originRoleId: effectiveRoleId
                     )
                     return "Dispatched background subagent [\(job.id)] \"\(job.title)\" (status: \(job.status.rawValue))."
                 }
@@ -4147,6 +4416,10 @@ public final class AIAssistantPluginState: Sendable {
             guard let self else { return }
             let baseToolSession: AIToolExecutionSession?
             if shouldAttachToolSession && hasEnabledMCP {
+                await MainActor.run { [weak self] in
+                    guard let self, generation == self.streamGeneration else { return }
+                    self.liveStatusText = "ai.status.preparingTools".localized
+                }
                 baseToolSession = await AIToolOrchestrator.buildSession(
                     role: capturedRole,
                     action: effectiveAction,
@@ -4194,6 +4467,14 @@ public final class AIAssistantPluginState: Sendable {
                             )
                         }
                     },
+                    onStatus: { [weak self] status in
+                        Task { @MainActor [weak self] in
+                            guard let self, generation == self.streamGeneration else { return }
+                            self.liveStatusText = status
+                        }
+                    },
+                    onToolStepStarted: stepStartedHandler,
+                    onToolStepCompleted: stepCompletedHandler,
                     onChunk: { [weak self] chunk in
                         Task { @MainActor [weak self] in
                             self?.handleChunk(chunk, forSession: targetSessionId, assistantMsgId: assistantMsgId, generation: generation)
@@ -4202,7 +4483,12 @@ public final class AIAssistantPluginState: Sendable {
                 )
             } catch {
                 Task { @MainActor [weak self] in
-                    self?.handleStreamingError(error, forSession: targetSessionId, assistantMsgId: assistantMsgId)
+                    self?.handleStreamingError(
+                        error,
+                        forSession: targetSessionId,
+                        assistantMsgId: assistantMsgId,
+                        generation: generation
+                    )
                 }
             }
 
@@ -4287,7 +4573,16 @@ public final class AIAssistantPluginState: Sendable {
         guard generation == streamGeneration else { return }
         liveRunningToolTitle = isRunning ? step.displayTitle : nil
         if let existingIdx = liveToolSteps.firstIndex(where: { $0.id == step.id }) {
-            liveToolSteps[existingIdx] = step
+            var merged = step
+            let existing = liveToolSteps[existingIdx]
+            if merged.argumentsSummary.isEmpty {
+                merged.argumentsSummary = existing.argumentsSummary
+            }
+            if merged.displayTitle.lowercased() == "tool", !existing.displayTitle.isEmpty {
+                merged.displayTitle = existing.displayTitle
+                merged.qualifiedName = existing.qualifiedName
+            }
+            liveToolSteps[existingIdx] = merged
         } else {
             liveToolSteps.append(step)
         }
@@ -4377,10 +4672,22 @@ public final class AIAssistantPluginState: Sendable {
         sessions[sIdx].messages[aIdx].providerKind = provider
     }
 
-    private func handleStreamingError(_ error: Error, forSession sessionId: String, assistantMsgId: UUID) {
+    private func handleStreamingError(
+        _ error: Error,
+        forSession sessionId: String,
+        assistantMsgId: UUID,
+        generation: Int
+    ) {
+        guard generation == streamGeneration else { return }
         liveRunningToolTitle = nil
+        liveStatusText = nil
         if error is CancellationError {
             return
+        }
+        if let preservedVisual = lastAttemptedVisualContext {
+            liveScreenContext = preservedVisual
+            isScreenContextAttached = true
+            lastAttemptedVisualContext = nil
         }
         let diagnosis = AINetworkDiagnosis.message(for: error)
         if sessionId == Self.workflowBufferSentinelSessionId {
@@ -4431,6 +4738,7 @@ public final class AIAssistantPluginState: Sendable {
         let rawTurnOutput = accumulatedStreamRaw.isEmpty ? streamedReturnText : accumulatedStreamRaw
         isStreaming = false
         liveRunningToolTitle = nil
+        liveStatusText = nil
         liveToolSteps = []
         activeQuickAction = nil
         currentStreamingTask = nil
@@ -4495,7 +4803,9 @@ public final class AIAssistantPluginState: Sendable {
                             let job = subagentManager.enqueue(
                                 title: title,
                                 prompt: prompt,
-                                workingDirectory: workingDirectory
+                                workingDirectory: workingDirectory,
+                                originSessionId: sessionId,
+                                originRoleId: role?.id
                             )
                             dispatchedTitles.append(job.title)
                         case .cancel(let jobId):
@@ -4599,22 +4909,199 @@ public final class AIAssistantPluginState: Sendable {
             store.triggerAlert(id: "ai")
         }
 
+        midStreamSwitchedFromProviderName = nil
+        if !completedWithError {
+            lastAttemptedVisualContext = nil
+        }
+        flushDeferredSubagentJobs()
         if !isStreaming && !queuedUserPrompts.isEmpty {
             let next = queuedUserPrompts.removeFirst()
             stagedAttachments = next.attachments
             activeSkill = next.activeSkill
-            sendPrompt(next.prompt, includeHistory: true)
+            sendPrompt(
+                next.prompt,
+                quickAction: next.quickAction,
+                role: next.role,
+                includeHistory: next.includeHistory
+            )
         }
     }
 
     public func stopStreaming() {
+        streamGeneration &+= 1
         flushPendingStreamPaint()
         currentStreamingTask?.cancel()
         currentStreamingTask = nil
         isStreaming = false
         liveRunningToolTitle = nil
+        liveStatusText = nil
         liveToolSteps = []
         activeQuickAction = nil
+        midStreamSwitchedFromProviderName = nil
+        flushDeferredSubagentJobs()
+    }
+
+    /// Re-runs the user prompt immediately preceding `assistantMessage` in the active timeline.
+    public func retryAssistantMessage(_ assistantMessage: AIChatMessage) {
+        guard !isStreaming else { return }
+        guard let sessionIdx = sessions.firstIndex(where: { $0.id == activeSessionId }),
+              let assistantIdx = sessions[sessionIdx].messages.firstIndex(where: { $0.id == assistantMessage.id }) else {
+            return
+        }
+        guard let userIdx = sessions[sessionIdx].messages[..<assistantIdx].lastIndex(where: { $0.role == .user }) else {
+            return
+        }
+        let priorUser = sessions[sessionIdx].messages[userIdx]
+        let promptText = priorUser.content
+        guard !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !priorUser.attachments.isEmpty else { return }
+
+        // If retrying the latest assistant bubble, remove the failed/old turn so the
+        // timeline replaces it cleanly instead of duplicating the user message.
+        if assistantIdx == sessions[sessionIdx].messages.count - 1 {
+            sessions[sessionIdx].messages.removeSubrange(userIdx...assistantIdx)
+            persistSession(sessions[sessionIdx])
+        }
+
+        if !priorUser.attachments.isEmpty {
+            stagedAttachments = priorUser.attachments
+        }
+        let targetRole = priorUser.roleId.flatMap { id in rolePresets.first(where: { $0.id == id }) }
+        sendPrompt(promptText, role: targetRole, includeHistory: true, bypassFileCheck: true)
+    }
+
+    // MARK: - Stepped Chip Persistent Execution
+    public func runSteppedTurn(role: AIRolePreset, input: String) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let roleId = role.id
+        let runID = UUID()
+        steppedRunIds[roleId] = runID
+        steppedInputs[roleId] = input
+        steppedOutputs[roleId] = ""
+        steppedRawStreams[roleId] = ""
+        steppedRunningRoleIds.insert(roleId)
+        steppedRunTasks[roleId]?.cancel()
+
+        let rolePolicy = AIRoleCapabilityPolicy.resolve(for: role, action: nil)
+        let now = Date()
+        let (skillEnriched, _) = AIAssistantService.enrichPromptWithLocalSkills(
+            trimmed,
+            skills: skillConfig,
+            allowedPaths: allowedFilePaths
+        )
+        var dynamicParts: [String] = []
+        if rolePolicy.allowsToolsAndActionDrafts {
+            dynamicParts.append(AIActionDraftParser.clockContextLine(now: now))
+        }
+        if isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+            let allowedNS = rolePolicy.allowedReadNamespaces(roleId: role.id)
+            let dynamicMem = memoryStore.dynamicRecallBlock(
+                query: trimmed,
+                roleId: role.id,
+                allowedNamespaces: allowedNS,
+                now: now
+            )
+            if !dynamicMem.isEmpty {
+                dynamicParts.append(dynamicMem)
+            }
+        }
+        if rolePolicy.attachesWorkspaceContext {
+            let ctx = workspaceContextSnapshot(now: now).promptBlock()
+            if !ctx.isEmpty {
+                dynamicParts.append(ctx)
+            }
+        }
+        dynamicParts.append(skillEnriched)
+        let enriched = dynamicParts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+
+        var systemPrompt = role.systemPrompt
+        if role.id == "translate" {
+            let effectiveTarget = translateTargetLanguage
+            if effectiveTarget != .auto {
+                let targetLangName = effectiveTarget.promptInstructionTargetName
+                systemPrompt = """
+                You are a professional translator. Translate the user's text into natural, fluent, idiomatic \(targetLangName).
+                CRITICAL RULES:
+                1. Your output MUST be in \(targetLangName) ONLY.
+                2. Output ONLY the translation without any explanation, quotes, or conversational filler.
+                """
+            } else if AITargetLanguage.isPrimarilyChinese(trimmed) {
+                systemPrompt = """
+                You are a professional translator. Translate the user's Chinese text into natural, fluent, idiomatic English.
+                CRITICAL RULES:
+                1. Your output MUST be in English ONLY. Do NOT output Chinese.
+                2. Output ONLY the English translation without any explanation, quotes, or conversational filler.
+                """
+            } else {
+                systemPrompt = """
+                You are a professional translator. Translate the user's text into natural, fluent Simplified Chinese (\u{7B80}\u{4F53}\u{4E2D}\u{6587}).
+                CRITICAL RULES:
+                1. Your output MUST be in Simplified Chinese ONLY.
+                2. Output ONLY the Chinese translation without any explanation, quotes, or conversational filler.
+                """
+            }
+        }
+        if isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+            let coreBlock = memoryStore.staticCoreProfileBlock()
+            if !coreBlock.isEmpty {
+                systemPrompt = [systemPrompt, coreBlock].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            }
+        }
+        if rolePolicy.allowsToolsAndActionDrafts {
+            let declaredActions = pluginAIBridge.allDeclaredActions()
+            systemPrompt = [systemPrompt, AIActionDraftParser.staticInstructions(pluginActions: declaredActions)]
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n\n")
+        }
+
+        let userMsg = AIChatMessage(
+            role: .user,
+            content: enriched,
+            timestamp: now,
+            systemPromptOverride: systemPrompt,
+            roleTitle: role.title,
+            roleId: role.id
+        )
+
+        steppedRunTasks[roleId] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.streamEphemeralTurn(
+                    messages: [userMsg],
+                    role: role,
+                    systemPromptOverride: systemPrompt,
+                    onChunk: { [weak self] chunk in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.steppedRunIds[roleId] == runID else { return }
+                            let raw = (self.steppedRawStreams[roleId] ?? "") + chunk
+                            self.steppedRawStreams[roleId] = raw
+                            self.steppedOutputs[roleId] = AIThinkAndChoicesParser.parse(raw: raw).cleanText
+                        }
+                    }
+                )
+            } catch {
+                if !Task.isCancelled && self.steppedRunIds[roleId] == runID {
+                    self.steppedOutputs[roleId] = AINetworkDiagnosis.message(for: error)
+                }
+            }
+            guard self.steppedRunIds[roleId] == runID else { return }
+            self.steppedRunningRoleIds.remove(roleId)
+            self.steppedRunTasks[roleId] = nil
+        }
+    }
+
+    public func stopSteppedTurn(roleId: String) {
+        steppedRunTasks[roleId]?.cancel()
+        steppedRunTasks[roleId] = nil
+        steppedRunIds[roleId] = UUID()
+        steppedRunningRoleIds.remove(roleId)
+    }
+
+    public func resetSteppedTurn(roleId: String) {
+        stopSteppedTurn(roleId: roleId)
+        steppedInputs[roleId] = ""
+        steppedOutputs[roleId] = ""
+        steppedRawStreams[roleId] = ""
     }
 
     // MARK: - Drag & Drop Ingestion
@@ -4763,10 +5250,9 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     private func stageDrop(text: String, attachments: [AIAttachmentItem], target: AIDropZoneTarget) {
-        self.stopStreaming()
-
         switch target {
         case .workbenchSource:
+            self.stopStreaming()
             workflowMessages.removeAll()
             workflowViewingStepIndex = nil
             discardStagedAttachmentFiles(self.stagedAttachments)

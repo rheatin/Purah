@@ -23,10 +23,10 @@ struct AICLIStreamDecoderTests {
         #expect(AICLIStreamDecoder.decode(line: line) == .text("Hello there"))
     }
 
-    @Test("An assistant event with no text is nothing to show")
-    func testAssistantWithoutText() {
-        let line = #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#
-        #expect(AICLIStreamDecoder.decode(line: line) == nil)
+    @Test("An assistant event with tool_use emits toolStart")
+    func testAssistantToolUse() {
+        let line = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_1","name":"Bash","input":{"command":"git status"}}]}}"#
+        #expect(AICLIStreamDecoder.decode(line: line) == .toolStart(id: "tu_1", name: "Bash", summary: "git status"))
     }
 
     @Test("The result event ends the turn")
@@ -52,17 +52,62 @@ struct AICLIStreamDecoderTests {
         )
     }
 
-    @Test("Codex lifecycle events are skipped and reasoning stays hidden")
+    @Test("Codex lifecycle events emit toolStart/toolEnd and reasoning emits thinking")
     func testCodexLifecycleAndReasoning() {
         #expect(
             AICLIStreamDecoder.decode(
-                line: #"{"type":"item.started","item":{"id":"item_1","type":"command_execution"}}"#
-            ) == nil
+                line: #"{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls -la"}}"#
+            ) == .toolStart(id: "item_1", name: "bash", summary: "ls -la")
         )
         #expect(
             AICLIStreamDecoder.decode(
                 line: #"{"type":"item.completed","item":{"id":"item_2","type":"reasoning","text":"why"}}"#
-            ) == .text("<think>why</think>")
+            ) == .thinking("why")
+        )
+    }
+
+    @Test("Pi --mode json streams session, text_delta, thinking_delta, and tool execution events")
+    func testPiJSONStreamEvents() {
+        #expect(
+            AICLIStreamDecoder.decode(line: #"{"type":"session","id":"pi-sess-42","version":3}"#)
+                == .session("pi-sess-42")
+        )
+        #expect(
+            AICLIStreamDecoder.decode(
+                line: #"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hello "}}"#
+            ) == .text("Hello ")
+        )
+        #expect(
+            AICLIStreamDecoder.decode(
+                line: #"{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"checking files"}}"#
+            ) == .thinking("checking files")
+        )
+        #expect(
+            AICLIStreamDecoder.decode(
+                line: #"{"type":"tool_execution_start","toolCallId":"tc_1","toolName":"bash","args":{"command":"git status"}}"#
+            ) == .toolStart(id: "tc_1", name: "bash", summary: "git status")
+        )
+        #expect(
+            AICLIStreamDecoder.decode(
+                line: #"{"type":"tool_execution_end","toolCallId":"tc_1","toolName":"bash","isError":false,"result":"clean"}"#
+            ) == .toolEnd(id: "tc_1", name: "bash", isError: false, preview: "clean")
+        )
+        #expect(
+            AICLIStreamDecoder.decode(line: #"{"type":"agent_end","messages":[]}"#) == .finished
+        )
+    }
+
+    @Test("Claude stream_event delivers partial text and thinking deltas")
+    func testClaudePartialStreamEvents() {
+        #expect(
+            AICLIStreamDecoder.decode(
+                line: #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"#
+            ) == .text("Hi")
+        )
+        #expect(
+            AICLIStreamDecoder.decode(
+                line: #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"step 1"}}}"#
+            ) == .thinking("step 1")
         )
     }
 

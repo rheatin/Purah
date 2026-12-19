@@ -587,17 +587,21 @@ public struct HardwareVitalsDrawerView: View {
         .onAppear {
             vitals.isDrawerVisible = true
             state.mount(store: store)
-            vitals.startMonitoring(interval: TimeInterval(state.samplingIntervalSeconds))
+            if !vitals.isMonitoring {
+                vitals.startMonitoring(interval: TimeInterval(state.samplingIntervalSeconds))
+            }
+        }
+        .task {
+            // Let the drawer slide-in spring finish before starting disk-volume
+            // observation and full macOS process enumeration on the main actor.
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, vitals.isDrawerVisible else { return }
             externalVolumeService.startObserving()
-            // Every tab now has a process list under its instruments, so the
-            // drawer keeps one process sample warm while it is on screen.
             let shouldSampleProcesses = !state.isProcessListPaused
             vitals.setProcessesTabVisible(shouldSampleProcesses)
             state.refreshMetrics(includeProcesses: shouldSampleProcesses)
             if hardwareControlService.registrationStatus == .enabled {
-                Task { @MainActor in
-                    _ = await hardwareControlService.refreshHelperStatus()
-                }
+                _ = await hardwareControlService.refreshHelperStatus()
             }
         }
         .onDisappear {

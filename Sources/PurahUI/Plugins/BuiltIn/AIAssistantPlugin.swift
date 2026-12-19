@@ -135,12 +135,9 @@ public struct AIAssistantPlugin: PurahPodPlugin {
             )))
         }
         entries.append(.separator("provider-http-profiles"))
-        for profile in state.httpProviderProfiles {
+        for profile in state.httpProviderProfiles where profile.protocolKind == .openAICompatible {
             let targetProvider = profile.protocolKind.providerKind
-            let activeId = profile.protocolKind == .openAICompatible
-                ? state.activeOpenAIProfileId
-                : state.activeAnthropicProfileId
-            let isSelected = state.selectedProvider == targetProvider && activeId == profile.id
+            let isSelected = state.selectedProvider == targetProvider && state.activeOpenAIProfileId == profile.id
             let isLoopback = AIProviderCapabilities.isLoopbackURL(profile.baseURL)
             let icon = isLoopback ? "desktopcomputer" : targetProvider.systemIcon
             entries.append(.item(PurahDropdownItem(
@@ -466,7 +463,12 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                 state.sendPrompt(captured.text, role: role, originalSelection: captured.text)
             } else if let pbText = NSPasteboard.general.string(forType: .string),
                       !pbText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                state.sendPrompt(pbText, role: role, originalSelection: pbText)
+                // Never auto-transmit unconfirmed clipboard contents (may hold secrets/passwords);
+                // prefill the composer and focus it so the user confirms with one Enter.
+                state.selectedRoleId = role.id
+                state.currentInputText = pbText
+                state.focusRequestCounter &+= 1
+                context.requestExpand()
             } else {
                 context.requestExpand()
             }
@@ -551,23 +553,60 @@ public struct AIAssistantPluginSettingsView: View {
         self.store = store
     }
 
+    @State private var showAdvancedSettings: Bool = false
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Card 1: AI Provider & Engine Configuration
+            // Core Essentials: Backend + Workspace Context + Retention
             providerConfigurationCard
 
-            modelRoutingCard
-
-            // Card 2: Rail Mode & Role Prompts Manager
-            rolesAndPromptsCard
-
-            // Card 3: Built-in Skills & MCP Servers
-            skillsAndMCPServersCard
-
-            // Card 4: Workspace Context
             workspaceContextCard
 
             sessionRetentionCard
+
+            // Advanced Settings Disclosure (Model Routing · Roles · Skills & MCP)
+            VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                        showAdvancedSettings.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(palette.primaryAccent)
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text("ai.settings.advancedTitle".localized)
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                            Text("ai.settings.advancedSubtitle".localized)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        Spacer()
+                        Image(systemName: showAdvancedSettings ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                            .fill(palette.surfaceBackground)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                            .stroke(palette.borderColor.opacity(0.35), lineWidth: 1.0)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if showAdvancedSettings {
+                    modelRoutingCard
+                    rolesAndPromptsCard
+                    skillsAndMCPServersCard
+                }
+            }
         }
         .padding(10)
     }
@@ -665,8 +704,8 @@ public struct AIAssistantPluginSettingsView: View {
     @ViewBuilder
     private var providerConfigurationCard: some View {
         settingsSectionCard(
-            title: "AI Provider & Engine Configuration",
-            subtitle: "Select the primary backend and configure local or cloud credentials",
+            title: "ai.settings.providerConfigTitle".localized,
+            subtitle: "ai.settings.providerConfigSubtitle".localized,
             icon: "cpu.fill",
             iconColor: palette.primaryAccent
         ) {
@@ -1039,23 +1078,36 @@ public struct AIAssistantPluginSettingsView: View {
                     Text("ai.settings.appleBlurb".localized)
                         .font(.system(size: 10))
                         .foregroundColor(tokens.hudSecondaryInk)
+                    Text("ai.welcome.appleLeanHint".localized)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(palette.secondaryAccent.opacity(0.9))
                 }
                 Spacer()
             }
 
-            if case .unavailable(let reason) = status {
+            if case .unavailable = status {
+                let kind = state.aiService.appleIntelligenceUnavailabilityKind() ?? .other
+                let localizedReason: String = {
+                    switch kind {
+                    case .notEnabled: return "ai.apple.unavailable.notEnabled".localized
+                    case .modelNotReady: return "ai.apple.unavailable.modelNotReady".localized
+                    case .notEligible: return "ai.apple.unavailable.notEligible".localized
+                    case .requiresNewerOS: return "ai.apple.unavailable.requiresNewerOS".localized
+                    case .other: return "ai.apple.unavailable.other".localized
+                    }
+                }()
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .top, spacing: 5) {
                         Image(systemName: "info.circle")
                             .font(.system(size: 9.5))
                             .foregroundColor(tokens.warningAccent)
                             .padding(.top, 1)
-                        Text(reason)
+                        Text(localizedReason)
                             .font(.system(size: 9.5))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
 
-                    if reason.contains("System Settings") || reason.contains("not enabled") {
+                    if kind == .notEnabled || kind == .requiresNewerOS {
                         Button {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
                                 NSWorkspace.shared.open(url)
@@ -1098,13 +1150,80 @@ public struct AIAssistantPluginSettingsView: View {
         .overlay(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius)).stroke(palette.secondaryAccent.opacity(0.2), lineWidth: 0.8))
     }
 
+    // MARK: - Execution Permission Policy Picker
+    @ViewBuilder
+    private var executionPermissionModeSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("ai.settings.permissionMode".localized)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 110, alignment: .leading)
+
+                HStack(spacing: 5) {
+                    ForEach(AIExecutionPermissionMode.allCases) { mode in
+                        let isSelected = state.executionPermissionMode == mode
+                        Button {
+                            withAnimation(PurahMotionPolicy.tabSwitch) {
+                                state.executionPermissionMode = mode
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: mode.systemIcon)
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text(permissionModeTitle(mode))
+                                    .font(.system(size: 9.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .padding(.horizontal, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    .fill(isSelected ? palette.primaryAccent.opacity(0.15) : tokens.hudPrimaryInk.opacity(0.03))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    .stroke(isSelected ? palette.primaryAccent : palette.borderColor.opacity(0.2), lineWidth: isSelected ? 1.2 : 0.8)
+                            )
+                            .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Text(permissionModeSummary(state.executionPermissionMode))
+                .font(.system(size: 9))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .padding(.leading, 118)
+        }
+    }
+
+    private func permissionModeTitle(_ mode: AIExecutionPermissionMode) -> String {
+        switch mode {
+        case .smartAuto: return "ai.settings.permissionMode.smartAuto".localized
+        case .confirmAll: return "ai.settings.permissionMode.confirmAll".localized
+        case .fullAuto: return "ai.settings.permissionMode.fullAuto".localized
+        }
+    }
+
+    private func permissionModeSummary(_ mode: AIExecutionPermissionMode) -> String {
+        switch mode {
+        case .smartAuto: return "ai.settings.permissionMode.smartAutoDesc".localized
+        case .confirmAll: return "ai.settings.permissionMode.confirmAllDesc".localized
+        case .fullAuto: return "ai.settings.permissionMode.fullAutoDesc".localized
+        }
+    }
+
     // MARK: - Local CLI Panel
     @ViewBuilder
     private var localCLIPanel: some View {
+        let orderedCLIs: [AICLIExecutable] = [.pi, .claude, .codex, .custom]
         VStack(alignment: .leading, spacing: 10) {
-            // Horizontal 4-Pill CLI Selector
+            // Horizontal 4-Pill CLI Selector (Pi first as primary personal agent)
             HStack(spacing: 6) {
-                ForEach(AICLIExecutable.allCases) { cli in
+                ForEach(orderedCLIs) { cli in
                     let isSelected = state.selectedCLI == cli
                     Button {
                         withAnimation(PurahMotionPolicy.tabSwitch) {
@@ -1139,11 +1258,13 @@ public struct AIAssistantPluginSettingsView: View {
                 }
             }
 
-            // Honesty about the gate: only claude can route its per-call
-            // permission prompts to a banner. The others run without an
-            // approval channel, so the user must know the difference rather
-            // than assume every engine asks.
-            if state.selectedCLI != .claude {
+            executionPermissionModeSection
+
+            // Honesty about the gate: Pi (via `-e` guard) and Claude (via HTTP hook)
+            // route approval prompts to Purah's banner; Codex uses sandbox flags and
+            // Custom templates run without an interactive approval channel.
+            if (state.selectedCLI != .pi && state.selectedCLI != .claude)
+                || state.hasCustomCLIHarnessOverride {
                 HStack(alignment: .top, spacing: 5) {
                     Image(systemName: "exclamationmark.shield")
                         .font(.system(size: 9.5, weight: .semibold))
@@ -1501,10 +1622,6 @@ public struct AIAssistantPluginSettingsView: View {
                         state.addHTTPProfile(.deepSeekPreset())
                         state.selectedProvider = .httpOpenAI
                     }
-                    httpPresetAddButton(title: "+ Anthropic") {
-                        state.addHTTPProfile(.customAnthropicPreset())
-                        state.selectedProvider = .httpAnthropic
-                    }
                     httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
                         state.addHTTPProfile(AIHTTPProviderProfile(
                             name: "Custom OpenAI",
@@ -1589,6 +1706,8 @@ public struct AIAssistantPluginSettingsView: View {
                 ),
                 provider: activeProtocol.providerKind
             )
+
+            executionPermissionModeSection
         }
     }
 

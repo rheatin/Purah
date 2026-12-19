@@ -87,6 +87,10 @@ public final class PurahAIComposerTextView: NSTextView {
     }
 
     public override func cancelOperation(_ sender: Any?) {
+        guard !hasMarkedText() else {
+            super.cancelOperation(sender)
+            return
+        }
         if isSlashMenuVisible {
             onSlashDismiss?()
             return
@@ -125,6 +129,7 @@ public final class PurahAIComposerTextView: NSTextView {
 
     public override func didChangeText() {
         super.didChangeText()
+        guard !hasMarkedText() else { return }
         let cursor = selectedRange().location
         onTextAndCursorChange?(string, cursor)
     }
@@ -134,6 +139,9 @@ public final class PurahAIComposerTextView: NSTextView {
         hasAutoFocused = true
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }
+            if !window.isKeyWindow {
+                window.makeKey()
+            }
             window.makeFirstResponder(self)
         }
     }
@@ -173,6 +181,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
     private let onEscape: (() -> Void)?
     private let onFocusChange: ((Bool) -> Void)?
     private let onPasteAttachments: (() -> Bool)?
+    private let onMeasuredHeightChange: ((CGFloat) -> Void)?
     private let onSubmit: () -> Void
 
     public init(
@@ -189,6 +198,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         onEscape: (() -> Void)? = nil,
         onFocusChange: ((Bool) -> Void)? = nil,
         onPasteAttachments: (() -> Bool)? = nil,
+        onMeasuredHeightChange: ((CGFloat) -> Void)? = nil,
         onSubmit: @escaping () -> Void
     ) {
         self._text = text
@@ -204,6 +214,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         self.onEscape = onEscape
         self.onFocusChange = onFocusChange
         self.onPasteAttachments = onPasteAttachments
+        self.onMeasuredHeightChange = onMeasuredHeightChange
         self.onSubmit = onSubmit
     }
 
@@ -318,6 +329,9 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
             context.coordinator.lastHandledFocusRequest = focusRequest
             DispatchQueue.main.async { [weak textView] in
                 guard let textView, let window = textView.window else { return }
+                if !window.isKeyWindow {
+                    window.makeKey()
+                }
                 window.makeFirstResponder(textView)
             }
         }
@@ -327,6 +341,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
                 window.makeFirstResponder(nil)
             }
         }
+        context.coordinator.reportContentHeightIfNeeded(for: textView)
     }
 
     public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
@@ -348,6 +363,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         var parent: PurahAIComposerEditor
         var lastHandledFocusRequest: Int = 0
         var lastHandledBlurRequest: Int = 0
+        var lastReportedHeight: CGFloat = 0
 
         init(parent: PurahAIComposerEditor) {
             self.parent = parent
@@ -359,8 +375,28 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
             self.lastHandledBlurRequest = parent.blurRequest
         }
 
+        func reportContentHeightIfNeeded(for textView: NSTextView) {
+            guard let callback = parent.onMeasuredHeightChange,
+                  let layoutManager = textView.layoutManager,
+                  let textContainer = textView.textContainer else {
+                return
+            }
+            layoutManager.ensureLayout(for: textContainer)
+            let usedHeight = layoutManager.usedRect(for: textContainer).height
+                + textView.textContainerInset.height * 2
+            let rounded = ceil(max(usedHeight, 22))
+            if abs(rounded - lastReportedHeight) >= 2.0 {
+                lastReportedHeight = rounded
+                DispatchQueue.main.async {
+                    callback(rounded)
+                }
+            }
+        }
+
         public func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
+            reportContentHeightIfNeeded(for: textView)
+            guard !textView.hasMarkedText() else { return }
             parent.text = textView.string
             let cursor = textView.selectedRange().location
             parent.onTextAndCursorChange?(textView.string, cursor)
@@ -368,6 +404,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
 
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
+            guard !textView.hasMarkedText() else { return }
             let cursor = textView.selectedRange().location
             parent.onTextAndCursorChange?(textView.string, cursor)
         }

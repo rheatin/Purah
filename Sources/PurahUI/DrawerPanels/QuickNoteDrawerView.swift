@@ -988,14 +988,17 @@ public struct InteractiveMarkdownPreviewView: View {
         while index < text.endIndex {
             let rest = text[index...]
 
-            func closeRange(of token: String) -> Range<String.Index>? {
-                let contentStart = rest.index(rest.startIndex, offsetBy: token.count)
-                guard contentStart < text.endIndex else { return nil }
+            func closeRange(of token: String, openingLength: Int? = nil) -> Range<String.Index>? {
+                let skip = openingLength ?? token.count
+                guard let contentStart = rest.index(rest.startIndex, offsetBy: skip, limitedBy: rest.endIndex),
+                      contentStart < text.endIndex else {
+                    return nil
+                }
                 return text.range(of: token, range: contentStart..<text.endIndex)
             }
 
             if rest.hasPrefix("["),
-               let mid = closeRange(of: "]("),
+               let mid = closeRange(of: "](", openingLength: 1),
                mid.upperBound < text.endIndex,
                let end = text.range(of: ")", range: mid.upperBound..<text.endIndex) {
                 let rawLabel = String(text[rest.index(after: rest.startIndex)..<mid.lowerBound])
@@ -1086,7 +1089,16 @@ public struct InteractiveMarkdownPreviewView: View {
         return segments
     }
 
+    private static var parseBlockCache: [String: [PreviewBlock]] = [:]
+    private static var parseBlockCacheOrder: [String] = []
+    private static let parseBlockCacheLimit = 64
+    private static let parseBlockMaxCacheChars = 32_768
+
     static func parseBlocks(from markdown: String) -> [PreviewBlock] {
+        let shouldCache = markdown.count <= parseBlockMaxCacheChars
+        if shouldCache, let cached = parseBlockCache[markdown] {
+            return cached
+        }
         // Math is rewritten before the block pass, so table cells and headings
         // get the same treatment. The renderer skips fenced and inline code,
         // which is where a stray `$` means a variable, not an equation.
@@ -1161,6 +1173,16 @@ public struct InteractiveMarkdownPreviewView: View {
             i += 1
         }
 
+        if shouldCache {
+            if parseBlockCache[markdown] == nil {
+                parseBlockCacheOrder.append(markdown)
+                if parseBlockCacheOrder.count > parseBlockCacheLimit {
+                    let evicted = parseBlockCacheOrder.removeFirst()
+                    parseBlockCache.removeValue(forKey: evicted)
+                }
+            }
+            parseBlockCache[markdown] = blocks
+        }
         return blocks
     }
 
@@ -1982,11 +2004,14 @@ public struct QuickNoteDrawerView: View {
     @Bindable public var state: NotesPluginState
     public let store: PurahWorkspaceStore
 
-    @State private var activeTextView: PurahNotesNSTextView? = nil
     @State private var isCopied: Bool = false
     @State private var isExported: Bool = false
     @State private var isShowingTips: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+
+    private var activeTextView: PurahNotesNSTextView? {
+        state.activeTextView
+    }
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
@@ -2051,8 +2076,7 @@ public struct QuickNoteDrawerView: View {
         }
         .onDisappear {
             state.findFocusNonce = 0
-            state.save()
-            store.savePersistentState()
+            state.saveIfDirty()
         }
     }
 
@@ -2243,11 +2267,9 @@ public struct QuickNoteDrawerView: View {
                 },
                 typography: editorTypography,
                 store: store,
+                notesState: state,
                 onTextViewCreated: { textView in
-                    self.activeTextView = textView
                     textView.assetsDirectoryOverride = state.activeAssetsDirectory
-                    // The header's assistant menu has no view hierarchy
-                    // connection to the editor; it reaches it through state.
                     state.activeTextView = textView
                     textView.onFindRequested = { openFind(scope: .current) }
                 }

@@ -31,15 +31,15 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
         let metric = state.headerMetric
         let color = VitalsColorResolver.statusColor(
             for: metric,
-            vitals: state.metrics,
+            vitals: state.railMetrics,
             thresholds: state.thresholds
         )
         return .gauge(
             segments: [PurahGaugeSegment(
                 id: metric.rawValue,
-                ratio: state.ratio(for: metric),
+                ratio: state.railRatio(for: metric),
                 color: color,
-                isAlerting: state.isAlerting(for: metric)
+                isAlerting: state.isRailAlerting(for: metric)
             )],
             trackColor: color.opacity(0.25),
             minimumVisibleFill: 4.0
@@ -244,7 +244,7 @@ public struct HardwareVitalsPlugin: PurahPodPlugin {
     public func dynamicAccentColor(store: PurahWorkspaceStore?) -> Color? {
         let thresholds = store?._vitalsThresholds ?? state.thresholds
         return VitalsColorResolver.overallVitalsColor(
-            vitals: state.metrics,
+            vitals: state.railMetrics,
             thresholds: thresholds
         )
     }

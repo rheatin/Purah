@@ -288,13 +288,35 @@ public final class VitalsPluginState: Sendable {
         vitalsService.history(for: metric)
     }
 
+    /// Quantized metrics mirror for ambient rail bar rendering so sub-2% idle
+    /// fluctuations avoid unnecessary 1 Hz SwiftUI rail redraws.
+    public var railMetrics: HardwareVitalsInfo {
+        vitalsService.railMetrics
+    }
+
+    public func railRatio(for metric: VitalsMetricType) -> Double {
+        Self.metricRatio(for: metric, in: railMetrics)
+    }
+
+    public func isRailAlerting(for metric: VitalsMetricType) -> Bool {
+        let m = railMetrics
+        switch metric {
+        case .cpu: return m.cpuUsage > thresholds.cpuDanger
+        case .ram: return m.memoryUsage > thresholds.ramDanger
+        default: return false
+        }
+    }
+
     /// The 0…1 fill a rail gauge shows for this metric.
     ///
     /// The header pill picks a metric, and the pod on the rail is its gauge —
     /// so both have to read the same number from the same place. The composite
     /// rail bar and the stepped chips were computing it separately.
     public func ratio(for metric: VitalsMetricType) -> Double {
-        let m = metrics
+        Self.metricRatio(for: metric, in: metrics)
+    }
+
+    private static func metricRatio(for metric: VitalsMetricType, in m: HardwareVitalsInfo) -> Double {
         switch metric {
         case .cpu: return m.cpuUsage
         case .gpu: return m.gpuUsage
@@ -417,17 +439,30 @@ public final class VitalsPluginState: Sendable {
     }
 
     public func mount(store: PurahWorkspaceStore) {
+        let alreadyBound = (boundStore === store)
         self.boundStore = store
-        self.thresholds = store._vitalsThresholds
-        self.batteryAlertConfig = store._vitalsBatteryAlertConfig
-        self.isDecomposed = store._isVitalsDecomposed
-        self.enabledMetrics = store._vitalsEnabledMetrics
-        VitalsWiFiService.shared.setPingTarget(pingTarget)
+        if self.thresholds != store._vitalsThresholds {
+            self.thresholds = store._vitalsThresholds
+        }
+        if self.batteryAlertConfig != store._vitalsBatteryAlertConfig {
+            self.batteryAlertConfig = store._vitalsBatteryAlertConfig
+        }
+        if self.isDecomposed != store._isVitalsDecomposed {
+            self.isDecomposed = store._isVitalsDecomposed
+        }
+        if self.enabledMetrics != store._vitalsEnabledMetrics {
+            self.enabledMetrics = store._vitalsEnabledMetrics
+        }
+        if !alreadyBound {
+            VitalsWiFiService.shared.setPingTarget(pingTarget)
+        }
         reconcileHeaderMetric()
         refreshRailPowerVisibility()
-        vitalsService.startMonitoring(
-            interval: TimeInterval(samplingIntervalSeconds)
-        )
+        if !vitalsService.isMonitoring {
+            vitalsService.startMonitoring(
+                interval: TimeInterval(samplingIntervalSeconds)
+            )
+        }
     }
 
     public func unmount(store: PurahWorkspaceStore) {
@@ -444,8 +479,12 @@ public final class VitalsPluginState: Sendable {
             stored: headerMetric.rawValue,
             enabledMetrics: enabledMetrics
         )
-        headerMetric = resolved
-        storage.set(resolved.rawValue, forKey: "headerMetric")
+        if headerMetric != resolved {
+            headerMetric = resolved
+        }
+        if storage.string(forKey: "headerMetric") != resolved.rawValue {
+            storage.set(resolved.rawValue, forKey: "headerMetric")
+        }
     }
 
     /// Battery telemetry is only cheap to skip when no rail affordance is

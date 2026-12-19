@@ -69,10 +69,6 @@ public struct AmbientRailStripView: View {
                 }
             }
             .frame(height: totalHeight, alignment: .top)
-            .animation(
-                PurahMotionPolicy.railReflow,
-                value: layoutItems.map { "\($0.id)_\(Int($0.startY))_\(Int($0.spanH))" }
-            )
             .frame(width: geo.size.width, height: totalHeight, alignment: edge == .left ? .topLeading : .topTrailing)
             }
         }
@@ -87,6 +83,9 @@ public struct AmbientRailStripView: View {
         .onPreferenceChange(InDrawerDropdownPanelFramesPreferenceKey.self) { frames in
             dropdownPanelFrames = frames
             updateDropdownScreenFrame()
+        }
+        .onChange(of: store.activeDrawerPodId != nil || store.activeDrawerItemId != nil || !store.pinnedDrawerItemIds.isEmpty) { _, hasVisible in
+            PurahDrawerChromeImageCache.shared.noteDrawerPresence(hasVisibleDrawer: hasVisible)
         }
         .onDisappear {
             store.activeDropdownScreenFrame = nil
@@ -570,9 +569,6 @@ private struct PluginRailPodSlotView: View {
         .offset(y: startY)
         .zIndex(shouldShowDrawer ? 120 : (isThisPodActive ? 100 : 1))
         .animation(nil, value: isDecomposedSlot)
-        .animation(PurahMotionPolicy.railReflow, value: spanH)
-        .animation(PurahMotionPolicy.railReflow, value: startY)
-        .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isThisPodActive)
         .frame(width: slotWidth, alignment: edge == .left ? .topLeading : .topTrailing)
     }
 
@@ -650,11 +646,13 @@ private struct PluginRailPodSlotView: View {
         pod: SlotPod,
         context: PurahPluginContext
     ) -> Bool {
-        guard store.isAlertChannelEnabled(.railEffect, forPodId: pod.id) else { return false }
+        guard store.isAlertMasterEnabled,
+              store.isAlertChannelEnabled(.railEffect, forPodId: pod.id) else { return false }
         guard plugin.activity(store: store) != .working else { return false }
         if store.isPodAlerting(podId: pod.id) {
             return true
         }
+        guard plugin.supportedDrawerModes.contains(.stepped) else { return false }
         let items = plugin.steppedItems(context: context)
         if items.contains(where: { $0.state == .alerting && !store.isAlertAcknowledged(id: $0.id) }) {
             return true

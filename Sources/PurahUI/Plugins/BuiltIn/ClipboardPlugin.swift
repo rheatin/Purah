@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ImageIO
 import PurahCore
 import UniformTypeIdentifiers
 
@@ -11,16 +12,84 @@ private enum ClipboardThumbnailCache {
         return c
     }()
 
-    static func image(for thumbPath: String, fallbackPath: String) -> NSImage? {
+    static func cachedImage(for thumbPath: String) -> NSImage? {
+        cache.object(forKey: thumbPath as NSString)
+    }
+
+    static func loadAsync(thumbPath: String, fallbackPath: String) async -> NSImage? {
         let key = thumbPath as NSString
         if let cached = cache.object(forKey: key) {
             return cached
         }
-        if let img = NSImage(contentsOfFile: thumbPath) ?? NSImage(contentsOfFile: fallbackPath) {
-            cache.setObject(img, forKey: key)
-            return img
+        let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
+            Self.decodeThumbnailCGImage(atPath: thumbPath)
+                ?? Self.decodeThumbnailCGImage(atPath: fallbackPath)
+        }.value
+        guard let cgImage = decoded else { return nil }
+        let img = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        cache.setObject(img, forKey: key)
+        return img
+    }
+
+    private nonisolated static func decodeThumbnailCGImage(atPath path: String) -> CGImage? {
+        guard !path.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 128
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
+private struct ClipboardAsyncThumbnailView: View {
+    let thumbPath: String
+    let fallbackPath: String
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let placeholderIconSize: CGFloat
+    let placeholderBackground: Color
+    let borderColor: Color?
+
+    @State private var loadedImage: NSImage? = nil
+
+    var body: some View {
+        let displayImage = loadedImage ?? ClipboardThumbnailCache.cachedImage(for: thumbPath)
+        Group {
+            if let nsImg = displayImage {
+                Image(nsImage: nsImg)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .cornerRadius(cornerRadius)
+                    .clipped()
+                    .overlay {
+                        if let borderColor {
+                            RoundedRectangle(cornerRadius: cornerRadius)
+                                .stroke(borderColor, lineWidth: 1)
+                        }
+                    }
+            } else {
+                Image(systemName: "photo")
+                    .font(.system(size: placeholderIconSize))
+                    .frame(width: size, height: size)
+                    .background(placeholderBackground)
+                    .cornerRadius(cornerRadius)
+            }
         }
-        return nil
+        .task(id: thumbPath) {
+            if let cached = ClipboardThumbnailCache.cachedImage(for: thumbPath) {
+                loadedImage = cached
+                return
+            }
+            loadedImage = await ClipboardThumbnailCache.loadAsync(
+                thumbPath: thumbPath,
+                fallbackPath: fallbackPath
+            )
+        }
     }
 }
 
@@ -491,20 +560,15 @@ public struct ClipboardItemDrawerView: View {
                     }
 
                 case .image(let path, let thumbPath, let w, let h, _):
-                    if let nsImg = ClipboardThumbnailCache.image(for: thumbPath, fallbackPath: path) {
-                        Image(nsImage: nsImg)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 32, height: 32)
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                            .clipped()
-                    } else {
-                        Image(systemName: "photo")
-                            .font(.system(size: 14))
-                            .frame(width: 32, height: 32)
-                            .background(tokens.hudSecondaryInk.opacity(0.1))
-                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                    }
+                    ClipboardAsyncThumbnailView(
+                        thumbPath: thumbPath,
+                        fallbackPath: path,
+                        size: 32,
+                        cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                        placeholderIconSize: 14,
+                        placeholderBackground: tokens.hudSecondaryInk.opacity(0.1),
+                        borderColor: nil
+                    )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(format: "clipboard.imageSize".localized, w, h))
                             .font(tokens.bodyFont(size: 11, weight: .semibold))
@@ -770,20 +834,15 @@ private struct ClipboardOverviewRow: View {
                 }
 
             case .image(let path, let thumbPath, let w, let h, let bytes):
-                if let nsImg = ClipboardThumbnailCache.image(for: thumbPath, fallbackPath: path) {
-                    Image(nsImage: nsImg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 26, height: 26)
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                        .clipped()
-                } else {
-                    Image(systemName: "photo")
-                        .font(.system(size: 12))
-                        .frame(width: 26, height: 26)
-                        .background(tokens.hudSecondaryInk.opacity(0.12))
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
-                }
+                ClipboardAsyncThumbnailView(
+                    thumbPath: thumbPath,
+                    fallbackPath: path,
+                    size: 26,
+                    cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                    placeholderIconSize: 12,
+                    placeholderBackground: tokens.hudSecondaryInk.opacity(0.12),
+                    borderColor: nil
+                )
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text("clipboard.imageClip".localized)
                         .font(tokens.monoFont(size: 10.5, weight: .semibold))
@@ -1471,24 +1530,15 @@ private struct ClipboardFullCardSurfaceView: View {
 
             case .image(let path, let thumbPath, let w, let h, let bytes):
                 HStack(spacing: isCompact ? 8 : 12) {
-                    if let nsImg = ClipboardThumbnailCache.image(for: thumbPath, fallbackPath: path) {
-                        Image(nsImage: nsImg)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: isCompact ? 28 : 46, height: isCompact ? 28 : 46)
-                            .cornerRadius(isCompact ? controlRadius : cardRadius)
-                            .clipped()
-                            .overlay(
-                                RoundedRectangle(cornerRadius: isCompact ? controlRadius : cardRadius)
-                                    .stroke(tokens.innerSpecularBorder, lineWidth: 1)
-                            )
-                    } else {
-                        Image(systemName: "photo")
-                            .font(.system(size: isCompact ? 14 : 18))
-                            .frame(width: isCompact ? 28 : 46, height: isCompact ? 28 : 46)
-                            .background(tokens.hudSecondaryInk.opacity(0.12))
-                            .cornerRadius(isCompact ? controlRadius : cardRadius)
-                    }
+                    ClipboardAsyncThumbnailView(
+                        thumbPath: thumbPath,
+                        fallbackPath: path,
+                        size: isCompact ? 28 : 46,
+                        cornerRadius: isCompact ? controlRadius : cardRadius,
+                        placeholderIconSize: isCompact ? 14 : 18,
+                        placeholderBackground: tokens.hudSecondaryInk.opacity(0.12),
+                        borderColor: tokens.innerSpecularBorder
+                    )
 
                     VStack(alignment: .leading, spacing: isCompact ? 1 : 3) {
                         HStack(spacing: 5) {

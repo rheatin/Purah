@@ -100,6 +100,39 @@ public enum AICLIExecutable: String, Codable, CaseIterable, Sendable, Identifiab
     }
 }
 
+// MARK: - Execution Permission Mode
+public enum AIExecutionPermissionMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case smartAuto = "smart_auto"
+    case confirmAll = "confirm_all"
+    case fullAuto = "full_auto"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .smartAuto: return "Smart Auto"
+        case .confirmAll: return "Confirm All"
+        case .fullAuto: return "Full Auto"
+        }
+    }
+
+    public var summaryText: String {
+        switch self {
+        case .smartAuto: return "Automatically runs reads, searches, routine edits, and safe commands; prompts only for destructive actions."
+        case .confirmAll: return "Prompts for confirmation before any file modification or command execution."
+        case .fullAuto: return "Executes all actions automatically without prompting."
+        }
+    }
+
+    public var systemIcon: String {
+        switch self {
+        case .smartAuto: return "shield.lefthalf.filled"
+        case .confirmAll: return "hand.raised.fill"
+        case .fullAuto: return "bolt.shield.fill"
+        }
+    }
+}
+
 // MARK: - AI Quick Action Type
 public enum AIQuickActionType: String, Codable, CaseIterable, Sendable, Identifiable {
     case ask = "ask"
@@ -611,6 +644,12 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
     /// Structured completion card payload emitted when a background subagent worker finishes.
     public var subagentResult: AISubagentResultPayload?
 
+    /// Indices of action-draft cards in this message that were already saved.
+    /// Persisted with the message so reopening the session (or relaunching the
+    /// app) cannot offer a "Save" button for a draft that already created a
+    /// calendar event / reminder / note.
+    public var savedDraftIndices: [Int]? = nil
+
     public init(
         id: UUID = UUID(),
         role: Role,
@@ -633,7 +672,8 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         isChapterBoundary: Bool = false,
         chapterReason: AIChapterBoundaryReason? = nil,
         isStarred: Bool = false,
-        subagentResult: AISubagentResultPayload? = nil
+        subagentResult: AISubagentResultPayload? = nil,
+        savedDraftIndices: [Int]? = nil
     ) {
         self.id = id
         self.role = role
@@ -657,13 +697,14 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.chapterReason = chapterReason
         self.isStarred = isStarred
         self.subagentResult = subagentResult
+        self.savedDraftIndices = savedDraftIndices
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, role, content, reasoningContent, choices, attachments
         case timestamp, quickAction, originalSelection, systemPromptOverride
         case roleTitle, roleId, skillInvocation, resolvedModel, providerKind, isError, toolSteps, memoryReceipt
-        case isChapterBoundary, chapterReason, isStarred, subagentResult
+        case isChapterBoundary, chapterReason, isStarred, subagentResult, savedDraftIndices
     }
 
     /// Tolerant decode so sessions written before skills existed still load.
@@ -694,6 +735,7 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.chapterReason = try container.decodeIfPresent(AIChapterBoundaryReason.self, forKey: .chapterReason)
         self.isStarred = try container.decodeIfPresent(Bool.self, forKey: .isStarred) ?? false
         self.subagentResult = try container.decodeIfPresent(AISubagentResultPayload.self, forKey: .subagentResult)
+        self.savedDraftIndices = try container.decodeIfPresent([Int].self, forKey: .savedDraftIndices)
     }
 }
 
@@ -1112,6 +1154,18 @@ public struct PendingToolPermissionRequest: Identifiable, Equatable, Sendable {
     /// button means nothing without it.
     public let suggestionPayload: Data?
     public let suggestionsDescription: String?
+    public let createdAt: Date
+    public let timeoutSeconds: TimeInterval
+    public let isDestructive: Bool
+    public let sessionApprovalKey: String?
+    /// Which caller is asking — a background subagent's title, for instance.
+    /// `nil` when the main conversation raised the gate, so the banner can say
+    /// "Background task: <title>" instead of implying the chat is blocked.
+    public var sourceLabel: String? = nil
+
+    public var expiresAt: Date {
+        createdAt.addingTimeInterval(timeoutSeconds)
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -1119,7 +1173,12 @@ public struct PendingToolPermissionRequest: Identifiable, Equatable, Sendable {
         commandPreview: String,
         context: String? = nil,
         suggestionPayload: Data? = nil,
-        suggestionsDescription: String? = nil
+        suggestionsDescription: String? = nil,
+        createdAt: Date = Date(),
+        timeoutSeconds: TimeInterval = 45,
+        isDestructive: Bool = false,
+        sessionApprovalKey: String? = nil,
+        sourceLabel: String? = nil
     ) {
         self.id = id
         self.toolName = toolName
@@ -1127,6 +1186,11 @@ public struct PendingToolPermissionRequest: Identifiable, Equatable, Sendable {
         self.context = context
         self.suggestionPayload = suggestionPayload
         self.suggestionsDescription = suggestionsDescription
+        self.createdAt = createdAt
+        self.timeoutSeconds = timeoutSeconds
+        self.isDestructive = isDestructive
+        self.sessionApprovalKey = sessionApprovalKey
+        self.sourceLabel = sourceLabel
     }
 }
 

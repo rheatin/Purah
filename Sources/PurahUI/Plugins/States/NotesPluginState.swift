@@ -176,6 +176,11 @@ public final class NotesPluginState: Sendable {
     /// The editor currently on screen. The AI transform runs from the header
     /// button, whose view has no way to reach the drawer's own view state.
     @ObservationIgnored public weak var activeTextView: PurahNotesNSTextView?
+    /// Warm reusable `NSScrollView` hosting `PurahNotesNSTextView` so switching
+    /// away from and back into Notes avoids tearing down and re-styling AppKit
+    /// text layout from scratch on every drawer transition.
+    @ObservationIgnored public var cachedEditorScrollView: NSScrollView?
+    @ObservationIgnored private var hasPendingDiskWrite: Bool = false
     public let storage: any PurahPluginStorage
     public let fileStorage: PurahPluginFileStorage
     /// Debounce interval for external folder watcher reloads (injectable for tests).
@@ -697,21 +702,34 @@ public final class NotesPluginState: Sendable {
         saveToDisk()
     }
 
+    /// Flushes pending edits only when something was actually dirtied since the
+    /// last disk write. Used by `QuickNoteDrawerView.onDisappear` so casually
+    /// switching away from Notes never blocks the main thread on atomic file IO.
+    public func saveIfDirty() {
+        guard coalescedSaveTask != nil || hasPendingDiskWrite || !dirtyExternalNoteIds.isEmpty else {
+            return
+        }
+        saveToDisk()
+    }
+
     /// Flushes everything to disk immediately.
     public func saveToDisk() {
         coalescedSaveTask?.cancel()
         coalescedSaveTask = nil
+        hasPendingDiskWrite = false
         writeToDisk()
     }
 
     /// Coalesces rapid edits into one disk write. Used by the typing path so a
     /// burst of keystrokes produces a single flush instead of one per key.
     public func scheduleSave(after delay: Duration = .milliseconds(400)) {
+        hasPendingDiskWrite = true
         coalescedSaveTask?.cancel()
         coalescedSaveTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             self.coalescedSaveTask = nil
+            self.hasPendingDiskWrite = false
             self.writeToDisk()
         }
     }

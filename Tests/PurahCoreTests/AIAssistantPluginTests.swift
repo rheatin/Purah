@@ -116,7 +116,7 @@ struct AIAssistantPluginTests {
             customCLIArgumentsAreInferred: true,
             promptText: "list files"
         )
-        #expect(args == ["exec", "--json", "--skip-git-repo-check", "list files"])
+        #expect(args == ["exec", "--sandbox", "workspace-write", "--json", "--skip-git-repo-check", "list files"])
 
         #expect(AIAssistantService.cliSessionIDSource(
             executable: .codex,
@@ -1160,7 +1160,7 @@ struct AIAssistantPluginTests {
             cliPath: "/usr/local/bin/claude",
             promptText: "Hello Claude"
         )
-        #expect(args5 == ["--output-format", "stream-json", "--verbose", "-p", "Hello Claude"])
+        #expect(args5 == ["--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "-p", "Hello Claude"])
 
         // A stored session id turns the run into a continuation of that session.
         let resumed = AIAssistantService.resolveCLIArguments(
@@ -1169,14 +1169,14 @@ struct AIAssistantPluginTests {
             promptText: "And now shorter",
             resumeSessionId: "abc-123"
         )
-        #expect(resumed == ["--resume", "abc-123", "--output-format", "stream-json", "--verbose", "-p", "And now shorter"])
+        #expect(resumed == ["--permission-mode", "acceptEdits", "--resume", "abc-123", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "-p", "And now shorter"])
 
         let codexFresh = AIAssistantService.resolveCLIArguments(
             executable: .codex,
             cliPath: "/opt/homebrew/bin/codex",
             promptText: "hi"
         )
-        #expect(codexFresh == ["exec", "--json", "--skip-git-repo-check", "hi"])
+        #expect(codexFresh == ["exec", "--sandbox", "workspace-write", "--json", "--skip-git-repo-check", "hi"])
 
         let codexResumed = AIAssistantService.resolveCLIArguments(
             executable: .codex,
@@ -1186,7 +1186,7 @@ struct AIAssistantPluginTests {
         )
         #expect(
             codexResumed
-                == ["exec", "resume", "abc", "--json", "--skip-git-repo-check", "again"]
+                == ["exec", "--sandbox", "workspace-write", "resume", "abc", "--json", "--skip-git-repo-check", "again"]
         )
 
         let piFresh = AIAssistantService.resolveCLIArguments(
@@ -1194,7 +1194,7 @@ struct AIAssistantPluginTests {
             cliPath: "/opt/homebrew/bin/pi",
             promptText: "hi"
         )
-        #expect(piFresh == ["-nt", "-p", "hi"])
+        #expect(piFresh == ["--mode", "json", "-p", "hi"])
 
         let piResumed = AIAssistantService.resolveCLIArguments(
             executable: .pi,
@@ -1202,7 +1202,7 @@ struct AIAssistantPluginTests {
             promptText: "hi",
             resumeSessionId: "abc"
         )
-        #expect(piResumed == ["-nt", "-p", "--session-id", "abc", "hi"])
+        #expect(piResumed == ["--mode", "json", "-p", "--session-id", "abc", "hi"])
 
         // A hand-written template is the user's own invocation; do not edit it.
         let templated = AIAssistantService.resolveCLIArguments(
@@ -1244,8 +1244,8 @@ struct AIAssistantPluginTests {
 
         #expect(AICLIExecutable.codex.convention.sessionIDSource == .codexJSONLines)
         #expect(AICLIExecutable.claude.convention.sessionIDSource == .claudeStreamJSON)
-        #expect(AICLIExecutable.pi.convention.sessionIDSource == .callerSupplied)
-        #expect(AICLIExecutable.pi.convention.sessionIDSource.reportsSessionIDInOutput == false)
+        #expect(AICLIExecutable.pi.convention.sessionIDSource == .piJSONLines)
+        #expect(AICLIExecutable.pi.convention.sessionIDSource.reportsSessionIDInOutput == true)
         #expect(AICLIExecutable.claude.convention.sessionIDSource.reportsSessionIDInOutput == true)
 
         let existingSession = AIAssistantService.callerSuppliedSessionID(existing: "abc")
@@ -2627,11 +2627,13 @@ struct AIAssistantPluginTests {
             cliPath: "/opt/homebrew/bin/pi",
             promptText: "Fix the bug"
         )
+        #expect(args.contains("--mode"))
+        #expect(args.contains("json"))
         #expect(args.contains("-p"))
-        #expect(args.contains("-nt"))
+        #expect(!args.contains("-nt"))
         #expect(args.contains("Fix the bug"))
 
-        // Custom template with pi path ensures -p and -nt are present
+        // Custom template with pi path ensures -p is present without disabling tools
         let customArgs = AIAssistantService.resolveCLIArguments(
             executable: .custom,
             cliPath: "/usr/local/bin/pi",
@@ -2639,11 +2641,10 @@ struct AIAssistantPluginTests {
             promptText: "Explain code"
         )
         #expect(customArgs.contains("-p"))
-        #expect(customArgs.contains("-nt"))
+        #expect(!customArgs.contains("-nt"))
         #expect(customArgs.contains("--thinking"))
         #expect(customArgs.contains("Explain code"))
 
-        // Custom template with explicit --tools flag should NOT have -nt injected
         let customToolsArgs = AIAssistantService.resolveCLIArguments(
             executable: .custom,
             cliPath: "/usr/local/bin/pi",
@@ -2823,23 +2824,27 @@ struct AIAssistantPluginTests {
         #expect(args.contains(path))
     }
 
-    @Test("Invoking a skill turns pi's tools back on")
-    func testPiToolsStayOffWithoutSkills() {
+    @Test("Pi keeps native tools enabled by default and attaches guard extension when provided")
+    func testPiToolsEnabledByDefault() {
         let bare = AIAssistantService.resolveCLIArguments(
             executable: .pi,
             cliPath: "/opt/homebrew/bin/pi",
             promptText: "hello"
         )
-        #expect(bare.contains("-nt"), "A chat prompt should not reach for the shell")
+        #expect(!bare.contains("-nt"), "Pi must keep its native tools enabled by default")
+        #expect(bare.contains("--mode"))
+        #expect(bare.contains("json"))
 
-        let withSkill = AIAssistantService.resolveCLIArguments(
+        let guarded = AIAssistantService.resolveCLIArguments(
             executable: .pi,
             cliPath: "/opt/homebrew/bin/pi",
             promptText: "hello",
-            additionalDirectories: ["/skills/write-swift"]
+            permissionMode: .smartAuto,
+            piGuardExtensionPath: "/tmp/purah-guard.mjs"
         )
-        #expect(!withSkill.contains("-nt"),
-                "A skill is only useful when the agent can act on it")
+        #expect(!guarded.contains("-nt"))
+        #expect(guarded.contains("-e"))
+        #expect(guarded.contains("/tmp/purah-guard.mjs"))
     }
 
     @Test("pi is pointed at the skill directory Purah actually found")

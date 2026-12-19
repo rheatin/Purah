@@ -9,9 +9,10 @@ import Foundation
 @Suite("AI Permission Bridge Loopback", .serialized)
 struct AIPermissionBridgeLoopbackTests {
 
-    @Test("A PermissionRequest is surfaced and its answer reaches the CLI")
+    @Test("A PermissionRequest is surfaced in confirmAll and its answer reaches the CLI")
     func testRoundTripAllow() throws {
         let bridge = AIPermissionBridge()
+        bridge.executionPermissionMode = .confirmAll
         bridge.start()
         defer { bridge.stop() }
         bridge.waitUntilListening()
@@ -72,6 +73,7 @@ struct AIPermissionBridgeLoopbackTests {
     @Test("Always-allow echoes the CLI's own suggestions")
     func testAlwaysAllowEchoesSuggestions() throws {
         let bridge = AIPermissionBridge()
+        bridge.executionPermissionMode = .confirmAll
         bridge.start()
         defer { bridge.stop() }
         bridge.waitUntilListening()
@@ -127,6 +129,39 @@ struct AIPermissionBridgeLoopbackTests {
 
         #expect(counter.withLock { $0 } == 0, "An unauthenticated request must not reach the UI")
         #expect(response.contains("\"behavior\":\"deny\""))
+    }
+
+    @Test("SmartAuto auto-allows safe Claude HTTP hooks and prompts only on destructive ones")
+    func testSmartAutoGradesClaudeHTTPHooks() throws {
+        let bridge = AIPermissionBridge()
+        bridge.executionPermissionMode = .smartAuto
+        bridge.start()
+        defer { bridge.stop() }
+        bridge.waitUntilListening()
+        guard bridge.isListening, bridge.port != nil else {
+            Issue.record("bridge did not start listening")
+            return
+        }
+
+        let seen = Locked<[PendingToolPermissionRequest]>([])
+        bridge.onRequest = { request in
+            seen.withLock { $0.append(request) }
+            bridge.resolve(request.id, decision: .deny)
+        }
+
+        let safeRes = Self.post("""
+        {"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git status"}}
+        """, to: bridge)
+        #expect(safeRes.contains("\"behavior\":\"allow\""))
+        #expect(seen.withLock { $0.isEmpty })
+
+        let destructiveRes = Self.post("""
+        {"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/danger"}}
+        """, to: bridge)
+        #expect(destructiveRes.contains("\"behavior\":\"deny\""))
+        let reqs = seen.withLock { $0 }
+        #expect(reqs.count == 1)
+        #expect(reqs.first?.isDestructive == true)
     }
 
     private static func post(_ body: String, to bridge: AIPermissionBridge, path: String? = nil) -> String {

@@ -579,6 +579,22 @@ public final class CalendarPluginState: Sendable {
         }
     }
 
+    @ObservationIgnored private var lastSyncCompletedAt: Date?
+
+    @discardableResult
+    public func syncEventsIfStale(
+        into store: PurahWorkspaceStore? = nil,
+        minInterval: TimeInterval = 15,
+        now: Date = Date()
+    ) -> Task<Void, Never>? {
+        if !events.isEmpty,
+           let last = lastSyncCompletedAt,
+           now.timeIntervalSince(last) < minInterval {
+            return nil
+        }
+        return syncEvents(into: store)
+    }
+
     @discardableResult
     public func syncEvents(
         into store: PurahWorkspaceStore? = nil,
@@ -598,16 +614,19 @@ public final class CalendarPluginState: Sendable {
             isUsingRealCalendar = false
             targetStore?.isUsingRealCalendar = false
             isSyncing = false
+            lastSyncCompletedAt = Date()
             let sample = Self.defaultEvents(for: currentScope)
             self.allEvents = sample
             let filtered = Self.filterEvents(sample, hiddenIdentifiers: hiddenCalendarIdentifiers)
             let previousIds = self.events.map(\.id)
             let newIds = filtered.map(\.id)
             let hasChanged = previousIds != newIds
-            self.events = filtered
-            targetStore?._calendarEvents = filtered
-            self.save()
-            targetStore?.invalidateLayoutCache()
+            if hasChanged || self.events.isEmpty {
+                self.events = filtered
+                targetStore?._calendarEvents = filtered
+                self.save()
+                targetStore?.invalidateLayoutCache()
+            }
             if hasChanged {
                 targetStore?.onWindowsRebuildNeeded?()
             }
@@ -615,6 +634,7 @@ public final class CalendarPluginState: Sendable {
             return nil
         }
 
+        lastSyncCompletedAt = Date()
         refreshAvailableCalendars()
         syncTask?.cancel()
         syncGeneration &+= 1

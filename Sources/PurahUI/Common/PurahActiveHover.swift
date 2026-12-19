@@ -40,14 +40,68 @@ protocol PurahActiveHoverTrackable: AnyObject {
     func resetHoverState()
 }
 
+/// Shared guard that suppresses hover enter/move callbacks while an enclosing drawer
+/// is actively sliding horizontally out of or back into the screen bezel via
+/// `.transition(.move(edge:))`. Without this guard, sliding cards sweep across a
+/// stationary cursor resting on the 4–12pt rail trigger bar for ~140ms (>120ms preview
+/// dwell) and pop up spurious hover previews.
+@MainActor
+internal struct PurahBezelSlideHoverGate {
+    private var lastWindowOriginX: CGFloat?
+    private var lastSampleTime: TimeInterval = 0
+    private var settledAt: TimeInterval = 0
+
+    private static let slideDeltaThreshold: CGFloat = 1.0
+    private static let recentSampleWindow: TimeInterval = 0.12
+    private static let slideCooldown: TimeInterval = 0.045
+
+    mutating func isSettled(for view: NSView, in win: NSWindow) -> Bool {
+        let winRect = view.convert(view.bounds, to: nil)
+        let contentWidth = win.contentView?.bounds.width ?? win.frame.width
+        guard winRect.width > 0, contentWidth > 0 else { return false }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if winRect.minX < -0.5 || winRect.maxX > contentWidth + 0.5 {
+            lastWindowOriginX = winRect.minX
+            lastSampleTime = now
+            settledAt = now + Self.slideCooldown
+            return false
+        }
+
+        if let prevX = lastWindowOriginX,
+           (now - lastSampleTime) <= Self.recentSampleWindow,
+           abs(winRect.minX - prevX) > Self.slideDeltaThreshold {
+            lastWindowOriginX = winRect.minX
+            lastSampleTime = now
+            settledAt = now + Self.slideCooldown
+            return false
+        }
+
+        lastWindowOriginX = winRect.minX
+        lastSampleTime = now
+        return now >= settledAt
+    }
+
+    mutating func reset() {
+        lastWindowOriginX = nil
+        lastSampleTime = 0
+        settledAt = 0
+    }
+}
+
 @MainActor
 final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     var onHover: ((Bool) -> Void)?
     private var trackingArea: NSTrackingArea?
     private(set) var isPointerInside = false
+    private var slideGate = PurahBezelSlideHoverGate()
 
     private var clippedVisibleBounds: NSRect {
         bounds.intersection(visibleRect)
+    }
+
+    private func isHorizontallySettledInWindow(_ win: NSWindow) -> Bool {
+        slideGate.isSettled(for: self, in: win)
     }
 
     override init(frame frameRect: NSRect) {
@@ -73,6 +127,9 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
         let inside: Bool = {
             let rect = clippedVisibleBounds
             guard let win = window, win.isVisible, !win.ignoresMouseEvents, !rect.isEmpty else {
+                return false
+            }
+            guard isHorizontallySettledInWindow(win) else {
                 return false
             }
             let localPoint = convert(win.mouseLocationOutsideOfEventStream, from: nil)
@@ -115,6 +172,7 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard let win = window, isHorizontallySettledInWindow(win) else { return }
         let rect = clippedVisibleBounds
         let localPoint = convert(event.locationInWindow, from: nil)
         guard !rect.isEmpty, rect.contains(localPoint) else { return }
@@ -124,6 +182,13 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard let win = window, isHorizontallySettledInWindow(win) else {
+            if isPointerInside {
+                isPointerInside = false
+                onHover?(false)
+            }
+            return
+        }
         let rect = clippedVisibleBounds
         let localPoint = convert(event.locationInWindow, from: nil)
         let isInside = !rect.isEmpty && rect.contains(localPoint)

@@ -635,7 +635,33 @@ enum NetworkCounterDelta {
 public final class HardwareVitalsService {
     public static let shared = HardwareVitalsService()
 
-    public private(set) var metrics: HardwareVitalsInfo = .init()
+    public private(set) var metrics: HardwareVitalsInfo = .init() {
+        didSet {
+            if Self.railSummaryChanged(from: railMetrics, to: metrics) {
+                railMetrics = metrics
+            }
+        }
+    }
+
+    /// Quantized mirror of `metrics` observed by ambient rail bars so sub-2%
+    /// idle telemetry jitter does not trigger 1 Hz SwiftUI rail diffs and
+    /// CoreGraphics redraws when the Vitals drawer is closed.
+    public private(set) var railMetrics: HardwareVitalsInfo = .init()
+
+    private static func railSummaryChanged(from old: HardwareVitalsInfo, to new: HardwareVitalsInfo) -> Bool {
+        if Int((old.cpuUsage * 50.0).rounded()) != Int((new.cpuUsage * 50.0).rounded()) { return true }
+        if Int((old.gpuUsage * 50.0).rounded()) != Int((new.gpuUsage * 50.0).rounded()) { return true }
+        if Int((old.memoryUsage * 50.0).rounded()) != Int((new.memoryUsage * 50.0).rounded()) { return true }
+        if old.batteryLevel != new.batteryLevel || old.isCharging != new.isCharging || old.powerSource != new.powerSource { return true }
+        let oldDiskPct = old.diskTotalGB > 0 ? Int((((old.diskTotalGB - old.diskFreeGB) / old.diskTotalGB) * 50.0).rounded()) : -1
+        let newDiskPct = new.diskTotalGB > 0 ? Int((((new.diskTotalGB - new.diskFreeGB) / new.diskTotalGB) * 50.0).rounded()) : -1
+        if oldDiskPct != newDiskPct { return true }
+        let oldNetBucket = Int(((old.networkDownSpeed + old.networkUpSpeed) / 524_288.0).rounded())
+        let newNetBucket = Int(((new.networkDownSpeed + new.networkUpSpeed) / 524_288.0).rounded())
+        if oldNetBucket != newNetBucket { return true }
+        if old.thermalStateLabel != new.thermalStateLabel { return true }
+        return false
+    }
     private var cpuBuffer = VitalsHistoryBuffer()
     private var gpuBuffer = VitalsHistoryBuffer()
     private var ramBuffer = VitalsHistoryBuffer()
@@ -1167,10 +1193,17 @@ public final class HardwareVitalsService {
                 // signal, not a clock, so once every five ticks is plenty unless
                 // someone is actually looking at the drawer.
                 let includeProcesses = self.isProcessesTabVisible && (self.saveThrottleCounter % 3 == 0)
-                let includeGPU = self.isDrawerVisible || self.saveThrottleCounter % 5 == 0
+                let includeGPU = self.isDrawerVisible || self.saveThrottleCounter == 1 || self.saveThrottleCounter % 5 == 0
+                let includeBattery = self.isDrawerVisible
+                    || (Self.isPowerMetricVisibleOnRail && (self.saveThrottleCounter == 1 || self.saveThrottleCounter % 5 == 0))
+                let includeDiskSpace = self.isDrawerVisible
+                    || self.saveThrottleCounter == 1
+                    || self.saveThrottleCounter % 10 == 0
                 await self.refreshMetricsOffMain(
                     includeProcesses: includeProcesses,
-                    includeGPU: includeGPU
+                    includeGPU: includeGPU,
+                    includeBatteryOverride: includeBattery,
+                    includeDiskSpace: includeDiskSpace
                 )
                 guard !Task.isCancelled else { break }
                 // The history is redrawn from memory; the file is a crash
@@ -1228,11 +1261,16 @@ public final class HardwareVitalsService {
         saveHistoryToDisk()
     }
 
-    private func probeOptions(includeGPU: Bool) -> HardwareVitalsProbeOptions {
+    private func probeOptions(
+        includeGPU: Bool,
+        includeBatteryOverride: Bool? = nil,
+        includeDiskSpace: Bool = true
+    ) -> HardwareVitalsProbeOptions {
         HardwareVitalsProbeOptions(
             includeGPU: includeGPU,
             includeDrawerTelemetry: isDrawerVisible,
-            includeBattery: isDrawerVisible || Self.isPowerMetricVisibleOnRail,
+            includeBattery: includeBatteryOverride ?? (isDrawerVisible || Self.isPowerMetricVisibleOnRail),
+            includeDiskSpace: includeDiskSpace,
             useLiveDiskIO: diskIOProbe == nil,
             useLiveBattery: batteryProbe == nil
         )
@@ -1252,8 +1290,17 @@ public final class HardwareVitalsService {
     /// Runs all blocking IOKit, SMC, CoreWLAN, Mach, disk, and network probes
     /// on the dedicated non-main `VitalsHardwareProbeWorker` actor and swaps
     /// the resulting immutable snapshot onto `@MainActor` in one fast pass.
-    public func refreshMetricsOffMain(includeProcesses: Bool = false, includeGPU: Bool = true) async {
-        let options = probeOptions(includeGPU: includeGPU)
+    public func refreshMetricsOffMain(
+        includeProcesses: Bool = false,
+        includeGPU: Bool = true,
+        includeBatteryOverride: Bool? = nil,
+        includeDiskSpace: Bool = true
+    ) async {
+        let options = probeOptions(
+            includeGPU: includeGPU,
+            includeBatteryOverride: includeBatteryOverride,
+            includeDiskSpace: includeDiskSpace
+        )
         let snapshot = await probeWorker.collectSnapshot(options: options)
         guard !Task.isCancelled else { return }
         applyProbeSnapshot(snapshot, includeProcesses: includeProcesses)
@@ -1274,7 +1321,9 @@ public final class HardwareVitalsService {
         let gpuDetailed = snapshot.gpu
         let gpu = gpuDetailed?.device ?? metrics.gpuUsage
         let mem = snapshot.memory
-        let disk = snapshot.diskSpace
+        let disk: VitalsDiskSpaceReading = snapshot.diskSpace.totalGB > 0
+            ? snapshot.diskSpace
+            : VitalsDiskSpaceReading(freeGB: metrics.diskFreeGB, totalGB: metrics.diskTotalGB)
         let diskIO: VitalsDiskIOReading = {
             if let sampled = snapshot.diskIO {
                 return sampled

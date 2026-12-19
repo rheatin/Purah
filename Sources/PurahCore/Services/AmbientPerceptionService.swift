@@ -29,6 +29,18 @@ public enum AmbientPerceptionError: LocalizedError, Equatable, Sendable {
             return "Window capture failed: \(detail)"
         }
     }
+
+    @MainActor
+    public var localizedMessage: String {
+        switch self {
+        case .screenRecordingDenied:
+            return "ai.perception.error.screenRecordingDenied".localized
+        case .noActiveExternalWindow:
+            return "ai.perception.error.noActiveWindow".localized
+        case .captureFailed(let detail):
+            return String(format: "ai.perception.error.captureFailed".localized, detail)
+        }
+    }
 }
 
 /// Read-only snapshot of the active external app/window captured either via

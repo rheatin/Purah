@@ -23,6 +23,11 @@ public struct AISubagentJob: Identifiable, Equatable, Sendable {
     public var toolSteps: [AIToolInvocationStep]
     public var resolvedModel: String?
     public var providerKind: AIProviderKind?
+    /// Session that dispatched this job, so the result lands where the person
+    /// asked for it even if they switched sessions while it ran.
+    public var originSessionId: String? = nil
+    /// Role active at dispatch time, so the result card keeps its role label.
+    public var originRoleId: String? = nil
 
     public init(
         id: String = "sub_" + UUID().uuidString.prefix(6).lowercased(),
@@ -41,7 +46,9 @@ public struct AISubagentJob: Identifiable, Equatable, Sendable {
         errorMessage: String? = nil,
         toolSteps: [AIToolInvocationStep] = [],
         resolvedModel: String? = nil,
-        providerKind: AIProviderKind? = nil
+        providerKind: AIProviderKind? = nil,
+        originSessionId: String? = nil,
+        originRoleId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -60,6 +67,8 @@ public struct AISubagentJob: Identifiable, Equatable, Sendable {
         self.toolSteps = toolSteps
         self.resolvedModel = resolvedModel
         self.providerKind = providerKind
+        self.originSessionId = originSessionId
+        self.originRoleId = originRoleId
     }
 
     public var isActive: Bool {
@@ -206,6 +215,8 @@ public final class AISubagentManager {
         prompt: String,
         attachments: [AIAttachmentItem] = [],
         workingDirectory: String? = nil,
+        originSessionId: String? = nil,
+        originRoleId: String? = nil,
         now: Date = Date()
     ) -> AISubagentJob {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -231,7 +242,9 @@ public final class AISubagentManager {
             workingDirectory: resolvedWorkDir,
             status: .queued,
             createdAt: now,
-            liveStatusText: "Queued"
+            liveStatusText: "Queued",
+            originSessionId: originSessionId,
+            originRoleId: originRoleId
         )
         jobs.append(job)
         pumpQueue()
@@ -441,10 +454,22 @@ public final class AISubagentManager {
         }
     }
 
+    /// Ceiling on the retained raw output of one job. The full text of a long
+    /// build log is never read back whole — only the summary and the tail are
+    /// — so keeping more than this only costs memory.
+    public nonisolated static let maximumRetainedOutputBytes = 256 * 1024
+
     private func applyChunk(jobId: String, chunk: String) {
         guard let idx = jobs.firstIndex(where: { $0.id == jobId }),
               jobs[idx].status == .running else { return }
         jobs[idx].fullOutput.append(chunk)
+        // Hysteresis: trimming on every chunk would copy 256 KiB for each 4 KiB
+        // the CLI prints. Trimming once the slack is used up keeps the buffer
+        // bounded without that write amplification.
+        let trimThreshold = Self.maximumRetainedOutputBytes + 32 * 1024
+        if jobs[idx].fullOutput.utf8.count > trimThreshold {
+            jobs[idx].fullOutput = Self.tailTruncatedOutput(jobs[idx].fullOutput)
+        }
 
         let now = Date()
         let lastUpdate = lastPreviewUpdateAt[jobId] ?? .distantPast
@@ -452,6 +477,23 @@ public final class AISubagentManager {
             jobs[idx].outputPreview = Self.summarizeOutput(jobs[idx].fullOutput, maxChars: 160)
             lastPreviewUpdateAt[jobId] = now
         }
+    }
+
+    /// Keeps the tail of an oversized output behind a truncation marker.
+    ///
+    /// Byte-based so a CJK or emoji-heavy log is bounded the same way an ASCII
+    /// one is; the start is advanced past continuation bytes so the retained
+    /// slice never begins in the middle of a scalar.
+    public nonisolated static func tailTruncatedOutput(_ text: String) -> String {
+        let marker = "[... earlier output truncated ...]\n"
+        let budget = max(maximumRetainedOutputBytes - marker.utf8.count, 0)
+        let utf8 = text.utf8
+        guard utf8.count > budget else { return text }
+        var start = utf8.index(utf8.endIndex, offsetBy: -budget)
+        while start < utf8.endIndex, (utf8[start] & 0xC0) == 0x80 {
+            start = utf8.index(after: start)
+        }
+        return marker + String(decoding: utf8[start...], as: UTF8.self)
     }
 
     private func applyStepStarted(jobId: String, step: AIToolInvocationStep) {
@@ -518,7 +560,8 @@ public final class AISubagentManager {
 
         switch result {
         case .success(let outcome):
-            let resolvedOutput = outcome.fullOutput.isEmpty ? jobs[idx].fullOutput : outcome.fullOutput
+            let rawOutput = outcome.fullOutput.isEmpty ? jobs[idx].fullOutput : outcome.fullOutput
+            let resolvedOutput = Self.tailTruncatedOutput(rawOutput)
             let trimmedSummary = outcome.summary.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedSummary = trimmedSummary.isEmpty
                 ? Self.summarizeOutput(resolvedOutput)
