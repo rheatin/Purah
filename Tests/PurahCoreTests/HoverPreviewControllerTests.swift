@@ -1638,4 +1638,158 @@ struct HoverPreviewControllerTests {
             "[shelf-live-transition] Upward transition (enter before exit) must keep preview panel visible (isVisible=\(shelfPanelBackAt1?.isVisible ?? false), alpha=\(shelfPanelBackAt1?.alphaValue ?? -1))"
         )
     }
+
+    // MARK: - Sub-case F: Stacked Notes -> Clipboard bezel slide-in must NOT trigger hover preview on rail cursor
+
+    @Test("Sub-case F: Stacked Notes -> Clipboard slide-in does not trigger spurious hover preview when cursor stays on the rail bar")
+    func testStackedNotesToClipboardSlideInSuppressesSpuriousRailHoverPreview() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            try await runStackedNotesToClipboardSlideInSuppressesSpuriousRailHoverPreview()
+        }
+    }
+
+    private func runStackedNotesToClipboardSlideInSuppressesSpuriousRailHoverPreview() async throws {
+        ClipboardHoverPreviewController.shared.forceHide()
+        defer { ClipboardHoverPreviewController.shared.forceHide() }
+
+        let savedTheme = ThemeManager.shared.activeThemePackId
+        let originalClipboardPlugin = PluginRegistry.shared.plugin(for: "clipboard")
+        let originalNotesPlugin = PluginRegistry.shared.plugin(for: "notes")
+        let originalShelfPlugin = PluginRegistry.shared.plugin(for: "shelf")
+        defer {
+            ThemeManager.shared.activeThemePackId = savedTheme
+            if let originalClipboardPlugin { PluginRegistry.shared.register(originalClipboardPlugin) }
+            if let originalNotesPlugin { PluginRegistry.shared.register(originalNotesPlugin) }
+            if let originalShelfPlugin { PluginRegistry.shared.register(originalShelfPlugin) }
+        }
+
+        let suiteName = TestDefaults.uniqueName("hover_slide_in_rail_guard")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-hover-slide-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (clipService, cleanupClip) = SystemClipboardSyncService.createIsolatedTestService()
+        defer { cleanupClip() }
+
+        let items: [ClipboardItem] = (0..<12).map { idx in
+            ClipboardItem(id: "slide-item-\(idx)", type: .text("Stacked clipboard entry #\(idx) content"))
+        }
+        for item in items.reversed() {
+            clipService.addItem(item)
+        }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        store.railBarWidth = 4.0
+
+        let clipState = ClipboardPluginState(
+            storage: ScopedPluginStorage(pluginId: "clipboard", defaults: defaults),
+            service: clipService
+        )
+        // Mirrors real user plist where isDecomposed was previously true, while majorGroupId forces composite Stack mode.
+        clipState.isDecomposed = true
+        clipState.items = items
+
+        let notesState = NotesPluginState(
+            storage: ScopedPluginStorage(pluginId: "notes", defaults: defaults),
+            fileStorage: PurahPluginFileStorage(pluginId: "notes", customBaseDirectory: tempDir.appendingPathComponent("notes", isDirectory: true))
+        )
+        let shelfState = ShelfPluginState(
+            storage: ScopedPluginStorage(pluginId: "shelf", defaults: defaults),
+            fileStorage: PurahPluginFileStorage(pluginId: "shelf", customBaseDirectory: tempDir.appendingPathComponent("shelf", isDirectory: true))
+        )
+
+        store.pods = [
+            SlotPod(id: "shelf", nameKey: "pod.shelf", defaultName: "Shelf", systemIcon: "tray.fill", edge: .left, range: .init(start: 0.340, length: 0.195), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 35, isEnabled: true, drawerWidth: 260, majorGroupId: "major_left_default"),
+            SlotPod(id: "clipboard", nameKey: "pod.clipboard", defaultName: "Clipboard", systemIcon: "doc.on.clipboard.fill", edge: .left, range: .init(start: 0.539, length: 0.190), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 20, isEnabled: true, drawerWidth: 380, majorGroupId: "major_left_default"),
+            SlotPod(id: "notes", nameKey: "pod.notes", defaultName: "Notes", systemIcon: "note.text", edge: .left, range: .init(start: 0.732, length: 0.192), ambientStyle: .ghostDot, preferredZone: .goldenAction, ergonomicWeight: 30, isEnabled: true, drawerWidth: 320, majorGroupId: "major_left_default"),
+        ]
+
+        let clipPlugin = ClipboardPlugin(state: clipState)
+        PluginRegistry.shared.register(DropShelfPlugin(state: shelfState), store: store)
+        PluginRegistry.shared.register(clipPlugin, store: store)
+        PluginRegistry.shared.register(QuickNotesPlugin(state: notesState), store: store)
+        #expect(clipPlugin.isDecomposed(store: store) == false, "Shared Major Pod (Stack) must override clipboard to composite mode")
+
+        let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelFrame = NSRect(x: visibleRect.minX, y: visibleRect.minY, width: 580, height: visibleRect.height)
+        let panel = makeInactiveNonActivatingPanel(frame: panelFrame)
+        let rootView = AmbientRailStripView(edge: .left, store: store)
+            .ignoresSafeArea()
+            .environment(\.colorScheme, .dark)
+        let hostingView = PassThroughHostingView(rootView: rootView, edge: .left, store: store)
+        hostingView.frame = NSRect(origin: .zero, size: panelFrame.size)
+        hostingView.wantsLayer = true
+        panel.contentView = hostingView
+        panel.orderFrontRegardless()
+        defer {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+
+        store.activateDrawer(podId: "notes", openedByEdge: true)
+        try await Task.sleep(for: .milliseconds(250))
+
+        // Cursor rests on the 4pt left rail bar (x = 2pt) at Clipboard's vertical band — never hovering any settled card (x >= 20pt).
+        let railPoint = NSPoint(x: 2.0, y: panelFrame.height * (1.0 - 0.63))
+        let rootForWalk = panel.contentView?.superview ?? hostingView
+        store.activateDrawer(podId: "clipboard", openedByEdge: true)
+
+        // Repeatedly simulate rail pointer movement + tracking-area updates + hover priming across the bezel slide-in window.
+        for step in 0..<10 {
+            try await Task.sleep(for: .milliseconds(16))
+            forceUpdateAllTrackingAreas(in: hostingView)
+            let pt = NSPoint(x: railPoint.x, y: railPoint.y + CGFloat(step % 3))
+            hostingView.primeHoverTrackingIfNeeded(at: pt)
+            try await dispatchInactiveHover(at: pt, in: panel, rootView: rootForWalk, sendEnter: true)
+
+            let entered = collectSubviews(in: hostingView)
+                .compactMap { $0 as? PurahActiveHoverNSView }
+                .filter(\.isPointerInside)
+            #expect(
+                entered.isEmpty,
+                "[step \(step)] Sliding Clipboard drawer must never trigger hover on a cursor sitting on the 4pt rail bar (x=2pt)"
+            )
+        }
+
+        // Wait past the 120ms preview dwell timer and confirm no spurious preview appeared.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(
+            ClipboardHoverPreviewController.shared.activeItemId == nil,
+            "Moving from Notes to Clipboard along the rail bar must not pop up a hover preview (got \(String(describing: ClipboardHoverPreviewController.shared.activeItemId)))"
+        )
+        let spuriousPanel = findHoverPreviewPanel()
+        #expect(
+            spuriousPanel == nil || spuriousPanel?.isVisible == false,
+            "Hover preview panel must remain hidden when cursor never left the rail bar"
+        )
+
+        // Positive control: once settled, intentionally hovering a card MUST still show the preview.
+        let scrollView = try #require(
+            collectSubviews(in: hostingView).compactMap { $0 as? NSScrollView }.first,
+            "Expected NSScrollView inside settled ClipboardFullDrawerView"
+        )
+        let clipWinRect = scrollView.contentView.convert(scrollView.contentView.bounds, to: nil)
+        let firstHoverView = try #require(
+            collectSubviews(in: scrollView).compactMap { $0 as? PurahActiveHoverNSView }.first(where: {
+                !$0.convert($0.bounds, to: nil).intersection(clipWinRect).isEmpty
+            }),
+            "Expected at least one visible Clipboard card hover view"
+        )
+        let settledCardRect = firstHoverView.convert(firstHoverView.bounds, to: nil).intersection(clipWinRect)
+        let cardPoint = NSPoint(x: settledCardRect.midX, y: settledCardRect.midY)
+        forceUpdateAllTrackingAreas(in: hostingView)
+        hostingView.primeHoverTrackingIfNeeded(at: cardPoint)
+        try await dispatchInactiveHover(at: cardPoint, in: panel, rootView: rootForWalk, sendEnter: true)
+        try await Task.sleep(for: .milliseconds(250))
+
+        #expect(
+            ClipboardHoverPreviewController.shared.activeItemId != nil,
+            "Positive control: intentionally hovering a settled Clipboard card after slide-in must still show preview"
+        )
+    }
 }

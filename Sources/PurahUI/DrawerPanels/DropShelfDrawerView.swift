@@ -224,7 +224,7 @@ public struct DropShelfDrawerView: View {
                 // File List with Automatic Direct Left-Click Drag Marquee Selection
                 let shelfEdge = store.pods.first(where: { $0.id == "shelf" })?.edge ?? .left
                 PurahScrollableBody {
-                    VStack(spacing: 6) {
+                    LazyVStack(spacing: 6) {
                         ForEach(state.files) { file in
                             ShelfFileRowView(
                                 file: file,
@@ -422,8 +422,19 @@ public struct DropShelfDrawerView: View {
         .background(
             GeometryReader { proxy in
                 Color.clear
-                    .onAppear { cardHeight = proxy.size.height }
-                    .onChange(of: proxy.size.height) { _, height in cardHeight = height }
+                    .onAppear {
+                        let height = proxy.size.height
+                        if abs(cardHeight - height) >= 4.0 {
+                            cardHeight = height
+                        }
+                    }
+                    .onChange(of: proxy.size.height) { _, height in
+                        // Avoid mutating `@State cardHeight` every frame during
+                        // spring breathing height reflows.
+                        if abs(cardHeight - height) >= 4.0 {
+                            cardHeight = height
+                        }
+                    }
             }
         )
         .onDisappear {
@@ -1307,6 +1318,7 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
     private var activeDraggedIds: [String] = []
     private var trackingArea: NSTrackingArea?
     private(set) var isPointerInside = false
+    private var slideGate = PurahBezelSlideHoverGate()
 
     private var clippedVisibleBounds: NSRect {
         bounds.intersection(visibleRect)
@@ -1361,6 +1373,9 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
             guard let win = window, win.isVisible, !win.ignoresMouseEvents, !rect.isEmpty else {
                 return false
             }
+            guard slideGate.isSettled(for: self, in: win) else {
+                return false
+            }
             let localPoint = convert(win.mouseLocationOutsideOfEventStream, from: nil)
             return rect.contains(localPoint)
         }()
@@ -1401,6 +1416,7 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
     }
 
     override public func mouseEntered(with event: NSEvent) {
+        guard let win = window, slideGate.isSettled(for: self, in: win) else { return }
         let rect = clippedVisibleBounds
         let localPoint = convert(event.locationInWindow, from: nil)
         guard !rect.isEmpty, rect.contains(localPoint) else { return }
@@ -1410,6 +1426,13 @@ public final class DraggableShelfItemNSView: NSView, NSDraggingSource, PurahActi
     }
 
     override public func mouseMoved(with event: NSEvent) {
+        guard let win = window, slideGate.isSettled(for: self, in: win) else {
+            if isPointerInside {
+                isPointerInside = false
+                onHover?(false)
+            }
+            return
+        }
         let rect = clippedVisibleBounds
         let localPoint = convert(event.locationInWindow, from: nil)
         let isInside = !rect.isEmpty && rect.contains(localPoint)
