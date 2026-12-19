@@ -101,18 +101,31 @@ public struct AIAssistantSteppedDrawerView: View {
     public let context: PurahPluginContext
     public let minChipHeight: CGFloat
 
-    @State private var roleInput: String = ""
-    @State private var roleOutput: String = ""
-    @State private var rawSteppedStream: String = ""
-    @State private var isRoleRunning: Bool = false
     @State private var isSteppedDropTargeted: Bool = false
     @State private var isContentHovered: Bool = false
     @State private var measuredContentWidth: CGFloat? = nil
     @State private var measuredContentHeight: CGFloat? = nil
-    @State private var currentStreamTask: Task<Void, Never>? = nil
-    @State private var currentRunID = UUID()
     @FocusState private var isSteppedInputFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var roleInputBinding: Binding<String> {
+        Binding(
+            get: { state.steppedInputs[role.id] ?? "" },
+            set: { state.steppedInputs[role.id] = $0 }
+        )
+    }
+
+    private var roleInput: String {
+        state.steppedInputs[role.id] ?? ""
+    }
+
+    private var roleOutput: String {
+        state.steppedOutputs[role.id] ?? ""
+    }
+
+    private var isRoleRunning: Bool {
+        state.steppedRunningRoleIds.contains(role.id)
+    }
 
     public init(role: AIRolePreset, state: AIAssistantPluginState, context: PurahPluginContext, minChipHeight: CGFloat) {
         self.role = role
@@ -228,12 +241,96 @@ public struct AIAssistantSteppedDrawerView: View {
                         )
 
                     ZStack(alignment: .leading) {
-                        if roleOutput.isEmpty && !isRoleRunning {
+                        if let toolReq = state.pendingToolPermission {
+                            let accent = toolReq.isDestructive ? tokens.dangerAccent : tokens.warningAccent
+                            HStack(spacing: 5) {
+                                Image(systemName: toolReq.isDestructive ? "exclamationmark.shield.fill" : "lock.shield.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(accent)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    HStack(spacing: 4) {
+                                        Text(toolReq.toolName)
+                                            .font(tokens.displayFont(size: 9, weight: .bold))
+                                            .foregroundColor(ink)
+                                            .lineLimit(1)
+                                        if let src = toolReq.sourceLabel, !src.isEmpty {
+                                            Text(src)
+                                                .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                                                .foregroundColor(accent)
+                                                .lineLimit(1)
+                                        }
+                                        TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                                            let rem = max(0, Int(ceil(toolReq.expiresAt.timeIntervalSince(timeline.date))))
+                                            Text("\(rem)s")
+                                                .font(tokens.monoFont(size: 7.5, weight: .bold))
+                                                .foregroundColor(rem <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                                        }
+                                        Text(toolReq.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
+                                            .font(tokens.monoFont(size: 7, weight: .bold))
+                                            .padding(.horizontal, 3.5)
+                                            .padding(.vertical, 0.5)
+                                            .background(accent.opacity(0.18))
+                                            .foregroundColor(accent)
+                                            .cornerRadius(3)
+                                    }
+                                    Text((toolReq.context?.isEmpty == false ? "\(toolReq.context!) · " : "") + toolReq.commandPreview)
+                                        .font(tokens.monoFont(size: 8, weight: .regular))
+                                        .foregroundColor(ink.opacity(0.78))
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 2)
+                                Button {
+                                    state.resolveToolPermission(.allow)
+                                } label: {
+                                    Text("ai.permission.allow".localized)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(tokens.successAccent)
+                                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                                }
+                                .buttonStyle(.plain)
+                                if let key = toolReq.sessionApprovalKey ?? toolReq.suggestionsDescription, !key.isEmpty {
+                                    Button {
+                                        state.resolveToolPermission(.alwaysAllow)
+                                    } label: {
+                                        Text(String(format: "ai.permission.alwaysAllow".localized, AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: key)))
+                                            .font(tokens.bodyFont(size: 8, weight: .semibold))
+                                            .foregroundColor(ink)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(tokens.controlFill)
+                                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Button {
+                                    state.resolveToolPermission(.deny)
+                                } label: {
+                                    Text("ai.permission.deny".localized)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(tokens.controlFill)
+                                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    .fill(accent.opacity(tokens.isDark ? 0.16 : 0.12))
+                            )
+                        } else if roleOutput.isEmpty && !isRoleRunning {
                             // Input / Drop Box
                             HStack(spacing: 4) {
                                 TextField(
                                     String(format: "ai.stepped.inputPlaceholder".localized, role.title),
-                                    text: $roleInput
+                                    text: roleInputBinding
                                 )
                                 .textFieldStyle(.plain)
                                 .font(tokens.bodyFont(size: 11 * scale, weight: .regular))
@@ -245,7 +342,7 @@ public struct AIAssistantSteppedDrawerView: View {
 
                                 Button {
                                     if let pb = NSPasteboard.general.string(forType: .string), !pb.isEmpty {
-                                        roleInput = pb
+                                        state.steppedInputs[role.id] = pb
                                         runSingleTurn(input: pb)
                                     } else if !roleInput.isEmpty {
                                         runSingleTurn(input: roleInput)
@@ -448,30 +545,17 @@ public struct AIAssistantSteppedDrawerView: View {
             }
         }
         .onDisappear {
-            // The chip is conditionally mounted, so a collapsing drawer destroys
-            // this view's state: a run that outlived it could never be shown.
-            currentStreamTask?.cancel()
-            currentStreamTask = nil
-            currentRunID = UUID()
+            // Stepped runs live on `state`, so collapsing or paging the rail never kills an active turn.
             ClipboardHoverPreviewController.shared.hide(forItemId: "ai-\(role.id)")
         }
     }
 
     private func resetSteppedState() {
-        currentStreamTask?.cancel()
-        currentStreamTask = nil
-        currentRunID = UUID()
-        isRoleRunning = false
-        roleInput = ""
-        roleOutput = ""
-        rawSteppedStream = ""
+        state.resetSteppedTurn(roleId: role.id)
     }
 
     private func stopSteppedRun() {
-        currentStreamTask?.cancel()
-        currentStreamTask = nil
-        currentRunID = UUID()
-        isRoleRunning = false
+        state.stopSteppedTurn(roleId: role.id)
     }
 
     private func copyRoleOutput() {
@@ -483,130 +567,44 @@ public struct AIAssistantSteppedDrawerView: View {
     }
 
     private func runSingleTurn(input: String) {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let runID = UUID()
-        currentRunID = runID
-        isRoleRunning = true
-        roleOutput = ""
-        rawSteppedStream = ""
-        currentStreamTask?.cancel()
-
-        let rolePolicy = AIRoleCapabilityPolicy.resolve(for: role, action: nil)
-        let now = Date()
-        let (skillEnriched, _) = AIAssistantService.enrichPromptWithLocalSkills(
-            trimmed,
-            skills: state.skillConfig,
-            allowedPaths: nil
-        )
-        var dynamicParts: [String] = []
-        if rolePolicy.allowsToolsAndActionDrafts {
-            dynamicParts.append(AIActionDraftParser.clockContextLine(now: now))
-        }
-        if state.isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
-            let allowedNS = rolePolicy.allowedReadNamespaces(roleId: role.id)
-            let dynamicMem = state.memoryStore.dynamicRecallBlock(
-                query: trimmed,
-                roleId: role.id,
-                allowedNamespaces: allowedNS,
-                now: now
-            )
-            if !dynamicMem.isEmpty {
-                dynamicParts.append(dynamicMem)
-            }
-        }
-        if rolePolicy.attachesWorkspaceContext {
-            let context = state.workspaceContextSnapshot(now: now).promptBlock()
-            if !context.isEmpty {
-                dynamicParts.append(context)
-            }
-        }
-        dynamicParts.append(skillEnriched)
-        let enriched = dynamicParts.filter { !$0.isEmpty }.joined(separator: "\n\n")
-
-        var systemPrompt = role.systemPrompt
-        if role.id == "translate" {
-            if AITargetLanguage.isPrimarilyChinese(trimmed) {
-                systemPrompt = """
-                You are a professional translator. Translate the user's Chinese text into natural, fluent, idiomatic English.
-                CRITICAL RULES:
-                1. Your output MUST be in English ONLY. Do NOT output Chinese.
-                2. Output ONLY the English translation without any explanation, quotes, or conversational filler.
-                """
-            } else {
-                systemPrompt = """
-                You are a professional translator. Translate the user's text into natural, fluent Simplified Chinese (\u{7B80}\u{4F53}\u{4E2D}\u{6587}).
-                CRITICAL RULES:
-                1. Your output MUST be in Simplified Chinese ONLY.
-                2. Output ONLY the Chinese translation without any explanation, quotes, or conversational filler.
-                """
-            }
-        }
-        if state.isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
-            let coreBlock = state.memoryStore.staticCoreProfileBlock()
-            if !coreBlock.isEmpty {
-                systemPrompt = [systemPrompt, coreBlock]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n\n")
-            }
-        }
-        if rolePolicy.allowsToolsAndActionDrafts {
-            let declaredActions = state.pluginAIBridge.allDeclaredActions()
-            systemPrompt = [systemPrompt, AIActionDraftParser.staticInstructions(pluginActions: declaredActions)]
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n\n")
-        }
-
-        let userMsg = AIChatMessage(
-            role: .user,
-            content: enriched,
-            timestamp: Date(),
-            systemPromptOverride: systemPrompt,
-            roleTitle: role.title,
-            roleId: role.id
-        )
-
-        currentStreamTask = Task { @MainActor in
-            do {
-                _ = try await state.streamEphemeralTurn(
-                    messages: [userMsg],
-                    role: role,
-                    systemPromptOverride: systemPrompt,
-                    onChunk: { chunk in
-                        Task { @MainActor in
-                            guard currentRunID == runID else { return }
-                            self.rawSteppedStream += chunk
-                            let parsed = AIThinkAndChoicesParser.parse(raw: self.rawSteppedStream)
-                            self.roleOutput = parsed.cleanText
-                        }
-                    }
-                )
-            } catch {
-                if !Task.isCancelled {
-                    roleOutput = "Error: \(error.localizedDescription)"
-                }
-            }
-            guard currentRunID == runID else { return }
-            isRoleRunning = false
-            currentStreamTask = nil
-        }
+        state.runSteppedTurn(role: role, input: input)
     }
 
-    /// Starts a turn directly from the drop.
-    ///
-    /// Reads `NSPasteboard(name: .drag)` synchronously: the drag pasteboard is only valid inside
-    /// the drop callback, and awaiting `NSItemProvider.loadItem` lost the payload entirely.
+    private static let steppedReadableTextExtensions: Set<String> = [
+        "txt", "md", "markdown", "json", "yaml", "yml", "toml", "xml", "csv", "log",
+        "swift", "py", "js", "ts", "tsx", "jsx", "rs", "go", "java", "kt", "c", "cpp", "h", "hpp",
+        "sh", "zsh", "bash", "html", "css", "sql", "rb", "php", "env", "ini", "cfg", "conf"
+    ]
+
+    /// Starts a turn directly from the drop without blocking the main thread on large/binary files.
     private func handleSteppedTurnFromDrag() -> Bool {
         let pasteboard = NSPasteboard(name: .drag)
         if let fileURL = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first {
             let path = fileURL.standardizedFileURL.path
-            let fileText = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
-            roleInput = path
-            runSingleTurn(input: fileText.isEmpty ? path : "\(path)\n\n\(fileText)")
+            state.steppedInputs[role.id] = path
+            let ext = fileURL.pathExtension.lowercased()
+            let shouldReadText = Self.steppedReadableTextExtensions.contains(ext)
+            let capturedRole = role
+            let capturedState = state
+            Task.detached(priority: .userInitiated) {
+                var promptInput = path
+                if shouldReadText,
+                   let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                   values.isRegularFile == true,
+                   let size = values.fileSize,
+                   size > 0 && size <= 2 * 1024 * 1024,
+                   let text = try? String(contentsOf: fileURL, encoding: .utf8),
+                   !text.isEmpty {
+                    promptInput = "\(path)\n\n\(text)"
+                }
+                await MainActor.run {
+                    capturedState.runSteppedTurn(role: capturedRole, input: promptInput)
+                }
+            }
             return true
         }
         if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            roleInput = text
+            state.steppedInputs[role.id] = text
             runSingleTurn(input: text)
             return true
         }

@@ -14,6 +14,7 @@ public struct AIAssistantThreadView: View {
     @State private var isComposerExpanded: Bool = false
     @State private var isComposerFocused: Bool = false
     @State private var composerBarHeight: CGFloat = 36
+    @State private var measuredComposerHeight: CGFloat = 38
     @State private var suppressTimelineCollapseUntil: TimeInterval = 0
 
     @State private var isDropTargeted: Bool = false
@@ -31,6 +32,8 @@ public struct AIAssistantThreadView: View {
     @State private var followsTail: Bool = true
     @State private var isScrolledUp: Bool = false
     @State private var isHoveringTimeline: Bool = false
+    @State private var lastBottomMaxY: CGFloat = 0
+    @State private var lastViewportHeight: CGFloat = 0
     @State private var scrollMonitor: Any? = nil
 
     @Environment(\.colorScheme) private var colorScheme
@@ -95,29 +98,37 @@ public struct AIAssistantThreadView: View {
 
     public var body: some View {
         VStack(spacing: isUltraCompact ? 4 : 6) {
-            if let req = state.pendingPermissionRequest {
-                filePermissionBanner(req: req)
-            }
-
-            if let toolReq = state.pendingToolPermission {
-                toolPermissionBanner(req: toolReq)
+            if let notice = state.completedSubagentNotice {
+                completedSubagentNoticeBanner(notice: notice)
+                    .zIndex(12)
             }
 
             timelineArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .simultaneousGesture(
-                    TapGesture().onEnded {
-                        guard isComposerExpanded else { return }
-                        DispatchQueue.main.async {
+                .background {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            guard isComposerExpanded else { return }
+                            let hasDraft = !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || state.activeSkill != nil
+                                || !state.stagedAttachments.isEmpty
+                            guard !hasDraft else { return }
                             guard ProcessInfo.processInfo.systemUptime >= suppressTimelineCollapseUntil else { return }
-                            if isComposerExpanded {
-                                collapseComposer()
-                            }
+                            collapseComposer()
                         }
-                    }
-                )
+                }
                 .zIndex(1)
+
+            if let req = state.pendingPermissionRequest {
+                filePermissionBanner(req: req)
+                    .zIndex(15)
+            }
+
+            if let toolReq = state.pendingToolPermission {
+                toolPermissionBanner(req: toolReq)
+                    .zIndex(20)
+            }
 
             dockedComposerArea
                 .zIndex(state.isSlashMenuVisible ? 200 : 10)
@@ -152,15 +163,20 @@ public struct AIAssistantThreadView: View {
                 || !state.stagedAttachments.isEmpty {
                 isComposerExpanded = true
             }
+        }
+        .task(id: role.id) {
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
             state.refreshLightScreenContext(for: role)
         }
         .onChange(of: store.activeDrawerPodId) { _, newPodId in
             if newPodId == "ai" {
-                state.refreshLightScreenContext(for: role)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(160))
+                    guard store.activeDrawerPodId == "ai" else { return }
+                    state.refreshLightScreenContext(for: role)
+                }
             }
-        }
-        .onChange(of: role.id) { _, _ in
-            state.refreshLightScreenContext(for: role)
         }
         .onChange(of: state.focusRequestCounter) { _, _ in
             expandComposer(focus: true)
@@ -188,7 +204,7 @@ public struct AIAssistantThreadView: View {
                 ScrollViewReader { proxy in
                     ZStack(alignment: .bottomTrailing) {
                         PurahScrollableBody(indicators: .automatic) {
-                            LazyVStack(alignment: .leading, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 ForEach(timelineMessages) { message in
                                     timelineRow(for: message)
                                         .id(message.id)
@@ -208,7 +224,7 @@ public struct AIAssistantThreadView: View {
                             }
                             .padding(.horizontal, 4)
                             .padding(.vertical, 4)
-                            .frame(maxWidth: .infinity, minHeight: max(36, outerGeo.size.height), alignment: .topLeading)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                             .contentShape(Rectangle())
                         }
                         .coordinateSpace(name: "assistantTimelineScroll")
@@ -217,27 +233,73 @@ public struct AIAssistantThreadView: View {
                         }
                         .onPreferenceChange(BottomAnchorMaxYPreferenceKey.self) { bottomMaxY in
                             guard bottomMaxY > 0 && outerGeo.size.height > 0 else { return }
-                            if bottomMaxY > outerGeo.size.height + 28 {
-                                withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                    isScrolledUp = true
+                            lastBottomMaxY = bottomMaxY
+                            lastViewportHeight = outerGeo.size.height
+                            if followsTail {
+                                if bottomMaxY > outerGeo.size.height + 12 {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
-                            } else if bottomMaxY <= outerGeo.size.height + 16 {
-                                withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                    isScrolledUp = false
+                                if isScrolledUp {
+                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                        isScrolledUp = false
+                                    }
+                                }
+                            } else if bottomMaxY > outerGeo.size.height + 28 {
+                                if !isScrolledUp {
+                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                        isScrolledUp = true
+                                    }
+                                }
+                            } else if bottomMaxY <= outerGeo.size.height + 12 {
+                                if isScrolledUp {
+                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                        isScrolledUp = false
+                                    }
                                 }
                                 followsTail = true
                             }
                         }
                         .onChange(of: timelineMessages.count) { _, _ in
                             if followsTail {
-                                withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                DispatchQueue.main.async {
+                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                        proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                    }
                                 }
                             }
                         }
                         .onChange(of: timelineMessages.last?.content) { _, _ in
+                            if followsTail {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: timelineMessages.last?.reasoningContent) { _, _ in
+                            if followsTail {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: timelineMessages.last?.toolSteps.count) { _, _ in
+                            if followsTail {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: state.liveStatusText) { _, _ in
                             if followsTail && state.isStreaming {
                                 proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: isComposerExpanded) { _, _ in
+                            if followsTail {
+                                DispatchQueue.main.async {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                        .onChange(of: store.activeDrawerPodId) { _, newPodId in
+                            if newPodId == "ai" && followsTail {
+                                DispatchQueue.main.async {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
                             }
                         }
                         .onChange(of: state.scrollToMessageNonce) { _, _ in
@@ -248,14 +310,18 @@ public struct AIAssistantThreadView: View {
                             }
                         }
                         .onAppear {
-                            if let targetId = state.scrollToMessageId {
-                                proxy.scrollTo(targetId, anchor: .center)
-                            } else {
-                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            DispatchQueue.main.async {
+                                if let targetId = state.scrollToMessageId {
+                                    proxy.scrollTo(targetId, anchor: .center)
+                                } else {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
                             }
                             if !PurahWorkspaceStore.isTestingEnvironment && scrollMonitor == nil {
                                 scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                                    if isHoveringTimeline && event.scrollingDeltaY > 1.0 {
+                                    let isVerticalUp = abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
+                                        && event.scrollingDeltaY > 1.0
+                                    if isHoveringTimeline && isVerticalUp && lastBottomMaxY > lastViewportHeight + 16 {
                                         followsTail = false
                                         withAnimation(PurahMotionPolicy.surfaceSoft) {
                                             isScrolledUp = true
@@ -293,6 +359,12 @@ public struct AIAssistantThreadView: View {
             ("calendar", "ai.thread.prompt2".localized),
             ("chevron.left.forwardslash.chevron.right", "ai.thread.prompt3".localized)
         ]
+        let availability = state.cachedAvailability ?? AIAssistantAvailability.current(
+            storage: state.storage,
+            secretStore: state.secretStore
+        )
+        let detectedCLIs = state.aiService.availableCLIs
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
 
         return PurahScrollableBody {
             VStack(spacing: isUltraCompact ? 4 : 8) {
@@ -309,18 +381,83 @@ public struct AIAssistantThreadView: View {
                 }
 
                 if !isUltraCompact {
-                    Text("ai.thread.welcomeSubtitle".localized)
-                        .font(tokens.bodyFont(size: 9.5, weight: .regular))
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 12)
+                    if availability.state == .unavailable {
+                        VStack(spacing: 6) {
+                            Text("ai.welcome.setupHint".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                .foregroundColor(tokens.warningAccent)
+                                .multilineTextAlignment(.center)
+
+                            HStack(spacing: 6) {
+                                if let preferredCLI = detectedCLIs.first(where: { $0 != .custom }) {
+                                    Button {
+                                        state.quickEnableCLI(preferredCLI)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "terminal.fill")
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                            Text(String(format: "ai.welcome.useCLI".localized, preferredCLI.displayName))
+                                                .font(tokens.bodyFont(size: 9.5, weight: .bold))
+                                        }
+                                        .foregroundColor(roleColor.contrastingSolidInk)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(roleColor)
+                                        .cornerRadius(controlRadius)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                Button {
+                                    store.openPluginSettings(id: "ai")
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "slider.horizontal.3")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                        Text("ai.welcome.openSettings".localized)
+                                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                    }
+                                    .foregroundColor(ink)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(tokens.controlFill)
+                                    .cornerRadius(controlRadius)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                            .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                                .fill(tokens.warningAccent.opacity(isDark ? 0.12 : 0.08))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                                .stroke(tokens.warningAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                        )
+                        .padding(.horizontal, 8)
+                    } else {
+                        Text(state.selectedProvider == .appleIntelligence
+                             ? "ai.welcome.appleLeanHint".localized
+                             : "ai.thread.welcomeSubtitle".localized)
+                            .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12)
+                    }
 
                     VStack(spacing: 4) {
                         ForEach(Array(suggestions.enumerated()), id: \.offset) { _, item in
                             Button {
                                 suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
-                                state.currentInputText = item.text
-                                expandComposer(focus: true)
+                                followsTail = true
+                                isScrolledUp = false
+                                state.sendPrompt(item.text, role: role, includeHistory: rolePolicy.tier == .assistant)
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: item.icon)
@@ -332,18 +469,18 @@ public struct AIAssistantThreadView: View {
                                         .foregroundColor(ink.opacity(0.84))
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
-                                    Image(systemName: "arrow.up.left")
-                                        .font(.system(size: 7.5, weight: .semibold))
-                                        .foregroundColor(tokens.hudSecondaryInk)
+                                    Image(systemName: "arrow.up.circle.fill")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundColor(roleColor.opacity(0.8))
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4.5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                         .fill(tokens.controlFill)
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                         .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
                                 )
                             }
@@ -550,18 +687,42 @@ public struct AIAssistantThreadView: View {
                     collapsibleToolTraceView(messageId: message.id, steps: toolSteps, isActivelyStreaming: isStreamingThisTurn)
                 }
 
+                let hasReasoning = !(message.reasoningContent?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .isEmpty ?? true)
+
                 if let reasoning = message.reasoningContent,
                    !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     collapsibleReasoningView(messageId: message.id, reasoning: reasoning, isStreamingThisTurn: isStreamingThisTurn && cleanContent.isEmpty)
                 }
 
-                if isStreamingThisTurn && cleanContent.isEmpty {
-                    HStack(spacing: 6) {
-                        AIShimmerSingleLineView(roleColor: roleColor, widthFraction: 0.78)
+                if isStreamingThisTurn && cleanContent.isEmpty && !hasReasoning {
+                    let statusLabel = state.liveRunningToolTitle
+                        ?? state.liveStatusText
+                        ?? "ai.status.thinking".localized
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            StreamingCursorPulseView(accentColor: roleColor)
+                            Text(statusLabel)
+                                .font(tokens.bodyFont(size: 10, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 0)
+                        }
+                        AIShimmerSingleLineView(roleColor: roleColor, widthFraction: 0.72)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        StreamingCursorPulseView(accentColor: roleColor)
                     }
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            .fill(tokens.controlFill.opacity(0.65))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            .stroke(roleColor.opacity(0.22), lineWidth: tokens.geometry.borderWidth)
+                    )
                 } else if !cleanContent.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
                         if message.isError {
@@ -634,17 +795,20 @@ public struct AIAssistantThreadView: View {
                 if !pendingDrafts.isEmpty {
                     VStack(spacing: 4) {
                         ForEach(Array(pendingDrafts.enumerated()), id: \.offset) { index, draft in
+                            let draftKey = AIAssistantPluginState.actionDraftKey(messageId: message.id, index: index)
                             AIActionDraftCard(
+                                stableId: draftKey,
                                 draft: draft,
                                 accentColor: roleColor,
                                 isSaved: state.isActionDraftSaved(
                                     messageId: message.id,
                                     index: index,
                                     totalCount: pendingDrafts.count
-                                )
-                            ) { container in
+                                ),
+                                isRunning: state.runningActionDraftKeys.contains(draftKey)
+                            ) { editedDraft, container in
                                 saveDraft(
-                                    draft,
+                                    editedDraft,
                                     container: container,
                                     messageID: message.id,
                                     draftIndex: index,
@@ -723,6 +887,23 @@ public struct AIAssistantThreadView: View {
                     .font(tokens.monoFont(size: 9.5, weight: .medium))
                     .foregroundColor(tokens.hudSecondaryInk)
                     .fixedSize()
+
+                Button {
+                    state.currentInputText = String(format: "ai.subagent.followUpPrefix".localized, payload.title)
+                    expandComposer(focus: true)
+                } label: {
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("ai.subagent.followUpHelp".localized)
+                .accessibilityLabel("ai.subagent.followUpHelp".localized)
 
                 Button {
                     copyMessageText(copyPayload)
@@ -905,6 +1086,23 @@ public struct AIAssistantThreadView: View {
             .help("ai.action.saveToNotes".localized)
             .accessibilityLabel("ai.action.saveToNotes".localized)
 
+            Button {
+                state.retryAssistantMessage(message)
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(message.isError ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(message.isError ? tokens.dangerAccent.opacity(0.14) : tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(state.isStreaming)
+            .help("ai.action.retry".localized)
+            .accessibilityLabel("ai.action.retry".localized)
+
             if let model = message.resolvedModel?.trimmingCharacters(in: .whitespacesAndNewlines),
                !model.isEmpty {
                 Text(model)
@@ -963,14 +1161,26 @@ public struct AIAssistantThreadView: View {
             .accessibilityLabel("ai.thought.process".localized)
 
             if isExpanded {
-                PurahScrollableBody(indicators: .automatic) {
-                    Text(reasoning)
-                        .font(tokens.monoFont(size: 9.5, weight: .regular))
-                        .foregroundColor(ink.opacity(0.72))
-                        .lineSpacing(2)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(6)
+                ScrollViewReader { reasoningProxy in
+                    PurahScrollableBody(indicators: .automatic) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(reasoning)
+                                .font(tokens.monoFont(size: 9.5, weight: .regular))
+                                .foregroundColor(ink.opacity(0.72))
+                                .lineSpacing(2)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(6)
+                            Color.clear
+                                .frame(height: 1)
+                                .id("reasoningTail")
+                        }
+                    }
+                    .onChange(of: reasoning) { _, _ in
+                        if isStreamingThisTurn {
+                            reasoningProxy.scrollTo("reasoningTail", anchor: .bottom)
+                        }
+                    }
                 }
                 .frame(maxHeight: 96)
                 .background(tokens.recessedWellFill)
@@ -1157,6 +1367,25 @@ public struct AIAssistantThreadView: View {
         )
 
         return VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
+            if let oldEngine = state.midStreamSwitchedFromProviderName, state.isStreaming {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.warningAccent)
+                    Text(String(format: "ai.thread.midStreamSwitchHint".localized, oldEngine))
+                        .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                        .foregroundColor(ink.opacity(0.84))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                }
+                .padding(.horizontal, 6.5)
+                .frame(height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.warningAccent.opacity(isDark ? 0.14 : 0.10))
+                )
+            }
+
             if state.subagentManager.hasActiveJobs {
                 subagentActivityStripView(radius: controlRadius)
             }
@@ -1406,7 +1635,9 @@ public struct AIAssistantThreadView: View {
                         state.checkSlashTrigger(in: newText, cursorLocation: cursor, editing: .composer)
                     },
                     onEscape: {
-                        if state.isSlashMenuVisible {
+                        if state.isStreaming {
+                            state.stopStreaming()
+                        } else if state.isSlashMenuVisible {
                             withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
                                 state.dismissSlashMenu()
                             }
@@ -1418,9 +1649,12 @@ public struct AIAssistantThreadView: View {
                         isComposerFocused = focused
                     },
                     onPasteAttachments: { state.ingestPasteboardAttachments() },
+                    onMeasuredHeightChange: { newHeight in
+                        measuredComposerHeight = newHeight
+                    },
                     onSubmit: submitComposerTurn
                 )
-                .frame(height: isUltraCompact ? 28 : 38)
+                .frame(height: isUltraCompact ? 28 : min(max(measuredComposerHeight, 36), 108))
                 .padding(.horizontal, 4)
                 .padding(.vertical, 3)
 
@@ -1726,7 +1960,7 @@ public struct AIAssistantThreadView: View {
 
                 Button {
                     withAnimation(PurahMotionPolicy.microLight) {
-                        state.clearQueuedPrompts()
+                        state.removeQueuedPrompt(id: first.id)
                     }
                 } label: {
                     Image(systemName: "xmark")
@@ -1932,6 +2166,24 @@ public struct AIAssistantThreadView: View {
                 }
             }
             .frame(height: 20)
+
+            // Live Workspace Context Strip (quick per-turn Pod toggles + Apple Intelligence lean notice)
+            if rolePolicy.attachesWorkspaceContext && !isUltraCompact {
+                liveWorkspaceContextStrip(controlRadius: controlRadius)
+            }
+
+            if state.selectedProvider == .appleIntelligence && !state.stagedAttachments.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 8))
+                        .foregroundColor(tokens.warningAccent)
+                    Text("ai.welcome.appleLeanAttachmentHint".localized)
+                        .font(tokens.bodyFont(size: 8, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 5)
+            }
 
             if let errorMessage = state.screenCaptureErrorMessage, !errorMessage.isEmpty {
                 HStack(spacing: 5) {
@@ -2226,29 +2478,66 @@ public struct AIAssistantThreadView: View {
     private func toolPermissionBanner(req: PendingToolPermissionRequest) -> some View {
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accent = req.isDestructive ? tokens.dangerAccent : tokens.warningAccent
+        let alwaysScope: String? = {
+            if let desc = req.suggestionsDescription, !desc.isEmpty {
+                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: desc)
+            }
+            if let key = req.sessionApprovalKey, !key.isEmpty {
+                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: key)
+            }
+            return nil
+        }()
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-                Image(systemName: "lock.shield.fill")
+                Image(systemName: req.isDestructive ? "exclamationmark.shield.fill" : "lock.shield.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(tokens.warningAccent)
+                    .foregroundColor(accent)
                 Text(req.toolName)
                     .font(tokens.displayFont(size: 9.5, weight: .bold))
                     .tracking(tokens.titleTracking)
                     .foregroundColor(ink)
                     .lineLimit(1)
+                if let source = req.sourceLabel, !source.isEmpty {
+                    Text(source)
+                        .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(roleColor.opacity(0.16))
+                        .foregroundColor(roleColor)
+                        .cornerRadius(controlRadius)
+                        .lineLimit(1)
+                }
                 Spacer()
-                Text("ai.permission.agentBadge".localized)
+                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    let remaining = max(0, Int(ceil(req.expiresAt.timeIntervalSince(timeline.date))))
+                    Text("\(remaining)s")
+                        .font(tokens.monoFont(size: 7.5, weight: .bold))
+                        .foregroundColor(remaining <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                Text(req.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
                     .font(tokens.monoFont(size: 7.5, weight: .bold))
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(tokens.warningAccent.opacity(0.18))
-                    .foregroundColor(tokens.warningAccent)
+                    .background(accent.opacity(0.18))
+                    .foregroundColor(accent)
                     .cornerRadius(controlRadius)
+            }
+
+            if let reason = req.context, !reason.isEmpty {
+                Text(reason)
+                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                    .foregroundColor(accent)
+                    .lineLimit(1)
             }
 
             Text(req.commandPreview)
                 .font(tokens.monoFont(size: 8.5, weight: .regular))
-                .foregroundColor(ink.opacity(0.82))
+                .foregroundColor(ink.opacity(0.86))
                 .lineLimit(2)
 
             HStack(spacing: 5) {
@@ -2265,7 +2554,7 @@ public struct AIAssistantThreadView: View {
                 }
                 .buttonStyle(.plain)
 
-                if let scope = req.suggestionsDescription {
+                if let scope = alwaysScope, !scope.isEmpty {
                     Button {
                         state.resolveToolPermission(.alwaysAllow)
                     } label: {
@@ -2297,14 +2586,14 @@ public struct AIAssistantThreadView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(6)
+        .padding(7)
         .background(
             RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.14))
+                .fill(accent.opacity(isDark ? 0.18 : 0.12))
         )
         .overlay(
             RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .stroke(tokens.warningAccent.opacity(0.55), lineWidth: 1.0)
+                .stroke(accent.opacity(0.55), lineWidth: 1.0)
         )
     }
 
@@ -2335,8 +2624,6 @@ public struct AIAssistantThreadView: View {
         }
         let chosenRole = role
         let chosenPolicy = rolePolicy
-        state.currentInputText = ""
-        state.stagedDropText = nil
         followsTail = true
         isScrolledUp = false
         if state.selectedRoleId != AIQuickActionType.ask.id,
@@ -2344,6 +2631,12 @@ public struct AIAssistantThreadView: View {
             state.selectedRoleId = AIQuickActionType.ask.id
         }
         state.sendPrompt(text, role: chosenRole, includeHistory: chosenPolicy.tier == .assistant)
+        // Only clear and collapse the composer when the send wasn't intercepted by a permission banner.
+        if state.pendingPermissionRequest == nil {
+            state.currentInputText = ""
+            state.stagedDropText = nil
+            collapseComposer()
+        }
     }
 
     private func copyMessageText(_ text: String) {
@@ -2404,12 +2697,72 @@ public struct AIAssistantThreadView: View {
                 )
             case .note:
                 guard let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
-                    return "The Notes plugin is not available."
+                    return "ai.draft.error.notesUnavailable".localized
                 }
                 _ = notesPlugin.state.createNote(
                     title: draft.title,
                     content: draft.notes ?? ""
                 )
+            case .clipboard:
+                let payload = (draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? draft.notes!
+                    : draft.title
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(payload, forType: .string)
+                successToast = "ai.toast.copied".localized
+            case .shell:
+                let cmd = (draft.command ?? draft.notes ?? draft.title).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cmd.isEmpty else {
+                    return "ai.draft.error.pluginActionFailed".localized
+                }
+                let draftKey = AIAssistantPluginState.actionDraftKey(messageId: messageID, index: draftIndex)
+                guard !state.runningActionDraftKeys.contains(draftKey) else {
+                    return nil
+                }
+                state.runningActionDraftKeys.insert(draftKey)
+                let capturedState = state
+                let capturedDraft = draft
+                Task { @MainActor in
+                    defer { capturedState.runningActionDraftKeys.remove(draftKey) }
+                    let evaluation = AIDestructiveActionPolicy.requiresApproval(
+                        toolName: "bash",
+                        command: cmd,
+                        mode: capturedState.executionPermissionMode
+                    )
+                    if let eval = evaluation {
+                        let decision = await AIPermissionBridge.shared.requestInProcessApproval(
+                            toolName: "shell_draft",
+                            commandPreview: cmd,
+                            context: eval.reason,
+                            isDestructive: eval.isDestructive,
+                            sessionApprovalKey: eval.approvalKey,
+                            sourceLabel: capturedDraft.title
+                        )
+                        if decision == .deny {
+                            showToast("ai.permission.denied".localized, icon: "xmark.shield")
+                            return
+                        }
+                        if decision == .alwaysAllow {
+                            AIPermissionBridge.shared.approveForSession(eval.approvalKey)
+                        }
+                    }
+                    let outcome = await AIToolOrchestrator.executeShellDraft(command: cmd)
+                    let summary = outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if outcome.succeeded {
+                        showToast(
+                            summary.isEmpty ? "ai.draft.done".localized : String(summary.prefix(80)),
+                            icon: "terminal"
+                        )
+                        capturedState.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
+                    } else {
+                        showToast(
+                            summary.isEmpty ? "ai.draft.error.pluginActionFailed".localized : String(summary.prefix(80)),
+                            icon: "exclamationmark.triangle.fill"
+                        )
+                    }
+                }
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                return nil
             case .pluginAction:
                 guard let podId = draft.podId, let actionId = draft.actionId else {
                     return AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription
@@ -2421,7 +2774,7 @@ public struct AIAssistantThreadView: View {
                     store: store
                 )
                 guard result.succeeded else {
-                    return result.message.isEmpty ? "Plugin action failed." : result.message
+                    return result.message.isEmpty ? "ai.draft.error.pluginActionFailed".localized : result.message
                 }
                 successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
             }
@@ -2433,6 +2786,98 @@ public struct AIAssistantThreadView: View {
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
         showToast(successToast, icon: "checkmark.circle.fill")
         return nil
+    }
+
+    @ViewBuilder
+    private func liveWorkspaceContextStrip(controlRadius: CGFloat) -> some View {
+        let sources: [AIContextSnapshot.Source] = [.calendar, .reminders, .notes, .clipboard]
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 3.5) {
+                ForEach(sources) { source in
+                    let isOn = state.contextPreferences.isEnabled(source)
+                    let label = source.displayName
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            var prefs = state.contextPreferences
+                            prefs.setEnabled(!isOn, for: source)
+                            state.contextPreferences = prefs
+                        }
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: source.systemIcon)
+                                .font(.system(size: 7.5, weight: .semibold))
+                            Text(label)
+                                .font(tokens.bodyFont(size: 8, weight: isOn ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(isOn ? roleColor : tokens.hudSecondaryInk.opacity(0.75))
+                        .padding(.horizontal, 5.5)
+                        .frame(height: 17)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(isOn ? roleColor.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill.opacity(0.65))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(isOn ? roleColor.opacity(0.42) : tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(label)
+                    .accessibilityLabel(label)
+                }
+            }
+        }
+        .frame(height: 18)
+    }
+
+    @ViewBuilder
+    private func completedSubagentNoticeBanner(notice: CompletedSubagentNotice) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accent = notice.isFailed ? tokens.dangerAccent : tokens.successAccent
+        HStack(spacing: 5) {
+            Image(systemName: notice.isFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(accent)
+            Text(String(format: "ai.subagent.completedInOtherSession".localized, notice.title))
+                .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                .foregroundColor(ink.opacity(0.88))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button {
+                state.switchSession(to: notice.sessionId)
+                state.completedSubagentNotice = nil
+            } label: {
+                Text("ai.subagent.viewResult".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                    .foregroundColor(accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(accent.opacity(0.16)))
+            }
+            .buttonStyle(.plain)
+            Button {
+                state.completedSubagentNotice = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .buttonStyle(.plain)
+            .help("ai.action.clear".localized)
+            .accessibilityLabel("ai.action.clear".localized)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(accent.opacity(isDark ? 0.14 : 0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(accent.opacity(0.35), lineWidth: tokens.geometry.borderWidth)
+        )
     }
 }
 

@@ -10,6 +10,10 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         case task
         case note
         case pluginAction = "plugin_action"
+        /// Put text on the clipboard (or hand it to the Clipboard pod).
+        case clipboard
+        /// Run a shell command, once the person confirms it.
+        case shell
     }
 
     public let id: UUID
@@ -30,6 +34,9 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
     public var actionId: String?
     /// Key-value parameters forwarded to `PurahPluginAIBridge.executeAction(...)`.
     public var parameters: [String: String]
+    /// The command a `.shell` draft proposes to run. Optional and decoded
+    /// tolerantly so drafts written before shell support still load.
+    public var command: String? = nil
 
     public init(
         id: UUID = UUID(),
@@ -42,7 +49,8 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         container: String? = nil,
         podId: String? = nil,
         actionId: String? = nil,
-        parameters: [String: String] = [:]
+        parameters: [String: String] = [:],
+        command: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -55,10 +63,11 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         self.podId = podId
         self.actionId = actionId
         self.parameters = parameters
+        self.command = command
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, title, start, end, allDay, notes, container, podId, actionId, parameters
+        case id, kind, title, start, end, allDay, notes, container, podId, actionId, parameters, command
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,6 +83,7 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         self.podId = try container.decodeIfPresent(String.self, forKey: .podId)
         self.actionId = try container.decodeIfPresent(String.self, forKey: .actionId)
         self.parameters = try container.decodeIfPresent([String: String].self, forKey: .parameters) ?? [:]
+        self.command = try container.decodeIfPresent(String.self, forKey: .command)
     }
 
     /// What Save actually writes, so an event with no end still has one.
@@ -124,6 +134,8 @@ public enum AIActionDraftParser {
         case eventWithoutStart
         case badDate(String)
         case missingPluginActionTarget
+        case unknownKind(String)
+        case missingContent(String)
 
         public var errorDescription: String? {
             switch self {
@@ -137,6 +149,12 @@ public enum AIActionDraftParser {
                 return "The draft's date could not be read: \(raw)"
             case .missingPluginActionTarget:
                 return "The plugin action draft is missing podId or actionId."
+            case .unknownKind(let raw):
+                return raw.isEmpty
+                    ? "The draft does not say what kind of action it is."
+                    : "The draft's action kind is not supported: \(raw)"
+            case .missingContent(let field):
+                return "The draft is missing its \(field)."
             }
         }
     }
@@ -175,6 +193,14 @@ public enum AIActionDraftParser {
         ```purah-action
         {"kind":"note","title":"…","notes":"markdown body"}
         ```
+        or, to put text on the clipboard:
+        ```purah-action
+        {"kind":"clipboard","title":"short label","text":"the text to copy"}
+        ```
+        or, to run a shell command:
+        ```purah-action
+        {"kind":"shell","title":"short confirmation title","command":"the command to run","notes":"why, or null"}
+        ```
         or, to invoke any installed plugin action:
         ```purah-action
         {"kind":"plugin_action","podId":"…","actionId":"…","title":"short confirmation title","parameters":{"key":"value"}}
@@ -183,7 +209,7 @@ public enum AIActionDraftParser {
         Rules:
         1. Answer normally in prose first; each block is a proposal the person confirms, not the answer itself.
         2. Resolve relative dates ("明天", "周五下午三点", "next Tuesday") against the current date above.
-        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, and "plugin_action" for any installed plugin capability below.
+        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, "clipboard" when they want text copied to the clipboard, "shell" when they explicitly ask for a command to be run, and "plugin_action" for any installed plugin capability below.
         4. When the person asks for multiple things at once (e.g. an event, a reminder, and a plugin action), emit one action per item so each gets its own approval card.
         5. Never invent a calendar, list, podId, or actionId; use null when the person does not name a calendar or list.
         6. Omit the block entirely when the person is not asking for an action.
@@ -221,6 +247,14 @@ public enum AIActionDraftParser {
         ```purah-action
         {"kind":"note","title":"…","notes":"markdown body"}
         ```
+        or, to put text on the clipboard:
+        ```purah-action
+        {"kind":"clipboard","title":"short label","text":"the text to copy"}
+        ```
+        or, to run a shell command:
+        ```purah-action
+        {"kind":"shell","title":"short confirmation title","command":"the command to run","notes":"why, or null"}
+        ```
         or, to invoke any installed plugin action:
         ```purah-action
         {"kind":"plugin_action","podId":"…","actionId":"…","title":"short confirmation title","parameters":{"key":"value"}}
@@ -229,7 +263,7 @@ public enum AIActionDraftParser {
         Rules:
         1. Answer normally in prose first; each block is a proposal the person confirms, not the answer itself.
         2. Resolve relative dates ("明天", "周五下午三点", "next Tuesday") against the current date and time provided in the latest turn context.
-        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, and "plugin_action" for any installed plugin capability below.
+        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, "clipboard" when they want text copied to the clipboard, "shell" when they explicitly ask for a command to be run, and "plugin_action" for any installed plugin capability below.
         4. When the person asks for multiple things at once (e.g. an event, a reminder, and a plugin action), emit one action per item so each gets its own approval card.
         5. Never invent a calendar, list, podId, or actionId; use null when the person does not name a calendar or list.
         6. Omit the block entirely when the person is not asking for an action.
@@ -378,14 +412,20 @@ public enum AIActionDraftParser {
         timeZone: TimeZone
     ) throws -> AIActionDraft {
         let rawKind = (envelope["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let kind: AIActionDraft.Kind = {
-            switch rawKind {
-            case "task": return .task
-            case "note": return .note
-            case "plugin_action", "pluginaction", "plugin": return .pluginAction
-            default: return .event
-            }
-        }()
+        let kind: AIActionDraft.Kind
+        switch rawKind {
+        case "event": kind = .event
+        case "task": kind = .task
+        case "note": kind = .note
+        case "plugin_action", "pluginaction", "plugin": kind = .pluginAction
+        case "clipboard": kind = .clipboard
+        case "shell": kind = .shell
+        default:
+            // An unknown kind used to be graded as an event, which turned a
+            // typo (or a kind this build does not know yet) into a calendar
+            // entry nobody asked for. Refuse it instead.
+            throw Failure.unknownKind(rawKind ?? "")
+        }
 
         if kind == .pluginAction {
             let podId = (envelope["podId"] as? String)?
@@ -412,7 +452,43 @@ public enum AIActionDraftParser {
             )
         }
 
-        let title = (envelope["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let explicitTitle = (envelope["title"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        // Clipboard drafts carry their payload in `text` (or `notes`); the
+        // title is optional and derived from the payload when absent.
+        if kind == .clipboard {
+            let rawText = (envelope["text"] as? String) ?? (envelope["notes"] as? String) ?? ""
+            let content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty else { throw Failure.missingContent("text") }
+            let resolvedTitle = explicitTitle.isEmpty
+                ? Self.derivedTitle(from: content, fallback: "Clipboard")
+                : explicitTitle
+            return AIActionDraft(
+                kind: .clipboard,
+                title: resolvedTitle,
+                notes: rawText
+            )
+        }
+
+        // Shell drafts read `command`; the title is optional and derived from
+        // the first line of the command when absent.
+        if kind == .shell {
+            let rawCommand = (envelope["command"] as? String) ?? ""
+            let command = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !command.isEmpty else { throw Failure.missingContent("command") }
+            let resolvedTitle = explicitTitle.isEmpty
+                ? Self.derivedTitle(from: command, fallback: "Run command")
+                : explicitTitle
+            return AIActionDraft(
+                kind: .shell,
+                title: resolvedTitle,
+                notes: (envelope["notes"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                command: command
+            )
+        }
+
+        let title = explicitTitle
         guard !title.isEmpty else { throw Failure.missingTitle }
 
         // Tasks read the date from `start` too, so one field name covers both.
@@ -432,6 +508,17 @@ public enum AIActionDraftParser {
             notes: (envelope["notes"] as? String).flatMap { $0.isEmpty ? nil : $0 },
             container: (envelope["container"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         )
+    }
+
+    /// A short one-line label taken from the draft's own content, used when the
+    /// model omitted `title`.
+    private static func derivedTitle(from text: String, fallback: String) -> String {
+        let firstLine = text
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? ""
+        guard !firstLine.isEmpty else { return fallback }
+        return firstLine.count > 40 ? String(firstLine.prefix(39)) + "…" : firstLine
     }
 
     private static func stringifyParameters(_ raw: Any?) -> [String: String] {
@@ -477,6 +564,23 @@ public enum AIActionDraftParser {
 
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let value = iso.date(from: trimmed) { return value }
+
+        // Models drop the offset often enough ("2026-10-31T15:00:00",
+        // "2026-10-31 15:00"). Both mean wall-clock time in the person's zone,
+        // which is what they asked for when they said "tomorrow at 3".
+        let localFormats = [
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm"
+        ]
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.timeZone = timeZone
+        for format in localFormats {
+            local.dateFormat = format
+            if let value = local.date(from: trimmed) { return value }
+        }
 
         // Date-only ("2026-10-31") means midnight in the person's zone.
         let dayOnly = DateFormatter()

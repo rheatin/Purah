@@ -113,6 +113,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
     public let maxTokens: Int?
     public let profileId: String?
     public let profileName: String?
+    public let executionPermissionMode: AIExecutionPermissionMode
 
     public init(
         provider: AIProviderKind,
@@ -126,7 +127,8 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         model: String? = nil,
         maxTokens: Int? = nil,
         profileId: String? = nil,
-        profileName: String? = nil
+        profileName: String? = nil,
+        executionPermissionMode: AIExecutionPermissionMode = .smartAuto
     ) {
         self.provider = provider
         self.cli = cli
@@ -140,6 +142,7 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         self.maxTokens = maxTokens
         self.profileId = profileId
         self.profileName = profileName
+        self.executionPermissionMode = executionPermissionMode
     }
 
     /// Single provider-to-(apiKey, endpoint, model, maxTokens) routing table shared by
@@ -163,7 +166,8 @@ public struct AISettingsSnapshot: Sendable, Equatable {
         cliModel: String? = nil,
         maxTokens: Int? = nil,
         profileId: String? = nil,
-        profileName: String? = nil
+        profileName: String? = nil,
+        executionPermissionMode: AIExecutionPermissionMode = .smartAuto
     ) -> AISettingsSnapshot {
         let apiKey: String? = {
             switch provider {
@@ -224,7 +228,8 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             model: model,
             maxTokens: resolvedMaxTokens,
             profileId: resolvedProfileId,
-            profileName: resolvedProfileName
+            profileName: resolvedProfileName,
+            executionPermissionMode: executionPermissionMode
         )
     }
 
@@ -237,6 +242,9 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             ?? .appleIntelligence
         let cli = AICLIExecutable.resolved(fromStored: storage.string(forKey: "selectedCLI"))
         let harness = CLIHarnessStore.harness(for: cli, in: storage)
+        let executionPermissionMode = AIExecutionPermissionMode(
+            rawValue: storage.string(forKey: "executionPermissionMode") ?? ""
+        ) ?? .smartAuto
 
         if let profiles = AIHTTPProviderProfileStore.storedProfilesIfPresent(in: storage) {
             if provider == .httpOpenAI,
@@ -257,7 +265,8 @@ public struct AISettingsSnapshot: Sendable, Equatable {
                     openAIModel: active.model,
                     maxTokens: active.maxTokens,
                     profileId: active.id,
-                    profileName: active.name
+                    profileName: active.name,
+                    executionPermissionMode: executionPermissionMode
                 )
             }
             if provider == .httpAnthropic,
@@ -278,7 +287,8 @@ public struct AISettingsSnapshot: Sendable, Equatable {
                     anthropicModel: active.model,
                     maxTokens: active.maxTokens,
                     profileId: active.id,
-                    profileName: active.name
+                    profileName: active.name,
+                    executionPermissionMode: executionPermissionMode
                 )
             }
         }
@@ -298,7 +308,8 @@ public struct AISettingsSnapshot: Sendable, Equatable {
             openAIModel: storage.string(forKey: "openAIModel"),
             anthropicModel: storage.string(forKey: "anthropicModel"),
             ollamaModel: storage.string(forKey: "ollamaModel"),
-            cliModel: storage.string(forKey: "cliModel")
+            cliModel: storage.string(forKey: "cliModel"),
+            executionPermissionMode: executionPermissionMode
         )
     }
 }
@@ -313,6 +324,7 @@ public struct AIExecutionRequest: Sendable {
     public let mcpConfigPath: String?
     public let resumeCLISessionId: String?
     public let toolSession: AIToolExecutionSession?
+    public let workingDirectory: String?
 
     public init(
         messages: [AIChatMessage],
@@ -322,7 +334,8 @@ public struct AIExecutionRequest: Sendable {
         skillDirectories: [String] = [],
         mcpConfigPath: String? = nil,
         resumeCLISessionId: String? = nil,
-        toolSession: AIToolExecutionSession? = nil
+        toolSession: AIToolExecutionSession? = nil,
+        workingDirectory: String? = nil
     ) {
         self.messages = messages
         self.settings = settings
@@ -332,5 +345,6 @@ public struct AIExecutionRequest: Sendable {
         self.mcpConfigPath = mcpConfigPath
         self.resumeCLISessionId = resumeCLISessionId
         self.toolSession = toolSession
+        self.workingDirectory = workingDirectory
     }
 }

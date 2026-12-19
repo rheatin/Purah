@@ -14,11 +14,13 @@ import PurahCore
 /// text on every render so it survives reopening the drawer without being
 /// stored twice.
 struct AIActionDraftCard: View {
+    let stableId: String
     let draft: AIActionDraft
     let accentColor: Color
     let isSaved: Bool
+    var isRunning: Bool = false
     /// `nil` means the write succeeded; otherwise the message to show.
-    let onSave: (String?) -> String?
+    let onSave: (AIActionDraft, String?) -> String?
 
     /// Writable destinations, default first. Read once when the card appears:
     /// EventKit is not meant to be asked on every body evaluation.
@@ -26,6 +28,9 @@ struct AIActionDraftCard: View {
     @State private var containers: [String] = []
     @State private var chosen: String?
     @State private var errorText: String?
+    @State private var isEditingInline: Bool = false
+    @State private var editedTitle: String = ""
+    @State private var editedCommand: String = ""
 
     private var isDark: Bool { colorScheme == .dark }
     private var ink: Color { tokens.hudPrimaryInk }
@@ -36,6 +41,18 @@ struct AIActionDraftCard: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
+    private var effectiveDraft: AIActionDraft {
+        var copy = draft
+        let trimmedTitle = editedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty {
+            copy.title = trimmedTitle
+        }
+        let trimmedCmd = editedCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.kind == .shell && !trimmedCmd.isEmpty {
+            copy.command = trimmedCmd
+        }
+        return copy
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -43,27 +60,68 @@ struct AIActionDraftCard: View {
                 Image(systemName: iconName)
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(accentColor)
-                Text(draft.title)
-                    .font(tokens.displayFont(size: 10, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(ink.opacity(0.92))
-                    .lineLimit(1)
+                if isEditingInline && !isSaved {
+                    TextField(draft.title, text: $editedTitle)
+                        .textFieldStyle(.plain)
+                        .font(tokens.displayFont(size: 10, weight: .bold))
+                        .foregroundColor(ink)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(tokens.controlFill)
+                        .cornerRadius(3)
+                } else {
+                    Text(effectiveDraft.title)
+                        .font(tokens.displayFont(size: 10, weight: .bold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(ink.opacity(0.92))
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 4)
+                if !isSaved {
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            if !isEditingInline {
+                                editedTitle = effectiveDraft.title
+                                editedCommand = effectiveDraft.command ?? effectiveDraft.notes ?? ""
+                            }
+                            isEditingInline.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isEditingInline ? "checkmark" : "pencil")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundColor(ink.opacity(0.55))
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.draft.edit".localized)
+                    .accessibilityLabel("ai.draft.edit".localized)
+                }
                 trailingControl
             }
 
-            HStack(spacing: 4) {
-                Text(timeText)
+            if isEditingInline && !isSaved && draft.kind == .shell {
+                TextField(draft.command ?? draft.notes ?? "", text: $editedCommand)
+                    .textFieldStyle(.plain)
                     .font(.system(size: 8.5, design: .monospaced))
-                    .foregroundColor(ink.opacity(0.60))
-                    .lineLimit(1)
-                if !isSaved {
-                    destinationControl
-                } else if let target {
-                    Text(target)
+                    .foregroundColor(ink)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(tokens.controlFill)
+                    .cornerRadius(3)
+            } else {
+                HStack(spacing: 4) {
+                    Text(timeText)
                         .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(ink.opacity(0.45))
+                        .foregroundColor(ink.opacity(0.60))
                         .lineLimit(1)
+                    if !isSaved {
+                        destinationControl
+                    } else if let target {
+                        Text(target)
+                            .font(.system(size: 8.5, design: .monospaced))
+                            .foregroundColor(ink.opacity(0.45))
+                            .lineLimit(1)
+                    }
                 }
             }
 
@@ -85,13 +143,15 @@ struct AIActionDraftCard: View {
                     .stroke(accentColor.opacity(isSaved ? 0.20 : 0.38), lineWidth: 1)
             }
         }
-        .task(id: draft.id) {
+        .task(id: "\(stableId)-\(draft.kind.rawValue)") {
+            editedTitle = draft.title
+            editedCommand = draft.command ?? draft.notes ?? ""
             switch draft.kind {
             case .event:
                 containers = SystemCalendarSyncService.shared.writableContainerTitles()
             case .task:
                 containers = SystemRemindersSyncService.shared.writableContainerTitles()
-            case .note, .pluginAction:
+            case .note, .pluginAction, .clipboard, .shell:
                 containers = []
             }
         }
@@ -102,6 +162,8 @@ struct AIActionDraftCard: View {
         case .event: return "calendar"
         case .task: return "checklist"
         case .note: return "note.text"
+        case .clipboard: return "doc.on.clipboard"
+        case .shell: return "terminal"
         case .pluginAction:
             if let podId = draft.podId,
                let icon = PluginRegistry.shared.manifest(for: podId)?.systemIcon,
@@ -118,16 +180,17 @@ struct AIActionDraftCard: View {
             HStack(spacing: 3) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 9))
-                Text((draft.kind == .pluginAction ? "ai.draft.done" : "ai.draft.saved").localized)
+                Text(savedLabelKey.localized)
                     .font(tokens.displayFont(size: 9, weight: .semibold))
                     .tracking(tokens.titleTracking)
             }
             .foregroundColor(tokens.successAccent)
         } else {
             Button {
-                errorText = onSave(target)
+                isEditingInline = false
+                errorText = onSave(effectiveDraft, target)
             } label: {
-                Text((draft.kind == .pluginAction ? "ai.draft.run" : "ai.draft.save").localized)
+                Text(actionLabelKey.localized)
                     .font(tokens.bodyFont(size: 9, weight: .bold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
@@ -137,6 +200,24 @@ struct AIActionDraftCard: View {
                     .foregroundColor(accentColor)
             }
             .buttonStyle(.plain)
+            .disabled(isRunning)
+            .opacity(isRunning ? 0.5 : 1.0)
+        }
+    }
+
+    private var actionLabelKey: String {
+        switch draft.kind {
+        case .pluginAction, .shell: return "ai.draft.run"
+        case .clipboard: return "ai.action.copy"
+        case .event, .task, .note: return "ai.draft.save"
+        }
+    }
+
+    private var savedLabelKey: String {
+        switch draft.kind {
+        case .pluginAction, .shell: return "ai.draft.done"
+        case .clipboard: return "ai.toast.copied"
+        case .event, .task, .note: return "ai.draft.saved"
         }
     }
 
@@ -190,6 +271,12 @@ struct AIActionDraftCard: View {
         case .note:
             let body = draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
+        case .clipboard:
+            let body = (effectiveDraft.notes ?? effectiveDraft.title).trimmingCharacters(in: .whitespacesAndNewlines)
+            return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
+        case .shell:
+            let cmd = (effectiveDraft.command ?? effectiveDraft.notes ?? effectiveDraft.title).trimmingCharacters(in: .whitespacesAndNewlines)
+            return cmd.isEmpty ? "ai.draft.emptyNote".localized : String(cmd.prefix(64))
         case .pluginAction:
             let podId = draft.podId ?? ""
             let podName = PluginRegistry.shared.manifest(for: podId)?.displayName ?? podId

@@ -18,6 +18,20 @@ public enum AppleIntelligenceStatus: Equatable, Sendable {
     }
 }
 
+/// Structured reason Apple Intelligence cannot answer right now.
+///
+/// `AppleIntelligenceStatus` carries an English sentence for logs and older
+/// callers; this enum is what UI should branch on — it can be localized, and a
+/// "Open System Settings" button can key off `.notEnabled` instead of
+/// searching the message for the words "System Settings".
+public enum AppleIntelligenceUnavailabilityKind: Equatable, Sendable {
+    case notEnabled
+    case modelNotReady
+    case notEligible
+    case requiresNewerOS
+    case other
+}
+
 // MARK: - AI Assistant Error
 public enum AIAssistantError: LocalizedError, Sendable {
     case invalidEndpoint
@@ -85,32 +99,50 @@ public final class AIAssistantService {
     }
 
     // MARK: - Apple Intelligence Availability
-    public func checkAppleIntelligenceStatus() -> AppleIntelligenceStatus {
+    /// Structured form of `checkAppleIntelligenceStatus()`: `nil` when the
+    /// on-device model can answer, otherwise the reason it cannot.
+    public func appleIntelligenceUnavailabilityKind() -> AppleIntelligenceUnavailabilityKind? {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             switch SystemLanguageModel.default.availability {
             case .available:
-                return .available
+                return nil
             case .unavailable(let reason):
                 switch reason {
                 case .appleIntelligenceNotEnabled:
-                    return .unavailable(reason: "Apple Intelligence is not enabled in macOS System Settings.")
+                    return .notEnabled
                 case .modelNotReady:
-                    return .unavailable(reason: "On-device model weights are still downloading or preparing.")
+                    return .modelNotReady
                 case .deviceNotEligible:
-                    return .unavailable(reason: "This Mac hardware or region is not eligible for Apple Intelligence.")
+                    return .notEligible
                 @unknown default:
-                    return .unavailable(reason: "Apple Intelligence is currently unavailable on this Mac.")
+                    return .other
                 }
             @unknown default:
-                return .unavailable(reason: "Apple Intelligence is currently unavailable on this Mac.")
+                return .other
             }
         } else {
-            return .unavailable(reason: "Apple Intelligence requires macOS 26+ with Apple Intelligence enabled.")
+            return .requiresNewerOS
         }
         #else
-        return .unavailable(reason: "Apple Intelligence requires macOS 26+ with Apple Intelligence enabled.")
+        return .requiresNewerOS
         #endif
+    }
+
+    public func checkAppleIntelligenceStatus() -> AppleIntelligenceStatus {
+        guard let kind = appleIntelligenceUnavailabilityKind() else { return .available }
+        switch kind {
+        case .notEnabled:
+            return .unavailable(reason: "Apple Intelligence is not enabled in macOS System Settings.")
+        case .modelNotReady:
+            return .unavailable(reason: "On-device model weights are still downloading or preparing.")
+        case .notEligible:
+            return .unavailable(reason: "This Mac hardware or region is not eligible for Apple Intelligence.")
+        case .requiresNewerOS:
+            return .unavailable(reason: "Apple Intelligence requires macOS 26+ with Apple Intelligence enabled.")
+        case .other:
+            return .unavailable(reason: "Apple Intelligence is currently unavailable on this Mac.")
+        }
     }
 
     // MARK: - Language Detection Badge
@@ -231,27 +263,178 @@ public final class AIAssistantService {
         }
     }
 
-    // MARK: - CLI Detection
+    // MARK: - CLI Detection & Environment PATH
     public func detectAvailableCLIs() -> [AICLIExecutable] {
-        let detected = AICLIExecutable.allCases.filter { resolveCLIPath(for: $0) != nil }
+        let priorityOrder: [AICLIExecutable] = [.pi, .claude, .codex, .custom]
+        let detected = priorityOrder.filter { resolveCLIPath(for: $0) != nil }
         self.availableCLIs = detected
         return detected
     }
 
     /// Where a CLI is looked for when only its name is known.
     ///
-    /// One list, used both to resolve a known CLI and to turn a stored bare
-    /// name into a real path (the removed Ollama preset's migration). Two
-    /// copies would drift, and only one of them would keep working.
-    public nonisolated static let cliSearchDirectories: [String] = [
-        "\(NSHomeDirectory())/.local/bin",
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "\(NSHomeDirectory())/.npm-global/bin",
-        "\(NSHomeDirectory())/.cargo/bin",
-        "\(NSHomeDirectory())/.optimus/bin",
-        "/usr/bin"
-    ]
+    /// Covers standard Homebrew / user bin paths plus common Node/Python/Rust
+    /// version manager shims so `.app` launches from Finder/LaunchServices
+    /// resolve CLIs reliably across machines.
+    public nonisolated static let cliSearchDirectories: [String] = {
+        let home = NSHomeDirectory()
+        return [
+            "\(home)/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(home)/.npm-global/bin",
+            "\(home)/.bun/bin",
+            "\(home)/.volta/bin",
+            "\(home)/.local/share/mise/shims",
+            "\(home)/.asdf/shims",
+            "\(home)/.nodenv/shims",
+            "\(home)/.pyenv/shims",
+            "\(home)/.cargo/bin",
+            "\(home)/.optimus/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+    }()
+
+    /// Dynamic version-manager bin directories (e.g. nvm, fnm) scanned on demand.
+    private nonisolated static func dynamicVersionManagerBinDirectories() -> [String] {
+        let fm = FileManager.default
+        let home = NSHomeDirectory()
+        var dirs: [String] = []
+
+        let nvmRoot = "\(home)/.nvm/versions/node"
+        if let versions = try? fm.contentsOfDirectory(atPath: nvmRoot) {
+            for version in versions.sorted().reversed() {
+                let bin = "\(nvmRoot)/\(version)/bin"
+                if fm.fileExists(atPath: bin) {
+                    dirs.append(bin)
+                    break
+                }
+            }
+        }
+
+        let fnmRoots = [
+            "\(home)/.local/share/fnm/node-versions",
+            "\(home)/Library/Application Support/fnm/node-versions"
+        ]
+        for fnmRoot in fnmRoots {
+            if let versions = try? fm.contentsOfDirectory(atPath: fnmRoot) {
+                for version in versions.sorted().reversed() {
+                    let bin = "\(fnmRoot)/\(version)/installation/bin"
+                    if fm.fileExists(atPath: bin) {
+                        dirs.append(bin)
+                        break
+                    }
+                }
+            }
+        }
+
+        return dirs
+    }
+
+    private nonisolated static let cachedLoginShellPATHLock = NSLock()
+    private nonisolated(unsafe) static var cachedLoginShellPATH: String?
+    private nonisolated(unsafe) static var didProbeLoginShellPATH = false
+
+    private nonisolated static func resolveLoginShellPATHOnce() -> String? {
+        cachedLoginShellPATHLock.lock()
+        if didProbeLoginShellPATH {
+            let value = cachedLoginShellPATH
+            cachedLoginShellPATHLock.unlock()
+            return value
+        }
+        didProbeLoginShellPATH = true
+        cachedLoginShellPATHLock.unlock()
+
+        if PurahPluginFileStorage.isRunningTests {
+            return nil
+        }
+
+        let shell = ProcessInfo.processInfo.environment["SHELL"].flatMap { !$0.isEmpty ? $0 : nil } ?? "/bin/zsh"
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: shell)
+        probe.arguments = ["-lc", "printf %s \"$PATH\""]
+        let out = Pipe()
+        probe.standardOutput = out
+        probe.standardError = Pipe()
+        let stdinPipe = Pipe()
+        probe.standardInput = stdinPipe
+        try? stdinPipe.fileHandleForWriting.close()
+
+        var resolved: String?
+        do {
+            try probe.run()
+            let deadline = Date().addingTimeInterval(1.5)
+            while probe.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            if probe.isRunning {
+                probe.terminate()
+            } else if probe.terminationStatus == 0 {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                if let text = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !text.isEmpty {
+                    resolved = text
+                }
+            }
+        } catch {
+            resolved = nil
+        }
+
+        cachedLoginShellPATHLock.lock()
+        cachedLoginShellPATH = resolved
+        cachedLoginShellPATHLock.unlock()
+        return resolved
+    }
+
+    /// Builds a complete `PATH` for spawned CLIs and shell tools so `/Applications/Purah.app`
+    /// launched by Finder/LaunchServices can resolve `node`, `git`, `rg`, `python3`, `brew`, etc.
+    public nonisolated static func augmentedProcessPATH(
+        baseEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        var ordered: [String] = []
+        var seen = Set<String>()
+
+        func appendParts(_ pathString: String?) {
+            guard let pathString, !pathString.isEmpty else { return }
+            for raw in pathString.split(separator: ":") {
+                let dir = String(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !dir.isEmpty, seen.insert(dir).inserted else { continue }
+                ordered.append(dir)
+            }
+        }
+
+        appendParts(resolveLoginShellPATHOnce())
+        appendParts(baseEnvironment["PATH"])
+        for dir in cliSearchDirectories {
+            if seen.insert(dir).inserted { ordered.append(dir) }
+        }
+        for dir in dynamicVersionManagerBinDirectories() {
+            if seen.insert(dir).inserted { ordered.append(dir) }
+        }
+        return ordered.joined(separator: ":")
+    }
+
+    /// All search directories inspected when locating a CLI binary by name.
+    public nonisolated static func allCLISearchDirectories() -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for dir in cliSearchDirectories + dynamicVersionManagerBinDirectories() {
+            if seen.insert(dir).inserted { result.append(dir) }
+        }
+        if let loginPATH = resolveLoginShellPATHOnce() {
+            for raw in loginPATH.split(separator: ":") {
+                let dir = String(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !dir.isEmpty, seen.insert(dir).inserted {
+                    result.append(dir)
+                }
+            }
+        }
+        return result
+    }
 
     /// The absolute path of an executable found in the usual places.
     ///
@@ -259,7 +442,7 @@ public final class AIAssistantService {
     /// is not rewritten behind their back.
     public nonisolated static func locateExecutable(named name: String) -> String? {
         guard !name.isEmpty, !name.contains("/") else { return nil }
-        for dir in cliSearchDirectories {
+        for dir in allCLISearchDirectories() {
             let path = (dir as NSString).appendingPathComponent(name)
             if FileManager.default.isExecutableFile(atPath: path) { return path }
         }
@@ -283,7 +466,7 @@ public final class AIAssistantService {
             return nil
         }
         let namesToTry: [String] = [executable.executableName]
-        let candidateDirs = Self.cliSearchDirectories
+        let candidateDirs = Self.allCLISearchDirectories()
         let fm = FileManager.default
         for dir in candidateDirs {
             for name in namesToTry {
@@ -404,7 +587,7 @@ public final class AIAssistantService {
 
         var textPreview: String? = nil
         if kind == .code || kind == .text {
-            if let string = try? String(contentsOf: url, encoding: .utf8) {
+            if let string = Self.decodeTextFile(at: url) {
                 textPreview = String(string.prefix(AIAttachmentBudget.maxTextSnippetChars))
             }
         }
@@ -416,6 +599,68 @@ public final class AIAssistantService {
             textPreview: textPreview,
             byteSize: fileSize
         )
+    }
+
+    /// Reads a text-like file, falling back through the encodings files on disk
+    /// actually use when UTF-8 fails: UTF-16 with a BOM, GB18030 (Chinese
+    /// Windows exports), Shift-JIS (Japanese exports), UTF-16 without a BOM,
+    /// and Latin-1 last.
+    ///
+    /// A binary file must not be read as Latin-1 and shown as a wall of
+    /// mojibake, so every non-UTF-8 candidate has to still look like text.
+    public nonisolated static func decodeTextFile(
+        at url: URL,
+        sampleLimit: Int = 512 * 1024
+    ) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let bytes = data.count > sampleLimit ? Data(data.prefix(sampleLimit)) : data
+
+        if let utf8 = String(data: bytes, encoding: .utf8), !utf8.contains("\0") {
+            return utf8
+        }
+
+        if bytes.starts(with: [0xFF, 0xFE]) || bytes.starts(with: [0xFE, 0xFF]),
+           let utf16 = String(data: bytes, encoding: .utf16), looksLikeText(utf16) {
+            return utf16
+        }
+
+        // GB18030 and Shift-JIS cover the common CJK exports from Windows.
+        let gb18030 = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            )
+        )
+        let fallbacks: [String.Encoding] = [
+            gb18030,
+            .shiftJIS,
+            .utf16LittleEndian,
+            .utf16BigEndian,
+            .isoLatin1
+        ]
+        for encoding in fallbacks {
+            guard let text = String(data: bytes, encoding: encoding), looksLikeText(text) else { continue }
+            return text
+        }
+        return nil
+    }
+
+    /// Rejects decodes that produced control-character soup: the difference
+    /// between a real GB18030 file and binary bytes forced through a decoder.
+    private nonisolated static func looksLikeText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return true }
+        var total = 0
+        var suspicious = 0
+        for scalar in text.unicodeScalars.prefix(4096) {
+            total += 1
+            let value = scalar.value
+            if value == 0 { return false }
+            if value == 0xFFFD {
+                suspicious += 1
+            } else if value < 0x20 && value != 0x09 && value != 0x0A && value != 0x0D {
+                suspicious += 1
+            }
+        }
+        return total == 0 || Double(suspicious) / Double(total) < 0.02
     }
 
     // MARK: - Endpoint URL Resolution
@@ -517,6 +762,9 @@ public final class AIAssistantService {
         _ request: AIExecutionRequest,
         onCLISessionId: (@Sendable (String) -> Void)? = nil,
         onServedModel: (@Sendable (String) -> Void)? = nil,
+        onStatus: (@Sendable (String) -> Void)? = nil,
+        onToolStepStarted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
+        onToolStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
         onChunk: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
         if let transport {
@@ -536,14 +784,19 @@ public final class AIAssistantService {
             endpoint: request.settings.endpoint,
             model: request.settings.model,
             maxTokens: request.settings.maxTokens,
+            executionPermissionMode: request.settings.executionPermissionMode,
             targetLanguage: request.targetLanguage,
             systemPromptOverride: request.systemPromptOverride,
             skillDirectories: request.skillDirectories,
             mcpConfigPath: request.mcpConfigPath,
             resumeCLISessionId: request.resumeCLISessionId,
+            workingDirectory: request.workingDirectory,
             toolSession: request.toolSession,
             onCLISessionId: onCLISessionId,
             onServedModel: onServedModel,
+            onStatus: onStatus,
+            onToolStepStarted: onToolStepStarted,
+            onToolStepCompleted: onToolStepCompleted,
             onChunk: onChunk
         )
     }
@@ -561,14 +814,19 @@ public final class AIAssistantService {
         endpoint: String? = nil,
         model: String? = nil,
         maxTokens: Int? = nil,
+        executionPermissionMode: AIExecutionPermissionMode = .smartAuto,
         targetLanguage: String = "Auto (Chinese <-> English)",
         systemPromptOverride: String? = nil,
         skillDirectories: [String] = [],
         mcpConfigPath: String? = nil,
         resumeCLISessionId: String? = nil,
+        workingDirectory: String? = nil,
         toolSession: AIToolExecutionSession? = nil,
         onCLISessionId: (@Sendable (String) -> Void)? = nil,
         onServedModel: (@Sendable (String) -> Void)? = nil,
+        onStatus: (@Sendable (String) -> Void)? = nil,
+        onToolStepStarted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
+        onToolStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
         onChunk: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
         if let transport {
@@ -582,7 +840,8 @@ public final class AIAssistantService {
                 apiKey: apiKey,
                 endpoint: endpoint,
                 model: model,
-                maxTokens: maxTokens
+                maxTokens: maxTokens,
+                executionPermissionMode: executionPermissionMode
             )
             let req = AIExecutionRequest(
                 messages: messages,
@@ -592,7 +851,8 @@ public final class AIAssistantService {
                 skillDirectories: skillDirectories,
                 mcpConfigPath: mcpConfigPath,
                 resumeCLISessionId: resumeCLISessionId,
-                toolSession: toolSession
+                toolSession: toolSession,
+                workingDirectory: workingDirectory
             )
             beginStreamScope()
             defer { endStreamScope() }
@@ -728,12 +988,17 @@ public final class AIAssistantService {
                         discoveredContract: discoveredCLIContract,
                         messages: messages,
                         model: model,
+                        permissionMode: executionPermissionMode,
                         targetLanguage: targetLanguage,
                         systemPromptOverride: systemPromptOverride,
                         skillDirectories: skillDirectories,
                         mcpConfigPath: mcpConfigPath,
                         resumeSessionId: resumeCLISessionId,
+                        workingDirectory: workingDirectory,
                         onSessionID: onCLISessionId,
+                        onStatus: onStatus,
+                        onToolStepStarted: onToolStepStarted,
+                        onToolStepCompleted: onToolStepCompleted,
                         onChunk: onChunk
                     )
                     // A CLI agent spawns whatever model its own configuration
@@ -1038,6 +1303,11 @@ public final class AIAssistantService {
             var roundEmittedAnyText = false
             var rawJSONFallbackBuffer = ""
             var toolCallsByIndex: [Int: OpenAIToolCallAccumulator] = [:]
+            // Reasoning streams arrive as many `reasoning_content` deltas. One
+            // pair of `<think>` tags has to wrap the whole run: wrapping every
+            // delta emitted `<think>a</think><think>b</think>…`, which renders
+            // as a stack of one-word thinking blocks instead of one passage.
+            var reasoningBlockOpen = false
 
             func emitRoundChunk(_ chunkText: String) {
                 guard !chunkText.isEmpty else { return }
@@ -1051,6 +1321,12 @@ public final class AIAssistantService {
                 roundEmittedAnyText = true
                 fullAccumulated.append(chunkText)
                 onChunk?(chunkText)
+            }
+
+            func closeReasoningBlockIfOpen() {
+                guard reasoningBlockOpen else { return }
+                reasoningBlockOpen = false
+                emitRoundChunk("</think>")
             }
 
             for try await line in lineStream {
@@ -1083,18 +1359,28 @@ public final class AIAssistantService {
                     Self.mergeOpenAIToolCalls(from: rawToolCalls, into: &toolCallsByIndex)
                 }
 
-                var chunkText = ""
                 let reasoning = (delta["reasoning_content"] as? String) ?? (delta["reasoning"] as? String)
                 if let reasoning = reasoning, !reasoning.isEmpty {
-                    chunkText.append("<think>\(reasoning)</think>")
+                    if reasoningBlockOpen {
+                        emitRoundChunk(reasoning)
+                    } else {
+                        reasoningBlockOpen = true
+                        emitRoundChunk("<think>" + reasoning)
+                    }
                 }
                 if let content = delta["content"] as? String, !content.isEmpty {
+                    closeReasoningBlockIfOpen()
                     roundVisibleContent.append(content)
-                    chunkText.append(content)
+                    emitRoundChunk(content)
                 }
-
-                emitRoundChunk(chunkText)
+                if let rawToolCalls = delta["tool_calls"] as? [[String: Any]], !rawToolCalls.isEmpty {
+                    closeReasoningBlockIfOpen()
+                }
             }
+            // A stream that ends inside a reasoning run must still close it, or
+            // the transcript keeps an unterminated `<think>` that swallows the
+            // next answer.
+            closeReasoningBlockIfOpen()
 
             // Fallback for non-SSE JSON responses (e.g. servers returning standard choices array instead of event stream)
             if !roundEmittedAnyText && toolCallsByIndex.isEmpty, !rawJSONFallbackBuffer.isEmpty {
@@ -1577,12 +1863,17 @@ public final class AIAssistantService {
         discoveredContract: CLIDiscoveredContract? = nil,
         messages: [AIChatMessage],
         model: String?,
+        permissionMode: AIExecutionPermissionMode = .smartAuto,
         targetLanguage: String,
         systemPromptOverride: String?,
         skillDirectories: [String] = [],
         mcpConfigPath: String? = nil,
         resumeSessionId: String? = nil,
+        workingDirectory: String? = nil,
         onSessionID: (@Sendable (String) -> Void)? = nil,
+        onStatus: (@Sendable (String) -> Void)? = nil,
+        onToolStepStarted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
+        onToolStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
         onChunk: (@Sendable (String) -> Void)?
     ) async throws -> String {
         let lastMsg = messages.last
@@ -1622,31 +1913,74 @@ public final class AIAssistantService {
 
         let effectiveSystemPrompt = systemPromptOverride ?? lastMsg?.systemPromptOverride ?? lastMsg?.quickAction?.buildSystemPrompt(targetLanguage: targetLanguage)
 
+        // Resolved once per run: the bridge listener may need to start, and the
+        // fail-closed check below reads the same answer.
+        let claudePermissionSettingsPath: String? = resolvedExecutable == .claude
+            ? Self.permissionSettingsPath(for: resolvedExecutable, mode: permissionMode)
+            : nil
+        let isPiTarget = Self.isPiInvocation(executable: resolvedExecutable, cliPath: cliPath)
+        // A hand-written template must not silently switch the gate off: the
+        // guard is still generated and injected for Pi in every non-fullAuto mode.
+        let piGuardPath: String? = (isPiTarget && permissionMode != .fullAuto)
+            ? Self.piPermissionGuardExtensionPath(mode: permissionMode)
+            : nil
+
         func arguments(for body: String, resuming: String?) -> [String] {
             var text = body
             if let sys = effectiveSystemPrompt, !sys.isEmpty {
                 text = "\(sys)\n\nUser Input:\n\(text)"
             }
-            return Self.resolveCLIArguments(
+            var resolvedArgs = Self.resolveCLIArguments(
                 executable: executable,
                 cliPath: cliPath,
                 customCLIArguments: customCLIArguments,
                 customCLIArgumentsAreInferred: customCLIArgumentsAreInferred,
-                discoveredContract: discoveredContract,
+                discoveredContract: isPiTarget ? nil : discoveredContract,
                 promptText: text,
                 model: model,
                 additionalDirectories: skillDirectories,
-                permissionSettingsPath: Self.permissionSettingsPath(for: resolvedExecutable),
+                permissionMode: permissionMode,
+                permissionSettingsPath: claudePermissionSettingsPath,
+                piGuardExtensionPath: piGuardPath,
                 mcpConfigPath: mcpConfigPath,
                 attachedFilePaths: attachedFilePaths,
                 resumeSessionId: resuming
             )
+            // Fail closed: if Pi requires permission gating (smartAuto / confirmAll)
+            // and the loopback bridge guard is not attached — bridge unavailable,
+            // or a hand-written template disabled extensions — disable tools rather
+            // than running Pi wide open without destructive protection.
+            if isPiTarget,
+               permissionMode != .fullAuto,
+               !resolvedArgs.contains("-nt"),
+               !resolvedArgs.contains("--no-tools") {
+                let guardAttached = piGuardPath.map { resolvedArgs.contains($0) } ?? false
+                if !guardAttached {
+                    DiagnosticLogger.shared.warn("AI", "AIPermissionBridge guard unavailable; failing closed with -nt for Pi")
+                    onStatus?("Permission bridge unavailable — running Pi without tools")
+                    resolvedArgs.insert("-nt", at: 0)
+                }
+            }
+            return resolvedArgs
         }
 
         func launch(_ args: [String]) async throws -> String {
+            // Claude without the PermissionRequest hook would run under
+            // `--permission-mode acceptEdits` with nothing to ask Purah, so
+            // edits would auto-apply with no banner. Refuse instead.
+            if resolvedExecutable == .claude,
+               permissionMode != .fullAuto,
+               claudePermissionSettingsPath == nil {
+                DiagnosticLogger.shared.error("AI", "Permission bridge unavailable; refusing to start Claude CLI ungated (\(permissionMode.rawValue))")
+                throw AIAssistantError.processExecutionFailed(
+                    exitCode: -1,
+                    errorOutput: "Purah's permission bridge is unavailable, so Claude CLI cannot be gated in \(permissionMode.rawValue) mode. Switch to Full Auto to run without gating, or retry."
+                )
+            }
+            let isPiTarget = Self.isPiInvocation(executable: resolvedExecutable, cliPath: cliPath)
             let isNDJSON: Bool
             let decodeStreamEvents: Bool
-            if !hasCustomTemplate, let contract = discoveredContract {
+            if !hasCustomTemplate, !isPiTarget, let contract = discoveredContract {
                 isNDJSON = (contract.streamProtocol == .opencodeNDJSON)
                 decodeStreamEvents = (contract.streamProtocol == .claudeStreamJSON || contract.streamProtocol == .codexJSONLines)
             } else {
@@ -1654,8 +1988,8 @@ public final class AIAssistantService {
                 isNDJSON = isOpenCodeFamily
                     || (hasCustomTemplate && (args.contains("json") || args.contains("--format")))
                 decodeStreamEvents = hasCustomTemplate
-                    ? args.contains("stream-json")
-                    : (sessionIDSource == .claudeStreamJSON || sessionIDSource == .codexJSONLines)
+                    ? (args.contains("stream-json") || (args.contains("--mode") && args.contains("json")))
+                    : (sessionIDSource == .claudeStreamJSON || sessionIDSource == .codexJSONLines || sessionIDSource == .piJSONLines)
             }
 
             // When a run hangs, the first question is always "what did we
@@ -1663,15 +1997,19 @@ public final class AIAssistantService {
             // asking the user to read their settings back to us.
             DiagnosticLogger.shared.info(
                 "AI",
-                "CLI launch: \(cliPath) \(Self.describeArguments(args)) (ndjson=\(isNDJSON), skillDirs=\(skillDirectories.count))"
+                "CLI launch: \(cliPath) \(Self.describeArguments(args)) (ndjson=\(isNDJSON), stream=\(decodeStreamEvents), perm=\(permissionMode.rawValue), skillDirs=\(skillDirectories.count))"
             )
 
             return try await executeCLIProcess(
                 executablePath: cliPath,
                 arguments: args,
+                workingDirectory: workingDirectory,
                 isNDJSON: isNDJSON,
                 decodeStreamEvents: decodeStreamEvents,
                 onSessionID: onSessionID,
+                onStatus: onStatus,
+                onToolStepStarted: onToolStepStarted,
+                onToolStepCompleted: onToolStepCompleted,
                 onChunk: onChunk
             )
         }
@@ -1747,6 +2085,12 @@ public final class AIAssistantService {
             turns.append(turn)
         }
         return turns.reversed().joined(separator: "\n\n")
+    }
+
+    nonisolated static func isPiInvocation(executable: AICLIExecutable, cliPath: String) -> Bool {
+        if executable == .pi { return true }
+        let filename = (cliPath as NSString).lastPathComponent.lowercased()
+        return filename == "pi" || cliPath.contains("/pi/") || cliPath.hasSuffix("/pi")
     }
 
     nonisolated static func isOpenCodeFamily(cliPath: String) -> Bool {
@@ -1825,15 +2169,16 @@ public final class AIAssistantService {
         ) else {
             return .none
         }
-        if let contract = discoveredContract {
-            return contract.sessionIDSource
-        }
-        return resolvedCLIExecutable(
+        let resolvedExec = resolvedCLIExecutable(
             executable: executable,
             cliPath: cliPath,
             templateIsInferred: customCLIArgumentsAreInferred
         )
-            .convention.sessionIDSource
+        let isPiTarget = Self.isPiInvocation(executable: resolvedExec, cliPath: cliPath)
+        if !isPiTarget, let contract = discoveredContract {
+            return contract.sessionIDSource
+        }
+        return (isPiTarget ? AICLIExecutable.pi : resolvedExec).convention.sessionIDSource
     }
 
     /// Stable identity key for CLI session ownership so switching CLIs (e.g.
@@ -1861,7 +2206,9 @@ public final class AIAssistantService {
         promptText: String,
         model: String? = nil,
         additionalDirectories: [String] = [],
+        permissionMode: AIExecutionPermissionMode = .smartAuto,
         permissionSettingsPath: String? = nil,
+        piGuardExtensionPath: String? = nil,
         mcpConfigPath: String? = nil,
         attachedFilePaths: [String] = [],
         resumeSessionId: String? = nil
@@ -1892,7 +2239,8 @@ public final class AIAssistantService {
         // overriding that.
         let canRoutePermissions = !hasCustomTemplate
 
-        if !hasCustomTemplate, let contract = discoveredContract {
+        let isPiTarget = Self.isPiInvocation(executable: resolvedExecutable, cliPath: cliPath)
+        if !hasCustomTemplate, !isPiTarget, let contract = discoveredContract {
             let template = (resumeSessionId?.isEmpty == false ? contract.resumedTemplate : nil)
                 ?? contract.freshTemplate
             args = parseArgumentsTemplate(
@@ -1965,25 +2313,21 @@ public final class AIAssistantService {
             }
         }
 
-        let filename = (cliPath as NSString).lastPathComponent.lowercased()
-        // `-nt` disables tools. It was there to keep a chat-shaped CLI from
-        // reaching for the shell on its own, but a skill is only worth
-        // invoking when the agent can act, so supplying a skill directory
-        // means the run is expected to have tools.
-        let wantsTools = !additionalDirectories.isEmpty
-        let isPi = resolvedExecutable == .pi || filename == "pi" || cliPath.contains("/pi/") || cliPath.hasSuffix("/pi")
+        let isPi = Self.isPiInvocation(executable: resolvedExecutable, cliPath: cliPath)
         if isPi {
-            if !wantsTools, !args.contains("-nt"), !args.contains("--no-tools"), !args.contains("--tools") {
-                args.insert("-nt", at: 0)
-            }
             if !args.contains("-p") && !args.contains("--print") {
                 args.insert("-p", at: 0)
             }
+            if permissionMode != .fullAuto,
+               let piGuardExtensionPath,
+               !piGuardExtensionPath.isEmpty,
+               !args.contains(piGuardExtensionPath),
+               !args.contains("-ne"),
+               !args.contains("--no-extensions") {
+                args.insert(contentsOf: ["-e", piGuardExtensionPath], at: 0)
+            }
             // Pi only discovers skills under `~/.pi/agent/skills` and project
-            // directories. A skill Purah found in `~/.claude/skills` (or a
-            // custom directory) is not loaded there, so "invoke that skill"
-            // would send the agent looking for something it never had. Point
-            // it at the exact directory instead of relying on discovery.
+            // directories. Point it at matched Purah skill directories explicitly.
             if !hasCustomTemplate, !additionalDirectories.isEmpty,
                !args.contains("--skill"), !args.contains("-ns"), !args.contains("--no-skills") {
                 args.insert(contentsOf: additionalDirectories.flatMap { ["--skill", $0] }, at: 0)
@@ -1999,20 +2343,48 @@ public final class AIAssistantService {
             }
         }
 
-        // Skill directories are read with no prompt in `claude` (its permission
-        // docs treat added directories like the working directory), which is
-        // exactly the access a skill's companion files need. Codex is
-        // deliberately not given the same flag: there `--add-dir` means
-        // *writable*, and reading is already allowed by its sandbox.
         if resolvedExecutable == .claude, !additionalDirectories.isEmpty, !hasCustomTemplate {
             args.insert(contentsOf: additionalDirectories.flatMap { ["--add-dir", $0] }, at: 0)
         }
 
-        // Route the agent's own permission prompts to Purah. The CLI is put in
-        // `manual` so nothing is auto-approved on the user's behalf, and the
-        // hook in the settings file is what turns each gate into a banner.
-        if resolvedExecutable == .claude, canRoutePermissions, let permissionSettingsPath {
-            args.insert(contentsOf: ["--settings", permissionSettingsPath, "--permission-mode", "manual"], at: 0)
+        // Apply permission mode for Claude CLI.
+        if resolvedExecutable == .claude, canRoutePermissions {
+            switch permissionMode {
+            case .fullAuto:
+                args.insert(contentsOf: ["--permission-mode", "bypassPermissions"], at: 0)
+            case .smartAuto:
+                if let permissionSettingsPath {
+                    args.insert(contentsOf: ["--settings", permissionSettingsPath, "--permission-mode", "acceptEdits"], at: 0)
+                } else {
+                    args.insert(contentsOf: ["--permission-mode", "acceptEdits"], at: 0)
+                }
+            case .confirmAll:
+                if let permissionSettingsPath {
+                    args.insert(contentsOf: ["--settings", permissionSettingsPath, "--permission-mode", "manual"], at: 0)
+                }
+            }
+        }
+
+        // Apply permission mode for Codex non-interactive `exec`.
+        // Verified against `codex exec` & `codex exec resume`: `--sandbox workspace-write`,
+        // `--sandbox read-only`, and `--dangerously-bypass-approvals-and-sandbox` are valid
+        // on both fresh and resumed invocations (`--full-auto` is rejected by codex-cli 0.177+).
+        if resolvedExecutable == .codex, !hasCustomTemplate, canRoutePermissions, args.first == "exec" {
+            let hasExplicitPolicy = args.contains("--full-auto")
+                || args.contains("--sandbox")
+                || args.contains("-s")
+                || args.contains("--dangerously-bypass-approvals-and-sandbox")
+            if !hasExplicitPolicy {
+                let insertIdx = (args.count >= 3 && args[1] == "--model") ? 3 : 1
+                switch permissionMode {
+                case .smartAuto:
+                    args.insert(contentsOf: ["--sandbox", "workspace-write"], at: insertIdx)
+                case .confirmAll:
+                    args.insert(contentsOf: ["--sandbox", "read-only"], at: insertIdx)
+                case .fullAuto:
+                    args.insert("--dangerously-bypass-approvals-and-sandbox", at: insertIdx)
+                }
+            }
         }
 
         if resolvedExecutable == .claude, canRoutePermissions, let mcpConfigPath, !args.contains("--mcp-config") {
@@ -2072,22 +2444,19 @@ public final class AIAssistantService {
 
     // MARK: - Permission Routing
 
-    /// Writes the hook settings the CLI needs to reach `AIPermissionBridge`.
-    ///
-    /// Returns nil when the bridge is not listening, and that is deliberate:
-    /// the hook is configured with `onFailure: "block"`, so pointing it at a
-    /// dead port would turn every gated call into a denial. Without the file
-    /// the CLI keeps its stock behaviour and simply refuses the gated call.
-    public nonisolated static func permissionSettingsPath(for executable: AICLIExecutable) -> String? {
-        guard executable == .claude else { return nil }
+    /// Writes the hook settings Claude CLI needs to reach `AIPermissionBridge`.
+    public nonisolated static func permissionSettingsPath(
+        for executable: AICLIExecutable,
+        mode: AIExecutionPermissionMode = .smartAuto
+    ) -> String? {
+        guard executable == .claude, mode != .fullAuto else { return nil }
 
         let bridge = AIPermissionBridge.shared
-        // Mount starts the listener asynchronously. A brief settle is enough
-        // because the first send is always a user action later than that; if
-        // it still is not up we return nil rather than hand the CLI a dead
-        // endpoint it would fail closed against.
         if !bridge.isListening {
-            bridge.waitUntilListening(timeout: 0.5)
+            if !PurahPluginFileStorage.isRunningTests {
+                bridge.start()
+            }
+            bridge.waitUntilListening(timeout: 1.5)
         }
         guard bridge.isListening, let port = bridge.port else { return nil }
 
@@ -2099,7 +2468,7 @@ public final class AIAssistantService {
                         "type": "http",
                         "url": "http://127.0.0.1:\(port)\(bridge.permissionPath)",
                         // Fail closed: a timeout must deny, never approve.
-                        "timeout": 30,
+                        "timeout": 60,
                         "onFailure": "block"
                     ]]
                 ]]
@@ -2112,14 +2481,462 @@ public final class AIAssistantService {
 
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("purah-ai-permissions", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
 
         let url = directory.appendingPathComponent("claude-hooks-\(port).json")
         do {
             try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             return url.path
         } catch {
             return nil
+        }
+    }
+
+    /// Generates the JavaScript source for Purah's Pi permission guard extension (`-e`).
+    /// Exposed internally/publicly so unit tests execute the exact generated script under Node.
+    public nonisolated static func piPermissionGuardScriptSource(
+        endpoint: String,
+        mode: AIExecutionPermissionMode = .smartAuto
+    ) -> String {
+        """
+        // Auto-generated by Purah for Pi permission gating (mode: \(mode.rawValue))
+        import fs from "node:fs";
+        import os from "node:os";
+        import path from "node:path";
+
+        const ENDPOINT = \(String(reflecting: endpoint));
+        const MODE = \(String(reflecting: mode.rawValue));
+        const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+        const SHELL_TOOLS = new Set(["bash", "sh", "zsh", "shell", "terminal", "powershell"]);
+        const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "delete"]);
+
+        function normalizeCommand(cmd) {
+          return String(cmd || "")
+            .replace(/\\r\\n|\\n|\\r/g, "; ")
+            .replace(/\\\\([a-zA-Z0-9_./-])/g, "$1")
+            .replace(/''|""/g, "")
+            .replace(/(^|[\\s;|&(])'([a-zA-Z0-9_./-]+)'(?=[\\s;|&)]|$)/g, "$1$2")
+            .replace(/(^|[\\s;|&(])"([a-zA-Z0-9_./-]+)"(?=[\\s;|&)]|$)/g, "$1$2")
+            .replace(/([a-zA-Z])'([a-zA-Z])'/g, "$1$2")
+            .replace(/'([a-zA-Z])'([a-zA-Z])/g, "$1$2")
+            .replace(/[ \\t]+/g, " ")
+            .trim();
+        }
+
+        function canonicalizePath(rawPath) {
+          let s = String(rawPath || "").trim().replace(/^['"]|['"]$/g, "");
+          if (!s) return "";
+          if (s === "~" || s.startsWith("~/")) {
+            s = path.join(os.homedir(), s.slice(1));
+          }
+          const resolved = path.resolve(s);
+          try {
+            return fs.realpathSync(resolved);
+          } catch {
+            let cur = resolved;
+            const tail = [];
+            while (cur && cur !== path.dirname(cur)) {
+              if (fs.existsSync(cur)) {
+                try {
+                  return path.join(fs.realpathSync(cur), ...tail.reverse());
+                } catch {
+                  return resolved;
+                }
+              }
+              tail.push(path.basename(cur));
+              cur = path.dirname(cur);
+            }
+            return resolved;
+          }
+        }
+
+        function matchesSensitivePattern(p) {
+          const lower = String(p || "").trim().replace(/^['"]|['"]$/g, "").toLowerCase();
+          if (!lower) return false;
+          return (
+            /(?:^|\\/)\\.ssh(?:\\/|$)/.test(lower) ||
+            /(?:^|\\/)\\.aws(?:\\/|$)/.test(lower) ||
+            /(?:^|\\/)\\.gnupg(?:\\/|$)/.test(lower) ||
+            /(?:^|\\/)\\.kube(?:\\/|$)/.test(lower) ||
+            /(?:^|\\/)\\.netrc$/.test(lower) ||
+            /(?:^|\\/)\\.(?:zshrc|bashrc|bash_profile|zprofile)$/.test(lower) ||
+            /^\\/(?:etc|private\\/etc|system|library)(?:\\/|$)/.test(lower) ||
+            lower.includes("/library/keychains")
+          );
+        }
+
+        function isSensitivePath(p) {
+          return matchesSensitivePattern(p) || matchesSensitivePattern(canonicalizePath(p));
+        }
+
+        function stripWrappers(cmd) {
+          let cur = String(cmd || "").trim();
+          for (let i = 0; i < 6; i++) {
+            const next = cur
+              .replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\\S*)\\s+)+/, "")
+              .replace(/^(?:(?:\\/[^\\s\\/]+)*\\/)?env\\s+(?:-(?:i|0|u\\s+\\S+|S\\s+\\S+|[A-Za-z]+)\\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\\S*)\\s+)*/i, "")
+              .replace(/^(?:(?:\\/[^\\s\\/]+)*\\/)?(?:command|nohup|time|exec|nice)\\s+(?:-(?:n\\s+-?\\d+|[a-zA-Z0-9]+)\\s+)*/i, "")
+              .replace(/^(?:(?:\\/[^\\s\\/]+)*\\/)?xargs\\s+(?:-(?:[a-zA-Z]\\s+\\S+|[a-zA-Z0-9-]+)\\s+)*/i, "")
+              .replace(/^\\/(?:usr\\/local\\/|opt\\/homebrew\\/|usr\\/|s)?bin\\//i, "")
+              .trim();
+            if (next === cur) break;
+            cur = next;
+          }
+          return cur;
+        }
+
+        function commandFingerprint(text) {
+          let hash = 0x811c9dc5;
+          const s = String(text || "");
+          for (let i = 0; i < s.length; i += 1) {
+            hash ^= s.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193) >>> 0;
+          }
+          return hash.toString(16);
+        }
+
+        function sanitizeScope(raw) {
+          let text = String(raw || "").trim().replace(/^["'`;]+|["'`;]+$/g, "").replace(/[ \\t]+/g, " ");
+          if (text.length > 48) return text.slice(0, 45) + "…";
+          return text;
+        }
+
+        function operands(segment) {
+          const out = [];
+          const re = /(?:[^\\s"']+|"[^"]*"|'[^']*')+/g;
+          let m;
+          while ((m = re.exec(segment)) !== null) {
+            const token = m[0].replace(/^["']|["']$/g, "");
+            if (!token || token.startsWith("-")) continue;
+            out.push(token);
+          }
+          return out;
+        }
+
+        function commandTargets(segment) {
+          return operands(segment).slice(1);
+        }
+
+        function gitRepoTarget(segment) {
+          const tokens = String(segment).split(/\\s+/);
+          const idx = tokens.indexOf("-C");
+          if (idx >= 0 && idx + 1 < tokens.length && !tokens[idx + 1].startsWith("-")) {
+            return [tokens[idx + 1].replace(/^["']|["']$/g, "")];
+          }
+          return [];
+        }
+
+        function urlHost(segment) {
+          const m = /https?:\\/\\/([^\\/\\s"'|)]+)/i.exec(segment);
+          return m ? [m[1]] : [];
+        }
+
+        function scopedKey(base, command, targets) {
+          const cleaned = (targets || []).map(sanitizeScope).filter((t) => t.length > 0);
+          if (cleaned.length > 0) {
+            return base + ":" + cleaned.slice(0, 2).join(",");
+          }
+          return base + ":hash:" + commandFingerprint(String(command || "").toLowerCase());
+        }
+
+        function readBalanced(chars, start, open, close) {
+          let depth = 0;
+          let quote = null;
+          let escaped = false;
+          let body = "";
+          let j = start;
+          while (j < chars.length) {
+            const ch = chars[j];
+            if (escaped) { body += ch; escaped = false; j += 1; continue; }
+            if (ch === "\\\\" && quote !== "'") { escaped = true; body += ch; j += 1; continue; }
+            if (quote) {
+              if (ch === quote) quote = null;
+              body += ch; j += 1; continue;
+            }
+            if (ch === "'" || ch === '"') { quote = ch; body += ch; j += 1; continue; }
+            if (ch === open) {
+              depth += 1;
+              if (depth === 1) { j += 1; continue; }
+            } else if (ch === close) {
+              depth -= 1;
+              if (depth === 0) return { body, next: j + 1 };
+            }
+            body += ch;
+            j += 1;
+          }
+          return null;
+        }
+
+        function isBoundary(chars, index) {
+          let j = index - 1;
+          while (j >= 0 && /\\s/.test(chars[j])) j -= 1;
+          if (j < 0) return true;
+          return [";", "&", "|", "(", "{"].indexOf(chars[j]) >= 0;
+        }
+
+        function extractEmbedded(cmd) {
+          const chars = Array.from(cmd);
+          const bodies = [];
+          let i = 0;
+          let quote = null;
+          let escaped = false;
+          while (i < chars.length) {
+            const ch = chars[i];
+            if (escaped) { escaped = false; i += 1; continue; }
+            if (ch === "\\\\" && quote !== "'") { escaped = true; i += 1; continue; }
+            if (quote) { if (ch === quote) quote = null; i += 1; continue; }
+            if (ch === "'" || ch === '"') { quote = ch; i += 1; continue; }
+            if (ch === "$" && chars[i + 1] === "(") {
+              const r = readBalanced(chars, i + 1, "(", ")");
+              if (r) { bodies.push(r.body); i = r.next; continue; }
+            }
+            if (ch === "`") {
+              let j = i + 1;
+              let body = "";
+              let closed = false;
+              while (j < chars.length) {
+                if (chars[j] === "`") { closed = true; break; }
+                body += chars[j];
+                j += 1;
+              }
+              if (closed) { bodies.push(body); i = j + 1; continue; }
+            }
+            if (ch === "(" && isBoundary(chars, i)) {
+              const r = readBalanced(chars, i, "(", ")");
+              if (r) { bodies.push(r.body); i = r.next; continue; }
+            }
+            if (ch === "{" && isBoundary(chars, i) && (i + 1 >= chars.length || /\\s/.test(chars[i + 1]))) {
+              const r = readBalanced(chars, i, "{", "}");
+              if (r) { bodies.push(r.body); i = r.next; continue; }
+            }
+            i += 1;
+          }
+          return bodies.map((b) => b.trim()).filter((b) => b.length > 0);
+        }
+
+        function evaluateShellSegment(rawCmd, depth) {
+          const level = depth || 0;
+          const cmd = stripWrappers(rawCmd);
+          if (!cmd) return null;
+          const lower = cmd.toLowerCase();
+
+          // A destructive command rarely sits at the start of the line:
+          // `echo $(rm -rf ~/x)` runs `rm` behind `echo`. Evaluate each
+          // embedded body as its own command so it cannot hide there.
+          if (level < 4) {
+            const embedded = extractEmbedded(cmd);
+            for (const body of embedded) {
+              const hit = evaluateShellSegment(normalizeCommand(body), level + 1);
+              if (hit) return hit;
+            }
+          }
+
+          if (/^(?:rm\\s+(?:-[a-z]*[rf][a-z]*|--recursive|--force)\\b|shred\\b|srm\\b|unlink\\b)/i.test(cmd)) {
+            return { destructive: true, key: scopedKey("bash:rm", cmd, commandTargets(cmd)), reason: "Destructive file removal" };
+          }
+          if (/\\bfind\\b.*(?:-delete\\b|-(?:exec|execdir)\\s+(?:\\S*\\/)?rm\\b)/i.test(cmd)) {
+            return { destructive: true, key: scopedKey("bash:rm", cmd, commandTargets(cmd)), reason: "Destructive find delete" };
+          }
+          if (/\\b(?:python3?|perl|ruby|node)\\b.*\\s-[ce]\\s.*(?:rmtree|unlink|rmsync|os\\.remove|fileutils\\.rm)/i.test(cmd)) {
+            return { destructive: true, key: scopedKey("bash:rm", cmd, []), reason: "Scripted file deletion" };
+          }
+          if (/^(?:(?:\\S*\\/)?(?:sh|bash|zsh|dash|ksh)\\s+-[a-z]*c\\s|eval\\s)/i.test(cmd)) {
+            const nested = /^(?:(?:\\S*\\/)?(?:sh|bash|zsh|dash|ksh)\\s+-[a-z]*c\\s|eval\\s)([\\s\\S]*)$/i.exec(cmd);
+            if (nested && nested[1]) {
+              const nestedHit = evaluateShellSegment(nested[1].replace(/^["']|["']$/g, ""), level + 1);
+              if (nestedHit) return nestedHit;
+            }
+            if (/\\b(?:rm|shred|srm|unlink|dd|mkfs|diskutil|sudo|chmod|chown|killall|rmtree|reset\\s+--hard|push\\s+--force|push\\s+-f)\\b/i.test(cmd)) {
+              return { destructive: true, key: scopedKey("bash:rm", cmd, []), reason: "Nested destructive shell command" };
+            }
+          }
+          if (/^sudo\\b/i.test(cmd)) {
+            const elevated = cmd.replace(/^sudo(?:\\s+(?:-[A-Za-z]+|--[A-Za-z-]+|-[uCpg]\\s+\\S+))*\\s+/i, "");
+            if (elevated && elevated !== cmd) {
+              const elevatedHit = evaluateShellSegment(elevated, level + 1);
+              if (elevatedHit) return elevatedHit;
+            }
+          }
+          if (/^(?:sudo|su|dscl|diskutil|mkfs\\S*|dd|fdisk|shutdown|reboot|halt|nvram|csrutil|spctl)\\b/i.test(cmd)) {
+            return { destructive: true, key: scopedKey("bash:privileged", cmd, commandTargets(cmd).slice(0, 1)), reason: "System or privileged command" };
+          }
+          if (/\\bgit\\s+(?:-C\\s+\\S+\\s+)?(?:reset\\s+--hard|push\\s+(?:--force|--force-with-lease|-f\\b)|clean\\s+-[a-z]*f|checkout\\s+--\\s+\\.)/i.test(cmd) || /\\bgit\\s+(?:-C\\s+\\S+\\s+)?branch\\s+-D\\b/.test(cmd)) {
+            const targets = /branch\\s+.*-D\\b/.test(cmd)
+              ? commandTargets(cmd).slice(-1)
+              : gitRepoTarget(cmd);
+            return { destructive: true, key: scopedKey("bash:git-destructive", cmd, targets), reason: "Destructive git operation" };
+          }
+          if (/^(?:chmod|chown)\\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\\b/i.test(cmd)) {
+            return { destructive: true, key: scopedKey("bash:system-bulk", cmd, commandTargets(cmd).slice(-1)), reason: "Bulk permission change" };
+          }
+          if (/^(?:killall|pkill\\s+-9|kill\\s+-9)\\b/i.test(cmd)) {
+            return { destructive: true, key: scopedKey("bash:system-bulk", cmd, commandTargets(cmd).slice(0, 1)), reason: "Bulk process termination" };
+          }
+          if (/\\blaunchctl\\s+(?:unload|remove|bootout)\\b|\\bdefaults\\s+delete\\b|\\bsecurity\\s+delete-/i.test(lower)) {
+            return { destructive: true, key: scopedKey("bash:macos-config", cmd, commandTargets(cmd).slice(0, 1)), reason: "macOS service or keychain deletion" };
+          }
+          const redirectMatches = cmd.matchAll(/(?:>>?|\\btee\\s+(?:-a\\s+)?)\\s*([^\\s;|&]+)/gi);
+          for (const m of redirectMatches) {
+            if (isSensitivePath(m[1])) {
+              return { destructive: true, key: scopedKey("bash:sensitive-redirect", cmd, [m[1]]), reason: "Overwrite sensitive path" };
+            }
+          }
+          return null;
+        }
+
+        function evaluate(toolName, input) {
+          const tool = String(toolName || "").toLowerCase();
+          const obj = (input && typeof input === "object") ? input : {};
+          const cmd = normalizeCommand(obj.command || obj.cmd || "");
+          const targetPath = String(obj.path || obj.file_path || obj.filePath || "");
+
+          if (SHELL_TOOLS.has(tool)) {
+            if (/\\b(?:curl|wget)\\b[^;]*\\|\\s*(?:(?:\\S*\\/)?(?:sh|bash|zsh))\\b/i.test(cmd)) {
+              return { destructive: true, key: scopedKey("bash:pipe-shell", cmd, urlHost(cmd)), reason: "Piped remote shell execution" };
+            }
+            const direct = evaluateShellSegment(cmd, 0);
+            if (direct) return direct;
+            for (const part of cmd.split(/&&|\\|\\||[;|]/)) {
+              const hit = evaluateShellSegment(part, 0);
+              if (hit) return hit;
+            }
+          }
+
+          if (WRITE_TOOLS.has(tool)) {
+            if (isSensitivePath(targetPath)) {
+              return { destructive: true, key: scopedKey("write:sensitive", targetPath, [targetPath]), reason: "Modify sensitive system or credential path" };
+            }
+          }
+
+          return { destructive: false, key: "tool:" + (tool || "unknown"), reason: null };
+        }
+
+        export default function (pi) {
+          pi.on("tool_call", async (event) => {
+            const tool = String(event?.toolName || "").toLowerCase();
+            if (MODE === "confirm_all") {
+              if (READ_ONLY_TOOLS.has(tool)) return undefined;
+            }
+            const verdict = evaluate(tool, event?.input);
+            if (MODE === "smart_auto" && !verdict.destructive) {
+              return undefined;
+            }
+
+            try {
+              const res = await fetch(ENDPOINT, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(55000),
+                body: JSON.stringify({
+                  hook_event_name: "PermissionRequest",
+                  tool_name: event?.toolName || "tool",
+                  tool_input: event?.input || {},
+                  is_destructive: verdict.destructive,
+                  session_approval_key: verdict.key,
+                  permission_suggestions: [{ mode: verdict.key }]
+                })
+              });
+              if (!res.ok) {
+                return { block: true, reason: "Purah permission bridge rejected the request." };
+              }
+              const data = await res.json();
+              const decision = data?.hookSpecificOutput?.decision;
+              if (decision?.behavior === "allow") {
+                return undefined;
+              }
+              return {
+                block: true,
+                reason: decision?.message || "The user declined this action in Purah."
+              };
+            } catch (err) {
+              return {
+                block: true,
+                reason: "Permission approval timed out or could not reach Purah."
+              };
+            }
+          });
+        }
+        """
+    }
+
+    /// Writes the lightweight Pi extension (`-e`) that enforces Purah's permission mode
+    /// (`smartAuto`: zero-friction for safe work, prompt only on destructive ops;
+    /// `confirmAll`: prompt on all mutating/shell tools) via `AIPermissionBridge`.
+    public nonisolated static func piPermissionGuardExtensionPath(
+        mode: AIExecutionPermissionMode = .smartAuto
+    ) -> String? {
+        guard mode != .fullAuto else { return nil }
+
+        let bridge = AIPermissionBridge.shared
+        if !bridge.isListening {
+            if !PurahPluginFileStorage.isRunningTests {
+                bridge.start()
+            }
+            bridge.waitUntilListening(timeout: 1.5)
+        }
+        guard bridge.isListening, let port = bridge.port else { return nil }
+
+        let endpoint = "http://127.0.0.1:\(port)\(bridge.permissionPath)"
+        let script = piPermissionGuardScriptSource(endpoint: endpoint, mode: mode)
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-ai-permissions", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+
+        Self.pruneTemporaryPermissionArtifacts(in: directory, keeping: nil)
+
+        let url = directory.appendingPathComponent("pi-guard-\(port)-\(mode.rawValue).mjs")
+        do {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return url.path
+        } catch {
+            return nil
+        }
+    }
+
+    /// Removes the generated permission scripts and hook settings from the
+    /// temporary directory. They are regenerated on demand, and each launch
+    /// used to leave a new `pi-guard-<port>-<mode>.mjs` behind for the rest of
+    /// the temp dir's lifetime.
+    public nonisolated static func cleanupTemporaryPermissionArtifacts() {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-ai-permissions", isDirectory: true)
+        pruneTemporaryPermissionArtifacts(in: directory, keeping: nil)
+    }
+
+    /// Drops artifacts older than an hour, or everything when `keeping` is nil.
+    private nonisolated static func pruneTemporaryPermissionArtifacts(
+        in directory: URL,
+        keeping: String?
+    ) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        let cutoff = Date().addingTimeInterval(-3_600)
+        for url in entries {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("pi-guard-") || name.hasPrefix("claude-hooks-") else { continue }
+            if let keeping, url.path == keeping { continue }
+            if let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               modified > cutoff {
+                continue
+            }
+            try? fm.removeItem(at: url)
         }
     }
 
@@ -2128,7 +2945,6 @@ public final class AIAssistantService {
     nonisolated private static let csiRegex = try? NSRegularExpression(pattern: "\u{001B}\\[[0-9:;<=>?]*[ -/]*[@-~]")
     nonisolated private static let genericEscRegex = try? NSRegularExpression(pattern: "\u{001B}[@-Z\\\\-_]")
     nonisolated private static let strayRegex = try? NSRegularExpression(pattern: "\\[(?:\\?|>)[0-9;]*[a-zA-Z$]")
-    nonisolated private static let localPathRegex = try? NSRegularExpression(pattern: #"(?:~|/Users/|/tmp/|/var/|/opt/|/etc/)[^\s"'`<>|;,\)\]]+"#)
 
     // MARK: - ANSI Escape Stripping & NDJSON Stream Parsing
     public nonisolated static func stripANSIEscapeSequences(_ input: String) -> String {
@@ -2358,13 +3174,75 @@ public final class AIAssistantService {
             || lowered.hasPrefix("sk-")
     }
 
+    /// Incremental UTF-8 decoder that carries incomplete trailing multi-byte sequences
+    /// across arbitrary pipe chunk boundaries so CJK/emoji characters are never dropped.
+    private final class SafeUTF8ChunkDecoder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending = Data()
+
+        func append(_ data: Data) -> String {
+            guard !data.isEmpty else { return "" }
+            lock.lock()
+            defer { lock.unlock() }
+            pending.append(data)
+            let trimCount = Self.incompleteTrailingUTF8ByteCount(in: pending)
+            let validCount = pending.count - trimCount
+            guard validCount > 0 else { return "" }
+            let decodable = pending.prefix(validCount)
+            pending = trimCount > 0 ? Data(pending.suffix(trimCount)) : Data()
+            return String(decoding: decodable, as: UTF8.self)
+        }
+
+        func flush() -> String {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !pending.isEmpty else { return "" }
+            let out = String(decoding: pending, as: UTF8.self)
+            pending.removeAll(keepingCapacity: false)
+            return out
+        }
+
+        private static func incompleteTrailingUTF8ByteCount(in data: Data) -> Int {
+            let count = data.count
+            guard count > 0 else { return 0 }
+            let maxCheck = min(3, count)
+            for back in 1...maxCheck {
+                let byte = data[count - back]
+                if (byte & 0x80) == 0 {
+                    return 0
+                }
+                if (byte & 0xC0) == 0xC0 {
+                    let expectedLen: Int
+                    if (byte & 0xE0) == 0xC0 { expectedLen = 2 }
+                    else if (byte & 0xF0) == 0xE0 { expectedLen = 3 }
+                    else if (byte & 0xF8) == 0xF0 { expectedLen = 4 }
+                    else { return 0 }
+                    return back < expectedLen ? back : 0
+                }
+            }
+            return 0
+        }
+    }
+
     private final class SafeTextBuffer: @unchecked Sendable {
         private let lock = NSLock()
         private var text = ""
+        private let maxChars: Int
+
+        init(maxChars: Int = 4_000_000) {
+            self.maxChars = maxChars
+        }
 
         func append(_ string: String) {
             lock.lock()
-            text.append(string)
+            if text.count < maxChars {
+                let remaining = maxChars - text.count
+                if string.count <= remaining {
+                    text.append(string)
+                } else {
+                    text.append(contentsOf: string.prefix(remaining))
+                }
+            }
             lock.unlock()
         }
 
@@ -2428,9 +3306,13 @@ public final class AIAssistantService {
     private func executeCLIProcess(
         executablePath: String,
         arguments: [String],
+        workingDirectory: String? = nil,
         isNDJSON: Bool = false,
         decodeStreamEvents: Bool = false,
         onSessionID: (@Sendable (String) -> Void)? = nil,
+        onStatus: (@Sendable (String) -> Void)? = nil,
+        onToolStepStarted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
+        onToolStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
         onChunk: (@Sendable (String) -> Void)?
     ) async throws -> String {
         // Foundation's Process.run raises an Objective-C exception for U+0000
@@ -2453,13 +3335,26 @@ public final class AIAssistantService {
                     let process = Process()
                     processBox.set(process)
                     process.executableURL = URL(fileURLWithPath: executablePath)
-                    process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+
+                    let resolvedWorkingDir: URL = {
+                        if let raw = workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !raw.isEmpty {
+                            let expanded = (raw as NSString).expandingTildeInPath
+                            var isDir: ObjCBool = false
+                            if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir),
+                               isDir.boolValue {
+                                return URL(fileURLWithPath: expanded, isDirectory: true)
+                            }
+                        }
+                        return FileManager.default.homeDirectoryForCurrentUser
+                    }()
+                    process.currentDirectoryURL = resolvedWorkingDir
                     process.arguments = arguments
 
                     var env = ProcessInfo.processInfo.environment
+                    env["PATH"] = Self.augmentedProcessPATH(baseEnvironment: env)
                     env["TERM"] = "dumb"
                     env["NO_COLOR"] = "1"
-                    env["CI"] = "1"
                     process.environment = ProcessLaunchSanitizer.environment(env)
 
                 let stdinPipe = Pipe()
@@ -2518,14 +3413,58 @@ public final class AIAssistantService {
                     try? stdinPipe.fileHandleForReading.close()
                 }
 
+                let sawStreamDeltas = SafeBox(false)
+                let reportedStderrStatus = SafeBox(false)
+
                 let emitStreamLine: @Sendable (String) -> Void = { line in
-                    switch AICLIStreamDecoder.decode(line: line) {
-                    case .session(let id): onSessionID?(id)
-                    case .text(let chunk):
-                        buffer.append(chunk)
-                        onChunk?(chunk)
-                    case .finished, .none:
-                        break
+                    let isCompleteClaudeAssistant = AICLIStreamDecoder.isClaudeCompleteAssistantEvent(line: line)
+                    let events = AICLIStreamDecoder.decodeEvents(line: line)
+                    for event in events {
+                        switch event {
+                        case .session(let id):
+                            onSessionID?(id)
+                        case .text(let chunk):
+                            if isCompleteClaudeAssistant && sawStreamDeltas.value {
+                                continue
+                            }
+                            if !isCompleteClaudeAssistant {
+                                sawStreamDeltas.set(true)
+                            }
+                            buffer.append(chunk)
+                            onChunk?(chunk)
+                        case .thinking(let thought):
+                            if !isCompleteClaudeAssistant {
+                                sawStreamDeltas.set(true)
+                            }
+                            let wrapped = "<think>\(thought)</think>"
+                            buffer.append(wrapped)
+                            onChunk?(wrapped)
+                            onStatus?("Thinking…")
+                        case .toolStart(let id, let name, let summary):
+                            let step = AIToolInvocationStep(
+                                id: id.isEmpty ? UUID().uuidString : id,
+                                qualifiedName: name,
+                                displayTitle: name,
+                                sourceLabel: "CLI",
+                                argumentsSummary: summary
+                            )
+                            onToolStepStarted?(step)
+                            let label = summary.isEmpty ? name : "\(name): \(summary)"
+                            onStatus?(label)
+                        case .toolEnd(let id, let name, let isError, let preview):
+                            let step = AIToolInvocationStep(
+                                id: id.isEmpty ? UUID().uuidString : id,
+                                qualifiedName: name,
+                                displayTitle: name,
+                                sourceLabel: "CLI",
+                                argumentsSummary: "",
+                                resultPreview: preview,
+                                isError: isError
+                            )
+                            onToolStepCompleted?(step)
+                        case .finished:
+                            break
+                        }
                     }
                 }
 
@@ -2557,12 +3496,16 @@ public final class AIAssistantService {
                     }
                 }
 
+                let stdoutDecoder = SafeUTF8ChunkDecoder()
+                let stderrDecoder = SafeUTF8ChunkDecoder()
+
                 outputPipe.fileHandleForReading.readabilityHandler = { handle in
                     let data = handle.availableData
                     guard !data.isEmpty else { return }
                     bytesEmitted.set(true)
                     lastOutputAt.set(Date())
-                    guard let text = String(data: data, encoding: .utf8) else { return }
+                    let text = stdoutDecoder.append(data)
+                    guard !text.isEmpty else { return }
                     processChunk(text)
                 }
 
@@ -2571,8 +3514,19 @@ public final class AIAssistantService {
                     guard !data.isEmpty else { return }
                     bytesEmitted.set(true)
                     lastOutputAt.set(Date())
-                    guard let text = String(data: data, encoding: .utf8) else { return }
+                    let text = stderrDecoder.append(data)
+                    guard !text.isEmpty else { return }
                     errorBuffer.append(text)
+                    if !reportedStderrStatus.value {
+                        let cleaned = Self.stripANSIEscapeSequences(text)
+                            .components(separatedBy: .newlines)
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .first(where: { !$0.isEmpty })
+                        if let cleaned, !cleaned.isEmpty {
+                            reportedStderrStatus.set(true)
+                            onStatus?(String(cleaned.prefix(90)))
+                        }
+                    }
                 }
 
                 do {
@@ -2583,15 +3537,29 @@ public final class AIAssistantService {
                     errorPipe.fileHandleForReading.readabilityHandler = nil
 
                     let remainingData = Self.drainRemaining(outputPipe.fileHandleForReading)
-                    if !remainingData.isEmpty, let remainingText = String(data: remainingData, encoding: .utf8) {
+                    if !remainingData.isEmpty {
                         bytesEmitted.set(true)
-                        processChunk(remainingText)
+                        let remainingText = stdoutDecoder.append(remainingData)
+                        if !remainingText.isEmpty {
+                            processChunk(remainingText)
+                        }
+                    }
+                    let flushedOut = stdoutDecoder.flush()
+                    if !flushedOut.isEmpty {
+                        processChunk(flushedOut)
                     }
 
                     let remainingErrData = Self.drainRemaining(errorPipe.fileHandleForReading)
-                    if !remainingErrData.isEmpty, let remainingErrText = String(data: remainingErrData, encoding: .utf8) {
+                    if !remainingErrData.isEmpty {
                         bytesEmitted.set(true)
-                        errorBuffer.append(remainingErrText)
+                        let remainingErrText = stderrDecoder.append(remainingErrData)
+                        if !remainingErrText.isEmpty {
+                            errorBuffer.append(remainingErrText)
+                        }
+                    }
+                    let flushedErr = stderrDecoder.flush()
+                    if !flushedErr.isEmpty {
+                        errorBuffer.append(flushedErr)
                     }
 
                     if decodeStreamEvents {
@@ -2974,37 +3942,98 @@ public final class AIAssistantService {
     }
 
     // MARK: - Built-in Local Skills & File Access
+    /// Local file paths mentioned in a prompt.
+    ///
+    /// Handles the ways people (and macOS "Copy as Pathname") actually write
+    /// them: quoted paths that contain spaces, escaped spaces
+    /// (`~/My\ Documents/a.txt`), and volumes under `/Volumes/`.
     public nonisolated static func extractReferencedLocalPaths(in text: String) -> [String] {
-        guard let regex = localPathRegex else {
-            return []
-        }
+        var candidates: [String] = []
 
-        let nsPrompt = text as NSString
-        let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: nsPrompt.length))
-        var paths: [String] = []
-        var seen = Set<String>()
-
-        for match in matches {
-            let rawPath = nsPrompt.substring(with: match.range)
-            var expandedPath = (rawPath as NSString).expandingTildeInPath
-
-            var isDir: ObjCBool = false
-            if !FileManager.default.fileExists(atPath: expandedPath, isDirectory: &isDir) {
-                let trimmed = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: ".,:;?!"))
-                let exp = (trimmed as NSString).expandingTildeInPath
-                if FileManager.default.fileExists(atPath: exp, isDirectory: &isDir) {
-                    expandedPath = exp
+        // 1. Quoted spans ("…" or '…'): the way a path with spaces is written
+        //    without escaping each space. macOS Finder's "Copy as Pathname"
+        //    produces exactly this.
+        if let quoteRegex = try? NSRegularExpression(pattern: #""([^"\n]+)"|'([^'\n]+)'"#) {
+            let ns = text as NSString
+            for match in quoteRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let inner: String
+                if match.range(at: 1).location != NSNotFound {
+                    inner = ns.substring(with: match.range(at: 1))
+                } else if match.range(at: 2).location != NSNotFound {
+                    inner = ns.substring(with: match.range(at: 2))
                 } else {
                     continue
                 }
+                if Self.isLocalPathCandidate(inner) {
+                    candidates.append(inner)
+                }
             }
+        }
 
-            if !seen.contains(expandedPath) {
-                seen.insert(expandedPath)
+        // 2. Bare paths, including ones whose spaces are backslash-escaped.
+        //    `localPathRegex` stopped at the first whitespace, so
+        //    `~/My\ Documents/report.pdf` was read as `~/My`.
+        let prefixes = ["~/", "/Users/", "/tmp/", "/var/", "/opt/", "/etc/", "/Volumes/", "/private/"]
+        let chars = Array(text)
+        let boundaryCharacters = "\"'`(:[{"
+        let delimiterCharacters = "\"'`<>|;,)]"
+        var i = 0
+        while i < chars.count {
+            var isStart = false
+            for prefix in prefixes {
+                let p = Array(prefix)
+                guard i + p.count <= chars.count, Array(chars[i..<(i + p.count)]) == p else { continue }
+                // Must sit at a token boundary, so `see/Users/x` in prose is
+                // not a path while `("/Volumes/My Drive/a")` is.
+                if i == 0 || chars[i - 1].isWhitespace || boundaryCharacters.contains(chars[i - 1]) {
+                    isStart = true
+                    break
+                }
+            }
+            guard isStart else {
+                i += 1
+                continue
+            }
+            var j = i
+            var token = ""
+            while j < chars.count {
+                let ch = chars[j]
+                if ch == "\\", j + 1 < chars.count, chars[j + 1] == " " {
+                    token.append(" ")
+                    j += 2
+                    continue
+                }
+                if ch.isWhitespace || delimiterCharacters.contains(ch) {
+                    break
+                }
+                token.append(ch)
+                j += 1
+            }
+            if !token.isEmpty {
+                candidates.append(token)
+            }
+            i = max(j, i + 1)
+        }
+
+        var paths: [String] = []
+        var seen = Set<String>()
+        let fm = FileManager.default
+        for rawPath in candidates {
+            let trimmed = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: ".,:;?!"))
+            guard !trimmed.isEmpty else { continue }
+            let expandedPath = (trimmed as NSString).expandingTildeInPath
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: expandedPath, isDirectory: &isDir) else { continue }
+            if seen.insert(expandedPath).inserted {
                 paths.append(expandedPath)
             }
         }
         return paths
+    }
+
+    private nonisolated static func isLocalPathCandidate(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("~/") || trimmed.hasPrefix("/")
     }
 
     /// Which delivery mode fits the CLI that will actually run.
