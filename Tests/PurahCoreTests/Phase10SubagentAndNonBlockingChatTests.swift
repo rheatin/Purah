@@ -509,10 +509,14 @@ struct Phase10SubagentAndNonBlockingChatTests {
         try await waitUntil { !state.isStreaming }
 
         let messages = try #require(state.activeSession?.messages)
-        #expect(messages.contains(where: { $0.role == .user && $0.content == "First conversational turn" }))
-        #expect(messages.contains(where: { $0.role == .assistant && $0.content == "First reply complete." }))
-        #expect(messages.contains(where: { $0.role == .user && $0.content == "Second follow-up thought" }))
-        #expect(messages.contains(where: { $0.role == .assistant && $0.content == "Second follow-up reply complete." }))
+        let hasFirstUserTurn = messages.contains(where: { $0.role == .user && $0.content == "First conversational turn" })
+        let hasFirstReply = messages.contains(where: { $0.role == .assistant && $0.content == "First reply complete." })
+        let hasSecondUserTurn = messages.contains(where: { $0.role == .user && $0.content == "Second follow-up thought" })
+        let hasSecondReply = messages.contains(where: { $0.role == .assistant && $0.content == "Second follow-up reply complete." })
+        #expect(hasFirstUserTurn)
+        #expect(hasFirstReply)
+        #expect(hasSecondUserTurn)
+        #expect(hasSecondReply)
     }
 
     @Test("Subagent offload keeps Main Assistant unblocked, reports .working activity, preserves draft input on completion, and round-trips subagentResult JSON")

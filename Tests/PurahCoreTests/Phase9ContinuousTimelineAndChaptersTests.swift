@@ -130,7 +130,8 @@ struct Phase9ContinuousTimelineAndChaptersTests {
         let insertedNewDay = state.insertChapterBoundaryIfNeeded(now: afterMidnight, calendar: cal)
         #expect(insertedNewDay == true)
 
-        let allBoundaries = try #require(state.activeSession?.messages.filter(\.isChapterBoundary))
+        let activeSessionAfterMidnight = try #require(state.activeSession)
+        let allBoundaries = activeSessionAfterMidnight.messages.filter(\.isChapterBoundary)
         #expect(allBoundaries.count == 2)
         #expect(allBoundaries.last?.chapterReason == .newDay)
         let activeAfterMidnight = state.activeChapterMessages(in: state.activeSession?.messages ?? [])

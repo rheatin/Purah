@@ -233,7 +233,8 @@ struct PersonalAssistantPiAndOpenAIToolsTests {
             storage: storage,
             repository: repo,
             secretStore: InMemorySecretStore(),
-            aiService: fakeService
+            aiService: fakeService,
+            pluginAIBridge: PurahPluginAIBridge()
         )
         state.selectedProvider = .appleIntelligence
         state.sendPrompt("Translate hello to Chinese", role: AIRolePreset.from(action: .ask))
