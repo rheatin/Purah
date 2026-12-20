@@ -618,7 +618,8 @@ struct ExternalPluginCapabilityTests {
             isEnabled: true,
             drawerWidth: 290
         )
-        let plugin = StubSteppedBoundsPlugin(podId: podId)
+        let probe = SteppedBoundsProbe()
+        let plugin = StubSteppedBoundsPlugin(podId: podId, probe: probe)
         store.registerCapabilityProvider(plugin)
 
         let context = PurahPluginContext(
@@ -637,10 +638,31 @@ struct ExternalPluginCapabilityTests {
             togglePin: {}
         )
 
-        func maxDescendantX(in root: NSView, view: NSView) -> CGFloat {
-            var best = view.convert(view.bounds, to: root).maxX
+        // LiquidDrawerBackgroundModifier renders a non-interactive cached outer-shadow halo
+        // padded by up to 64pt around all four sides of the card. On macOS 15 SwiftUI, that
+        // decorative Image(decorative: cgImage) materializes as an AppKit drawing NSView whose
+        // bounds extend symmetrically past both vertical and horizontal card edges (580 + 64 = 644).
+        // Separate real layout/interactive/chrome views (strictly <= 580.5) from that decorative
+        // outer-shadow halo (strictly <= 580.5 + 64.0).
+        func isOuterShadowBackdrop(_ view: NSView, rectInRoot: NSRect, rootBounds: NSRect) -> Bool {
+            guard view !== view.window?.contentView else { return false }
+            if view is NSControl || view is NSScrollView || view is NSVisualEffectView {
+                return false
+            }
+            if String(describing: type(of: view)).contains("ContextMenu") {
+                return false
+            }
+            return rectInRoot.minY < -0.5 || rectInRoot.maxY > rootBounds.height + 0.5
+        }
+
+        func maxDescendantX(in root: NSView, view: NSView, includeOuterShadow: Bool) -> CGFloat {
+            let rect = view.convert(view.bounds, to: root)
+            var best: CGFloat = 0
+            if includeOuterShadow || !isOuterShadowBackdrop(view, rectInRoot: rect, rootBounds: root.bounds) {
+                best = rect.maxX
+            }
             for sub in view.subviews {
-                best = max(best, maxDescendantX(in: root, view: sub))
+                best = max(best, maxDescendantX(in: root, view: sub, includeOuterShadow: includeOuterShadow))
             }
             return best
         }
@@ -659,6 +681,7 @@ struct ExternalPluginCapabilityTests {
             screenHeight: 800
         )
         .frame(width: 580, height: 160, alignment: .topTrailing)
+        .coordinateSpace(name: "rightEdgeBoundsCanvas")
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 580, height: 160),
@@ -670,8 +693,13 @@ struct ExternalPluginCapabilityTests {
         host.frame = NSRect(x: 0, y: 0, width: 580, height: 160)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        let sipMaxX = maxDescendantX(in: host, view: host)
-        #expect(sipMaxX <= 580.5, "Stepped chip must not overflow right edge of 580pt canvas (got maxX=\(sipMaxX))")
+        let sipContentMaxX = maxDescendantX(in: host, view: host, includeOuterShadow: false)
+        let sipVisualMaxX = maxDescendantX(in: host, view: host, includeOuterShadow: true)
+        #expect(sipContentMaxX <= 580.5, "Stepped chip must not overflow right edge of 580pt canvas (got maxX=\(sipContentMaxX))")
+        #expect(sipVisualMaxX <= 580.5 + 64.0, "Stepped chip visual backdrop must stay within 64pt outer-shadow cap (got maxX=\(sipVisualMaxX))")
+        if probe.accessoryFrame.width > 0 {
+            #expect(probe.accessoryFrame.minX >= -0.5 && probe.accessoryFrame.maxX <= 580.5, "Stepped accessory must stay inside 580pt canvas (got \(probe.accessoryFrame))")
+        }
 
         // Case 2: Expanded "+N More" overview card
         store.activeDrawerItemId = PurahPluginSubItem.moreItemsID(forPod: podId)
@@ -687,12 +715,18 @@ struct ExternalPluginCapabilityTests {
                 screenHeight: 800
             )
             .frame(width: 580, height: 160, alignment: .topTrailing)
+            .coordinateSpace(name: "rightEdgeBoundsCanvas")
         )
         overviewHost.frame = NSRect(x: 0, y: 0, width: 580, height: 160)
         window.contentView = overviewHost
         overviewHost.layoutSubtreeIfNeeded()
-        let overviewMaxX = maxDescendantX(in: overviewHost, view: overviewHost)
-        #expect(overviewMaxX <= 580.5, "+N More overview card must not overflow right edge of 580pt canvas (got maxX=\(overviewMaxX))")
+        let overviewContentMaxX = maxDescendantX(in: overviewHost, view: overviewHost, includeOuterShadow: false)
+        let overviewVisualMaxX = maxDescendantX(in: overviewHost, view: overviewHost, includeOuterShadow: true)
+        #expect(overviewContentMaxX <= 580.5, "+N More overview card must not overflow right edge of 580pt canvas (got maxX=\(overviewContentMaxX))")
+        #expect(overviewVisualMaxX <= 580.5 + 64.0, "+N More overview visual backdrop must stay within 64pt outer-shadow cap (got maxX=\(overviewVisualMaxX))")
+        if probe.overviewFrame.width > 0 {
+            #expect(probe.overviewFrame.minX >= -0.5 && probe.overviewFrame.maxX <= 580.5, "+N More overview content must stay inside 580pt canvas (got \(probe.overviewFrame))")
+        }
     }
 
     @Test("PurahClampedPluginContainerView does not stretch a plugin ScrollView(.vertical) past the viewport, while still scrolling oversized plain VStacks")
@@ -862,10 +896,18 @@ struct ExternalPluginCapabilityTests {
 }
 
 @MainActor
+private final class SteppedBoundsProbe {
+    var accessoryFrame: CGRect = .zero
+    var overviewFrame: CGRect = .zero
+}
+
+@MainActor
 private struct StubSteppedBoundsPlugin: PurahPodPlugin {
     let manifest: PurahPluginManifest
+    let probe: SteppedBoundsProbe
 
-    init(podId: String) {
+    init(podId: String, probe: SteppedBoundsProbe) {
+        self.probe = probe
         self.manifest = PurahPluginManifest(
             id: podId,
             displayName: "Hydration Tracker",
@@ -906,21 +948,33 @@ private struct StubSteppedBoundsPlugin: PurahPodPlugin {
     }
 
     func makeSteppedRowAccessory(subItemId: String, context: PurahPluginContext) -> AnyView? {
-        AnyView(
+        let probe = self.probe
+        return AnyView(
             Button("+100") {}
                 .buttonStyle(.plain)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
+                .background(GeometryReader { geo in
+                    Color.clear.onAppear {
+                        probe.accessoryFrame = geo.frame(in: .named("rightEdgeBoundsCanvas"))
+                    }
+                })
         )
     }
 
     func makeOverviewDrawerContent(context: PurahPluginContext) -> AnyView? {
-        AnyView(
+        let probe = self.probe
+        return AnyView(
             VStack(alignment: .leading, spacing: 6) {
                 HStack { Text("Glass"); Spacer(); Text("250 ml") }
                 HStack { Text("Bottle"); Spacer(); Text("500 ml") }
                 HStack { Text("Undo"); Spacer(); Text("-100 ml") }
             }
+            .background(GeometryReader { geo in
+                Color.clear.onAppear {
+                    probe.overviewFrame = geo.frame(in: .named("rightEdgeBoundsCanvas"))
+                }
+            })
         )
     }
 }

@@ -510,11 +510,19 @@ struct HoverPreviewControllerTests {
         return result
     }
 
+    private final class SyntheticCursorTestPanel: NSPanel {
+        var syntheticMouseLocation: NSPoint = NSPoint(x: -100, y: -100)
+
+        override var mouseLocationOutsideOfEventStream: NSPoint {
+            syntheticMouseLocation
+        }
+    }
+
     private func makeInactiveNonActivatingPanel(frame: NSRect) -> NSPanel {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 
-        let panel = NSPanel(
+        let panel = SyntheticCursorTestPanel(
             contentRect: frame,
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered,
@@ -553,6 +561,7 @@ struct HoverPreviewControllerTests {
         onlyTrackingAreas: Set<ObjectIdentifier>? = nil
     ) async throws {
         let now = ProcessInfo.processInfo.systemUptime
+        (panel as? SyntheticCursorTestPanel)?.syntheticMouseLocation = windowPoint
 
         if sendEnter {
             func deliverActiveAlwaysEnters(_ view: NSView) {
@@ -593,6 +602,7 @@ struct HoverPreviewControllerTests {
 
         for step in 0..<3 {
             let pt = NSPoint(x: windowPoint.x + CGFloat(step), y: windowPoint.y)
+            (panel as? SyntheticCursorTestPanel)?.syntheticMouseLocation = pt
             if let moveEvent = NSEvent.mouseEvent(
                 with: .mouseMoved,
                 location: pt,
@@ -636,6 +646,7 @@ struct HoverPreviewControllerTests {
         rootView: NSView
     ) async throws {
         let now = ProcessInfo.processInfo.systemUptime
+        (panel as? SyntheticCursorTestPanel)?.syntheticMouseLocation = windowPoint
         func deliverExits(_ view: NSView) {
             for area in view.trackingAreas {
                 guard area.options.contains(.activeAlways),
@@ -680,6 +691,7 @@ struct HoverPreviewControllerTests {
         rootView: NSView
     ) async throws {
         let now = ProcessInfo.processInfo.systemUptime
+        (panel as? SyntheticCursorTestPanel)?.syntheticMouseLocation = toPoint
         var toEnter: [NSTrackingArea] = []
         var toExit: [NSTrackingArea] = []
 
@@ -815,7 +827,7 @@ struct HoverPreviewControllerTests {
         let dragViews = collectSubviews(in: hostingView).compactMap { $0 as? DraggableShelfItemNSView }
         let dragView = try #require(dragViews.first(where: { $0.bounds.width > 10 }), "Expected visible DraggableShelfItemNSView")
         let dragWinRect = dragView.convert(dragView.bounds, to: nil)
-        let iconFilenamePoint = NSPoint(x: dragWinRect.midX, y: dragWinRect.midY)
+        let iconFilenamePoint = NSPoint(x: dragWinRect.minX + min(24, dragWinRect.width * 0.5), y: dragWinRect.midY)
         let rowBodyPoint = NSPoint(x: min(dragWinRect.maxX + 40, panelFrame.width - 60), y: dragWinRect.midY)
 
         #expect(!NSApp.isActive, "Test precondition: LSUIElement app must be inactive")
@@ -1503,7 +1515,7 @@ struct HoverPreviewControllerTests {
         let file3DragView = try #require(rowDragViews.first(where: { $0.file.id == "shelf-file-3" }))
 
         let file1WinRect = file1DragView.convert(file1DragView.bounds, to: nil)
-        let file1IconPoint = NSPoint(x: file1WinRect.midX, y: file1WinRect.midY)
+        let file1IconPoint = NSPoint(x: file1WinRect.minX + min(24, file1WinRect.width * 0.5), y: file1WinRect.midY)
 
         let file3WinRect = file3DragView.convert(file3DragView.bounds, to: nil)
         let file3RowBodyPoint = NSPoint(x: min(file3WinRect.maxX + 40, panelFrame.width - 60), y: file3WinRect.midY)
@@ -1573,7 +1585,7 @@ struct HoverPreviewControllerTests {
         // motion where Row 1 enters in the same frame before Row 2 exits.
         let file2DragView = try #require(rowDragViews.first(where: { $0.file.id == "shelf-file-2" }))
         let file2WinRect = file2DragView.convert(file2DragView.bounds, to: nil)
-        let file2IconPoint = NSPoint(x: file2WinRect.midX, y: file2WinRect.midY)
+        let file2IconPoint = NSPoint(x: file2WinRect.minX + min(24, file2WinRect.width * 0.5), y: file2WinRect.midY)
 
         // Seed initial hover on shelf-file-1 cleanly once
         ClipboardHoverPreviewController.shared.forceHide()
