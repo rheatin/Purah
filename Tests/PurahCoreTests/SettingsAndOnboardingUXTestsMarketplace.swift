@@ -387,10 +387,15 @@ struct SettingsAndOnboardingUXTestsMarketplace {
             onCancel: {}
         )
 
+        let previousLanguage = LocalizationManager.shared.currentLanguage
+        defer { LocalizationManager.shared.currentLanguage = previousLanguage }
+        LocalizationManager.shared.currentLanguage = .english
         #expect(SettingsUXCopy.text("marketplace.filter.clear", "Clear Filters") == "Clear Filters")
         #expect(
             SettingsUXCopy.format("marketplace.results.themesSummary", "Showing %@ of %@ themes", "2", "5")
                 == "Showing 2 of 5 themes"
         )
+        LocalizationManager.shared.currentLanguage = .chinese
+        #expect(SettingsUXCopy.text("marketplace.filter.clear", "Clear Filters") == "清除筛选")
     }
 }

@@ -798,6 +798,12 @@ struct HoverPreviewControllerTests {
         shelfState.files = [shelfItem]
 
         let store = PurahWorkspaceStore(userDefaults: defaults)
+        if let idx = store.pods.firstIndex(where: { $0.id == "shelf" }) {
+            store.pods[idx].isEnabled = true
+            store.pods[idx].edge = .right
+            store.pods[idx].range = NormalizedRange(start: 0.0, length: 1.0)
+        }
+        store.activateDrawer(podId: "shelf", itemId: nil)
         let shelfRoot = DropShelfDrawerView(state: shelfState, store: store)
             .frame(width: 340, height: 320)
             .environment(\.colorScheme, .dark)
@@ -1472,6 +1478,12 @@ struct HoverPreviewControllerTests {
         shelfState.files = shelfFiles
 
         let store = PurahWorkspaceStore(userDefaults: defaults)
+        if let idx = store.pods.firstIndex(where: { $0.id == "shelf" }) {
+            store.pods[idx].isEnabled = true
+            store.pods[idx].edge = .right
+            store.pods[idx].range = NormalizedRange(start: 0.0, length: 1.0)
+        }
+        store.activateDrawer(podId: "shelf", itemId: nil)
         let shelfRoot = DropShelfDrawerView(state: shelfState, store: store)
             .frame(width: 340, height: 360)
             .environment(\.colorScheme, .dark)
@@ -1524,6 +1536,7 @@ struct HoverPreviewControllerTests {
         ClipboardHoverPreviewController.shared.forceHide()
         hostingView.teardownPrimedHoverTracking()
         try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        panel.ignoresMouseEvents = false
         try await Task.sleep(for: .milliseconds(40))
 
         hostingView.primeHoverTrackingIfNeeded(at: file1IconPoint)
@@ -1554,6 +1567,7 @@ struct HoverPreviewControllerTests {
         ClipboardHoverPreviewController.shared.forceHide()
         hostingView.teardownPrimedHoverTracking()
         try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        panel.ignoresMouseEvents = false
         try await Task.sleep(for: .milliseconds(40))
 
         hostingView.primeHoverTrackingIfNeeded(at: file3RowBodyPoint)
@@ -1591,6 +1605,7 @@ struct HoverPreviewControllerTests {
         ClipboardHoverPreviewController.shared.forceHide()
         hostingView.teardownPrimedHoverTracking()
         try await dispatchInactiveExit(at: NSPoint(x: -10, y: -10), in: panel, rootView: rootForWalk)
+        panel.ignoresMouseEvents = false
         try await Task.sleep(for: .milliseconds(40))
 
         hostingView.primeHoverTrackingIfNeeded(at: file1IconPoint)

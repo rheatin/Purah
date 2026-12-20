@@ -528,6 +528,7 @@ private struct PurahCheckboxToggleBody: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.tactile)
+        .help(helpText)
         .opacity(isEnabled ? 1.0 : 0.45)
         .onHover { hovering in
             guard isEnabled else {
@@ -538,7 +539,6 @@ private struct PurahCheckboxToggleBody: View {
                 isHovered = hovering
             }
         }
-        .help(helpText)
         .accessibilityAddTraits(configuration.isOn ? [.isSelected] : [])
     }
 }

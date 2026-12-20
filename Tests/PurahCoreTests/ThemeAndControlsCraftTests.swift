@@ -291,8 +291,14 @@ struct ThemeAndControlsCraftTests {
             }
         }
 
+        let previousLanguage = LocalizationManager.shared.currentLanguage
+        defer { LocalizationManager.shared.currentLanguage = previousLanguage }
+        LocalizationManager.shared.currentLanguage = .english
         #expect(PurahThemedToggle.localizedStateValue(isOn: true) == "On")
         #expect(PurahThemedToggle.localizedStateValue(isOn: false) == "Off")
+        LocalizationManager.shared.currentLanguage = .chinese
+        #expect(PurahThemedToggle.localizedStateValue(isOn: true) == "开启")
+        #expect(PurahThemedToggle.localizedStateValue(isOn: false) == "关闭")
     }
 
     @Test("PurahDateTimePanelController syncs theme panel polarity and supports arrow-key day/week navigation with minimumDate clamping")
