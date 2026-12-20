@@ -137,6 +137,143 @@ public final class ShelfPluginState: Sendable {
         return files
     }
 
+    public var totalByteCount: Int64 {
+        files.reduce(Int64(0)) { $0 + $1.effectiveByteCount }
+    }
+
+    public var selectedByteCount: Int64 {
+        selectedFiles.reduce(Int64(0)) { $0 + $1.effectiveByteCount }
+    }
+
+    public var batchExportByteCount: Int64 {
+        filesForBatchExport().reduce(Int64(0)) { $0 + $1.effectiveByteCount }
+    }
+
+    public var batchExportSizeDescription: String {
+        let bytes = batchExportByteCount
+        guard bytes > 0 else { return "" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    public var selectedSizeDescription: String {
+        let bytes = selectedByteCount
+        guard bytes > 0 else { return "" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    public var starredCount: Int {
+        files.reduce(into: 0) { if $1.isFavorite { $0 += 1 } }
+    }
+
+    public var movedCount: Int {
+        files.reduce(into: 0) { if $1.ingestMode == .moved { $0 += 1 } }
+    }
+
+    public var allSelectedAreFavorite: Bool {
+        let selected = selectedFiles
+        return !selected.isEmpty && selected.allSatisfy(\.isFavorite)
+    }
+
+    /// Toggles selection between Select All and Clear Selection (`⌘A`).
+    /// Returns `true` when all items are now selected.
+    @discardableResult
+    public func toggleSelectAll() -> Bool {
+        guard !files.isEmpty else { return false }
+        if selectedFileIds.count == files.count {
+            clearSelection()
+            return false
+        } else {
+            selectAll()
+            return true
+        }
+    }
+
+    /// Resolves existing file URLs for `items` (or `filesForBatchExport()` when nil)
+    /// and writes them to `pasteboard` so they can be pasted directly into Finder or apps.
+    @discardableResult
+    public func copyFilesToPasteboard(
+        _ items: [ShelfFileItem]? = nil,
+        pasteboard: NSPasteboard = .general
+    ) -> [URL] {
+        let targets = items ?? filesForBatchExport()
+        let urls = targets.compactMap { item -> URL? in
+            if let resolved = item.resolvedURL, FileManager.default.fileExists(atPath: resolved.path) {
+                return resolved
+            }
+            if let path = item.filePath, FileManager.default.fileExists(atPath: path) {
+                return URL(fileURLWithPath: path)
+            }
+            return nil
+        }
+        guard !urls.isEmpty else { return [] }
+        pasteboard.clearContents()
+        pasteboard.writeObjects(urls.map { $0 as NSURL })
+        return urls
+    }
+
+    /// Returns existing file URLs for `filesForBatchExport()` for batch Finder reveal (`⌘⇧R`).
+    public func revealURLsForBatch() -> [URL] {
+        filesForBatchExport().compactMap { item -> URL? in
+            if let resolved = item.resolvedURL, FileManager.default.fileExists(atPath: resolved.path) {
+                return resolved
+            }
+            if let path = item.filePath, FileManager.default.fileExists(atPath: path) {
+                return URL(fileURLWithPath: path)
+            }
+            return nil
+        }
+    }
+
+    /// Stars all selected files when any are unstarred, or unstars all when all are starred.
+    /// Returns the new favorite state, or `nil` when no items are selected.
+    @discardableResult
+    public func toggleFavoriteForSelected() -> Bool? {
+        guard !selectedFileIds.isEmpty else { return nil }
+        let targetState = !allSelectedAreFavorite
+        var changed = false
+        for idx in files.indices where selectedFileIds.contains(files[idx].id) {
+            if files[idx].isFavorite != targetState {
+                files[idx].isFavorite = targetState
+                changed = true
+            }
+        }
+        if changed {
+            save()
+            boundStore?._shelfFiles = files
+        }
+        return targetState
+    }
+
+    /// Removes only the currently selected shelf items, honoring moved-file Trash safety.
+    /// Returns the IDs that were successfully removed.
+    @discardableResult
+    public func removeSelectedFiles() -> [String] {
+        guard !selectedFileIds.isEmpty else { return [] }
+        let targets = selectedFiles
+        var removedIDs: [String] = []
+        var hadFailure = false
+        for item in targets {
+            guard deleteStoredContent(for: item) else {
+                hadFailure = true
+                continue
+            }
+            removedIDs.append(item.id)
+        }
+        if hadFailure {
+            boundStore?.onCapacityWarningToast?("dropshelf.deleteFailed".localized)
+        }
+        guard !removedIDs.isEmpty else { return [] }
+        let removedSet = Set(removedIDs)
+        files.removeAll { removedSet.contains($0.id) }
+        selectedFileIds.subtract(removedSet)
+        if let lastSelectedFileId, removedSet.contains(lastSelectedFileId) {
+            self.lastSelectedFileId = nil
+        }
+        save()
+        boundStore?._shelfFiles = files
+        return removedIDs
+    }
+
     public init(
         storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "shelf"),
         fileStorage: PurahPluginFileStorage = PurahPluginFileStorage(pluginId: "shelf")
@@ -478,6 +615,7 @@ public final class ShelfPluginState: Sendable {
             id: id,
             name: standardized.lastPathComponent,
             sizeDescription: ByteCountFormatter.string(fromByteCount: size, countStyle: .file),
+            sizeBytes: size,
             fileExtension: standardized.pathExtension,
             filePath: standardized.path,
             bookmarkData: bookmark,

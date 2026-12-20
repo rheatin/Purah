@@ -265,6 +265,9 @@ public struct ClipboardPlugin: PurahPodPlugin {
         if state.isPaused {
             return .badge("clipboard.pausedBadge".localized, colorHex: "#FF9F0A")
         }
+        if state.isFiltering {
+            return .badge("\(state.filteredItems.count)/\(state.items.count)", colorHex: "#FF9F0A")
+        }
         return .badge("\(state.items.count)", colorHex: "#FF9F0A")
     }
 
@@ -278,7 +281,11 @@ public struct ClipboardPlugin: PurahPodPlugin {
                 )
 
                 if !state.items.isEmpty {
-                    ClipboardSearchButton(state: state, accentColor: ThemeManager.shared.palette.warningAccent)
+                    ClipboardSearchButton(
+                        state: state,
+                        accentColor: ThemeManager.shared.palette.warningAccent,
+                        context: context
+                    )
 
                     ClipboardClearHistoryButton(state: state, context: context)
                 }
@@ -718,6 +725,18 @@ public struct ClipboardItemDrawerView: View {
                let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: store) {
                 entries.append(sendToEntry)
             }
+            if let css = item.cssColorSnippet {
+                entries.append(.item(PurahDropdownItem(
+                    id: "clipboard-stepped-copy-css",
+                    title: DailyPodsUXCopy.format("contextMenu.clipboard.copyCSSColor", fallback: "Copy CSS Color (%@)", css),
+                    showsCheckmark: false,
+                    action: {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(css, forType: .string)
+                        store.onToast?(DailyPodsUXCopy.text("clipboard.copiedCSSColor", fallback: "Copied CSS Color"), nil)
+                    }
+                )))
+            }
             if let snippet = item.swiftUIColorSnippet {
                 entries.append(.item(PurahDropdownItem(
                     id: "clipboard-stepped-copy-swift",
@@ -1043,48 +1062,57 @@ public struct ClipboardFullDrawerView: View {
 
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: isCompact ? 4 : 8) {
+        VStack(alignment: .leading, spacing: isCompact ? 4 : 6) {
             if state.items.isEmpty {
-                VStack(spacing: 8) {
-                    Spacer()
-
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: isCompact ? 24 : 32, weight: .regular))
-                        .foregroundColor(tokens.warningAccent)
-
-                    Text("clipboard.empty.subtitle".localized)
-                        .font(tokens.displayFont(size: isCompact ? 11.5 : 13, weight: .semibold))
-                        .tracking(tokens.titleTracking)
-                        .foregroundColor(tokens.hudPrimaryInk)
-
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyClipboardView
             } else {
+                if state.isPaused {
+                    pausedStatusStrip
+                }
+
                 let itemsToDisplay = state.filteredItems
+                if state.isFiltering && !state.isSearchPresented {
+                    activeFilterStrip(matchCount: itemsToDisplay.count)
+                }
+
                 if itemsToDisplay.isEmpty {
                     emptySearchView
                 } else {
+                    let selectedId = state.selectedItemId
+                    let referenceNow = Date()
                     // A clipping list is long-form by nature — an overlay
                     // scroller is the only cue that more entries exist.
-                    PurahScrollableBody(indicators: .automatic) {
-                        LazyVStack(spacing: isCompact ? 6 : 8) {
-                            ForEach(itemsToDisplay) { item in
-                                ClipboardFullCardRowView(
-                                    item: item,
-                                    isCompact: isCompact,
-                                    isDropTarget: dropTargetId == item.id,
-                                    canReorder: state.searchText.isEmpty,
-                                    state: state,
-                                    context: context,
-                                    palette: palette,
-                                    draggedItem: $draggedItem,
-                                    dropTargetId: $dropTargetId
-                                )
+                    ScrollViewReader { scrollProxy in
+                        PurahScrollableBody(indicators: .automatic) {
+                            LazyVStack(spacing: isCompact ? 6 : 8) {
+                                ForEach(Array(itemsToDisplay.enumerated()), id: \.element.id) { index, item in
+                                    ClipboardFullCardRowView(
+                                        item: item,
+                                        isCompact: isCompact,
+                                        isSelected: selectedId == item.id,
+                                        shortcutSlot: index < 9 ? (index + 1) : nil,
+                                        ageText: item.relativeAgeLabel(relativeTo: referenceNow),
+                                        isDropTarget: dropTargetId == item.id,
+                                        canReorder: state.searchText.isEmpty && state.selectedFilter == .all,
+                                        state: state,
+                                        context: context,
+                                        palette: palette,
+                                        draggedItem: $draggedItem,
+                                        dropTargetId: $dropTargetId
+                                    )
+                                    .id(item.id)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                        }
+                        .onChange(of: state.keyboardScrollNonce) { _, _ in
+                            if let targetId = state.selectedItemId {
+                                withAnimation(PurahMotionPolicy.microLight) {
+                                    scrollProxy.scrollTo(targetId, anchor: .center)
+                                }
                             }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
                     }
                     .onDisappear {
                         ClipboardHoverPreviewController.shared.hide()
@@ -1093,19 +1121,206 @@ public struct ClipboardFullDrawerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(keyboardShortcutsOverlay)
         .onDisappear {
             ClipboardHoverPreviewController.shared.forceHide()
         }
     }
 
     @ViewBuilder
+    private var emptyClipboardView: some View {
+        VStack(spacing: 8) {
+            Spacer()
+
+            Image(systemName: state.isPaused ? "pause.circle.fill" : "doc.on.clipboard")
+                .font(.system(size: isCompact ? 24 : 32, weight: .regular))
+                .foregroundColor(tokens.warningAccent)
+
+            Text(
+                state.isPaused
+                    ? DailyPodsUXCopy.text("clipboard.pausedEmpty.title", fallback: "Clipboard recording is paused")
+                    : "clipboard.empty.subtitle".localized
+            )
+            .font(tokens.displayFont(size: isCompact ? 11.5 : 13, weight: .semibold))
+            .tracking(tokens.titleTracking)
+            .foregroundColor(tokens.hudPrimaryInk)
+
+            if state.isPaused {
+                Button {
+                    state.setPaused(false)
+                    context.performHaptic(.alignment)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text(DailyPodsUXCopy.text("clipboard.resumeRecording.action", fallback: "Resume Recording"))
+                            .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                            .tracking(tokens.titleTracking)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            .fill(tokens.warningAccent.opacity(0.18))
+                    )
+                    .foregroundColor(tokens.warningAccent)
+                }
+                .buttonStyle(.tactile)
+                .help("clipboard.resumeRecording.help".localized)
+            }
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var pausedStatusStrip: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(tokens.warningAccent)
+            Text(DailyPodsUXCopy.text("clipboard.pausedBanner.label", fallback: "Recording paused"))
+                .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                .tracking(tokens.titleTracking)
+                .foregroundColor(tokens.hudPrimaryInk)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                state.setPaused(false)
+                context.performHaptic(.alignment)
+            } label: {
+                Text(DailyPodsUXCopy.text("clipboard.resumeRecording.short", fallback: "Resume"))
+                    .font(tokens.displayFont(size: 9, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.warningAccent)
+            }
+            .buttonStyle(.plain)
+            .help("clipboard.resumeRecording.help".localized)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                .fill(tokens.warningAccent.opacity(0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                .stroke(tokens.warningAccent.opacity(0.28), lineWidth: 0.7)
+        )
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+    }
+
+    private func activeFilterStrip(matchCount: Int) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                state.openSearch()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(tokens.warningAccent)
+                    Text(state.activeFilterSummary)
+                        .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(1)
+                    Text("\(matchCount)/\(state.items.count)")
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(DailyPodsUXCopy.text("clipboard.search.editFilterHelp", fallback: "Edit search or category filter (⌘F)"))
+
+            Spacer(minLength: 4)
+
+            Button {
+                state.clearFilters()
+                context.performHaptic(.alignment)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .buttonStyle(.plain)
+            .help("clipboard.clearFilters".localized)
+            .accessibilityLabel("clipboard.clearFilters".localized)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                .fill(tokens.hudPrimaryInk.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: 0.7)
+        )
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+    }
+
+    private var keyboardShortcutsOverlay: some View {
+        Group {
+            Button("") { state.openSearch() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("") { copyQuickSlot(1) }
+                .keyboardShortcut("1", modifiers: .command)
+            Button("") { copyQuickSlot(2) }
+                .keyboardShortcut("2", modifiers: .command)
+            Button("") { copyQuickSlot(3) }
+                .keyboardShortcut("3", modifiers: .command)
+            Button("") { copyQuickSlot(4) }
+                .keyboardShortcut("4", modifiers: .command)
+            Button("") { copyQuickSlot(5) }
+                .keyboardShortcut("5", modifiers: .command)
+            Button("") { copyQuickSlot(6) }
+                .keyboardShortcut("6", modifiers: .command)
+            Button("") { copyQuickSlot(7) }
+                .keyboardShortcut("7", modifiers: .command)
+            Button("") { copyQuickSlot(8) }
+                .keyboardShortcut("8", modifiers: .command)
+            Button("") { copyQuickSlot(9) }
+                .keyboardShortcut("9", modifiers: .command)
+            Button("") {
+                if state.toggleFavoriteForSelected() != nil {
+                    context.performHaptic(.alignment)
+                }
+            }
+            .keyboardShortcut("d", modifiers: .command)
+            Button("") {
+                if let deletedId = state.deleteSelectedItem() {
+                    context.store.unpinItem(id: "clipboard-\(deletedId)")
+                    context.performHaptic(.alignment)
+                }
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+    }
+
+    private func copyQuickSlot(_ oneBasedIndex: Int) {
+        guard state.copyFilteredItem(at: oneBasedIndex) != nil else { return }
+        context.performHaptic(.levelChange)
+        context.showToast("handoff.copiedToClipboard".localized, nil)
+        if !context.isPinned {
+            context.requestDismiss()
+        }
+    }
+
+    @ViewBuilder
     private var emptySearchView: some View {
+        let queryTerm = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let labelSubject = queryTerm.isEmpty ? state.selectedFilter.rawValue : queryTerm
         VStack(spacing: isCompact ? 4 : 8) {
             Spacer()
             Image(systemName: "magnifyingglass")
                 .font(.system(size: isCompact ? 18 : 26))
                 .foregroundColor(tokens.hudSecondaryInk.opacity(0.6))
-            Text(String(format: "clipboard.noResults".localized, state.searchText))
+            Text(String(format: "clipboard.noResults".localized, labelSubject))
                 .font(tokens.displayFont(size: isCompact ? 10.5 : 12, weight: .semibold))
                 .tracking(tokens.titleTracking)
                 .foregroundColor(tokens.hudSecondaryInk)
@@ -1234,6 +1449,7 @@ private struct ClipboardTextPreviewBlock: View, Equatable {
 private struct ClipboardTextMetaBlock: View, Equatable {
     let primaryMetaText: String
     let linesMetaText: String?
+    let ageText: String
     let isCompact: Bool
     let secondaryInk: Color
 
@@ -1248,6 +1464,12 @@ private struct ClipboardTextMetaBlock: View, Equatable {
                     .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
                     .foregroundColor(secondaryInk)
             }
+
+            if !ageText.isEmpty {
+                Text("• \(ageText)")
+                    .font(.system(size: isCompact ? 8 : 9, design: .monospaced))
+                    .foregroundColor(secondaryInk.opacity(0.8))
+            }
         }
     }
 }
@@ -1260,6 +1482,9 @@ private struct ClipboardTextMetaBlock: View, Equatable {
 private struct ClipboardFullCardRowView: View {
     let item: ClipboardItem
     let isCompact: Bool
+    let isSelected: Bool
+    let shortcutSlot: Int?
+    let ageText: String
     let isDropTarget: Bool
     let canReorder: Bool
     let state: ClipboardPluginState
@@ -1280,6 +1505,9 @@ private struct ClipboardFullCardRowView: View {
             item: item,
             textMetrics: textMetrics,
             isCompact: isCompact,
+            isSelected: isSelected,
+            shortcutSlot: shortcutSlot,
+            ageText: ageText,
             isDropTarget: isDropTarget,
             state: state,
             context: context,
@@ -1336,6 +1564,19 @@ private struct ClipboardFullCardRowView: View {
         if let handoffPayload = ClipboardPlugin.handoffPayload(for: item, state: state),
            let sendToEntry = PurahHandoffRouter.sendToSubmenuEntry(for: handoffPayload, store: context.store) {
             entries.append(sendToEntry)
+        }
+
+        if let css = item.cssColorSnippet {
+            entries.append(.item(PurahDropdownItem(
+                id: "clipboard-copy-css",
+                title: DailyPodsUXCopy.format("contextMenu.clipboard.copyCSSColor", fallback: "Copy CSS Color (%@)", css),
+                showsCheckmark: false,
+                action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(css, forType: .string)
+                    context.showToast(DailyPodsUXCopy.text("clipboard.copiedCSSColor", fallback: "Copied CSS Color"), nil)
+                }
+            )))
         }
 
         if let snippet = item.swiftUIColorSnippet {
@@ -1420,6 +1661,9 @@ private struct ClipboardFullCardSurfaceView: View {
     let item: ClipboardItem
     let textMetrics: ClipboardTextCardMetrics?
     let isCompact: Bool
+    let isSelected: Bool
+    let shortcutSlot: Int?
+    let ageText: String
     let isDropTarget: Bool
     let state: ClipboardPluginState
     let context: PurahPluginContext
@@ -1467,7 +1711,7 @@ private struct ClipboardFullCardSurfaceView: View {
                         }
                         .padding(.trailing, 38)
 
-                        Text("RGB(\(Int(r * 255)), \(Int(g * 255)), \(Int(b * 255)))" + (a < 0.999 ? " • \(Int(a * 100))%" : ""))
+                        Text("RGB(\(Int(r * 255)), \(Int(g * 255)), \(Int(b * 255)))" + (a < 0.999 ? " • \(Int(a * 100))%" : "") + (ageText.isEmpty ? "" : " • \(ageText)"))
                             .font(.system(size: isCompact ? 8.5 : 9.5, design: .monospaced))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
@@ -1556,7 +1800,7 @@ private struct ClipboardFullCardSurfaceView: View {
                         }
                         .padding(.trailing, 38)
 
-                        Text(String(format: "clipboard.imageMeta".localized, w, h, max(bytes / 1024, 1)))
+                        Text(String(format: "clipboard.imageMeta".localized, w, h, max(bytes / 1024, 1)) + (ageText.isEmpty ? "" : " • \(ageText)"))
                             .font(.system(size: isCompact ? 8.5 : 9.5, design: .monospaced))
                             .foregroundColor(tokens.hudSecondaryInk)
 
@@ -1584,6 +1828,7 @@ private struct ClipboardFullCardSurfaceView: View {
                         ClipboardTextMetaBlock(
                             primaryMetaText: metrics.primaryMetaText,
                             linesMetaText: metrics.linesMetaText,
+                            ageText: ageText,
                             isCompact: isCompact,
                             secondaryInk: tokens.hudSecondaryInk
                         )
@@ -1602,9 +1847,10 @@ private struct ClipboardFullCardSurfaceView: View {
                                 onToast: { message, icon in context.showToast(message, icon) }
                             )
                         } else {
-                            Text(isHovered ? "Hover for full text • Tap to copy" : (isCompact ? "Tap to copy" : "Click to copy • Drag snippet"))
+                            let slotPrefix = ((isHovered || isSelected) ? shortcutSlot.map { "⌘\($0) • " } : nil) ?? ""
+                            Text(slotPrefix + (isHovered ? "Hover for full text • Tap to copy" : (isCompact ? "Tap to copy" : "Click to copy • Drag snippet")))
                                 .font(.system(size: isCompact ? 8 : 8.5))
-                                .foregroundColor(isHovered ? palette.primaryAccent : .secondary.opacity(0.7))
+                                .foregroundColor((isHovered || isSelected) ? palette.primaryAccent : .secondary.opacity(0.7))
                         }
                     }
                 }
@@ -1674,7 +1920,7 @@ private struct ClipboardFullCardSurfaceView: View {
             accent: item.isFavorite ? tokens.warningAccent : palette.primaryAccent,
             isHovered: isHovered,
             isActive: false,
-            isSelected: false,
+            isSelected: isSelected,
             cornerRadius: cardRadius
         )
         // Drop target only while a card is actually in flight, so the static
@@ -1958,31 +2204,30 @@ struct ClipboardClearHistoryButton: View {
 /// opens from the header instead, next to the delete button, and the drawer
 /// gets its height back.
 struct ClipboardSearchButton: View {
-    let state: ClipboardPluginState
+    @Bindable var state: ClipboardPluginState
     let accentColor: Color
+    let context: PurahPluginContext
 
-    @State private var isShowingSearch = false
-    @State private var focusNonce = 0
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
-
     var body: some View {
         PurahHeaderButton(
             systemImage: "magnifyingglass",
-            help: "Search clips, colors, hex…",
+            help: DailyPodsUXCopy.text("clipboard.search.helpShortcut", fallback: "Search clips, colors, hex…  ⌘F"),
             tint: accentColor,
-            isActive: isShowingSearch || state.isFiltering
+            isActive: state.isSearchPresented || state.isFiltering
         ) {
-            if !isShowingSearch {
-                focusNonce &+= 1
+            if state.isSearchPresented {
+                state.closeSearch()
+            } else {
+                state.openSearch()
             }
-            isShowingSearch.toggle()
         }
-        .popover(isPresented: $isShowingSearch, arrowEdge: .bottom) {
-            ClipboardSearchPanel(state: state, accentColor: accentColor, focusNonce: $focusNonce)
+        .popover(isPresented: $state.isSearchPresented, arrowEdge: .bottom) {
+            ClipboardSearchPanel(state: state, accentColor: accentColor, context: context)
         }
     }
 }
@@ -1990,13 +2235,23 @@ struct ClipboardSearchButton: View {
 private struct ClipboardSearchPanel: View {
     @Bindable var state: ClipboardPluginState
     let accentColor: Color
-    @Binding var focusNonce: Int
+    let context: PurahPluginContext
     @Environment(\.colorScheme) private var colorScheme
 
     @FocusState private var isQueryFocused: Bool
 
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private func commitSelectedClip() {
+        guard state.copySelectedOrFirst() != nil else { return }
+        context.performHaptic(.levelChange)
+        context.showToast("handoff.copiedToClipboard".localized, nil)
+        state.closeSearch()
+        if !context.isPinned {
+            context.requestDismiss()
+        }
     }
 
     var body: some View {
@@ -2007,7 +2262,7 @@ private struct ClipboardSearchPanel: View {
                     .foregroundColor(accentColor)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        focusNonce &+= 1
+                        state.searchFocusNonce &+= 1
                         isQueryFocused = true
                     }
 
@@ -2015,11 +2270,14 @@ private struct ClipboardSearchPanel: View {
                     .textFieldStyle(.plain)
                     .font(tokens.bodyFont(size: 11.5, weight: .regular))
                     .focused($isQueryFocused)
+                    .onSubmit {
+                        commitSelectedClip()
+                    }
 
                 if !state.searchText.isEmpty {
                     Button {
                         state.searchText = ""
-                        focusNonce &+= 1
+                        state.searchFocusNonce &+= 1
                         isQueryFocused = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -2028,6 +2286,7 @@ private struct ClipboardSearchPanel: View {
                     }
                     .buttonStyle(.plain)
                     .help("Clear search")
+                    .accessibilityLabel("Clear search")
                 }
             }
             .padding(.horizontal, 8)
@@ -2036,7 +2295,7 @@ private struct ClipboardSearchPanel: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        focusNonce &+= 1
+                        state.searchFocusNonce &+= 1
                         isQueryFocused = true
                     }
             }
@@ -2045,13 +2304,14 @@ private struct ClipboardSearchPanel: View {
                 isFocused: isQueryFocused,
                 accentColor: accentColor
             )
-            .purahAutoFocusTextField(trigger: focusNonce, selectAll: true)
+            .purahAutoFocusTextField(trigger: state.searchFocusNonce, selectAll: true)
 
             HStack(spacing: 4) {
                 ForEach(ClipboardCategoryFilter.allCases) { filter in
                     Button {
                         withAnimation(PurahMotionPolicy.microLight) {
                             state.selectedFilter = filter
+                            state.syncSelectionForActiveFilter()
                         }
                     } label: {
                         HStack(spacing: 3) {
@@ -2082,11 +2342,17 @@ private struct ClipboardSearchPanel: View {
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                     .foregroundColor(tokens.hudSecondaryInk)
 
+                Text(DailyPodsUXCopy.text("clipboard.search.keyboardHint", fallback: "↑↓ Select · Return Copy"))
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                    .lineLimit(1)
+
                 Spacer(minLength: 0)
 
                 if state.isFiltering {
                     Button {
                         state.clearFilters()
+                        state.syncSelectionForActiveFilter()
                     } label: {
                         Text("clipboard.clearFilters".localized)
                             .font(.system(size: 9, weight: .medium))
@@ -2098,7 +2364,26 @@ private struct ClipboardSearchPanel: View {
         }
         .padding(10)
         .frame(width: 300)
-        .onAppear { isQueryFocused = true }
+        .purahSearchFieldNavigation(
+            isEnabled: true,
+            onMoveUp: { _ = state.selectOffset(-1) },
+            onMoveDown: { _ = state.selectOffset(1) }
+        )
+        .onChange(of: state.searchText) { _, _ in
+            state.syncSelectionForActiveFilter()
+        }
+        .onExitCommand {
+            if !state.searchText.isEmpty {
+                state.searchText = ""
+                state.syncSelectionForActiveFilter()
+            } else {
+                state.closeSearch()
+            }
+        }
+        .onAppear {
+            isQueryFocused = true
+            state.syncSelectionForActiveFilter()
+        }
     }
 }
 

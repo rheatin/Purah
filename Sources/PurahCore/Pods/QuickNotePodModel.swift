@@ -57,6 +57,43 @@ public enum NoteText {
         return count
     }
 
+    /// Fast single-pass count of GFM task list items (`- [ ]`, `- [x]`, `* [ ]`, `+ [ ]`)
+    /// so the Quick Notes status bar can display live task completion progress.
+    public static func checklistCounts(in text: String) -> (completed: Int, total: Int) {
+        guard text.contains("[") else { return (0, 0) }
+        var completed = 0
+        var total = 0
+        text.enumerateLines { line, _ in
+            var idx = line.startIndex
+            while idx < line.endIndex && (line[idx] == " " || line[idx] == "\t") {
+                idx = line.index(after: idx)
+            }
+            guard idx < line.endIndex else { return }
+            let bullet = line[idx]
+            guard bullet == "-" || bullet == "*" || bullet == "+" else { return }
+            let afterBullet = line.index(after: idx)
+            guard afterBullet < line.endIndex && (line[afterBullet] == " " || line[afterBullet] == "\t") else { return }
+            var bracketIdx = line.index(after: afterBullet)
+            while bracketIdx < line.endIndex && (line[bracketIdx] == " " || line[bracketIdx] == "\t") {
+                bracketIdx = line.index(after: bracketIdx)
+            }
+            guard bracketIdx < line.endIndex && line[bracketIdx] == "[" else { return }
+            let stateIdx = line.index(after: bracketIdx)
+            guard stateIdx < line.endIndex else { return }
+            let stateChar = line[stateIdx]
+            guard stateChar == " " || stateChar == "x" || stateChar == "X" else { return }
+            let closeIdx = line.index(after: stateIdx)
+            guard closeIdx < line.endIndex && line[closeIdx] == "]" else { return }
+            let afterClose = line.index(after: closeIdx)
+            guard afterClose == line.endIndex || line[afterClose] == " " || line[afterClose] == "\t" else { return }
+            total += 1
+            if stateChar == "x" || stateChar == "X" {
+                completed += 1
+            }
+        }
+        return (completed, total)
+    }
+
     private static func isCJKWordScalar(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x3400...0x4DBF,   // CJK Unified Ideographs Extension A

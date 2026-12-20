@@ -62,6 +62,12 @@ public final class PurahNotesNSTextView: NSTextView {
     public var assetsDirectoryOverride: URL? = nil
     /// ⌘F. The find bar lives in SwiftUI, so the text view can only ask for it.
     public var onFindRequested: (() -> Void)?
+    public var onFindAllRequested: (() -> Void)?
+    public var onFindAndReplaceRequested: (() -> Void)?
+    public var onFindNextRequested: (() -> Void)?
+    public var onFindPreviousRequested: (() -> Void)?
+    public var onUseSelectionForFindRequested: (() -> Void)?
+    public var onNewNoteRequested: (() -> Void)?
     public private(set) var activeCellSession: ActiveTableCellSession? = nil
 
     private var tableScrollOffsets: [Int: CGFloat] = [:]
@@ -2030,24 +2036,195 @@ public final class PurahNotesNSTextView: NSTextView {
         pillPath.stroke()
     }
 
+    private static func countAdjacentAsterisks(in nsString: NSString, before index: Int) -> Int {
+        var count = 0
+        var cursor = index - 1
+        while cursor >= 0 && nsString.character(at: cursor) == 0x002A {
+            count += 1
+            cursor -= 1
+        }
+        return count
+    }
+
+    private static func countAdjacentAsterisks(in nsString: NSString, from index: Int) -> Int {
+        var count = 0
+        var cursor = index
+        while cursor < nsString.length && nsString.character(at: cursor) == 0x002A {
+            count += 1
+            cursor += 1
+        }
+        return count
+    }
+
     public func wrapSelectedText(prefix: String, suffix: String) {
         let range = selectedRange()
         let nsString = string as NSString
         guard range.location != NSNotFound, range.location + range.length <= nsString.length else { return }
+        let pLen = (prefix as NSString).length
+        let sLen = (suffix as NSString).length
         let selectedText = nsString.substring(with: range)
+        let isSingleStar = (prefix == "*" && suffix == "*")
+
+        // 1. Toggle off when `prefix` and `suffix` sit immediately outside the selection.
+        if pLen > 0, sLen > 0,
+           range.location >= pLen,
+           range.location + range.length + sLen <= nsString.length {
+            let before = nsString.substring(with: NSRange(location: range.location - pLen, length: pLen))
+            let after = nsString.substring(with: NSRange(location: range.location + range.length, length: sLen))
+            let parityAllowsUnwrap: Bool = {
+                guard isSingleStar else { return true }
+                let leading = Self.countAdjacentAsterisks(in: nsString, before: range.location)
+                let trailing = Self.countAdjacentAsterisks(in: nsString, from: range.location + range.length)
+                return leading % 2 == 1 && trailing % 2 == 1
+            }()
+            if before == prefix && after == suffix && parityAllowsUnwrap {
+                let outerRange = NSRange(location: range.location - pLen, length: pLen + range.length + sLen)
+                if shouldChangeText(in: outerRange, replacementString: selectedText) {
+                    replaceCharacters(in: outerRange, with: selectedText)
+                    didChangeText()
+                    setSelectedRange(NSRange(location: range.location - pLen, length: range.length))
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+                return
+            }
+        }
+
+        // 2. Toggle off when the selection itself encloses `prefix...suffix`.
+        if pLen > 0, sLen > 0, range.length >= pLen + sLen {
+            let selectedNS = selectedText as NSString
+            let head = selectedNS.substring(with: NSRange(location: 0, length: pLen))
+            let tail = selectedNS.substring(with: NSRange(location: selectedNS.length - sLen, length: sLen))
+            let parityAllowsUnwrap: Bool = {
+                guard isSingleStar else { return true }
+                let leading = Self.countAdjacentAsterisks(in: selectedNS, from: 0)
+                let trailing = Self.countAdjacentAsterisks(in: selectedNS, before: selectedNS.length)
+                return leading % 2 == 1 && trailing % 2 == 1
+            }()
+            if head == prefix && tail == suffix && parityAllowsUnwrap {
+                let innerLen = selectedNS.length - pLen - sLen
+                let unwrapped = selectedNS.substring(with: NSRange(location: pLen, length: innerLen))
+                if shouldChangeText(in: range, replacementString: unwrapped) {
+                    replaceCharacters(in: range, with: unwrapped)
+                    didChangeText()
+                    setSelectedRange(NSRange(location: range.location, length: innerLen))
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+                return
+            }
+        }
+
+        // 3. Otherwise wrap selection in `prefix...suffix`.
         let replacement = "\(prefix)\(selectedText)\(suffix)"
         if shouldChangeText(in: range, replacementString: replacement) {
             replaceCharacters(in: range, with: replacement)
             didChangeText()
-            if range.length > 0 {
-                let newSelection = NSRange(location: range.location + prefix.count, length: range.length)
-                setSelectedRange(newSelection)
-            } else {
-                let newSelection = NSRange(location: range.location + prefix.count, length: 0)
-                setSelectedRange(newSelection)
-            }
+            setSelectedRange(NSRange(location: range.location + pLen, length: range.length))
             SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
         }
+    }
+
+    /// Toggles checklist state (`- [ ]` <-> `- [x]`) on checklist lines or promotes
+    /// plain/bullet lines touched by the selection into `- [ ] ` tasks in one undo step.
+    public func toggleChecklistOnSelectedLines() {
+        let nsString = string as NSString
+        let sel = selectedRange()
+        guard sel.location != NSNotFound, sel.location + sel.length <= nsString.length else { return }
+
+        if nsString.length == 0 {
+            let seed = "- [ ] "
+            if shouldChangeText(in: NSRange(location: 0, length: 0), replacementString: seed) {
+                replaceCharacters(in: NSRange(location: 0, length: 0), with: seed)
+                didChangeText()
+                setSelectedRange(NSRange(location: (seed as NSString).length, length: 0))
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            }
+            return
+        }
+
+        let blockRange = nsString.lineRange(for: sel)
+        if blockRange.length == 0 {
+            let seed = "- [ ] "
+            if shouldChangeText(in: blockRange, replacementString: seed) {
+                replaceCharacters(in: blockRange, with: seed)
+                didChangeText()
+                setSelectedRange(NSRange(location: blockRange.location + (seed as NSString).length, length: 0))
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            }
+            return
+        }
+
+        var cursor = blockRange.location
+        let blockEnd = blockRange.location + blockRange.length
+        var rebuilt = ""
+
+        while cursor < blockEnd {
+            var lineStart = 0
+            var lineEnd = 0
+            var contentsEnd = 0
+            nsString.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: cursor, length: 0))
+            let lineContent = nsString.substring(with: NSRange(location: lineStart, length: contentsEnd - lineStart))
+            let lineBreak = nsString.substring(with: NSRange(location: contentsEnd, length: lineEnd - contentsEnd))
+
+            let transformed: String
+            if let parsed = QuickNotesMarkdownHelper.parseListLine(lineContent) {
+                switch parsed.kind {
+                case .checklist:
+                    transformed = QuickNotesMarkdownHelper.togglingChecklist(in: lineContent) ?? lineContent
+                case .unordered, .ordered:
+                    transformed = "\(parsed.leadingIndent)- [ ] \(parsed.content)"
+                }
+            } else {
+                let indentInfo = QuickNotesMarkdownHelper.leadingIndentation(of: lineContent)
+                let body = (lineContent as NSString).substring(from: min(indentInfo.utf16Count, (lineContent as NSString).length))
+                transformed = "\(indentInfo.indent)- [ ] \(body)"
+            }
+
+            rebuilt.append(transformed)
+            rebuilt.append(lineBreak)
+            cursor = max(lineEnd, cursor + 1)
+        }
+
+        guard rebuilt != nsString.substring(with: blockRange),
+              shouldChangeText(in: blockRange, replacementString: rebuilt) else { return }
+        let delta = (rebuilt as NSString).length - blockRange.length
+        replaceCharacters(in: blockRange, with: rebuilt)
+        didChangeText()
+
+        let updatedLength = (string as NSString).length
+        if sel.length == 0 {
+            let newCaret = min(max(sel.location + delta, blockRange.location), updatedLength)
+            setSelectedRange(NSRange(location: newCaret, length: 0))
+        } else {
+            let newBlockLen = max(0, (rebuilt as NSString).length)
+            setSelectedRange(NSRange(location: blockRange.location, length: min(newBlockLen, updatedLength - blockRange.location)))
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+    }
+
+    /// Returns `[selectedText](url)` when pasting a valid single-line HTTP(S) URL over
+    /// non-empty single-line label text that is not already a URL or Markdown link.
+    public nonisolated static func markdownLinkForSmartPaste(
+        pastedString: String,
+        selectedText: String
+    ) -> String? {
+        let trimmedLabel = selectedText.trimmingCharacters(in: .whitespaces)
+        guard !trimmedLabel.isEmpty,
+              !selectedText.contains(where: \.isNewline),
+              !trimmedLabel.hasPrefix("http://"),
+              !trimmedLabel.hasPrefix("https://"),
+              !(trimmedLabel.hasPrefix("[") && trimmedLabel.contains("](")) else {
+            return nil
+        }
+        let trimmedURL = pastedString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty,
+              !trimmedURL.contains(where: { $0.isWhitespace || $0.isNewline }),
+              let parsed = URL(string: trimmedURL),
+              let scheme = parsed.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = parsed.host, !host.isEmpty else {
+            return nil
+        }
+        return "[\(selectedText)](\(trimmedURL))"
     }
 
     /// Generates a collision-free filename for pasted note images (`img_<UUID>.png`).
@@ -2071,7 +2248,23 @@ public final class PurahNotesNSTextView: NSTextView {
 
     public override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
-        let hasPlainString = (pb.string(forType: .string)?.isEmpty == false)
+        let rawString = pb.string(forType: .string)
+        let hasPlainString = (rawString?.isEmpty == false)
+        if hasPlainString, let pasted = rawString {
+            let sel = selectedRange()
+            let nsString = string as NSString
+            if sel.location != NSNotFound, sel.length > 0, sel.location + sel.length <= nsString.length {
+                let selectedText = nsString.substring(with: sel)
+                if let smartLink = Self.markdownLinkForSmartPaste(pastedString: pasted, selectedText: selectedText),
+                   shouldChangeText(in: sel, replacementString: smartLink) {
+                    replaceCharacters(in: sel, with: smartLink)
+                    didChangeText()
+                    setSelectedRange(NSRange(location: sel.location + 1, length: (selectedText as NSString).length))
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    return
+                }
+            }
+        }
         if !hasPlainString {
             var pngData: Data? = pb.data(forType: .png)
             if pngData == nil, let tiffData = pb.data(forType: .tiff),
@@ -2092,24 +2285,70 @@ public final class PurahNotesNSTextView: NSTextView {
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 36 && flags == .command { // ⌘Return -> toggle checklist item
+            toggleChecklistOnSelectedLines()
+            return true
+        }
         if flags == .command {
             if let chars = event.charactersIgnoringModifiers?.lowercased() {
-                if chars == "b" {
+                switch chars {
+                case "b":
                     wrapSelectedText(prefix: "**", suffix: "**")
                     return true
-                } else if chars == "i" {
+                case "i":
                     wrapSelectedText(prefix: "*", suffix: "*")
                     return true
-                } else if chars == "k" {
+                case "k":
                     wrapSelectedText(prefix: "`", suffix: "`")
                     return true
-                } else if chars == "f" {
+                case "f":
                     // Hand it to the drawer's own find bar. AppKit's find bar
                     // paints over the text with no background of its own.
                     guard let onFindRequested else { return false }
                     onFindRequested()
                     return true
+                case "g":
+                    guard let onFindNextRequested else { return false }
+                    onFindNextRequested()
+                    return true
+                case "e":
+                    guard let onUseSelectionForFindRequested else { return false }
+                    onUseSelectionForFindRequested()
+                    return true
+                case "n":
+                    guard let onNewNoteRequested else { return false }
+                    onNewNoteRequested()
+                    return true
+                default:
+                    break
                 }
+            }
+        } else if flags == [.command, .shift] {
+            if let chars = event.charactersIgnoringModifiers?.lowercased() {
+                switch chars {
+                case "x":
+                    wrapSelectedText(prefix: "~~", suffix: "~~")
+                    return true
+                case "l":
+                    toggleChecklistOnSelectedLines()
+                    return true
+                case "f":
+                    guard let onFindAllRequested else { return false }
+                    onFindAllRequested()
+                    return true
+                case "g":
+                    guard let onFindPreviousRequested else { return false }
+                    onFindPreviousRequested()
+                    return true
+                default:
+                    break
+                }
+            }
+        } else if flags == [.command, .option] {
+            if event.charactersIgnoringModifiers?.lowercased() == "f" {
+                guard let onFindAndReplaceRequested else { return false }
+                onFindAndReplaceRequested()
+                return true
             }
         }
         return super.performKeyEquivalent(with: event)
@@ -2359,6 +2598,12 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                 textView.delegate = nil
             }
             textView.onFindRequested = nil
+            textView.onFindAllRequested = nil
+            textView.onFindAndReplaceRequested = nil
+            textView.onFindNextRequested = nil
+            textView.onFindPreviousRequested = nil
+            textView.onUseSelectionForFindRequested = nil
+            textView.onNewNoteRequested = nil
         }
         nsView.removeFromSuperview()
     }

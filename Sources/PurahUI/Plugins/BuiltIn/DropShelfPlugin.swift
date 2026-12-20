@@ -254,7 +254,10 @@ struct ShelfHeaderTools: View {
                 if let zipItem = state.compressFilesToZip() {
                     context.store._shelfFiles = state.files
                     context.performHaptic(.levelChange)
-                    context.showToast("Created \(zipItem.name)", "archivebox.fill")
+                    context.showToast(
+                        DailyPodsUXCopy.format("dropshelf.createdZipToast", fallback: "Created %@", zipItem.name),
+                        "archivebox.fill"
+                    )
                 }
             }
 

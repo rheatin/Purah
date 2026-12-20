@@ -73,6 +73,13 @@ public struct QuickNotesPlugin: PurahPodPlugin {
                 systemImage: "note.text",
                 acceptedKinds: [.text, .url, .color],
                 autoExpandDrawer: true
+            ),
+            PurahHandoffTarget(
+                id: "append_note",
+                title: DailyPodsUXCopy.text("handoff.target.append_note", fallback: "Append to Current Note"),
+                systemImage: "text.append",
+                acceptedKinds: [.text, .url, .color],
+                autoExpandDrawer: true
             )
         ]
     }
@@ -82,9 +89,37 @@ public struct QuickNotesPlugin: PurahPodPlugin {
         targetId: String,
         context: PurahPluginContext
     ) -> Bool {
-        guard targetId == "new_note", let content = payload.displayText else { return false }
-        _ = state.createNote(title: payload.title, content: content)
-        return true
+        guard let content = payload.displayText, !content.isEmpty else { return false }
+        switch targetId {
+        case "new_note":
+            let created = state.createNote(title: payload.title, content: content)
+            context.showToast(
+                DailyPodsUXCopy.format("notes.handoff.createdToast", fallback: "Saved to \"%@\"", created.title),
+                "note.text"
+            )
+            return true
+        case "append_note":
+            if let doc = state.currentDocument {
+                let updated = doc.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? content
+                    : doc.content + "\n\n" + content
+                state.updateNoteContent(id: doc.id, content: updated)
+                state.saveIfDirty()
+                context.showToast(
+                    DailyPodsUXCopy.format("notes.handoff.appendedToast", fallback: "Appended to \"%@\"", doc.title),
+                    "text.append"
+                )
+            } else {
+                let created = state.createNote(title: payload.title, content: content)
+                context.showToast(
+                    DailyPodsUXCopy.format("notes.handoff.createdToast", fallback: "Saved to \"%@\"", created.title),
+                    "note.text"
+                )
+            }
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - Open Plugin <-> AI Capability Bridge
@@ -347,6 +382,18 @@ struct NotesHeaderTools: View {
 
     var body: some View {
         PurahHeaderGroup {
+            PurahHeaderButton(
+                systemImage: "plus",
+                help: DailyPodsUXCopy.text("notes.newNoteShortcut", fallback: "New Note  ⌘N"),
+                tint: accent
+            ) {
+                _ = state.captureQuickNote()
+                if let textView = state.activeTextView {
+                    textView.window?.makeFirstResponder(textView)
+                }
+                store.triggerControlHaptic(.alignment)
+            }
+
             // Where the note lives on disk is a header concern, same as find
             // and star — it was taking a slot in the footer next to Copy.
             PurahHeaderButton(
