@@ -59,6 +59,7 @@ public struct PluginMarketplaceView: View {
     }
 
     @State private var searchFilter: String = ""
+    @State private var podFilter: MarketplacePodFilter = .all
     @State private var searchFocusNonce: Int = 0
     @FocusState private var isSearchFocused: Bool
     @State private var activeModal: MarketActiveModal? = nil
@@ -124,19 +125,17 @@ public struct PluginMarketplaceView: View {
         marketManager.availableCatalog
     }
 
+    private var podCatalogResult: MarketplaceCatalogQueryResult {
+        MarketplaceCatalogFilter.filterPods(
+            allCatalog,
+            query: searchFilter,
+            filter: podFilter,
+            isInstalled: { marketManager.isInstalled(id: $0) }
+        )
+    }
+
     private var filteredManifests: [PurahPluginManifest] {
-        let base = allCatalog
-        let query = searchFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty {
-            return base
-        }
-        return base.filter { manifest in
-            manifest.displayName.localizedCaseInsensitiveContains(query) ||
-            manifest.description.localizedCaseInsensitiveContains(query) ||
-            manifest.author.localizedCaseInsensitiveContains(query) ||
-            manifest.id.localizedCaseInsensitiveContains(query) ||
-            manifest.tags.contains { $0.localizedCaseInsensitiveContains(query) }
-        }
+        podCatalogResult.filtered
     }
 
     public var body: some View {
@@ -378,6 +377,15 @@ public struct PluginMarketplaceView: View {
                         }
                         .buttonStyle(.plain)
                         .help("help.clearSearch".localized)
+                        .accessibilityLabel("help.clearSearch".localized)
+                    } else if !isSearchFocused {
+                        Text("⌘F")
+                            .font(tokens.monoFont(size: 9, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.65))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(tokens.hudPrimaryInk.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                     }
                 }
                 .padding(.horizontal, 8)
@@ -396,6 +404,18 @@ public struct PluginMarketplaceView: View {
                 )
                 .purahAutoFocusTextField(trigger: searchFocusNonce)
                 .frame(minWidth: 200, maxWidth: 300)
+                .overlay {
+                    Button {
+                        searchFocusNonce &+= 1
+                        isSearchFocused = true
+                    } label: {
+                        EmptyView()
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel(SettingsUXCopy.text("marketplace.search.focusHelp", "Focus search (⌘F)"))
+                }
 
                 Spacer(minLength: 8)
 
@@ -443,6 +463,7 @@ public struct PluginMarketplaceView: View {
                         )
                     }
                     .disabled(isCompiling)
+                    .help("market.theme.import".localized)
                     .accessibilityLabel("market.theme.import".localized)
                 } else if let devPkg = activeDevPackageURL {
                     Button {
@@ -458,14 +479,14 @@ public struct PluginMarketplaceView: View {
                                 .lineLimit(1)
                         }
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(palette.surfaceBackground)
-                        .cornerRadius(6)
+                        .background(tokens.controlFill)
+                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color.accentColor.opacity(0.6), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.primaryAccent.opacity(0.55), lineWidth: 1)
                         )
                     }
                     .buttonStyle(.tactile)
@@ -572,10 +593,73 @@ public struct PluginMarketplaceView: View {
                       ? "help.fetchCatalog".localized
                       : "help.noCatalogSource".localized)
             }
+
+            if selectedSegment == .pods {
+                podFilterStrip
+            }
         }
         .padding(.horizontal, 18)
         .padding(.top, 12)
         .padding(.bottom, 10)
+    }
+
+    private var podFilterStrip: some View {
+        let summary = podCatalogResult
+        let filters = MarketplaceCatalogFilter.visiblePodFilters(communityCount: summary.communityCount)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+
+        return HStack(spacing: 6) {
+            ForEach(filters) { option in
+                let isSelected = podFilter == option
+                let count = summary.count(for: option)
+                Button {
+                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                        podFilter = option
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(option.localizedTitle)
+                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                        Text("\(count)")
+                            .font(tokens.monoFont(size: 9.5, weight: .semibold))
+                            .opacity(isSelected ? 0.9 : 0.72)
+                    }
+                    .foregroundColor(isSelected ? accentInk : tokens.hudSecondaryInk)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        isSelected
+                            ? tokens.primaryAccent.opacity(colorScheme == .dark ? 0.20 : 0.14)
+                            : tokens.controlFill
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(
+                                isSelected ? tokens.primaryAccent.opacity(0.45) : tokens.cardBorder,
+                                lineWidth: 1
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer(minLength: 8)
+
+            Text(
+                SettingsUXCopy.format(
+                    "marketplace.results.summary",
+                    "Showing %@ of %@ pods · %@ installed",
+                    String(summary.filtered.count),
+                    String(summary.totalCount),
+                    String(summary.installedCount)
+                )
+            )
+            .font(tokens.monoFont(size: 9.5, weight: .medium))
+            .foregroundColor(tokens.hudSecondaryInk)
+            .lineLimit(1)
+        }
     }
 
     // MARK: - Catalog View
@@ -593,6 +677,32 @@ public struct PluginMarketplaceView: View {
                         .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(2)
                     Spacer()
+                    if catalogService.hasRemoteSource {
+                        Button {
+                            Task {
+                                await catalogService.refresh(force: true)
+                                marketManager.applyRemoteCatalog(catalogService.remoteEntries)
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(SettingsUXCopy.text("marketplace.retry", "Retry"))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .foregroundColor(tokens.hudPrimaryInk)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(tokens.controlFill)
+                            .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    .stroke(tokens.warningAccent.opacity(0.45), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.tactile)
+                        .help("help.fetchCatalog".localized)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
@@ -618,7 +728,7 @@ public struct PluginMarketplaceView: View {
                         .lineLimit(3)
                     Spacer()
                     Button {
-                        withAnimation {
+                        withAnimation(PurahMotionPolicy.hoverSoft) {
                             feedbackBanner = nil
                             feedbackIsError = false
                         }
@@ -629,6 +739,7 @@ public struct PluginMarketplaceView: View {
                     }
                     .buttonStyle(.plain)
                     .help("help.dismiss".localized)
+                    .accessibilityLabel("help.dismiss".localized)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
@@ -678,15 +789,61 @@ public struct PluginMarketplaceView: View {
                     }
 
                     if filteredManifests.isEmpty {
+                        let summary = podCatalogResult
+                        let controlRadius = CGFloat(tokens.geometry.controlRadius)
                         VStack(spacing: 10) {
-                            Spacer(minLength: 40)
+                            Spacer(minLength: 36)
                             Image(systemName: "puzzlepiece.extension")
-                                .font(.system(size: 32))
-                                .foregroundColor(tokens.hudSecondaryInk)
+                                .font(.system(size: 30))
+                                .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
                             Text("marketplace.noMatches".localized)
-                                .font(.subheadline)
-                                .foregroundColor(tokens.hudSecondaryInk)
-                            Spacer(minLength: 40)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                            Text(SettingsUXCopy.text(
+                                "marketplace.empty.filteredHint",
+                                "No pods match your current search or filter."
+                            ))
+                            .font(.caption)
+                            .foregroundColor(tokens.hudSecondaryInk)
+
+                            HStack(spacing: 8) {
+                                if summary.hasActiveFilter {
+                                    Button {
+                                        withAnimation(PurahMotionPolicy.hoverSoft) {
+                                            searchFilter = ""
+                                            podFilter = .all
+                                        }
+                                    } label: {
+                                        Text(SettingsUXCopy.text("marketplace.filter.clear", "Clear Filters"))
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 5)
+                                            .background(palette.primaryAccent)
+                                            .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                                    }
+                                    .buttonStyle(.tactile)
+                                }
+
+                                Button {
+                                    activeModal = .gitInstall
+                                } label: {
+                                    Label("marketplace.installFromGit".localized, systemImage: "arrow.down.doc")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(tokens.hudPrimaryInk)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(tokens.controlFill)
+                                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                                .stroke(tokens.cardBorder, lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.tactile)
+                            }
+                            .padding(.top, 2)
+                            Spacer(minLength: 36)
                         }
                         .frame(maxWidth: .infinity)
                     } else {
@@ -733,33 +890,105 @@ public struct PluginMarketplaceView: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(tokens.warningAccent.opacity(0.35), lineWidth: 1))
             }
 
-            themeSection(
-                title: "market.theme.section.builtIn".localized,
-                packs: BuiltInThemePacks.all.filter(matchesThemeSearch)
+            let matchedBuiltIn = BuiltInThemePacks.all.filter(matchesThemeSearch)
+            let imported = ThemeManager.shared.importedThemePacks.filter(matchesThemeSearch)
+            let localIDs = Set(BuiltInThemePacks.all.map(\.id))
+                .union(ThemeManager.shared.importedThemePacks.map(\.id))
+            let allRemote = catalogService.remoteThemes.filter { !localIDs.contains($0.id) }
+            let remote = allRemote.filter(matchesThemeCatalogEntry)
+            let themeCounts = MarketplaceCatalogFilter.countThemes(
+                builtIn: matchedBuiltIn.count,
+                imported: imported.count,
+                remote: remote.count,
+                totalBuiltIn: BuiltInThemePacks.all.count,
+                totalImported: ThemeManager.shared.importedThemePacks.count,
+                totalRemote: allRemote.count
             )
 
-            let imported = ThemeManager.shared.importedThemePacks.filter(matchesThemeSearch)
+            HStack {
+                Text(
+                    SettingsUXCopy.format(
+                        "marketplace.results.themesSummary",
+                        "Showing %@ of %@ themes",
+                        String(themeCounts.matched),
+                        String(themeCounts.total)
+                    )
+                )
+                .font(tokens.monoFont(size: 9.5, weight: .medium))
+                .foregroundColor(tokens.hudSecondaryInk)
+                Spacer()
+            }
+
+            if !matchedBuiltIn.isEmpty {
+                themeSection(
+                    title: "market.theme.section.builtIn".localized,
+                    packs: matchedBuiltIn
+                )
+            }
+
             if !imported.isEmpty {
                 themeSection(title: "market.theme.section.imported".localized, packs: imported)
             }
 
-            let localIDs = Set(BuiltInThemePacks.all.map(\.id))
-                .union(ThemeManager.shared.importedThemePacks.map(\.id))
-            let remote = catalogService.remoteThemes.filter {
-                !localIDs.contains($0.id) && matchesThemeCatalogEntry($0)
-            }
             if !remote.isEmpty {
                 themeCatalogSection(title: "market.theme.section.remote".localized, entries: remote)
             }
 
-            if BuiltInThemePacks.all.allSatisfy({ !matchesThemeSearch($0) })
-                && imported.isEmpty
-                && remote.isEmpty {
-                Text("market.theme.noMatches".localized)
-                    .font(.subheadline)
+            if themeCounts.matched == 0 {
+                let controlRadius = CGFloat(tokens.geometry.controlRadius)
+                VStack(spacing: 10) {
+                    Image(systemName: "paintpalette")
+                        .font(.system(size: 28))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                    Text("market.theme.noMatches".localized)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                    Text(SettingsUXCopy.text(
+                        "marketplace.empty.themesHint",
+                        "Try a different keyword or import a .purahtheme pack."
+                    ))
+                    .font(.caption)
                     .foregroundColor(tokens.hudSecondaryInk)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 36)
+
+                    HStack(spacing: 8) {
+                        if !searchFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button {
+                                withAnimation(PurahMotionPolicy.hoverSoft) {
+                                    searchFilter = ""
+                                }
+                            } label: {
+                                Text("help.clearSearch".localized)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(palette.primaryAccent)
+                                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                            }
+                            .buttonStyle(.tactile)
+                        }
+
+                        Button {
+                            importThemeFile()
+                        } label: {
+                            Label("market.theme.import".localized, systemImage: "doc.badge.plus")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(tokens.controlFill)
+                                .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .stroke(tokens.cardBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.tactile)
+                    }
+                    .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 32)
             }
         }
         .padding(.horizontal, 18)
@@ -1175,18 +1404,21 @@ public struct PluginMarketplaceView: View {
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
-                                Text("Reload")
+                                Text(SettingsUXCopy.text("marketplace.card.reload", "Reload"))
                             }
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4.5)
-                            .background(Color.accentColor.opacity(0.1))
+                            .background(tokens.primaryAccent.opacity(0.12))
                             .cornerRadius(6)
                         }
                         .buttonStyle(.tactile)
                         .disabled(isCompiling)
-                        .help("Hot-reload this JavaScript plugin without restarting Purah")
+                        .help(SettingsUXCopy.text(
+                            "marketplace.card.reloadHelp",
+                            "Hot-reload this JavaScript plugin without restarting Purah"
+                        ))
                     } else if let pkgPath = PluginDynamicLoader.shared.installedPackagePath(for: manifest.id),
                        FileManager.default.fileExists(atPath: pkgPath) {
                         Button {
@@ -1194,18 +1426,21 @@ public struct PluginMarketplaceView: View {
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
-                                Text("Rebuild / Update")
+                                Text(SettingsUXCopy.text("marketplace.card.rebuild", "Rebuild / Update"))
                             }
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4.5)
-                            .background(Color.accentColor.opacity(0.1))
+                            .background(tokens.primaryAccent.opacity(0.12))
                             .cornerRadius(6)
                         }
                         .buttonStyle(.tactile)
                         .disabled(isCompiling)
-                        .help("Rebuild or update this plugin from its source package")
+                        .help(SettingsUXCopy.text(
+                            "marketplace.card.rebuildHelp",
+                            "Rebuild or update this plugin from its source package"
+                        ))
                     }
 
                     // Uninstall button with 2-step spring confirmation
@@ -1272,12 +1507,12 @@ public struct PluginMarketplaceView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "shield.ruler")
                                 .font(.system(size: 9))
-                            Text("Third-Party")
+                            Text(SettingsUXCopy.text("marketplace.badge.thirdParty", "Third-Party"))
                                 .font(.system(size: 9.5))
                         }
                         .foregroundColor(tokens.hudSecondaryInk)
                     } else {
-                        Text("Built-in Core")
+                        Text(SettingsUXCopy.text("marketplace.badge.builtInCore", "Built-in Core"))
                             .font(.system(size: 9.5))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
@@ -1803,5 +2038,120 @@ public struct PluginMarketplaceView: View {
             displayNameOverride: displayName
         )
         activeModal = .preExecutionReview(review)
+    }
+}
+
+// MARK: - Marketplace Catalog Filtering & Counts
+
+enum MarketplacePodFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case installed
+    case available
+    case community
+
+    var id: String { rawValue }
+
+    @MainActor
+    var localizedTitle: String {
+        switch self {
+        case .all:
+            return SettingsUXCopy.text("marketplace.filter.all", "All")
+        case .installed:
+            return "marketplace.tab.installed".localized
+        case .available:
+            return SettingsUXCopy.text("marketplace.filter.available", "Available")
+        case .community:
+            return SettingsUXCopy.text("marketplace.filter.community", "Community")
+        }
+    }
+}
+
+struct MarketplaceCatalogQueryResult: Equatable, Sendable {
+    let filtered: [PurahPluginManifest]
+    let totalCount: Int
+    let installedCount: Int
+    let availableCount: Int
+    let communityCount: Int
+    let hasActiveFilter: Bool
+
+    func count(for filter: MarketplacePodFilter) -> Int {
+        switch filter {
+        case .all: return totalCount
+        case .installed: return installedCount
+        case .available: return availableCount
+        case .community: return communityCount
+        }
+    }
+}
+
+enum MarketplaceCatalogFilter {
+    static func visiblePodFilters(communityCount: Int) -> [MarketplacePodFilter] {
+        communityCount > 0
+            ? [.all, .installed, .available, .community]
+            : [.all, .installed, .available]
+    }
+
+    static func filterPods(
+        _ manifests: [PurahPluginManifest],
+        query: String,
+        filter: MarketplacePodFilter,
+        isInstalled: (String) -> Bool
+    ) -> MarketplaceCatalogQueryResult {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var installedCount = 0
+        var availableCount = 0
+        var communityCount = 0
+
+        for manifest in manifests {
+            if isInstalled(manifest.id) {
+                installedCount += 1
+            } else {
+                availableCount += 1
+            }
+            if manifest.isCommunity {
+                communityCount += 1
+            }
+        }
+
+        let matched = manifests.filter { manifest in
+            let matchesBucket: Bool
+            switch filter {
+            case .all:
+                matchesBucket = true
+            case .installed:
+                matchesBucket = isInstalled(manifest.id)
+            case .available:
+                matchesBucket = !isInstalled(manifest.id)
+            case .community:
+                matchesBucket = manifest.isCommunity
+            }
+            guard matchesBucket else { return false }
+            guard !trimmed.isEmpty else { return true }
+            return manifest.displayName.localizedCaseInsensitiveContains(trimmed)
+                || manifest.description.localizedCaseInsensitiveContains(trimmed)
+                || manifest.author.localizedCaseInsensitiveContains(trimmed)
+                || manifest.id.localizedCaseInsensitiveContains(trimmed)
+                || manifest.tags.contains { $0.localizedCaseInsensitiveContains(trimmed) }
+        }
+
+        return MarketplaceCatalogQueryResult(
+            filtered: matched,
+            totalCount: manifests.count,
+            installedCount: installedCount,
+            availableCount: availableCount,
+            communityCount: communityCount,
+            hasActiveFilter: filter != .all || !trimmed.isEmpty
+        )
+    }
+
+    static func countThemes(
+        builtIn: Int,
+        imported: Int,
+        remote: Int,
+        totalBuiltIn: Int,
+        totalImported: Int,
+        totalRemote: Int
+    ) -> (matched: Int, total: Int) {
+        (matched: builtIn + imported + remote, total: totalBuiltIn + totalImported + totalRemote)
     }
 }

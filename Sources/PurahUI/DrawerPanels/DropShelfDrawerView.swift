@@ -211,15 +211,9 @@ public struct DropShelfDrawerView: View {
                     moveUndoBanner(moveBanner)
                 }
 
-                // Hidden Spacebar shortcut for Quick Look preview
-                Button("") {
-                    let urls = state.filesForBatchExport().map { Self.ensureDragURL(for: $0) }
-                    Self.quickLookFiles(urls: urls)
+                if !state.selectedFileIds.isEmpty {
+                    selectionActionStrip
                 }
-                .keyboardShortcut(.space, modifiers: [])
-                .buttonStyle(.plain)
-                .frame(width: 0, height: 0)
-                .opacity(0)
 
                 // File List with Automatic Direct Left-Click Drag Marquee Selection
                 let shelfEdge = store.pods.first(where: { $0.id == "shelf" })?.edge ?? .left
@@ -437,10 +431,226 @@ public struct DropShelfDrawerView: View {
                     }
             }
         )
+        .background(keyboardShortcutsOverlay)
+        .onExitCommand {
+            if !state.selectedFileIds.isEmpty {
+                state.clearSelection()
+                store.triggerControlHaptic(.alignment)
+            }
+        }
         .onDisappear {
             dismissMoveBanner()
             ClipboardHoverPreviewController.shared.forceHide()
         }
+    }
+
+    // MARK: - Keyboard Shortcuts & Selection Strip
+
+    private var keyboardShortcutsOverlay: some View {
+        Group {
+            // Paste directly onto Drop Shelf even when the shelf is empty (⌘V)
+            Button("") {
+                pasteFromClipboard()
+            }
+            .keyboardShortcut("v", modifiers: .command)
+
+            if !state.files.isEmpty {
+                Button("") {
+                    let urls = state.filesForBatchExport().map { Self.ensureDragURL(for: $0) }
+                    Self.quickLookFiles(urls: urls)
+                }
+                .keyboardShortcut(.space, modifiers: [])
+
+                Button("") {
+                    _ = state.toggleSelectAll()
+                    store.triggerControlHaptic(.alignment)
+                }
+                .keyboardShortcut("a", modifiers: .command)
+
+                Button("") {
+                    copyBatchToClipboard()
+                }
+                .keyboardShortcut("c", modifiers: .command)
+
+                Button("") {
+                    if state.toggleFavoriteForSelected() != nil {
+                        store.triggerControlHaptic(.alignment)
+                    }
+                }
+                .keyboardShortcut("d", modifiers: .command)
+
+                Button("") {
+                    revealBatchInFinder()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+
+                Button("") {
+                    removeSelectedWithFeedback()
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+            }
+        }
+        .buttonStyle(.plain)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .allowsHitTesting(false)
+    }
+
+    private func pasteFromClipboard() {
+        guard let outcome = ShelfStashDropDelegate.ingestPasteboardOutcome(
+            .general,
+            state: state,
+            store: store,
+            mode: .link
+        ), outcome.didIngest else {
+            return
+        }
+        store._shelfFiles = state.files
+        store.triggerControlHaptic(.alignment)
+        handleIngestOutcome(outcome)
+        if outcome.itemIDs.count == 1, let latest = state.files.first {
+            store.onCapacityWarningToast?(String(format: "shelf.stashed".localized, latest.name))
+        } else {
+            store.onCapacityWarningToast?(
+                DailyPodsUXCopy.format("dropshelf.pastedCountToast", fallback: "Stashed %d items", outcome.itemIDs.count)
+            )
+        }
+    }
+
+    private func copyBatchToClipboard() {
+        let copied = state.copyFilesToPasteboard()
+        guard !copied.isEmpty else { return }
+        store.triggerControlHaptic(.levelChange)
+        if copied.count == 1 {
+            store.onCapacityWarningToast?("handoff.copiedToClipboard".localized)
+        } else {
+            store.onCapacityWarningToast?(
+                DailyPodsUXCopy.format("dropshelf.copiedFilesToast", fallback: "Copied %d files", copied.count)
+            )
+        }
+    }
+
+    private func revealBatchInFinder() {
+        let urls = state.revealURLsForBatch()
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+        store.triggerControlHaptic(.alignment)
+    }
+
+    private func removeSelectedWithFeedback() {
+        let removed = state.removeSelectedFiles()
+        guard !removed.isEmpty else { return }
+        store.triggerControlHaptic(.alignment)
+        store.onCapacityWarningToast?(
+            DailyPodsUXCopy.format("dropshelf.removedSelectedToast", fallback: "Removed %d selected", removed.count)
+        )
+    }
+
+    private var selectionActionStrip: some View {
+        let selectedCount = state.selectedFileIds.count
+        let sizeLabel = state.selectedSizeDescription
+        let allStarred = state.allSelectedAreFavorite
+        return HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundColor(shelfColor)
+
+            Text(
+                sizeLabel.isEmpty
+                    ? DailyPodsUXCopy.format("dropshelf.selectionCount", fallback: "%d selected", selectedCount)
+                    : DailyPodsUXCopy.format("dropshelf.selectionCountWithSize", fallback: "%d selected · %@", selectedCount, sizeLabel)
+            )
+            .font(tokens.monoFont(size: 9.5, weight: .semibold))
+            .foregroundColor(tokens.hudPrimaryInk)
+            .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 5) {
+                Button {
+                    copyBatchToClipboard()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help(DailyPodsUXCopy.text("dropshelf.copySelectedHelp", fallback: "Copy selected files (⌘C)"))
+                .accessibilityLabel(DailyPodsUXCopy.text("dropshelf.copySelectedHelp", fallback: "Copy selected files (⌘C)"))
+
+                Button {
+                    revealBatchInFinder()
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help(DailyPodsUXCopy.text("dropshelf.revealSelectedHelp", fallback: "Reveal selected in Finder (⌘⇧R)"))
+                .accessibilityLabel(DailyPodsUXCopy.text("dropshelf.revealSelectedHelp", fallback: "Reveal selected in Finder (⌘⇧R)"))
+
+                Button {
+                    if state.toggleFavoriteForSelected() != nil {
+                        store.triggerControlHaptic(.alignment)
+                    }
+                } label: {
+                    Image(systemName: allStarred ? "star.fill" : "star")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(allStarred ? tokens.warningAccent : tokens.hudPrimaryInk.opacity(0.85))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help(
+                    allStarred
+                        ? DailyPodsUXCopy.text("dropshelf.unstarSelectedHelp", fallback: "Unstar selected (⌘D)")
+                        : DailyPodsUXCopy.text("dropshelf.starSelectedHelp", fallback: "Star selected (⌘D)")
+                )
+                .accessibilityLabel(
+                    allStarred
+                        ? DailyPodsUXCopy.text("dropshelf.unstarSelectedHelp", fallback: "Unstar selected (⌘D)")
+                        : DailyPodsUXCopy.text("dropshelf.starSelectedHelp", fallback: "Star selected (⌘D)")
+                )
+
+                Button {
+                    removeSelectedWithFeedback()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(tokens.dangerAccent.opacity(0.9))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help(DailyPodsUXCopy.text("dropshelf.removeSelectedHelp", fallback: "Remove selected (⌘⌫)"))
+                .accessibilityLabel(DailyPodsUXCopy.text("dropshelf.removeSelectedHelp", fallback: "Remove selected (⌘⌫)"))
+
+                Button {
+                    state.clearSelection()
+                    store.triggerControlHaptic(.alignment)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help("dropshelf.deselectAll".localized)
+                .accessibilityLabel("dropshelf.deselectAll".localized)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                .fill(shelfColor.opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                .stroke(shelfColor.opacity(0.30), lineWidth: 0.7)
+        )
+        .padding(.horizontal, 8)
+        .padding(.top, 2)
     }
 
     // MARK: - Transient Link / Move / AirDrop Split
@@ -1733,6 +1943,7 @@ public struct BatchShelfDragPillView: View {
     public var body: some View {
         let hasSelection = !state.selectedFileIds.isEmpty
         let count = batchFiles.count
+        let batchSize = state.batchExportSizeDescription
         let representativeFile = batchFiles.first ?? ShelfFileItem(name: "Batch", sizeDescription: "", fileExtension: "")
 
         HStack(spacing: 6) {
@@ -1750,6 +1961,14 @@ public struct BatchShelfDragPillView: View {
             .lineLimit(1)
 
             Spacer(minLength: 2)
+
+            if !batchSize.isEmpty {
+                Text(batchSize)
+                    .font(tokens.monoFont(size: 9, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
 
             Image(systemName: "arrow.up.right.square")
                 .font(.system(size: 9.5, weight: .semibold))
@@ -1887,6 +2106,7 @@ public struct ShelfFileRowView: View {
             }
             .buttonStyle(.plain)
             .help("shelf.selectFile".localized)
+            .accessibilityLabel("shelf.selectFile".localized)
 
             // File Icon/Thumbnail + File Name/Size pill scoped strictly to the left side
             HStack(spacing: 8) {
@@ -1908,9 +2128,22 @@ public struct ShelfFileRowView: View {
                         .font(tokens.bodyFont(size: 11, weight: .medium))
                         .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
-                    Text(file.sizeDescription)
-                        .purahCaption(size: 8)
-                        .foregroundColor(tokens.hudSecondaryInk)
+                    HStack(spacing: 4) {
+                        Text(file.sizeDescription)
+                            .purahCaption(size: 8)
+                            .foregroundColor(tokens.hudSecondaryInk)
+                        if file.ingestMode == .moved {
+                            Text(DailyPodsUXCopy.text("dropshelf.badge.moved", fallback: "Moved"))
+                                .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(tokens.warningAccent)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 0.5)
+                                .background(
+                                    Capsule()
+                                        .fill(tokens.warningAccent.opacity(0.14))
+                                )
+                        }
+                    }
                 }
             }
             .frame(maxWidth: 155, alignment: .leading)
@@ -2088,6 +2321,31 @@ public struct ShelfFileRowView: View {
 
     private var shelfContextEntries: [PurahDropdownEntry] {
         var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "shelf-open",
+                title: DailyPodsUXCopy.text("dropshelf.open", fallback: "Open"),
+                systemImage: "arrow.up.forward.app",
+                showsCheckmark: false,
+                action: onOpen
+            )),
+            .item(PurahDropdownItem(
+                id: "shelf-copy",
+                title: DailyPodsUXCopy.text("dropshelf.copyFile", fallback: "Copy File"),
+                systemImage: "doc.on.doc",
+                showsCheckmark: false,
+                action: {
+                    if let state, !state.copyFilesToPasteboard([file]).isEmpty {
+                        store.triggerControlHaptic(.alignment)
+                        store.onCapacityWarningToast?("handoff.copiedToClipboard".localized)
+                    } else {
+                        let url = DropShelfDrawerView.ensureDragURL(for: file)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.writeObjects([url as NSURL])
+                        store.triggerControlHaptic(.alignment)
+                        store.onCapacityWarningToast?("handoff.copiedToClipboard".localized)
+                    }
+                }
+            )),
             .item(PurahDropdownItem(
                 id: "shelf-reveal",
                 title: "dropshelf.reveal".localized,

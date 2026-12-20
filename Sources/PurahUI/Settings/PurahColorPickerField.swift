@@ -1,5 +1,6 @@
 // Sources/PurahUI/Settings/PurahColorPickerField.swift
 import SwiftUI
+import AppKit
 import Foundation
 import PurahCore
 
@@ -209,6 +210,8 @@ public struct PurahColorPickerField: View {
     @State private var isPanelPresented: Bool
     @State private var hueState: Double
     @State private var hexDraft: String
+    @State private var didCopyHex = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
     @FocusState private var isHexFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
@@ -272,6 +275,10 @@ public struct PurahColorPickerField: View {
             hueState = PurahHSB.reconciled(from: newValue, preservingHue: hueState).hue
             hexDraft = newValue
         }
+        .onDisappear {
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
+        }
     }
 
     // MARK: - Swatches
@@ -288,6 +295,7 @@ public struct PurahColorPickerField: View {
                 .overlay(selectionRing(isSelected: isSelected, cornerRadius: 7))
         }
         .buttonStyle(.plain)
+        .help("\(preset.name) (\(preset.hex))")
         .accessibilityLabel(preset.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -318,6 +326,7 @@ public struct PurahColorPickerField: View {
                 .overlay(selectionRing(isSelected: isSelected, cornerRadius: 9))
         }
         .buttonStyle(.plain)
+        .help(SettingsUXCopy.text("podPage.customColorHelp", "Toggle custom color picker"))
         .accessibilityLabel("Custom accent")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -467,6 +476,14 @@ public struct PurahColorPickerField: View {
 
     private var hexRow: some View {
         HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(displayed.color)
+                .frame(width: 12, height: 12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(tokens.hudPrimaryInk.opacity(0.18), lineWidth: 0.75)
+                )
+
             TextField("", text: $hexDraft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
@@ -474,6 +491,34 @@ public struct PurahColorPickerField: View {
                 .onSubmit { commitHexDraft() }
 
             Spacer(minLength: 0)
+
+            Button {
+                commitHexDraft()
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(currentHex, forType: .string)
+                withAnimation(reduceMotion ? nil : PurahMotionPolicy.hover) {
+                    didCopyHex = true
+                }
+                copyFeedbackTask?.cancel()
+                copyFeedbackTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.4))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(reduceMotion ? nil : PurahMotionPolicy.hover) {
+                        didCopyHex = false
+                    }
+                }
+            } label: {
+                Image(systemName: didCopyHex ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(didCopyHex ? tokens.successAccent : tokens.hudSecondaryInk)
+            }
+            .buttonStyle(.plain)
+            .help(
+                didCopyHex
+                    ? SettingsUXCopy.text("podPage.colorCopiedHelp", "Copied hex color")
+                    : SettingsUXCopy.text("podPage.copyColorHelp", "Copy hex color")
+            )
+            .accessibilityLabel(SettingsUXCopy.text("podPage.copyColorHelp", "Copy hex color"))
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)

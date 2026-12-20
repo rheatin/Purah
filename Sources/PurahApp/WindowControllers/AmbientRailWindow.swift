@@ -21,6 +21,7 @@ public final class AmbientRailWindow: NSPanel {
 
     private let edge: MountEdge
     private weak var targetScreen: NSScreen?
+    public weak var coordinator: ScreenEdgeCoordinator?
     public private(set) var targetDisplayID: CGDirectDisplayID
     private var lastKnownVisibleRect: NSRect
     private let store: PurahWorkspaceStore
@@ -153,27 +154,74 @@ public final class AmbientRailWindow: NSPanel {
             return super.performKeyEquivalent(with: event)
         }
         if event.keyCode == 53 {
-            if store.isLiveRailEditingMode {
-                store.setLiveRailEditingMode(false)
-                return true
-            }
-            let responderType = self.firstResponder.map { String(describing: type(of: $0)) } ?? ""
-            let hasActiveOrPendingDrawer = store.activeDrawerPodId != nil
-                || store.activeDrawerItemId != nil
-                || store.isPendingDrawerActivation(on: .left)
-                || store.isPendingDrawerActivation(on: .right)
-            if !responderType.contains("Terminal") && hasActiveOrPendingDrawer {
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
-                    store.dismissActiveDrawer()
-                }
+            if EdgeMouseMonitor.dispatchEscape(
+                store: store,
+                coordinator: coordinator,
+                firstResponder: self.firstResponder
+            ) {
                 return true
             }
         }
+
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let responder = self.firstResponder
+        let responderType = responder.map { String(describing: type(of: $0)) } ?? ""
+        let isTerminalResponder = responderType.contains("Terminal")
+        let isTextInputResponder = (responder is NSTextView) || (responder is NSTextField)
+        let hasMarkedIMEDraft = (responder as? any NSTextInputClient)?.hasMarkedText() == true
+
+        // ⌘⇧P: Pin / unpin the active drawer or stepped chip cleanly from the keyboard.
+        if flags == [.command, .shift] && chars == "p" && !isTerminalResponder {
+            if Self.toggleActiveDrawerPin(in: store) {
+                return true
+            }
+        }
+
+        // ⌥⌘↑ / ⌥⌘↓: Step smoothly between mounted pods on this rail without stealing editor arrows.
+        if flags == [.command, .option] && (event.keyCode == 126 || event.keyCode == 125)
+            && !isTerminalResponder && !hasMarkedIMEDraft {
+            let delta = (event.keyCode == 126) ? -1 : 1
+            if stepAdjacentPod(delta: delta) {
+                return true
+            }
+        }
 
         if flags == .command {
             switch chars {
+            case "w":
+                // Close active unpinned drawer (Terminal owns ⌘W to close its tabs).
+                if !isTerminalResponder {
+                    if Self.closeActiveDrawerIfUnpinned(in: store, coordinator: coordinator) {
+                        return true
+                    }
+                    if store.isPendingDrawerActivation(on: edge) {
+                        withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.drawerExit)) {
+                            store.dismissActiveDrawer()
+                        }
+                        return true
+                    }
+                }
+            case "[", "]":
+                // Flip rail pages when multi-page pagination is active and no text/terminal responder is editing.
+                if !isTerminalResponder && !isTextInputResponder {
+                    let pages = store.paginatedPods(for: edge, totalHeight: Double(frame.height))
+                    if pages.count > 1 {
+                        let delta = (chars == "[") ? -1 : 1
+                        if let activeEdge = store.activePod?.edge, let coordinator {
+                            coordinator.dismissDrawer(for: activeEdge)
+                        } else if store.activeDrawerPodId != nil || store.activeDrawerItemId != nil {
+                            withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.drawerExit)) {
+                                store.dismissActiveDrawer()
+                            }
+                        }
+                        withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.pageFlip)) {
+                            store.cycleRailPage(for: edge, delta: delta)
+                        }
+                        store.triggerControlHaptic(.alignment)
+                        return true
+                    }
+                }
             case "c":
                 if NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self) { return true }
             case "v":
@@ -192,6 +240,51 @@ public final class AmbientRailWindow: NSPanel {
         }
 
         return super.performKeyEquivalent(with: event)
+    }
+
+    @discardableResult
+    internal static func toggleActiveDrawerPin(in store: PurahWorkspaceStore) -> Bool {
+        guard let activeId = store.activeDrawerItemId ?? store.activeDrawerPodId else { return false }
+        withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.pin)) {
+            store.togglePinItem(id: activeId)
+        }
+        store.triggerControlHaptic(.alignment)
+        return true
+    }
+
+    @discardableResult
+    internal static func closeActiveDrawerIfUnpinned(in store: PurahWorkspaceStore, coordinator: ScreenEdgeCoordinator? = nil) -> Bool {
+        let activeId = store.activeDrawerItemId ?? store.activeDrawerPodId
+        let hasActiveUnpinned = activeId.map { !store.isItemPinned(id: $0) } ?? false
+        if hasActiveUnpinned {
+            if let activeEdge = store.activePod?.edge, let coordinator {
+                coordinator.dismissDrawer(for: activeEdge)
+            } else {
+                withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.drawerExit)) {
+                    store.dismissActiveDrawer()
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    private func stepAdjacentPod(delta: Int) -> Bool {
+        let layoutItems = store.resolvedPhysicalLayout(for: edge, totalHeight: Double(max(frame.height, 400)))
+        guard layoutItems.count > 1 else { return false }
+        let currentPodId = store.activeDrawerPodId ?? store.activePod?.id
+        let nextIndex: Int
+        if let currentPodId, let idx = layoutItems.firstIndex(where: { $0.pod.id == currentPodId }) {
+            nextIndex = (idx + delta + layoutItems.count) % layoutItems.count
+        } else {
+            nextIndex = delta >= 0 ? 0 : layoutItems.count - 1
+        }
+        let targetPod = layoutItems[nextIndex].pod
+        coordinator?.expandCanvas(for: edge)
+        coordinator?.setInteractive(true, for: edge)
+        store.activateDrawer(podId: targetPod.id)
+        store.triggerControlHaptic(.alignment)
+        return true
     }
 
     public func relocate(to screen: NSScreen) {

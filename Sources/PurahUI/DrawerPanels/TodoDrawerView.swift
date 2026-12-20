@@ -19,6 +19,7 @@ struct TodoOverviewRow: View {
     var onDropdownExpandedChange: ((Bool) -> Void)? = nil
     @State private var isHovered = false
     @State private var isEditingTitle = false
+    @State private var editingDraftTitle = ""
     @State private var isPickingCustomDueDate = false
     @State private var customDueDate: Date = TodoPluginState.dueTodayAt18()
     @State private var isDueDropdownOpen = false
@@ -59,28 +60,25 @@ struct TodoOverviewRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     if isEditingTitle {
-                        TextField("", text: Binding(
-                            get: { todo.title },
-                            set: { newTitle in
-                                state.updateTitle(id: todo.id, title: newTitle)
-                                if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
-                                    store._todos[idx].title = newTitle
+                        TextField("", text: $editingDraftTitle)
+                            .textFieldStyle(.plain)
+                            .focused($isTitleFocused)
+                            .strikethrough(isDone)
+                            .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
+                            .font(tokens.bodyFont(size: 11, weight: .medium))
+                            .onSubmit {
+                                commitTitleEdit()
+                            }
+                            .onExitCommand {
+                                editingDraftTitle = todo.title
+                                isEditingTitle = false
+                                isTitleFocused = false
+                            }
+                            .onChange(of: isTitleFocused) { _, focused in
+                                if !focused && isEditingTitle {
+                                    commitTitleEdit()
                                 }
                             }
-                        ))
-                        .textFieldStyle(.plain)
-                        .focused($isTitleFocused)
-                        .strikethrough(isDone)
-                        .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
-                        .font(tokens.bodyFont(size: 11, weight: .medium))
-                        .onSubmit {
-                            isEditingTitle = false
-                        }
-                        .onChange(of: isTitleFocused) { _, focused in
-                            if !focused {
-                                isEditingTitle = false
-                            }
-                        }
                     } else {
                         Text(todo.title)
                             .strikethrough(isDone)
@@ -91,15 +89,16 @@ struct TodoOverviewRow: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                             .onTapGesture {
+                                editingDraftTitle = todo.title
                                 isEditingTitle = true
                                 isTitleFocused = true
                             }
                     }
 
-                    if let due = todo.dueDate {
+                    if todo.dueDate != nil || todo.recurrence != nil {
                         HStack(spacing: 4) {
-                            if let badge = urgency.badge {
-                                Text(badge)
+                            if let badgeText = localizedUrgencyBadge {
+                                Text(badgeText)
                                     .font(tokens.monoFont(size: 7.5, weight: .bold))
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 0.5)
@@ -107,11 +106,28 @@ struct TodoOverviewRow: View {
                                     .foregroundColor(effectiveColor)
                                     .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
                             }
-                            Text(due.formatted(date: .abbreviated, time: .shortened))
-                                .font(tokens.monoFont(size: 9, weight: .medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundColor(isDone ? effectiveColor.opacity(0.35) : (urgency.badge != nil ? effectiveColor : tokens.hudSecondaryInk))
+                            if let due = todo.dueDate {
+                                Text(due.formatted(date: .abbreviated, time: .shortened))
+                                    .font(tokens.monoFont(size: 9, weight: .medium))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundColor(isDone ? effectiveColor.opacity(0.35) : (urgency.badge != nil ? effectiveColor : tokens.hudSecondaryInk))
+                            }
+                            if let recurrence = todo.recurrence {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                                        .font(.system(size: 7, weight: .bold))
+                                    Text(recurrence.badgeText)
+                                        .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 0.5)
+                                .background(tokens.controlFill)
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
+                                .fixedSize()
+                            }
                         }
                     }
                 }
@@ -277,15 +293,102 @@ struct TodoOverviewRow: View {
         }
     }
 
+    private var localizedUrgencyBadge: String? {
+        switch urgency.badge {
+        case "OVERDUE": return "todo.status.overdue".localized
+        case "TODAY": return "todo.status.today".localized
+        default: return urgency.badge
+        }
+    }
+
+    private func commitTitleEdit() {
+        let trimmed = editingDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        isEditingTitle = false
+        guard !trimmed.isEmpty, trimmed != todo.title else { return }
+        state.updateTitle(id: todo.id, title: trimmed)
+        if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
+            store._todos[idx].title = trimmed
+        }
+    }
+
     private var todoRowContextEntries: [PurahDropdownEntry] {
-        var entries: [PurahDropdownEntry] = []
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "todo-toggle-\(todo.id)",
+                title: "todo.toggleDone".localized,
+                systemImage: isDone ? "circle" : "checkmark.circle",
+                showsCheckmark: false,
+                action: {
+                    Task {
+                        await state.toggleCompletion(id: todo.id, store: store)
+                    }
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "todo-edit-\(todo.id)",
+                title: UtilityPodCopy.text("todo.action.editTitle", "Edit Title"),
+                systemImage: "pencil",
+                showsCheckmark: false,
+                action: {
+                    editingDraftTitle = todo.title
+                    isEditingTitle = true
+                    isTitleFocused = true
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "todo-copy-\(todo.id)",
+                title: "ai.action.copy".localized,
+                systemImage: "doc.on.doc",
+                showsCheckmark: false,
+                action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(todo.title, forType: .string)
+                    store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                }
+            )),
+            .separator("todo-repeat-sep-\(todo.id)")
+        ]
+
+        var recurrenceEntries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "todo-row-repeat-none-\(todo.id)",
+                title: "todo.repeat.none".localized,
+                isSelected: todo.recurrence == nil,
+                showsCheckmark: true,
+                action: {
+                    state.setRecurrence(id: todo.id, recurrence: nil, store: store)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .separator("todo-row-repeat-freqs-\(todo.id)")
+        ]
+        recurrenceEntries.append(contentsOf: RecurrenceFrequency.allCases.map { frequency in
+            .item(PurahDropdownItem(
+                id: "todo-row-repeat-\(todo.id)-\(frequency.rawValue)",
+                title: frequency.displayName,
+                isSelected: todo.recurrence?.frequency == frequency,
+                showsCheckmark: true,
+                action: {
+                    state.setRecurrence(id: todo.id, recurrence: TodoRecurrence(frequency: frequency), store: store)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            ))
+        })
+        entries.append(.item(PurahDropdownItem(
+            id: "todo-row-repeat-\(todo.id)",
+            title: todo.recurrence?.badgeText ?? "todo.repeat.title".localized,
+            systemImage: "arrow.trianglehead.2.clockwise.rotate.90",
+            children: recurrenceEntries
+        )))
+
         if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(
             for: .text(todo.title, sourcePluginId: "todo"),
             store: store
         ) {
+            entries.append(.separator("todo-handoff-group-\(todo.id)"))
             entries.append(sendTo)
-            entries.append(.separator("todo-delete-group"))
         }
+        entries.append(.separator("todo-delete-group-\(todo.id)"))
         entries.append(.item(PurahDropdownItem(
             id: "todo-delete",
             title: "todo.delete".localized,
@@ -305,6 +408,19 @@ struct TodoOverviewRow: View {
     private func dueDateEntries(for todoId: String) -> [PurahDropdownEntry] {
         let entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
+                id: "due-1h",
+                title: UtilityPodCopy.text("todo.due.inOneHour", "In 1 Hour"),
+                action: {
+                    let target = TodoPluginState.dueInOneHour()
+                    state.setDueDate(id: todoId, date: target)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
+                        store._todos[idx].dueDate = target
+                    }
+                    isPickingCustomDueDate = false
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
                 id: "due-today",
                 title: "todo.due.today18".localized,
                 action: {
@@ -322,6 +438,19 @@ struct TodoOverviewRow: View {
                 title: "todo.due.tomorrow09".localized,
                 action: {
                     let target = TodoPluginState.dueTomorrowAt09()
+                    state.setDueDate(id: todoId, date: target)
+                    if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
+                        store._todos[idx].dueDate = target
+                    }
+                    isPickingCustomDueDate = false
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "due-nextweek",
+                title: UtilityPodCopy.text("todo.due.nextWeek09", "Next Week (09:00)"),
+                action: {
+                    let target = TodoPluginState.dueNextWeekAt09()
                     state.setDueDate(id: todoId, date: target)
                     if let idx = store._todos.firstIndex(where: { $0.id == todoId }) {
                         store._todos[idx].dueDate = target
@@ -457,7 +586,22 @@ public struct TodoDrawerView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 5)
                     }
+
+                    if let deleted = state.lastDeletedTodo {
+                        undoDeleteBanner(deleted: deleted)
+                            .padding(.horizontal, 7)
+                            .padding(.bottom, 5)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+            }
+        }
+        .task(id: state.lastDeletedTodo?.id) {
+            guard state.lastDeletedTodo != nil else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            withAnimation(PurahMotionPolicy.microLight) {
+                state.dismissUndoDelete()
             }
         }
         .task {
@@ -520,6 +664,21 @@ public struct TodoDrawerView: View {
                 )
                 .font(tokens.bodyFont(size: 9.5))
                 .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+
+                if isSearching {
+                    Button {
+                        state.searchQuery = ""
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        Text("todo.search.clear".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .foregroundColor(podColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule(style: .continuous).fill(podColor.opacity(0.14)))
+                    }
+                    .buttonStyle(.tactile)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -732,6 +891,14 @@ public struct TodoDrawerView: View {
     private var draftDueDateEntries: [PurahDropdownEntry] {
         [
             .item(PurahDropdownItem(
+                id: "draft-due-1h",
+                title: UtilityPodCopy.text("todo.due.inOneHour", "In 1 Hour"),
+                action: {
+                    draftDueDate = TodoPluginState.dueInOneHour()
+                    isPickingDraftCustomDate = false
+                }
+            )),
+            .item(PurahDropdownItem(
                 id: "draft-due-today",
                 title: "todo.due.today18".localized,
                 action: {
@@ -744,6 +911,14 @@ public struct TodoDrawerView: View {
                 title: "todo.due.tomorrow09".localized,
                 action: {
                     draftDueDate = TodoPluginState.dueTomorrowAt09()
+                    isPickingDraftCustomDate = false
+                }
+            )),
+            .item(PurahDropdownItem(
+                id: "draft-due-nextweek",
+                title: UtilityPodCopy.text("todo.due.nextWeek09", "Next Week (09:00)"),
+                action: {
+                    draftDueDate = TodoPluginState.dueNextWeekAt09()
                     isPickingDraftCustomDate = false
                 }
             )),
@@ -774,6 +949,7 @@ public struct TodoDrawerView: View {
     private func submitDraftTodo() {
         let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        state.showsCompleted = false
         state.addTodo(
             title: trimmed,
             dueDate: draftDueDate,
@@ -853,11 +1029,15 @@ public struct TodoDrawerView: View {
     }
 
     private var permissionEmptyState: some View {
-        VStack(spacing: 8) {
+        let status = PermissionManager.shared.remindersStatus
+        let isDenied = status == .denied || status == .restricted
+        let warningInk = tokens.warningAccent.adaptiveInk(for: colorScheme)
+
+        return VStack(spacing: 8) {
             Spacer()
-            Image(systemName: "bell.slash")
+            Image(systemName: isDenied ? "lock.shield" : "bell.slash")
                 .font(.system(size: 26))
-                .foregroundColor(tokens.hudSecondaryInk.opacity(0.55))
+                .foregroundColor(isDenied ? warningInk.opacity(0.85) : tokens.hudSecondaryInk.opacity(0.55))
 
             Text("todo.permission.title".localized)
                 .font(tokens.bodyFont(size: 12, weight: .medium))
@@ -869,32 +1049,115 @@ public struct TodoDrawerView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
 
-            Button {
-                Task {
-                    if await PermissionManager.shared.requestRemindersAccess() {
-                        await SystemRemindersSyncService.shared.syncReminders(into: store)
+            HStack(spacing: 8) {
+                Button {
+                    if isDenied {
+                        PermissionManager.shared.openSystemSettings(for: "Privacy_Reminders")
+                    } else {
+                        Task {
+                            if await PermissionManager.shared.requestRemindersAccess() {
+                                await state.syncReminders(into: store)
+                            } else if PermissionManager.shared.remindersStatus == .denied {
+                                PermissionManager.shared.openSystemSettings(for: "Privacy_Reminders")
+                            }
+                        }
                     }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: isDenied ? "gearshape" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 8, weight: .semibold))
+                        Text(isDenied ? "permissions.row.openSettings".localized : "todo.permission.connect".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .bold))
+                    }
+                    .foregroundColor(warningInk)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(tokens.warningAccent.opacity(0.14)))
+                    .overlay(
+                        Capsule()
+                            .stroke(tokens.warningAccent.opacity(0.35), lineWidth: 0.8)
+                    )
                 }
-            } label: {
-                HStack(spacing: 3.5) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 8, weight: .semibold))
-                    Text("todo.permission.connect".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                .buttonStyle(.tactile)
+
+                Button {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        state.isQuickAddExpanded = true
+                        state.quickAddFocusTrigger &+= 1
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text("todo.add.action".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                    }
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(tokens.controlFill))
+                    .overlay(
+                        Capsule()
+                            .stroke(tokens.cardBorder, lineWidth: 0.75)
+                    )
                 }
-                .foregroundColor(tokens.warningAccent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(tokens.warningAccent.opacity(0.14)))
-                .overlay(
-                    Capsule()
-                        .stroke(tokens.warningAccent.opacity(0.35), lineWidth: 0.8)
-                )
+                .buttonStyle(.tactile)
             }
-            .buttonStyle(.tactile)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func undoDeleteBanner(deleted: TodoItem) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        HStack(spacing: 6) {
+            Image(systemName: "trash")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(tokens.hudSecondaryInk)
+            Text(UtilityPodCopy.format("todo.deletedBanner", "Deleted \"%@\"", deleted.title))
+                .font(tokens.bodyFont(size: 9, weight: .medium))
+                .foregroundColor(tokens.hudPrimaryInk)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    _ = state.undoLastDelete(store: store)
+                }
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                Text(UtilityPodCopy.text("todo.undo", "Undo"))
+                    .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                    .foregroundColor(podColor)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(podColor.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+            }
+            .buttonStyle(.tactile)
+            .fixedSize()
+
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.dismissUndoDelete()
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 14, height: 14)
+            }
+            .buttonStyle(.plain)
+            .help("help.dismiss".localized)
+            .accessibilityLabel("help.dismiss".localized)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .purahRecessedWell(cornerRadius: controlRadius)
     }
 
     @ViewBuilder

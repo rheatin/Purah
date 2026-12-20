@@ -29,10 +29,12 @@ public struct MarkdownTipsPopoverView: View {
                 shortcutRow(syntax: "## Subtitle", meaning: "notes.tips.h2".localized)
                 shortcutRow(syntax: "**bold**", meaning: "notes.tips.bold".localized)
                 shortcutRow(syntax: "*italic*", meaning: "notes.tips.italic".localized)
+                shortcutRow(syntax: "~~strike~~", meaning: DailyPodsUXCopy.text("notes.tips.strikethrough", fallback: "Strikethrough (⌘⇧X)"))
                 shortcutRow(syntax: "`code`", meaning: "notes.tips.code".localized)
+                shortcutRow(syntax: "[text](url)", meaning: DailyPodsUXCopy.text("notes.tips.pasteLink", fallback: "Paste URL on Selection"))
                 shortcutRow(syntax: "```code```", meaning: "notes.tips.codeBlock".localized)
                 shortcutRow(syntax: "| a | b |", meaning: "notes.tips.table".localized)
-                shortcutRow(syntax: "- [ ] task", meaning: "notes.tips.checklist".localized)
+                shortcutRow(syntax: "- [ ] (⌘⏎)", meaning: "notes.tips.checklist".localized)
                 shortcutRow(syntax: "- / 1. / Tab", meaning: "notes.tips.list".localized)
                 shortcutRow(syntax: "> quote", meaning: "notes.tips.quote".localized)
             }
@@ -2007,6 +2009,7 @@ public struct QuickNoteDrawerView: View {
     @State private var isCopied: Bool = false
     @State private var isExported: Bool = false
     @State private var isShowingTips: Bool = false
+    @State private var selectedAllNotesResultIndex: Int = 0
     @Environment(\.colorScheme) private var colorScheme
 
     private var activeTextView: PurahNotesNSTextView? {
@@ -2082,11 +2085,13 @@ public struct QuickNoteDrawerView: View {
 
     // MARK: - Cross-note results (the ".all" half of the find bar)
     private var allNotesResults: some View {
-        let matches = state.searchNotes(query: state.findQuery)
+        let matches = Array(state.searchNotes(query: state.findQuery).prefix(8))
+        let clampedSelection = matches.isEmpty ? 0 : min(max(selectedAllNotesResultIndex, 0), matches.count - 1)
         return Group {
             if !state.findQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                // A capped result list (6 rows) in a transient overlay: it can
-                // overflow a short drawer, but it is a picker, not a document.
+                // A capped result list in a transient overlay: it can overflow
+                // a short drawer, so it scrolls cleanly and highlights the
+                // keyboard-selected destination note.
                 PurahScrollableBody {
                     VStack(alignment: .leading, spacing: PurahItemRhythm.rowGap) {
                         if matches.isEmpty {
@@ -2096,42 +2101,57 @@ public struct QuickNoteDrawerView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
                         } else {
-                            ForEach(matches.prefix(6)) { doc in
-                                Button {
-                                    state.selectedNoteId = doc.id
-                                    state.save()
-                                    withAnimation(PurahMotionPolicy.confirm) {
-                                        closeFindBar()
+                            ForEach(Array(matches.enumerated()), id: \.element.id) { idx, doc in
+                                let isHighlighted = idx == clampedSelection
+                                let snippet: String? = {
+                                    guard !doc.title.localizedCaseInsensitiveContains(state.findQuery.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                                        return nil
                                     }
-                                    store.triggerControlHaptic(.alignment)
+                                    return NoteSearch.contextSnippet(for: state.findQuery, in: doc.content, maxLength: 56)
+                                }()
+                                Button {
+                                    openMatchedNoteFromSearch(doc)
                                 } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: doc.isFavorite ? "star.fill" : "doc.text")
-                                            .font(.system(size: 8.5))
-                                            .foregroundColor(doc.isFavorite ? tokens.warningAccent : noteColor)
-                                        Text(doc.title)
-                                            .font(tokens.displayFont(size: 9.5, weight: .semibold))
-                                            .tracking(tokens.titleTracking)
-                                            .foregroundColor(tokens.hudPrimaryInk)
-                                            .lineLimit(1)
-                                        Spacer()
-                                        if let tag = state.tag(named: doc.tag) {
-                                            let tagTint = Color.readableTagTint(hex: tag.colorHex)
-                                            HStack(spacing: 3) {
-                                                Circle()
-                                                    .fill(tagTint)
-                                                    .frame(width: 5, height: 5)
-                                                Text(tag.name)
-                                                    .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                                                    .foregroundColor(tagTint)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: doc.isFavorite ? "star.fill" : "doc.text")
+                                                .font(.system(size: 8.5))
+                                                .foregroundColor(doc.isFavorite ? tokens.warningAccent : noteColor)
+                                            Text(doc.title)
+                                                .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                                                .tracking(tokens.titleTracking)
+                                                .foregroundColor(tokens.hudPrimaryInk)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            if let tag = state.tag(named: doc.tag) {
+                                                let tagTint = Color.readableTagTint(hex: tag.colorHex)
+                                                HStack(spacing: 3) {
+                                                    Circle()
+                                                        .fill(tagTint)
+                                                        .frame(width: 5, height: 5)
+                                                    Text(tag.name)
+                                                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                                                        .foregroundColor(tagTint)
+                                                }
                                             }
+                                        }
+                                        if let snippet {
+                                            Text(snippet)
+                                                .font(tokens.monoFont(size: 8, weight: .regular))
+                                                .foregroundColor(tokens.hudSecondaryInk)
+                                                .lineLimit(1)
+                                                .padding(.leading, 13.5)
                                         }
                                     }
                                     .padding(.horizontal, PurahItemRhythm.rowHorizontalInset)
                                     .padding(.vertical, 5)
                                     .background(
                                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                            .fill(tokens.hudPrimaryInk.opacity(0.035))
+                                            .fill(isHighlighted ? noteColor.opacity(0.16) : tokens.hudPrimaryInk.opacity(0.035))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .stroke(isHighlighted ? noteColor.opacity(0.45) : Color.clear, lineWidth: 0.7)
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -2139,16 +2159,37 @@ public struct QuickNoteDrawerView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 88)
+                .frame(maxHeight: 112)
             }
         }
         .transition(.opacity)
     }
 
+    private func openMatchedNoteFromSearch(_ doc: NoteDocument) {
+        let queryToHighlight = state.findQuery
+        state.saveIfDirty()
+        state.selectedNoteId = doc.id
+        state.save()
+        withAnimation(PurahMotionPolicy.confirm) {
+            closeFindBar()
+        }
+        store.triggerControlHaptic(.alignment)
+        DispatchQueue.main.async {
+            guard let textView = state.activeTextView else { return }
+            let firstMatches = NoteSearch.ranges(of: queryToHighlight, in: textView.string)
+            if let first = firstMatches.first {
+                textView.setSelectedRange(first)
+                textView.scrollRangeToVisible(first)
+            }
+            textView.window?.makeFirstResponder(textView)
+        }
+    }
+
     // MARK: - Find & Replace
     private var findBar: some View {
         let ranges = findRanges
-        let matchCount = state.findScope == .current ? ranges.count : state.searchNotes(query: state.findQuery).count
+        let allMatches = state.findScope == .all ? state.searchNotes(query: state.findQuery) : []
+        let matchCount = state.findScope == .current ? ranges.count : allMatches.count
         return NotesFindBarView(
             query: $state.findQuery,
             replacement: $state.replaceQuery,
@@ -2157,6 +2198,7 @@ public struct QuickNoteDrawerView: View {
             onScopeChange: { scope in
                 withAnimation(PurahMotionPolicy.tabSwitch) { state.findScope = scope }
                 state.findIndex = 0
+                selectedAllNotesResultIndex = 0
                 if scope == .current { selectCurrentMatch() }
             },
             matchCount: matchCount,
@@ -2167,10 +2209,30 @@ public struct QuickNoteDrawerView: View {
             onNext: { stepFind(1) },
             onReplace: { replaceCurrentMatch() },
             onReplaceAll: { replaceAllMatches() },
-            onClose: { closeFindBar() }
+            onClose: { closeFindBar() },
+            onSubmitQuery: {
+                if state.findScope == .current {
+                    stepFind(1)
+                } else {
+                    let visible = Array(state.searchNotes(query: state.findQuery).prefix(8))
+                    let idx = min(max(selectedAllNotesResultIndex, 0), max(0, visible.count - 1))
+                    if visible.indices.contains(idx) {
+                        openMatchedNoteFromSearch(visible[idx])
+                    }
+                }
+            },
+            onMoveResultSelection: { delta in
+                let visibleCount = min(8, state.searchNotes(query: state.findQuery).count)
+                guard visibleCount > 0 else {
+                    selectedAllNotesResultIndex = 0
+                    return
+                }
+                selectedAllNotesResultIndex = min(max(selectedAllNotesResultIndex + delta, 0), visibleCount - 1)
+            }
         )
         .onChange(of: state.findQuery) { _, _ in
             state.findIndex = 0
+            selectedAllNotesResultIndex = 0
             if state.findScope == .current { selectCurrentMatch() }
         }
         .transition(.opacity)
@@ -2239,14 +2301,50 @@ public struct QuickNoteDrawerView: View {
         state.findFocusNonce = 0
     }
 
-    private func openFind(scope: NoteFindScope) {
+    private func openFind(scope: NoteFindScope, revealReplace: Bool = false) {
+        if let textView = activeTextView {
+            let sel = textView.selectedRange()
+            let nsText = textView.string as NSString
+            if sel.location != NSNotFound, sel.length > 0, sel.length <= 120,
+               sel.location + sel.length <= nsText.length {
+                let candidate = nsText.substring(with: sel).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty && !candidate.contains(where: \.isNewline) {
+                    state.findQuery = candidate
+                }
+            }
+        }
         withAnimation(PurahMotionPolicy.confirm) {
             state.findScope = scope
+            if revealReplace && scope == .current {
+                state.showsReplace = true
+            }
             state.isFinding = true
         }
         state.findIndex = 0
+        selectedAllNotesResultIndex = 0
         state.findFocusNonce &+= 1
         if scope == .current { selectCurrentMatch() }
+        store.triggerControlHaptic(.alignment)
+    }
+
+    private func useSelectionForFind() {
+        guard let textView = activeTextView else { return }
+        let sel = textView.selectedRange()
+        let nsText = textView.string as NSString
+        guard sel.location != NSNotFound, sel.length > 0, sel.location + sel.length <= nsText.length else {
+            openFind(scope: .current)
+            return
+        }
+        let candidate = nsText.substring(with: sel).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty else { return }
+        state.findQuery = candidate
+        state.findIndex = 0
+        store.triggerControlHaptic(.alignment)
+    }
+
+    private func createOrFocusQuickNote() {
+        _ = state.captureQuickNote()
+        activeTextView?.window?.makeFirstResponder(activeTextView)
         store.triggerControlHaptic(.alignment)
     }
 
@@ -2272,6 +2370,12 @@ public struct QuickNoteDrawerView: View {
                     textView.assetsDirectoryOverride = state.activeAssetsDirectory
                     state.activeTextView = textView
                     textView.onFindRequested = { openFind(scope: .current) }
+                    textView.onFindAllRequested = { openFind(scope: .all) }
+                    textView.onFindAndReplaceRequested = { openFind(scope: .current, revealReplace: true) }
+                    textView.onFindNextRequested = { stepFind(1) }
+                    textView.onFindPreviousRequested = { stepFind(-1) }
+                    textView.onUseSelectionForFindRequested = { useSelectionForFind() }
+                    textView.onNewNoteRequested = { createOrFocusQuickNote() }
                 }
             )
 
@@ -2314,13 +2418,35 @@ public struct QuickNoteDrawerView: View {
                 .keyboardShortcut("i", modifiers: .command)
             Button("") { wrapSelection(prefix: "`", suffix: "`") }
                 .keyboardShortcut("k", modifiers: .command)
+            Button("") { wrapSelection(prefix: "~~", suffix: "~~") }
+                .keyboardShortcut("x", modifiers: [.command, .shift])
+            Button("") { createOrFocusQuickNote() }
+                .keyboardShortcut("n", modifiers: .command)
+            Button("") {
+                if state.selectAdjacentNote(delta: -1) != nil {
+                    store.triggerControlHaptic(.alignment)
+                }
+            }
+            .keyboardShortcut("[", modifiers: [.command, .shift])
+            Button("") {
+                if state.selectAdjacentNote(delta: 1) != nil {
+                    store.triggerControlHaptic(.alignment)
+                }
+            }
+            .keyboardShortcut("]", modifiers: [.command, .shift])
             // The editor claims ⌘F itself (see `NotesMarkdownEditorView`); these
             // cover the drawer when focus is on a toolbar control instead, and
-            // give "all notes" the shortcut it never had.
+            // give "all notes" and find-next the shortcuts they need.
             Button("") { openFind(scope: .current) }
                 .keyboardShortcut("f", modifiers: .command)
             Button("") { openFind(scope: .all) }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("") { openFind(scope: .current, revealReplace: true) }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+            Button("") { stepFind(1) }
+                .keyboardShortcut("g", modifiers: .command)
+            Button("") { stepFind(-1) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
         }
         .opacity(0)
         .frame(width: 0, height: 0)
@@ -2341,7 +2467,8 @@ public struct QuickNoteDrawerView: View {
 
     // MARK: - Bottom Status Bar
     private var bottomStatusBar: some View {
-        HStack(spacing: 6) {
+        let checklist = NoteText.checklistCounts(in: currentText)
+        return HStack(spacing: 6) {
             // The count used to sit on the right, after the action buttons,
             // which is where the eye looks last. It belongs with the other
             // fact about the note on screen.
@@ -2350,6 +2477,18 @@ public struct QuickNoteDrawerView: View {
                 .foregroundColor(noteColor.opacity(0.9))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+
+            if checklist.total > 0 {
+                HStack(spacing: 2.5) {
+                    Image(systemName: checklist.completed == checklist.total ? "checkmark.circle.fill" : "checkmark.circle")
+                        .font(.system(size: 7.5, weight: .semibold))
+                    Text("\(checklist.completed)/\(checklist.total)")
+                        .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                }
+                .foregroundColor(checklist.completed == checklist.total ? tokens.successAccent : noteColor.opacity(0.9))
+                .fixedSize(horizontal: true, vertical: false)
+                .help(DailyPodsUXCopy.format("notes.checklistProgressHelp", fallback: "%d of %d tasks completed (⌘Return to toggle)", checklist.completed, checklist.total))
+            }
 
             HStack(spacing: 4) {
                 if let noteAIHint = state.noteAIHint {
@@ -2375,15 +2514,22 @@ public struct QuickNoteDrawerView: View {
                         .help(externalURL.path)
                     } else {
                         Circle()
-                            .fill(noteColor.opacity(0.85))
+                            .fill(state.isDirty ? tokens.warningAccent : noteColor.opacity(0.85))
                             .frame(width: 4.5, height: 4.5)
                     }
-                    let lastSavedAt = state.currentDocument?.timestamp ?? state.noteContent.lastModified
-                    Text(String(format: "notes.savedTime".localized, lastSavedAt.formatted(date: .omitted, time: .shortened)))
-                        .font(tokens.monoFont(size: 8, weight: .regular))
-                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                    if state.isDirty {
+                        Text(DailyPodsUXCopy.text("notes.savingStatus", fallback: "Saving…"))
+                            .font(tokens.monoFont(size: 8, weight: .medium))
+                            .foregroundColor(tokens.warningAccent.opacity(0.9))
+                            .lineLimit(1)
+                    } else {
+                        let lastSavedAt = state.currentDocument?.timestamp ?? state.noteContent.lastModified
+                        Text(String(format: "notes.savedTime".localized, lastSavedAt.formatted(date: .omitted, time: .shortened)))
+                            .font(tokens.monoFont(size: 8, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
                 }
             }
             .layoutPriority(0)

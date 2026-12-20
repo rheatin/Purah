@@ -39,9 +39,10 @@ public struct DynamicAttentionBeaconModifier: ViewModifier {
                         // Reduce Motion gets a static, still-legible alert: a
                         // stroked outline rather than a frozen pulse frame,
                         // which read as an incidentally-lit smudge.
-                        RoundedRectangle(cornerRadius: min(baseWidth / 2, 4))
-                            .strokeBorder(color.opacity(0.6), lineWidth: 1.5)
+                        RoundedRectangle(cornerRadius: min(baseWidth / 2, 4), style: .continuous)
+                            .strokeBorder(color.opacity(0.68), lineWidth: 1.5)
                             .frame(width: baseWidth)
+                            .allowsHitTesting(false)
                     } else {
                         PurahAlertBeaconView(
                             edge: edge,

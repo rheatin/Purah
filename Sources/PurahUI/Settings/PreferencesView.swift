@@ -140,6 +140,18 @@ enum SettingsPodIndex {
         }
         return result
     }
+
+    static func filtered(
+        _ entries: [SettingsPodIndexEntry],
+        query: String
+    ) -> [SettingsPodIndexEntry] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return entries }
+        return entries.filter { entry in
+            entry.displayName.localizedCaseInsensitiveContains(needle)
+                || entry.id.localizedCaseInsensitiveContains(needle)
+        }
+    }
 }
 
 struct SettingsFocusHandoff: Equatable {
@@ -170,6 +182,8 @@ public struct PreferencesView: View {
     @State private var focusClearTask: Task<Void, Never>?
     @State private var isRepoBadgeHovered = false
     @State private var marketSegment: PurahMarketSegment = .pods
+    @State private var podFilterQuery: String = ""
+    @FocusState private var isPodFilterFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -227,12 +241,14 @@ public struct PreferencesView: View {
                 .id(LocalizationManager.shared.currentLanguage)
         }
         .background(tokens.surface0.ignoresSafeArea(.all, edges: .top))
+        .background(keyboardShortcutsLayer)
         .fontDesign(tokens.fontDesign)
         .tint(tokens.primaryAccent)
         .onAppear {
             store.onRequestOpenPermissionsSettings = {
                 focusTarget(.permissions, podId: nil)
             }
+            PermissionManager.shared.refreshStatuses()
         }
         .onDisappear {
             focusClearTask?.cancel()
@@ -241,17 +257,43 @@ public struct PreferencesView: View {
     }
 
     private var rail: some View {
-        VStack(spacing: 0) {
+        let filteredPods = SettingsPodIndex.filtered(podEntries, query: podFilterQuery)
+
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                railSectionTitle("settings.rail.pods")
+
+                railPodFilterField(filteredPods: filteredPods)
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 4) {
-                    railSectionTitle("settings.rail.pods")
-
-                    ForEach(podEntries) { entry in
-                        podButton(entry)
+                    if filteredPods.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(SettingsUXCopy.text("settings.rail.filterEmpty", "No matching pods"))
+                                .font(tokens.bodyFont(size: 11, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                            Button {
+                                podFilterQuery = ""
+                            } label: {
+                                Text(SettingsUXCopy.text("settings.rail.clearFilter", "Clear filter"))
+                                    .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                                    .foregroundColor(palette.primaryAccent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 8)
+                    } else {
+                        ForEach(filteredPods) { entry in
+                            podButton(entry)
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
-                .padding(.top, 12)
                 .padding(.bottom, 10)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -264,8 +306,8 @@ public struct PreferencesView: View {
             VStack(alignment: .leading, spacing: 4) {
                 railSectionTitle("settings.rail.purah")
 
-                ForEach(PreferencesSelection.globalCases) { item in
-                    globalButton(item)
+                ForEach(Array(PreferencesSelection.globalCases.enumerated()), id: \.element.id) { index, item in
+                    globalButton(item, shortcutIndex: index + 1)
                 }
             }
             .padding(.horizontal, 8)
@@ -285,6 +327,80 @@ public struct PreferencesView: View {
                 .frame(width: 1)
                 .ignoresSafeArea(.all, edges: .top)
         }
+    }
+
+    private func railPodFilterField(filteredPods: [SettingsPodIndexEntry]) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(tokens.hudSecondaryInk)
+
+            TextField(
+                SettingsUXCopy.text("settings.rail.filterPlaceholder", "Filter pods…"),
+                text: $podFilterQuery
+            )
+            .textFieldStyle(.plain)
+            .font(tokens.bodyFont(size: 11, weight: .regular))
+            .foregroundColor(tokens.hudPrimaryInk)
+            .focused($isPodFilterFocused)
+            .onSubmit {
+                if let first = filteredPods.first {
+                    selectFromRail(.pod(first.id))
+                }
+            }
+            .onExitCommand {
+                if !podFilterQuery.isEmpty {
+                    podFilterQuery = ""
+                } else {
+                    isPodFilterFocused = false
+                }
+            }
+            .accessibilityLabel(SettingsUXCopy.text("settings.rail.filterPlaceholder", "Filter pods…"))
+
+            if !podFilterQuery.isEmpty {
+                Button {
+                    podFilterQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                }
+                .buttonStyle(.plain)
+                .help(SettingsUXCopy.text("settings.rail.clearFilter", "Clear filter"))
+                .accessibilityLabel(SettingsUXCopy.text("settings.rail.clearFilter", "Clear filter"))
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .purahRecessedWell(
+            cornerRadius: CGFloat(tokens.geometry.controlRadius),
+            isFocused: isPodFilterFocused
+        )
+        .padding(.horizontal, 1)
+    }
+
+    /// Keyboard navigation shortcuts for Settings tabs (`⌘1`–`⌘6`) and pod filter (`⌘F`).
+    private var keyboardShortcutsLayer: some View {
+        Group {
+            Button("") {
+                isPodFilterFocused = true
+            }
+            .keyboardShortcut("f", modifiers: .command)
+
+            ForEach(Array(PreferencesSelection.globalCases.enumerated()), id: \.element.id) { index, item in
+                if let key = KeyEquivalent("\(index + 1)".first ?? "1") as KeyEquivalent? {
+                    Button("") {
+                        selectFromRail(item)
+                    }
+                    .keyboardShortcut(key, modifiers: .command)
+                }
+            }
+        }
+        .labelsHidden()
+        .frame(width: 0, height: 0)
+        .opacity(0.001)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func railSectionTitle(_ key: String) -> some View {
@@ -325,6 +441,16 @@ public struct PreferencesView: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 0)
+
+                if !entry.isEnabled {
+                    Text(SettingsUXCopy.text("settings.rail.podOffBadge", "Off"))
+                        .font(tokens.monoFont(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(tokens.hudPrimaryInk.opacity(0.07))
+                        .cornerRadius(3)
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -338,14 +464,34 @@ public struct PreferencesView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .stroke(isSelected ? tokens.cardBorder : Color.clear, lineWidth: 1)
             )
-            .opacity(entry.isEnabled ? 1 : 0.45)
+            .opacity(entry.isEnabled ? 1 : 0.62)
         }
         .buttonStyle(.tactile)
+        .help(
+            entry.isEnabled
+                ? entry.displayName
+                : SettingsUXCopy.format(
+                    "settings.rail.podDisabledHelp",
+                    "%@ is turned off on the rails. Click to configure or re-enable.",
+                    entry.displayName
+                )
+        )
         .accessibilityLabel(entry.displayName)
     }
 
-    private func globalButton(_ item: PreferencesSelection) -> some View {
+    private var permissionsRailBadge: PermissionsRailBadge {
+        let enabledIds = Set(store.pods.filter(\.isEnabled).map(\.id))
+        return PermissionsRailBadge.evaluate(
+            groups: PermissionInventory.groups(),
+            enabledPodIds: enabledIds,
+            statusFor: { PermissionManager.shared.status(for: $0) }
+        )
+    }
+
+    private func globalButton(_ item: PreferencesSelection, shortcutIndex: Int) -> some View {
         let isSelected = selection == item
+        let badge = item == .permissions ? permissionsRailBadge : PermissionsRailBadge(count: 0, severity: .none)
+        let title = item.localizedTitle ?? ""
 
         return Button {
             selectFromRail(item)
@@ -353,10 +499,10 @@ public struct PreferencesView: View {
             HStack(spacing: 8) {
                 Image(systemName: item.icon ?? "circle")
                     .font(.system(size: 11))
-                    .foregroundColor(tokens.hudSecondaryInk)
+                    .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
                     .frame(width: 14)
 
-                Text(item.localizedTitle ?? "")
+                Text(title)
                     .font(tokens.bodyFont(size: 11.5, weight: isSelected ? .bold : .medium))
                     .foregroundColor(
                         isSelected
@@ -366,6 +512,17 @@ public struct PreferencesView: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 0)
+
+                if badge.count > 0 {
+                    let badgeTint = badge.severity == .attention ? tokens.warningAccent : tokens.hudSecondaryInk
+                    Text("\(badge.count)")
+                        .font(tokens.monoFont(size: 9, weight: .bold))
+                        .foregroundColor(badgeTint)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(badgeTint.opacity(badge.severity == .attention ? 0.16 : 0.12))
+                        .clipShape(Capsule())
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -381,6 +538,7 @@ public struct PreferencesView: View {
             )
         }
         .buttonStyle(.tactile)
+        .help("\(title) (⌘\(shortcutIndex))")
         .accessibilityLabel(item.localizedTitle ?? item.id)
     }
 
@@ -424,8 +582,14 @@ public struct PreferencesView: View {
             }
             .buttonStyle(.plain)
             .onHover { isRepoBadgeHovered = $0 }
-            .help("View Purah on GitHub")
-            .accessibilityLabel("View Purah v\(PurahCore.version) on GitHub")
+            .help(SettingsUXCopy.text("settings.rail.githubHelp", "View Purah on GitHub"))
+            .accessibilityLabel(
+                SettingsUXCopy.format(
+                    "settings.rail.githubAccessibility",
+                    "View Purah v%@ on GitHub",
+                    PurahCore.version
+                )
+            )
         }
     }
 
@@ -463,7 +627,12 @@ public struct PreferencesView: View {
                 }
             )
         case .permissions:
-            SystemAccessSettingsView(store: store)
+            SystemAccessSettingsView(
+                store: store,
+                onSelectPod: { podId in
+                    focusTarget(.pod(podId), podId: nil)
+                }
+            )
         case .system:
             DiagnosticReportView(
                 store: store,

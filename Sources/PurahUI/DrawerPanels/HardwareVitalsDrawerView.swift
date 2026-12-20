@@ -609,6 +609,7 @@ public struct HardwareVitalsDrawerView: View {
             externalVolumeService.stopObserving()
             processSearchFocusNonce = 0
             state.clearProcessSearch()
+            state.disarmProcessKill()
             state.resumeProcessList()
             vitals.setProcessesTabVisible(false)
         }
@@ -779,14 +780,26 @@ public struct HardwareVitalsDrawerView: View {
                     color: ramColor,
                     detail: "\(String(format: "%.1f", metrics.memoryUsedGB))G"
                 )
-                miniStatusPill(
-                    title: "NET/BAT",
-                    icon: batteryIcon(level: metrics.batteryLevel, isCharging: metrics.isCharging),
-                    value: "\(metrics.batteryLevel)%",
-                    ratio: Double(metrics.batteryLevel) / 100.0,
-                    color: powerColor,
-                    detail: formatSpeed(metrics.networkDownSpeed)
-                )
+                if metrics.batteryIsPresent {
+                    miniStatusPill(
+                        title: "NET/BAT",
+                        icon: batteryIcon(level: metrics.batteryLevel, isCharging: metrics.isCharging),
+                        value: "\(metrics.batteryLevel)%",
+                        ratio: Double(metrics.batteryLevel) / 100.0,
+                        color: powerColor,
+                        detail: formatSpeed(metrics.networkDownSpeed)
+                    )
+                } else {
+                    let netRatio = min((metrics.networkDownSpeed + metrics.networkUpSpeed) / 10_485_760.0, 1.0)
+                    miniStatusPill(
+                        title: "NET",
+                        icon: "network",
+                        value: formatSpeed(metrics.networkDownSpeed),
+                        ratio: netRatio,
+                        color: netColor,
+                        detail: metrics.powerSystemWatts > 0 ? formatWatts(metrics.powerSystemWatts) : metrics.powerSource
+                    )
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -812,6 +825,7 @@ public struct HardwareVitalsDrawerView: View {
                 Spacer()
                 Text(value)
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(color)
             }
             GeometryReader { geo in
@@ -913,7 +927,8 @@ public struct HardwareVitalsDrawerView: View {
                             format: "vitals.a11y.metric".localized,
                             "CPU",
                             Int(metrics.cpuUsage * 100)
-                        )
+                        ),
+                        onDrillDown: { drillDown(to: .compute) }
                     )
                 }
 
@@ -929,7 +944,8 @@ public struct HardwareVitalsDrawerView: View {
                             format: "vitals.a11y.metric".localized,
                             "GPU",
                             Int(metrics.gpuUsage * 100)
-                        )
+                        ),
+                        onDrillDown: { drillDown(to: .compute) }
                     )
                 }
             }
@@ -948,36 +964,64 @@ public struct HardwareVitalsDrawerView: View {
                             format: "vitals.a11y.metric".localized,
                             "RAM",
                             Int(metrics.memoryUsage * 100)
-                        )
+                        ),
+                        onDrillDown: { drillDown(to: .compute) }
                     )
                 }
 
                 vitalsTile(tint: powerColor) {
-                    overviewCell(
-                        title: "BATTERY",
-                        value: "\(metrics.batteryLevel)%",
-                        tint: powerColor,
-                        detail: "Health \(metrics.batteryHealthPercent)% · \(metrics.batteryCycleCount) cyc · \(metrics.isCharging ? "Charging" : metrics.powerSource)",
-                        hoverMetric: .power,
-                        plot: AnyView(
-                            overviewColumnPlot(
-                                metric: .power,
-                                buckets: batteryBuckets,
-                                bucketColors: batteryColors
-                            )
-                        ),
-                        spokenLabel: String(
-                            format: "vitals.a11y.metric".localized,
-                            "BATTERY",
-                            metrics.batteryLevel
+                    if metrics.batteryIsPresent {
+                        overviewCell(
+                            title: "BATTERY",
+                            value: "\(metrics.batteryLevel)%",
+                            tint: powerColor,
+                            detail: "Health \(metrics.batteryHealthPercent)% · \(metrics.batteryCycleCount) cyc · \(metrics.isCharging ? "Charging" : metrics.powerSource)",
+                            hoverMetric: .power,
+                            plot: AnyView(
+                                overviewColumnPlot(
+                                    metric: .power,
+                                    buckets: batteryBuckets,
+                                    bucketColors: batteryColors
+                                )
+                            ),
+                            spokenLabel: String(
+                                format: "vitals.a11y.metric".localized,
+                                "BATTERY",
+                                metrics.batteryLevel
+                            ),
+                            onDrillDown: { drillDown(to: .power) }
                         )
-                    )
+                    } else {
+                        let powerValue = metrics.powerSystemWatts > 0
+                            ? formatWatts(metrics.powerSystemWatts)
+                            : localizedThermalState(metrics.thermalStateLabel)
+                        let powerDetail = "\(metrics.powerSource) · \(localizedThermalState(metrics.thermalStateLabel))"
+                        overviewCell(
+                            title: "POWER",
+                            value: powerValue,
+                            tint: powerColor,
+                            detail: powerDetail,
+                            hoverMetric: .power,
+                            plot: AnyView(
+                                overviewColumnPlot(
+                                    metric: .power,
+                                    buckets: batteryBuckets
+                                )
+                            ),
+                            spokenLabel: "POWER, \(powerValue)",
+                            onDrillDown: { drillDown(to: .power) }
+                        )
+                    }
                 }
             }
             .frame(height: Self.overviewCellNaturalHeight)
 
             vitalsTile(tint: netColor) {
                 overviewNetworkBand(metrics: metrics)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        drillDown(to: .io)
+                    }
             }
             .frame(height: Self.overviewNetworkNaturalHeight)
 
@@ -1023,6 +1067,13 @@ public struct HardwareVitalsDrawerView: View {
         + VitalsProcessListBudget.rowPitch
         + 12
 
+    private func drillDown(to tab: VitalsDashboardTab) {
+        withAnimation(PurahMotionPolicy.tabSwitch) {
+            state.dashboardTab = tab
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+    }
+
     func overviewCell(
         title: String,
         value: String,
@@ -1030,7 +1081,8 @@ public struct HardwareVitalsDrawerView: View {
         detail: String,
         hoverMetric: VitalsMetricType? = nil,
         plot: AnyView,
-        spokenLabel: String
+        spokenLabel: String,
+        onDrillDown: (() -> Void)? = nil
     ) -> some View {
         let hoveredBucket: VitalsBucket? = {
             guard let hoverMetric,
@@ -1057,6 +1109,7 @@ public struct HardwareVitalsDrawerView: View {
                 Spacer(minLength: 2)
                 Text(displayedValue)
                     .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -1068,12 +1121,17 @@ public struct HardwareVitalsDrawerView: View {
 
             Text(displayedDetail)
                 .font(.system(size: 7.5, design: .monospaced))
+                .monospacedDigit()
                 .foregroundColor(tokens.hudSecondaryInk)
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onDrillDown?()
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spokenLabel)
     }
@@ -1241,6 +1299,7 @@ public struct HardwareVitalsDrawerView: View {
                 .lineLimit(1)
             Text(formatSpeed(speed))
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundColor(tint)
                 .lineLimit(1)
                 .fixedSize()

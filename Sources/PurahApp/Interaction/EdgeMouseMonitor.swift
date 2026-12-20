@@ -82,6 +82,8 @@ public final class EdgeMouseMonitor {
     private var initialDwellTask: Task<Void, Never>?
     private var dwellTelemetryTask: Task<Void, Never>?
     private var portalHoverTask: Task<Void, Never>?
+    private var flingSettleTask: Task<Void, Never>?
+    private var flingSettleEdge: MountEdge?
     private var activePortalDirection: Int?
     private var activePortalEdge: MountEdge?
     private var currentDwellCandidatePodId: String?
@@ -90,9 +92,11 @@ public final class EdgeMouseMonitor {
     /// so we can collapse it back to 28pt if the dwell aborts without opening a drawer.
     private var dwellPreExpandedEdge: MountEdge?
     private var lastCandidatePodId: String?
+    private var lastCandidateEdge: MountEdge?
     private var candidateHoverStartTime: Date?
     private var wasAtAbsoluteBezel: Bool = false
     private var bezelArrivalTime: Date? = nil
+    private var bezelEdge: MountEdge? = nil
     private var dragBandDwellStarts: [MountEdge: Date] = [:]
     private var systemDragWatchTask: Task<Void, Never>?
     private var isSystemDragActive: Bool = false
@@ -100,6 +104,11 @@ public final class EdgeMouseMonitor {
     public private(set) var isFrozen: Bool = false
     public static weak var shared: EdgeMouseMonitor?
     nonisolated(unsafe) internal static var cachedScreenHorizontalEdges: [(minX: CGFloat, maxX: CGFloat)] = []
+    /// Test hook simulating an active HID `CGEventTap` so unit tests can verify
+    /// that `processMouse` never double-accumulates push force deltas.
+    internal var isEventTapActiveForTesting: Bool = false
+
+    nonisolated static let flingSettleDelay: TimeInterval = 0.055
 
     public static func horizontalEdges(from displays: [DisplayDescriptor]) -> [(minX: CGFloat, maxX: CGFloat)] {
         displays.map { ($0.visibleFrame.minX, $0.visibleFrame.maxX) }
@@ -157,9 +166,15 @@ public final class EdgeMouseMonitor {
             rightExitGraceTask = nil
             cancelInitialDwell()
             cancelPortalHover()
+            cancelFlingSettle()
             pushAccumulator.reset()
+            velocityTracker.reset()
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
+            bezelEdge = nil
+            lastCandidatePodId = nil
+            lastCandidateEdge = nil
+            candidateHoverStartTime = nil
             tearDownEventTap()
         } else {
             eventTapRetryAfter = .distantPast
@@ -198,24 +213,63 @@ public final class EdgeMouseMonitor {
         activePortalEdge = nil
     }
 
-    public func resetEdgeState() {
-        resetDragBandDwell()
-        cancelInitialDwell()
-        cancelPortalHover()
-        leftExitGraceTask?.cancel()
-        leftExitGraceTask = nil
-        rightExitGraceTask?.cancel()
-        rightExitGraceTask = nil
-        pushAccumulator.reset()
-        wasAtAbsoluteBezel = false
-        bezelArrivalTime = nil
-        lastCandidatePodId = nil
-        candidateHoverStartTime = nil
+    private func cancelFlingSettle(for edge: MountEdge? = nil) {
+        if let edge, flingSettleEdge != edge {
+            return
+        }
+        flingSettleTask?.cancel()
+        flingSettleTask = nil
+        flingSettleEdge = nil
     }
 
-    internal func resetEdgeStateIfBound(to coordinator: ScreenEdgeCoordinator) {
+    public func resetEdgeState(for edge: MountEdge? = nil) {
+        guard let edge else {
+            resetDragBandDwell()
+            cancelInitialDwell()
+            cancelPortalHover()
+            cancelFlingSettle()
+            leftExitGraceTask?.cancel()
+            leftExitGraceTask = nil
+            rightExitGraceTask?.cancel()
+            rightExitGraceTask = nil
+            pushAccumulator.reset()
+            velocityTracker.reset()
+            wasAtAbsoluteBezel = false
+            bezelArrivalTime = nil
+            bezelEdge = nil
+            lastCandidatePodId = nil
+            lastCandidateEdge = nil
+            candidateHoverStartTime = nil
+            return
+        }
+
+        // Edge-scoped reset: dismissing one rail must never cancel an in-flight
+        // dwell, push-force gesture, or portal hover happening on the opposite rail.
+        dragBandDwellStarts[edge] = nil
+        cancelExitGrace(for: edge)
+        cancelFlingSettle(for: edge)
+        if currentDwellEdge == edge || dwellPreExpandedEdge == edge {
+            cancelInitialDwell(collapsePreExpandedCanvas: dwellPreExpandedEdge == edge)
+        }
+        if activePortalEdge == edge {
+            cancelPortalHover()
+        }
+        if bezelEdge == edge || bezelEdge == nil {
+            pushAccumulator.reset()
+            wasAtAbsoluteBezel = false
+            bezelArrivalTime = nil
+            bezelEdge = nil
+        }
+        if lastCandidateEdge == edge {
+            lastCandidatePodId = nil
+            lastCandidateEdge = nil
+            candidateHoverStartTime = nil
+        }
+    }
+
+    internal func resetEdgeStateIfBound(to coordinator: ScreenEdgeCoordinator, edge: MountEdge? = nil) {
         guard self.coordinator === coordinator else { return }
-        resetEdgeState()
+        resetEdgeState(for: edge)
     }
 
     public func start() {
@@ -263,36 +317,99 @@ public final class EdgeMouseMonitor {
         updateEventTapState()
     }
 
-    /// Handles Escape (`keyCode == 53`) only when a Purah window or panel is key (`NSApp.keyWindow != nil`),
-    /// so Escape is never stolen from Vim, Xcode, or other focused applications.
-    /// Priority: open context menu -> Live Rail Sculptor Mode -> active/pending drawer.
-    @discardableResult
-    public func handleEscapeKey(hasKeyWindow: Bool? = nil) -> Bool {
-        let isPurahKey = hasKeyWindow ?? customHasKeyWindow ?? (NSApp?.keyWindow != nil)
-        guard isPurahKey else { return false }
+    /// Returns true when the current first responder owns Escape locally
+    /// (Terminal, AI Composer, active CJK IME composition, or an inline
+    /// TextField editor such as Find bars, Todo quick-add, or search fields).
+    internal static func shouldYieldEscape(to responder: NSResponder?) -> Bool {
+        guard let responder else { return false }
+        let responderType = String(describing: type(of: responder))
+        if responderType.contains("Terminal") || responderType.contains("AIComposer") {
+            return true
+        }
+        if let textInput = responder as? any NSTextInputClient, textInput.hasMarkedText() {
+            return true
+        }
+        if let textView = responder as? NSTextView, textView.isFieldEditor {
+            return true
+        }
+        return false
+    }
 
+    /// Unified outer-to-inner Escape hierarchy shared by `EdgeMouseMonitor` and `AmbientRailWindow`.
+    /// Priority: Context Menu -> Inline Dropdown -> Hover Preview Sidecar -> Live Rail Sculptor Mode -> Active/Pending Unpinned Drawer.
+    @discardableResult
+    internal static func dispatchEscape(
+        store: PurahWorkspaceStore,
+        coordinator: ScreenEdgeCoordinator? = nil,
+        firstResponder: NSResponder? = nil
+    ) -> Bool {
         if store.activeContextMenuScreenFrame != nil {
             store.onDismissContextMenu?()
+            store.activeContextMenuScreenFrame = nil
+            return true
+        }
+        if store.activeDropdownScreenFrame != nil {
+            PurahDropdownCoordinator.dismissAll()
+            store.activeDropdownScreenFrame = nil
+            return true
+        }
+        if store.activePreviewScreenFrame != nil {
+            store.onDismissPreviewPanel?()
+            store.activePreviewScreenFrame = nil
             return true
         }
         if store.isLiveRailEditingMode {
             store.setLiveRailEditingMode(false)
             return true
         }
-        let hasActiveOrPendingDrawer = store.activeDrawerPodId != nil
-            || store.activeDrawerItemId != nil
-            || store.isPendingDrawerActivation(on: .left)
+
+        let activeId = store.activeDrawerItemId ?? store.activeDrawerPodId
+        let hasActiveUnpinned = activeId.map { !store.isItemPinned(id: $0) } ?? false
+        let hasPending = store.isPendingDrawerActivation(on: .left)
             || store.isPendingDrawerActivation(on: .right)
-        if hasActiveOrPendingDrawer {
-            let responderType = NSApp?.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""
-            if !responderType.contains("Terminal") {
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
+
+        if hasActiveUnpinned || hasPending {
+            guard !shouldYieldEscape(to: firstResponder) else {
+                return false
+            }
+            if hasActiveUnpinned, let activeEdge = store.activePod?.edge, let coordinator {
+                coordinator.dismissDrawer(for: activeEdge)
+            } else {
+                withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.drawerExit)) {
                     store.dismissActiveDrawer()
                 }
-                return true
             }
+            return true
         }
         return false
+    }
+
+    /// Handles Escape (`keyCode == 53`) only when a Purah overlay window/panel is key (`NSApp.keyWindow != nil`),
+    /// so Escape is never stolen from Vim, Xcode, or Purah's Preferences/sheet windows.
+    /// Priority: Context Menu -> Inline Dropdown -> Hover Preview -> Live Rail Sculptor Mode -> Active/Pending Unpinned Drawer.
+    @discardableResult
+    public func handleEscapeKey(
+        hasKeyWindow: Bool? = nil,
+        firstResponderOverride: NSResponder? = nil
+    ) -> Bool {
+        let keyWin = NSApp?.keyWindow
+        let explicitKeyWindow = hasKeyWindow ?? customHasKeyWindow
+        let isPurahKey: Bool
+        if let explicitKeyWindow {
+            isPurahKey = explicitKeyWindow
+        } else if let keyWin {
+            // Titled windows (Preferences, modal dialogs, shortcut recorder sheets) own their own Escape.
+            isPurahKey = !keyWin.styleMask.contains(.titled)
+        } else {
+            isPurahKey = false
+        }
+        guard isPurahKey else { return false }
+
+        return Self.dispatchEscape(
+            store: store,
+            coordinator: coordinator,
+            firstResponder: firstResponderOverride ?? keyWin?.firstResponder
+        )
     }
 
     /// Keeps the rail awake while a drag session passes over it.
@@ -684,7 +801,11 @@ public final class EdgeMouseMonitor {
         rightExitGraceTask = nil
         cancelInitialDwell()
         cancelPortalHover()
+        cancelFlingSettle()
         pushAccumulator.reset()
+        velocityTracker.reset()
+        bezelEdge = nil
+        lastCandidateEdge = nil
         tearDownEventTap()
         if let monitor = globalMonitor {
             NSEvent.removeMonitor(monitor)
@@ -737,7 +858,9 @@ public final class EdgeMouseMonitor {
         rightExitGraceTask = nil
         cancelInitialDwell()
         cancelPortalHover()
+        cancelFlingSettle()
         pushAccumulator.reset()
+        bezelEdge = nil
         if let edge = store.activePod?.edge {
             coordinator?.setInteractive(true, for: edge)
         }
@@ -762,6 +885,7 @@ public final class EdgeMouseMonitor {
                 initialDwellTask,
                 dwellTelemetryTask,
                 portalHoverTask,
+                flingSettleTask,
                 drawerDragWatchTask,
                 systemDragWatchTask
             ]
@@ -816,7 +940,8 @@ public final class EdgeMouseMonitor {
                     return Unmanaged.passUnretained(event)
                 }
                 let dx = event.getDoubleValueField(.mouseEventDeltaX)
-                guard abs(dx) > 0.05 else { return Unmanaged.passUnretained(event) }
+                let dy = event.getDoubleValueField(.mouseEventDeltaY)
+                guard abs(dx) > 0.05 || abs(dy) > 6.0 else { return Unmanaged.passUnretained(event) }
                 let pt = event.location
 
                 // Fast pre-filter: avoid hopping to MainActor for events in the middle of the screen
@@ -855,12 +980,12 @@ public final class EdgeMouseMonitor {
                 // the hop-off is a defensive net, not a live code path.
                 if Thread.isMainThread {
                     MainActor.assumeIsolated {
-                        monitor.handleHardwareRawMotion(point: pt, rawDeltaX: dx)
+                        monitor.handleHardwareRawMotion(point: pt, rawDeltaX: dx, rawDeltaY: dy)
                     }
                 } else {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            monitor.handleHardwareRawMotion(point: pt, rawDeltaX: dx)
+                            monitor.handleHardwareRawMotion(point: pt, rawDeltaX: dx, rawDeltaY: dy)
                         }
                     }
                 }
@@ -892,8 +1017,13 @@ public final class EdgeMouseMonitor {
         }
     }
 
-    public func handleHardwareRawMotion(point: CGPoint? = nil, rawDeltaX: Double, now: Date = Date()) {
-        guard !isFrozen, !store.isRailsFrozen,
+    public func handleHardwareRawMotion(
+        point: CGPoint? = nil,
+        rawDeltaX: Double,
+        rawDeltaY: Double = 0.0,
+        now: Date = Date()
+    ) {
+        guard !isFrozen, !store.isRailsFrozen, !isMenuTracking, !store.isDraggingFromDrawer,
               (!store.isLiveRailEditingMode || store.isRehearsingBreathingInSculptor || store.isOnboardingGuideShowingAmbientRail) else { return }
         guard store.edgeTriggerMode == .pushForce else { return }
         guard store.activeDrawerPodId == nil && store.activeDrawerItemId == nil else { return }
@@ -922,6 +1052,7 @@ public final class EdgeMouseMonitor {
         guard isAtLeftEdge || isAtRightEdge else {
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
+            bezelEdge = nil
             pushAccumulator.reset()
             return
         }
@@ -932,6 +1063,26 @@ public final class EdgeMouseMonitor {
         if isPointOnSeam(edge: edge, screen: screen, point: mousePoint) {
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
+            bezelEdge = nil
+            pushAccumulator.reset()
+            return
+        }
+
+        // Exclude multi-page top/bottom Page Portal zones so hovering a portal never triggers a pod push.
+        let currentWindowY = visibleRect.maxY - mousePoint.y
+        let pages = store.paginatedPods(for: edge, totalHeight: Double(visibleRect.height))
+        if pages.count > 1 {
+            let isTopPortal = (currentWindowY >= 20.0 && currentWindowY <= 44.0)
+            let isBottomPortal = (currentWindowY >= (visibleRect.height - 44.0) && currentWindowY <= (visibleRect.height - 20.0))
+            if isTopPortal || isBottomPortal {
+                pushAccumulator.reset()
+                return
+            }
+        }
+
+        // Steep vertical bezel scrape suppression: racing up/down along the screen bezel
+        // toward window buttons or scrollbars must not accumulate push-force breakthrough.
+        if abs(rawDeltaY) > (abs(rawDeltaX) * flingDetector.verticalFlingRatio) && abs(rawDeltaY) > 6.0 {
             pushAccumulator.reset()
             return
         }
@@ -948,12 +1099,22 @@ public final class EdgeMouseMonitor {
         guard isAtAbsoluteBezel else {
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
+            bezelEdge = nil
+            pushAccumulator.reset()
+            return
+        }
+
+        if bezelEdge != edge {
+            bezelArrivalTime = now
+            bezelEdge = edge
+            wasAtAbsoluteBezel = true
             pushAccumulator.reset()
             return
         }
 
         guard let arrivalTime = bezelArrivalTime else {
             bezelArrivalTime = now
+            bezelEdge = edge
             wasAtAbsoluteBezel = true
             pushAccumulator.reset()
             return
@@ -982,7 +1143,6 @@ public final class EdgeMouseMonitor {
         }
 
         if breakthrough {
-            let currentWindowY = visibleRect.maxY - mousePoint.y
             let layoutItems = store.resolvedPhysicalLayout(for: edge, totalHeight: Double(visibleRect.height))
             let isBreathing = store.isBreathingActive(for: edge)
             let matchedItem = layoutItems.first { item in
@@ -1114,7 +1274,7 @@ public final class EdgeMouseMonitor {
             portalEdge == .right && isNearBottom
         )
         if currentPortalState != targetPortalState {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+            withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.microLight)) {
                 store.updatePagePortalProximity(
                     edge: portalEdge,
                     isNearTop: isNearTop,
@@ -1122,6 +1282,9 @@ public final class EdgeMouseMonitor {
                 )
             }
         }
+
+        // Any fresh mouse movement supersedes an earlier vertical-fling settle probe.
+        cancelFlingSettle()
 
         let triggerW = effectiveEdgeTriggerWidth
         let isAtLeftEdge = RailSpatialEngine.isPointInEdgeTriggerStrip(
@@ -1135,6 +1298,25 @@ public final class EdgeMouseMonitor {
             visibleRect: visibleRect,
             edge: .right,
             triggerWidth: triggerW
+        )
+
+        let inVisibleBounds = point.x >= visibleRect.minX && point.x <= visibleRect.maxX
+            && point.y >= visibleRect.minY && point.y <= visibleRect.maxY
+        let localVisiblePoint = CGPoint(x: point.x - visibleRect.minX, y: point.y - visibleRect.minY)
+        let localVisibleBounds = CGRect(origin: .zero, size: visibleRect.size)
+        let isOverLeftPortal = inVisibleBounds && RailSpatialEngine.isPointOverPagePortal(
+            localVisiblePoint,
+            bounds: localVisibleBounds,
+            edge: .left,
+            railBarWidth: triggerW,
+            pageCount: store.paginatedPods(for: .left, totalHeight: Double(visibleRect.height)).count
+        )
+        let isOverRightPortal = inVisibleBounds && RailSpatialEngine.isPointOverPagePortal(
+            localVisiblePoint,
+            bounds: localVisibleBounds,
+            edge: .right,
+            railBarWidth: triggerW,
+            pageCount: store.paginatedPods(for: .right, totalHeight: Double(visibleRect.height)).count
         )
 
         // Check unified 2D interactive regions (cards, pending activation, dropdown, preview, context menu)
@@ -1160,8 +1342,8 @@ public final class EdgeMouseMonitor {
         let isDraggingActiveLeft = isDraggingFromDrawer && (activeEdge == .left || (activeEdge == nil && store.hasPinnedItem(on: .left)) || activeEdge == nil)
         let isDraggingActiveRight = isDraggingFromDrawer && (activeEdge == .right || (activeEdge == nil && store.hasPinnedItem(on: .right)) || activeEdge == nil)
 
-        let shouldBeInteractiveLeft = isAtLeftEdge || isInsideLeftInteractive || isDraggingActiveLeft
-        let shouldBeInteractiveRight = isAtRightEdge || isInsideRightInteractive || isDraggingActiveRight
+        let shouldBeInteractiveLeft = isAtLeftEdge || isOverLeftPortal || isInsideLeftInteractive || isDraggingActiveLeft
+        let shouldBeInteractiveRight = isAtRightEdge || isOverRightPortal || isInsideRightInteractive || isDraggingActiveRight
 
         let activeIdLeft = store.activeDrawerItemId ?? store.activeDrawerPodId
         let isLeftActiveUnpinned = ((store.activePod?.edge == .left) && (activeIdLeft != nil && !store.isItemPinned(id: activeIdLeft!))) || isPendingLeft
@@ -1244,10 +1426,11 @@ public final class EdgeMouseMonitor {
             pushAccumulator.reset()
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
+            bezelEdge = nil
             cancelInitialDwell()
             cancelPortalHover()
             if !isHoldingHandoffLeft && !isHoldingHandoffRight, store.hoveredPodId != nil {
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.80, blendDuration: 0.08)) {
+                withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.railReflow)) {
                     store.hoveredPodId = nil
                     store.invalidateLayoutCache()
                 }
@@ -1260,6 +1443,7 @@ public final class EdgeMouseMonitor {
                 }
             }
             lastCandidatePodId = nil
+            lastCandidateEdge = nil
             candidateHoverStartTime = nil
             return
         }
@@ -1271,10 +1455,11 @@ public final class EdgeMouseMonitor {
         // stationary source-rail hover overwrite the target drawer.
         guard !isHoldingHandoffLeft && !isHoldingHandoffRight else { return }
 
-        // Only trigger drawer expansion when physically on the trigger edge
-        guard isAtLeftEdge || isAtRightEdge else {
+        // Only trigger drawer expansion or page portals when physically on the trigger edge or visible page portal pill
+        guard isAtLeftEdge || isAtRightEdge || isOverLeftPortal || isOverRightPortal else {
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
+            bezelEdge = nil
             pushAccumulator.reset()
             cancelInitialDwell()
             cancelPortalHover()
@@ -1288,7 +1473,7 @@ public final class EdgeMouseMonitor {
             return
         }
 
-        let edge: MountEdge = isAtLeftEdge ? .left : .right
+        let edge: MountEdge = (isAtLeftEdge || isOverLeftPortal) ? .left : .right
         let currentWindowY = visibleRect.maxY - point.y
 
         // Top & Bottom Page Portals when multiple pages exist (avoiding 20pt macOS Hot Corners)
@@ -1300,12 +1485,18 @@ public final class EdgeMouseMonitor {
                 let delta = isTopPortal ? -1 : 1
                 cancelInitialDwell()
                 lastCandidatePodId = nil
+                lastCandidateEdge = nil
                 candidateHoverStartTime = nil
                 if store.activeDrawerPodId != nil || store.activeDrawerItemId != nil || store.hoveredPodId != nil {
-                    withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
-                        store.dismissActiveDrawer()
+                    if let activeEdge = store.activePod?.edge, let coordinator {
+                        coordinator.dismissDrawer(for: activeEdge)
+                    } else {
+                        withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.drawerExit)) {
+                            store.dismissActiveDrawer()
+                        }
                     }
                 }
+                coordinator?.setInteractive(true, for: edge)
                 startPortalHoverIfNeeded(edge: edge, delta: delta)
                 return
             } else {
@@ -1313,6 +1504,16 @@ public final class EdgeMouseMonitor {
             }
         } else {
             cancelPortalHover()
+        }
+
+        // Only expand pod drawers from the actual trigger strip, not the wider portal overhang.
+        guard isAtLeftEdge || isAtRightEdge else {
+            wasAtAbsoluteBezel = false
+            bezelArrivalTime = nil
+            bezelEdge = nil
+            pushAccumulator.reset()
+            cancelInitialDwell()
+            return
         }
 
         let isSeam = isPointOnSeam(edge: edge, screen: screen, point: point)
@@ -1340,6 +1541,9 @@ public final class EdgeMouseMonitor {
                     store.onboardingGateProgress = 0.0
                     store.onboardingGateCurrentValue = Int(abs(vel.y))
                 }
+                if store.edgeTriggerMode == .hoverDwell && !isSeam {
+                    scheduleFlingSettleProbe(for: edge, suppressedAt: point)
+                }
                 return
             }
         }
@@ -1357,7 +1561,7 @@ public final class EdgeMouseMonitor {
         guard let matched = matchedItem else {
             cancelInitialDwell()
             if isFromDockedState && store.hoveredPodId != nil {
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.80, blendDuration: 0.08)) {
+                withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.railReflow)) {
                     store.hoveredPodId = nil
                     store.invalidateLayoutCache()
                 }
@@ -1373,16 +1577,17 @@ public final class EdgeMouseMonitor {
         }
         let candidate = matched.pod
         if !isFromDockedState && store.hoveredPodId != candidate.id {
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.80, blendDuration: 0.08)) {
+            withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.railReflow)) {
                 store.hoveredPodId = candidate.id
                 store.invalidateLayoutCache()
             }
         }
 
         // Hover dwell hysteresis: when moving between pods, require deliberate intent
-        if candidate.id != lastCandidatePodId {
+        if candidate.id != lastCandidatePodId || lastCandidateEdge != edge {
             cancelInitialDwell(collapsePreExpandedCanvas: dwellPreExpandedEdge != edge)
             lastCandidatePodId = candidate.id
+            lastCandidateEdge = edge
             candidateHoverStartTime = now
         }
 
@@ -1399,9 +1604,14 @@ public final class EdgeMouseMonitor {
         // 1. Before cursor reaches physical border (<= 1.5pt), accumulator stays reset
         // 2. Post-arrival settle gate (50ms): inflight approach inertia is discarded
         // 3. Only sustained pushing after settling accumulates force
+        // 4. When the live HID CGEventTap is active, handleHardwareRawMotion already owns
+        //    pushAccumulator updates for real events — avoid double-counting the same delta here.
+        let isHardwareTapOwningPush = (eventTap != nil || isEventTapActiveForTesting) && customVelocity == nil
         let isPushForceBreakthrough: Bool
         if isAtAbsoluteBezel {
-            if let arrivalTime = bezelArrivalTime {
+            if isHardwareTapOwningPush {
+                isPushForceBreakthrough = false
+            } else if bezelEdge == edge, let arrivalTime = bezelArrivalTime {
                 if now.timeIntervalSince(arrivalTime) >= 0.05 {
                     let outwardDelta: Double
                     if let ev = event {
@@ -1435,6 +1645,7 @@ public final class EdgeMouseMonitor {
                 }
             } else {
                 bezelArrivalTime = now
+                bezelEdge = edge
                 wasAtAbsoluteBezel = true
                 pushAccumulator.reset()
                 isPushForceBreakthrough = false
@@ -1442,6 +1653,7 @@ public final class EdgeMouseMonitor {
         } else {
             wasAtAbsoluteBezel = false
             bezelArrivalTime = nil
+            bezelEdge = nil
             pushAccumulator.reset()
             isPushForceBreakthrough = false
         }
@@ -1568,6 +1780,45 @@ public final class EdgeMouseMonitor {
         }
     }
 
+    /// Re-probes after a vertical-fling suppression if the user actually braked to a dead
+    /// stop on top of a pod, preventing a motionless cursor from stalling on a "dead" rail
+    /// simply because macOS stops emitting `mouseMoved` once movement ceases.
+    private func scheduleFlingSettleProbe(for edge: MountEdge, suppressedAt point: NSPoint) {
+        cancelFlingSettle()
+        flingSettleEdge = edge
+        flingSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.flingSettleDelay))
+            guard !Task.isCancelled, let self else { return }
+            self.flingSettleTask = nil
+            self.flingSettleEdge = nil
+            guard !self.isFrozen, !self.store.isRailsFrozen, !self.isMenuTracking,
+                  !self.store.isDraggingFromDrawer,
+                  self.store.edgeTriggerMode == .hoverDwell,
+                  self.store.activeDrawerPodId == nil && self.store.activeDrawerItemId == nil else {
+                return
+            }
+
+            let currentPoint = self.customCurrentMouseLocation ?? NSEvent.mouseLocation
+            guard hypot(currentPoint.x - point.x, currentPoint.y - point.y) <= 4.0 else {
+                return
+            }
+
+            let screen = self.coordinator?.targetScreen(for: currentPoint) ?? NSScreen.main ?? NSScreen.screens.first
+            let visibleRect = self.customTargetVisibleRect ?? screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            guard RailSpatialEngine.isPointInEdgeTriggerStrip(
+                currentPoint,
+                visibleRect: visibleRect,
+                edge: edge,
+                triggerWidth: self.effectiveEdgeTriggerWidth
+            ), !self.isPointOnSeam(edge: edge, screen: screen, point: currentPoint) else {
+                return
+            }
+
+            self.velocityTracker.reset()
+            self.processMouse(point: currentPoint, now: Date(), customVelocity: .zero)
+        }
+    }
+
     private func startPortalHoverIfNeeded(edge: MountEdge, delta: Int) {
         if portalHoverTask != nil && activePortalEdge == edge && activePortalDirection == delta {
             return
@@ -1579,7 +1830,7 @@ public final class EdgeMouseMonitor {
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled, let self = self else { return }
             guard !self.isFrozen, !self.store.isRailsFrozen else { return }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.pageFlip)) {
                 self.store.cycleRailPage(for: edge, delta: delta)
             }
             self.store.triggerControlHaptic(.alignment)
@@ -1588,7 +1839,7 @@ public final class EdgeMouseMonitor {
                 try? await Task.sleep(for: .milliseconds(650))
                 guard !Task.isCancelled else { return }
                 guard !self.isFrozen, !self.store.isRailsFrozen else { return }
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.pageFlip)) {
                     self.store.cycleRailPage(for: edge, delta: delta)
                 }
                 self.store.triggerControlHaptic(.alignment)
@@ -1630,8 +1881,12 @@ public final class EdgeMouseMonitor {
             }
         case .emptySpaceBelowChips:
             if store.activeDrawerPodId == candidate.id && !store.isItemPinned(id: store.activeDrawerItemId ?? "") {
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
-                    store.dismissActiveDrawer()
+                if let coordinator {
+                    coordinator.dismissDrawer(for: edge)
+                } else {
+                    withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.drawerExit)) {
+                        store.dismissActiveDrawer()
+                    }
                 }
             }
         case .composite:

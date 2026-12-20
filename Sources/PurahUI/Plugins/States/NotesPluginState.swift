@@ -168,6 +168,9 @@ public final class NotesPluginState: Sendable {
     public var replaceQuery: String = ""
     public var showsReplace: Bool = false
     public var findIndex: Int = 0
+    /// Observable dirty indicator: flips `true` once at the start of a coalesced
+    /// typing burst and `false` once flushed to disk (zero per-keystroke churn).
+    public private(set) var isDirty: Bool = false
     public var isNoteAITransforming: Bool = false
     public var noteAIHint: String?
     public var editorFontFamily: String = NotesPluginState.followThemeFontSentinel
@@ -343,11 +346,64 @@ public final class NotesPluginState: Sendable {
         guard !trimmed.isEmpty else {
             return documents
         }
-        return documents.filter { doc in
-            doc.title.localizedCaseInsensitiveContains(trimmed) ||
-            doc.content.localizedCaseInsensitiveContains(trimmed) ||
-            doc.tag.localizedCaseInsensitiveContains(trimmed)
+        let tokens = trimmed
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+
+        var scored: [(doc: NoteDocument, score: Int, index: Int)] = []
+        scored.reserveCapacity(documents.count)
+
+        for (index, doc) in documents.enumerated() {
+            let directTitleMatch = doc.title.localizedCaseInsensitiveContains(trimmed)
+            let directTagMatch = doc.tag.localizedCaseInsensitiveContains(trimmed)
+            let directContentMatch = doc.content.localizedCaseInsensitiveContains(trimmed)
+            let directMatch = directTitleMatch || directTagMatch || directContentMatch
+
+            var allTokensMatch = false
+            if !directMatch && tokens.count > 1 {
+                allTokensMatch = tokens.allSatisfy { token in
+                    doc.title.localizedCaseInsensitiveContains(token)
+                        || doc.tag.localizedCaseInsensitiveContains(token)
+                        || doc.content.localizedCaseInsensitiveContains(token)
+                }
+            }
+
+            guard directMatch || allTokensMatch else { continue }
+
+            var score = 0
+            if doc.title.localizedCaseInsensitiveCompare(trimmed) == .orderedSame {
+                score += 1_000
+            } else if doc.title.lowercased().hasPrefix(trimmed.lowercased()) {
+                score += 600
+            } else if directTitleMatch {
+                score += 350
+            } else if tokens.count > 1 && tokens.allSatisfy({ doc.title.localizedCaseInsensitiveContains($0) }) {
+                score += 260
+            }
+
+            if directTagMatch {
+                score += 180
+            }
+            if directContentMatch {
+                score += 100
+            } else if allTokensMatch {
+                score += 70
+            }
+            if doc.isFavorite {
+                score += 35
+            }
+
+            scored.append((doc, score, index))
         }
+
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score {
+                return lhs.score > rhs.score
+            }
+            return lhs.index < rhs.index
+        }
+        return scored.map(\.doc)
     }
 
     public init(
@@ -706,7 +762,7 @@ public final class NotesPluginState: Sendable {
     /// last disk write. Used by `QuickNoteDrawerView.onDisappear` so casually
     /// switching away from Notes never blocks the main thread on atomic file IO.
     public func saveIfDirty() {
-        guard coalescedSaveTask != nil || hasPendingDiskWrite || !dirtyExternalNoteIds.isEmpty else {
+        guard coalescedSaveTask != nil || hasPendingDiskWrite || !dirtyExternalNoteIds.isEmpty || isDirty else {
             return
         }
         saveToDisk()
@@ -724,6 +780,9 @@ public final class NotesPluginState: Sendable {
     /// burst of keystrokes produces a single flush instead of one per key.
     public func scheduleSave(after delay: Duration = .milliseconds(400)) {
         hasPendingDiskWrite = true
+        if !isDirty {
+            isDirty = true
+        }
         coalescedSaveTask?.cancel()
         coalescedSaveTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -735,6 +794,9 @@ public final class NotesPluginState: Sendable {
     }
 
     private func writeToDisk() {
+        if isDirty {
+            isDirty = false
+        }
         storage.set(isPreviewMode, forKey: "isPreviewMode")
         storage.setCodable(retentionPeriod, forKey: "retentionPeriod")
         storage.setCodable(diskQuota, forKey: "diskQuota")
@@ -965,6 +1027,44 @@ public final class NotesPluginState: Sendable {
             boundStore._quickNote = noteContent
         }
         return doc
+    }
+
+    /// Fast scratchpad capture (`⌘N` / header `+`): reuses the currently selected note
+    /// if it is already blank in the target tag (preventing duplicate empty files),
+    /// otherwise flushes pending edits and creates a fresh note in the active tag.
+    @discardableResult
+    public func captureQuickNote(tag: String? = nil) -> NoteDocument {
+        let targetTag = tag ?? currentDocument?.tag ?? ""
+        if isFinding {
+            isFinding = false
+            findIndex = 0
+            findFocusNonce = 0
+        }
+        if let current = currentDocument,
+           current.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           (tag == nil || current.tag == targetTag) {
+            selectedNoteId = current.id
+            return current
+        }
+        saveIfDirty()
+        return createNote(tag: targetTag)
+    }
+
+    /// Cycles to the previous (`-1`) or next (`+1`) note in `documents` (`⌘⇧[` / `⌘⇧]`).
+    @discardableResult
+    public func selectAdjacentNote(delta: Int) -> NoteDocument? {
+        guard !documents.isEmpty else { return nil }
+        saveIfDirty()
+        let currentIndex: Int
+        if let id = selectedNoteId, let idx = documents.firstIndex(where: { $0.id == id }) {
+            currentIndex = idx
+        } else {
+            currentIndex = 0
+        }
+        let nextIndex = (currentIndex + delta + documents.count) % documents.count
+        let target = documents[nextIndex]
+        selectedNoteId = target.id
+        return target
     }
 
     public func deleteNote(id: String) {

@@ -47,15 +47,9 @@ public struct ThemePalette: Sendable {
     @MainActor
     public func podColor(for podId: String, store: PurahWorkspaceStore? = nil) -> Color {
         let themeManager = ThemeManager.shared
-        let isDark: Bool
-        switch themeManager.activeThemePack.fixedAppearanceMode {
-        case .dark:
-            isDark = true
-        case .light:
-            isDark = false
-        case .system, nil:
-            isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        }
+        let systemScheme: ColorScheme =
+            NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        let isDark = themeManager.effectiveColorScheme(fallback: systemScheme) == .dark
 
         // Force-monochrome or a monochrome theme pack (e.g. Obsidian Mono)
         // overrides per-pod dynamic telemetry colors for a unified aesthetic.
@@ -251,7 +245,9 @@ public struct ThemePalette: Sendable {
 public extension Color {
     @MainActor
     static func readableTagTint(hex: String) -> Color {
-        let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let systemScheme: ColorScheme =
+            NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        let isDark = ThemeManager.shared.effectiveColorScheme(fallback: systemScheme) == .dark
         if isDark {
             return Color(hex: hex)
         }

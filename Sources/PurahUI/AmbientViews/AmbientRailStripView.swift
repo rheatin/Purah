@@ -131,19 +131,17 @@ public struct AmbientRailStripView: View {
             },
             requestDismiss: {
                 withAnimation(PurahMotionPolicy.drawerExit) {
-                    if store.activeDrawerItemId == pod.id {
-                        store.activeDrawerItemId = nil
+                    if store.activeDrawerItemId == pod.id || store.activeDrawerPodId == pod.id {
+                        store.dismissActiveDrawer()
+                    } else {
+                        if store.hoveredPodId == pod.id {
+                            store.hoveredPodId = nil
+                        }
+                        store.onDismissPreviewPanel?()
+                        store.activePreviewScreenFrame = nil
+                        store.activeDropdownScreenFrame = nil
+                        store.invalidateLayoutCache()
                     }
-                    if store.activeDrawerPodId == pod.id {
-                        store.activeDrawerPodId = nil
-                    }
-                    if store.hoveredPodId == pod.id {
-                        store.hoveredPodId = nil
-                    }
-                    store.onDismissPreviewPanel?()
-                    store.activePreviewScreenFrame = nil
-                    store.activeDropdownScreenFrame = nil
-                    store.invalidateLayoutCache()
                 }
             },
             togglePin: {
@@ -242,19 +240,17 @@ public struct AmbientRailStripView: View {
             },
             requestDismiss: {
                 withAnimation(PurahMotionPolicy.drawerExit) {
-                    if store.activeDrawerItemId == pod.id {
-                        store.activeDrawerItemId = nil
+                    if store.activeDrawerItemId == pod.id || store.activeDrawerPodId == pod.id {
+                        store.dismissActiveDrawer()
+                    } else {
+                        if store.hoveredPodId == pod.id {
+                            store.hoveredPodId = nil
+                        }
+                        store.onDismissPreviewPanel?()
+                        store.activePreviewScreenFrame = nil
+                        store.activeDropdownScreenFrame = nil
+                        store.invalidateLayoutCache()
                     }
-                    if store.activeDrawerPodId == pod.id {
-                        store.activeDrawerPodId = nil
-                    }
-                    if store.hoveredPodId == pod.id {
-                        store.hoveredPodId = nil
-                    }
-                    store.onDismissPreviewPanel?()
-                    store.activePreviewScreenFrame = nil
-                    store.activeDropdownScreenFrame = nil
-                    store.invalidateLayoutCache()
                 }
             },
             togglePin: {
@@ -601,19 +597,17 @@ private struct PluginRailPodSlotView: View {
             },
             requestDismiss: {
                 withAnimation(PurahMotionPolicy.drawerExit) {
-                    if store.activeDrawerItemId == pod.id {
-                        store.activeDrawerItemId = nil
+                    if store.activeDrawerItemId == pod.id || store.activeDrawerPodId == pod.id {
+                        store.dismissActiveDrawer()
+                    } else {
+                        if store.hoveredPodId == pod.id {
+                            store.hoveredPodId = nil
+                        }
+                        store.onDismissPreviewPanel?()
+                        store.activePreviewScreenFrame = nil
+                        store.activeDropdownScreenFrame = nil
+                        store.invalidateLayoutCache()
                     }
-                    if store.activeDrawerPodId == pod.id {
-                        store.activeDrawerPodId = nil
-                    }
-                    if store.hoveredPodId == pod.id {
-                        store.hoveredPodId = nil
-                    }
-                    store.onDismissPreviewPanel?()
-                    store.activePreviewScreenFrame = nil
-                    store.activeDropdownScreenFrame = nil
-                    store.invalidateLayoutCache()
                 }
             },
             togglePin: {
@@ -715,19 +709,17 @@ private struct PluginRailPodSlotView: View {
             },
             requestDismiss: {
                 withAnimation(PurahMotionPolicy.drawerExit) {
-                    if store.activeDrawerItemId == pod.id {
-                        store.activeDrawerItemId = nil
+                    if store.activeDrawerItemId == pod.id || store.activeDrawerPodId == pod.id {
+                        store.dismissActiveDrawer()
+                    } else {
+                        if store.hoveredPodId == pod.id {
+                            store.hoveredPodId = nil
+                        }
+                        store.onDismissPreviewPanel?()
+                        store.activePreviewScreenFrame = nil
+                        store.activeDropdownScreenFrame = nil
+                        store.invalidateLayoutCache()
                     }
-                    if store.activeDrawerPodId == pod.id {
-                        store.activeDrawerPodId = nil
-                    }
-                    if store.hoveredPodId == pod.id {
-                        store.hoveredPodId = nil
-                    }
-                    store.onDismissPreviewPanel?()
-                    store.activePreviewScreenFrame = nil
-                    store.activeDropdownScreenFrame = nil
-                    store.invalidateLayoutCache()
                 }
             },
             togglePin: {
@@ -967,6 +959,7 @@ public struct RailPagePortalView: View {
 
     @State private var isHovered: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
@@ -1087,9 +1080,9 @@ public struct RailPagePortalView: View {
         .help("help.switchRailPage".localized)
         .opacity(visible ? 1.0 : 0.0)
         .offset(x: visible ? 0 : (edge == .left ? -16 : 16))
-        .animation(PurahMotionPolicy.micro, value: visible)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.15)) {
+        .animation(PurahMotionPolicy.animation(PurahMotionPolicy.micro, reduceMotion: reduceMotion), value: visible)
+        .onPurahHover { hovering in
+            withAnimation(PurahMotionPolicy.fastSpring(reduceMotion: reduceMotion)) {
                 isHovered = hovering
             }
         }
@@ -1209,7 +1202,7 @@ private struct RailPagePortalOverlay: View {
             alertStyle: offPageAlertStyle
         ) {
             store.dismissActiveDrawer()
-            withAnimation(PurahMotionPolicy.pageFlip) {
+            withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.pageFlip)) {
                 store.cycleRailPage(for: edge, delta: -1)
                 store.triggerControlHaptic(.alignment)
             }
@@ -1231,7 +1224,7 @@ private struct RailPagePortalOverlay: View {
             alertStyle: offPageAlertStyle
         ) {
             store.dismissActiveDrawer()
-            withAnimation(PurahMotionPolicy.pageFlip) {
+            withAnimation(PurahMotionPolicy.resolved(PurahMotionPolicy.pageFlip)) {
                 store.cycleRailPage(for: edge, delta: 1)
                 store.triggerControlHaptic(.alignment)
             }

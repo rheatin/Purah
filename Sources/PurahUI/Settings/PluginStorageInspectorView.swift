@@ -34,6 +34,9 @@ public struct PluginStorageInspectorView: View {
     @State private var reloadTask: Task<Void, Never>?
     @State private var flashingPluginId: String?
     @State private var focusTask: Task<Void, Never>?
+    @State private var sortOrder: PluginStorageSortOrder = .sizeDescending
+    @State private var hideEmptyRows: Bool = false
+    @State private var cacheFeedbackMessage: String? = nil
 
     private let roots: PluginStorageRoots
     private let injectedPlugins: [PluginStoragePluginSpec]?
@@ -98,7 +101,35 @@ public struct PluginStorageInspectorView: View {
     private var totalData: Int64? { total(\.dataBytes) }
     private var totalCache: Int64? { total(\.cacheBytes) }
 
+    private var displaySummary: PluginStorageDisplayResult {
+        let descriptors = rows.map {
+            PluginStorageRowDescriptor(
+                id: $0.id,
+                name: $0.name,
+                assetsBytes: $0.assetsBytes,
+                dataBytes: $0.dataBytes,
+                cacheBytes: $0.cacheBytes,
+                isLeftovers: $0.kind == .leftovers
+            )
+        }
+        return PluginStorageDisplayModel.organize(
+            descriptors,
+            sortOrder: sortOrder,
+            nonEmptyOnly: hideEmptyRows
+        )
+    }
+
+    private var displayedRows: [PluginStorageRow] {
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        return displaySummary.orderedIDs.compactMap { byID[$0] }
+    }
+
     public var body: some View {
+        let summary = displaySummary
+        let visibleRows = displayedRows
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accentInk = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(summaryText)
@@ -106,6 +137,52 @@ public struct PluginStorageInspectorView: View {
                     .foregroundColor(tokens.hudSecondaryInk)
 
                 Spacer()
+
+                Button {
+                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                        sortOrder = sortOrder == .sizeDescending ? .nameAscending : .sizeDescending
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: sortOrder == .sizeDescending ? "arrow.down.wide.short" : "textformat.abc")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(sortOrder.localizedTitle)
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(tokens.controlFill)
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                        hideEmptyRows.toggle()
+                    }
+                } label: {
+                    Text(SettingsUXCopy.text("diagnostics.cache.nonEmptyOnly", "Non-empty"))
+                        .font(.system(size: 9.5, weight: hideEmptyRows ? .semibold : .medium))
+                        .foregroundColor(hideEmptyRows ? accentInk : tokens.hudSecondaryInk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            hideEmptyRows
+                                ? tokens.primaryAccent.opacity(colorScheme == .dark ? 0.20 : 0.14)
+                                : tokens.controlFill
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(hideEmptyRows ? tokens.primaryAccent.opacity(0.45) : tokens.cardBorder, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
 
                 Button {
                     consoleTargetPlugin = ConsoleSheetTarget(pluginId: nil)
@@ -125,6 +202,7 @@ public struct PluginStorageInspectorView: View {
                         .font(.system(size: 10))
                 }
                 .buttonStyle(.plain)
+                .foregroundColor(tokens.hudSecondaryInk)
                 .help("help.refresh".localized)
                 .accessibilityLabel("help.refresh".localized)
 
@@ -137,13 +215,68 @@ public struct PluginStorageInspectorView: View {
                 .buttonStyle(.tactile)
                 .disabled((totalCache ?? 0) == 0)
                 .opacity((totalCache ?? 0) == 0 ? 0.4 : 1)
+                .help(SettingsUXCopy.text(
+                    "diagnostics.cache.clearAllHelp",
+                    "Clear disposable caches across all stores; assets and user data stay intact."
+                ))
+            }
+
+            if let message = cacheFeedbackMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(tokens.successAccent)
+                    Text(message)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        withAnimation(PurahMotionPolicy.hoverSoft) {
+                            cacheFeedbackMessage = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .help("help.dismiss".localized)
+                    .accessibilityLabel("help.dismiss".localized)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(tokens.successAccent.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(tokens.successAccent.opacity(0.32), lineWidth: 1)
+                )
             }
 
             columnHeader
 
-            VStack(spacing: 4) {
-                ForEach(rows) { row in
-                    rowView(row)
+            if visibleRows.isEmpty && hideEmptyRows && !rows.isEmpty {
+                HStack(spacing: 8) {
+                    Text(SettingsUXCopy.text("diagnostics.cache.emptyFiltered", "All stores are currently empty (0 B)."))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    Spacer()
+                    Button(SettingsUXCopy.text("diagnostics.cache.showAllStores", "Show All Stores")) {
+                        withAnimation(PurahMotionPolicy.hoverSoft) {
+                            hideEmptyRows = false
+                        }
+                    }
+                    .buttonStyle(.tactile)
+                    .font(.system(size: 10, weight: .semibold))
+                }
+                .padding(.horizontal, StorageInspectorLayout.horizontalPadding)
+                .padding(.vertical, 10)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(visibleRows) { row in
+                        rowView(row, share: summary.shareByID[row.id] ?? 0)
+                    }
                 }
             }
 
@@ -252,51 +385,34 @@ public struct PluginStorageInspectorView: View {
         .padding(.horizontal, StorageInspectorLayout.horizontalPadding)
     }
 
-    private func rowView(_ row: PluginStorageRow) -> some View {
+    private func rowView(_ row: PluginStorageRow, share: Double) -> some View {
         let isFlashing = PluginStorageFocus.isFlashing(
             focusedPluginId: flashingPluginId,
             kind: row.kind
         )
 
-        return HStack(spacing: StorageInspectorLayout.spacing) {
-            Image(systemName: row.icon)
-                .font(.system(size: 11))
-                .foregroundColor(row.color)
-                .frame(width: StorageInspectorLayout.iconWidth)
+        return VStack(spacing: 3) {
+            HStack(spacing: StorageInspectorLayout.spacing) {
+                Image(systemName: row.icon)
+                    .font(.system(size: 11))
+                    .foregroundColor(row.color)
+                    .frame(width: StorageInspectorLayout.iconWidth)
 
-            Text(row.name)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundColor(tokens.hudPrimaryInk)
-                .lineLimit(1)
+                Text(row.name)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .lineLimit(1)
 
-            Spacer(minLength: 6)
+                Spacer(minLength: 6)
 
-            storageValue(row.assetsBytes)
-            storageValue(row.dataBytes)
-            storageValue(row.cacheBytes)
+                storageValue(row.assetsBytes)
+                storageValue(row.dataBytes)
+                storageValue(row.cacheBytes)
 
-            Button {
-                NSWorkspace.shared.selectFile(row.revealURL.path, inFileViewerRootedAtPath: "")
-            } label: {
-                Image(systemName: "folder")
-                    .font(.system(size: 10))
-                    .frame(
-                        width: StorageInspectorLayout.trailingControlWidth,
-                        height: StorageInspectorLayout.trailingControlWidth
-                    )
-            }
-            .buttonStyle(.plain)
-            .foregroundColor(tokens.hudSecondaryInk)
-            .help("diagnostics.cache.reveal".localized)
-            .accessibilityLabel("diagnostics.cache.reveal".localized)
-
-            if let pluginId = row.kind.pluginId,
-               let pkgPath = PluginDynamicLoader.shared.installedPackagePath(for: pluginId),
-               FileManager.default.fileExists(atPath: pkgPath) {
                 Button {
-                    rebuildPackage(at: pkgPath, pluginId: pluginId)
+                    NSWorkspace.shared.selectFile(row.revealURL.path, inFileViewerRootedAtPath: "")
                 } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                    Image(systemName: "folder")
                         .font(.system(size: 10))
                         .frame(
                             width: StorageInspectorLayout.trailingControlWidth,
@@ -304,33 +420,44 @@ public struct PluginStorageInspectorView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
-                .help("Rebuild or update plugin from source package")
-                .accessibilityLabel("Rebuild or update plugin from source package")
+                .foregroundColor(tokens.hudSecondaryInk)
+                .help("diagnostics.cache.reveal".localized)
+                .accessibilityLabel("diagnostics.cache.reveal".localized)
+
+                PurahDropdown(
+                    entries: rowMenuEntries(row),
+                    presentation: .popover(),
+                    panelWidth: 190,
+                    panelMaxHeight: 240
+                ) {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 11))
+                        .frame(
+                            width: StorageInspectorLayout.trailingControlWidth,
+                            height: StorageInspectorLayout.trailingControlWidth
+                        )
+                }
+                .fixedSize()
+                .frame(
+                    width: StorageInspectorLayout.trailingControlWidth,
+                    height: StorageInspectorLayout.trailingControlWidth
+                )
+                .foregroundColor(tokens.hudSecondaryInk)
+                .help("diagnostics.cache.actions".localized)
+                .accessibilityLabel("diagnostics.cache.actions".localized)
+                .opacity(rowHasMenuActions(row) ? 1 : 0)
+                .allowsHitTesting(rowHasMenuActions(row))
             }
 
-            PurahDropdown(
-                entries: rowMenuEntries(row),
-                presentation: .popover(),
-                panelWidth: 190,
-                panelMaxHeight: 240
-            ) {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 11))
-                    .frame(
-                        width: StorageInspectorLayout.trailingControlWidth,
-                        height: StorageInspectorLayout.trailingControlWidth
-                    )
+            if share > 0.01 {
+                GeometryReader { geo in
+                    Capsule()
+                        .fill(row.color.opacity(0.45))
+                        .frame(width: max(4, geo.size.width * share), height: 2)
+                }
+                .frame(height: 2)
+                .background(Capsule().fill(tokens.hudPrimaryInk.opacity(0.05)))
             }
-            .fixedSize()
-            .frame(
-                width: StorageInspectorLayout.trailingControlWidth,
-                height: StorageInspectorLayout.trailingControlWidth
-            )
-            .foregroundColor(tokens.hudSecondaryInk)
-            .help("diagnostics.cache.actions".localized)
-            .opacity(rowHasMenuActions(row) ? 1 : 0)
-            .allowsHitTesting(rowHasMenuActions(row))
         }
         .padding(.horizontal, StorageInspectorLayout.horizontalPadding)
         .padding(.vertical, 5)
@@ -377,7 +504,7 @@ public struct PluginStorageInspectorView: View {
            FileManager.default.fileExists(atPath: pkgPath) {
             entries.append(.item(PurahDropdownItem(
                 id: "rebuild",
-                title: "Rebuild / Update",
+                title: SettingsUXCopy.text("marketplace.card.rebuild", "Rebuild / Update"),
                 systemImage: "arrow.triangle.2.circlepath",
                 showsCheckmark: false,
                 action: { rebuildPackage(at: pkgPath, pluginId: pluginId) }
@@ -504,7 +631,17 @@ public struct PluginStorageInspectorView: View {
     }
 
     private func clearAllCaches() {
+        let freedBytes = totalCache ?? 0
         PluginStorageScanner.clearContents(of: rows.flatMap(\.cacheLocations))
+        if freedBytes > 0 {
+            withAnimation(PurahMotionPolicy.hoverSoft) {
+                cacheFeedbackMessage = SettingsUXCopy.format(
+                    "diagnostics.cache.clearedBanner",
+                    "Cleared %@ of cache — assets and user data untouched.",
+                    PurahPluginFileStorage.format(freedBytes)
+                )
+            }
+        }
         reload()
     }
 
@@ -687,4 +824,95 @@ private struct ConsoleSheetTarget: Identifiable {
 private enum StorageDeletionAction {
     case data(containers: [URL], entries: [URL])
     case removeDirectories([URL])
+}
+
+// MARK: - Storage Display & Sorting Model
+
+enum PluginStorageSortOrder: String, CaseIterable, Sendable {
+    case sizeDescending
+    case nameAscending
+
+    @MainActor
+    var localizedTitle: String {
+        switch self {
+        case .sizeDescending:
+            return SettingsUXCopy.text("diagnostics.cache.sort.size", "Largest")
+        case .nameAscending:
+            return SettingsUXCopy.text("diagnostics.cache.sort.name", "Name")
+        }
+    }
+}
+
+struct PluginStorageRowDescriptor: Equatable, Sendable {
+    let id: String
+    let name: String
+    let assetsBytes: Int64?
+    let dataBytes: Int64?
+    let cacheBytes: Int64?
+    let isLeftovers: Bool
+
+    var totalBytes: Int64 {
+        (assetsBytes ?? 0) + (dataBytes ?? 0) + (cacheBytes ?? 0)
+    }
+
+    var isMeasured: Bool {
+        assetsBytes != nil && dataBytes != nil && cacheBytes != nil
+    }
+}
+
+struct PluginStorageDisplayResult: Equatable, Sendable {
+    let orderedIDs: [String]
+    let shareByID: [String: Double]
+    let reclaimableCacheBytes: Int64
+}
+
+enum PluginStorageDisplayModel {
+    static func organize(
+        _ rows: [PluginStorageRowDescriptor],
+        sortOrder: PluginStorageSortOrder,
+        nonEmptyOnly: Bool
+    ) -> PluginStorageDisplayResult {
+        let filtered: [PluginStorageRowDescriptor]
+        if nonEmptyOnly {
+            filtered = rows.filter { !$0.isMeasured || $0.totalBytes > 0 }
+        } else {
+            filtered = rows
+        }
+
+        let sorted = filtered.sorted { lhs, rhs in
+            if lhs.isLeftovers != rhs.isLeftovers {
+                return !lhs.isLeftovers
+            }
+            switch sortOrder {
+            case .sizeDescending:
+                if lhs.totalBytes != rhs.totalBytes {
+                    return lhs.totalBytes > rhs.totalBytes
+                }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            case .nameAscending:
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+        }
+
+        let nonLeftoverTotals = rows
+            .filter { !$0.isLeftovers }
+            .map(\.totalBytes)
+        let maxBytes = max(nonLeftoverTotals.max() ?? 0, rows.map(\.totalBytes).max() ?? 0)
+
+        var shares: [String: Double] = [:]
+        for row in sorted {
+            if maxBytes > 0 && row.totalBytes > 0 {
+                shares[row.id] = min(1.0, Double(row.totalBytes) / Double(maxBytes))
+            } else {
+                shares[row.id] = 0
+            }
+        }
+
+        let reclaimable = rows.reduce(Int64(0)) { $0 + ($1.cacheBytes ?? 0) }
+        return PluginStorageDisplayResult(
+            orderedIDs: sorted.map(\.id),
+            shareByID: shares,
+            reclaimableCacheBytes: reclaimable
+        )
+    }
 }

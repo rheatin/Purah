@@ -66,6 +66,11 @@ public struct PersistentTerminalDrawerView: View {
             )
             .frame(maxHeight: .infinity)
 
+            if !manager.isProcessRunning && !manager.tabs.isEmpty {
+                exitedSessionRecoveryBanner
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             // One line: what the two commands are, and whether the AI behind
             // them can answer. The ⌘C/⌘V/⇥ boilerplate that used to sit here
             // told people things they already knew, in the space where status
@@ -101,6 +106,28 @@ public struct PersistentTerminalDrawerView: View {
 
                 Spacer()
 
+                if let completion = state.lastCommandCompletion, !state.isCommandRunning {
+                    let statusColor = completion.isSuccess ? tokens.successAccent : tokens.dangerAccent
+                    HStack(spacing: 2.5) {
+                        Image(systemName: completion.isSuccess ? "checkmark" : "xmark")
+                            .font(.system(size: 6.5, weight: .bold))
+                        Text(
+                            completion.isSuccess
+                                ? completion.formattedDuration
+                                : "exit \(completion.exitCode) · \(completion.formattedDuration)"
+                        )
+                            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(statusColor.adaptiveInk(for: colorScheme))
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1)
+                    .background(statusColor.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: min(CGFloat(tokens.geometry.controlRadius), 4), style: .continuous))
+                    .help(completion.command)
+                }
+
                 if let aiAvailability {
                     Button {
                         store.openPluginSettings(id: "ai")
@@ -126,6 +153,53 @@ public struct PersistentTerminalDrawerView: View {
             }
             aiAvailability = .current()
         }
+    }
+
+    private var exitedSessionRecoveryBanner: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let warningInk = tokens.warningAccent.adaptiveInk(for: colorScheme)
+        return HStack(spacing: 6) {
+            Image(systemName: "terminal")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(warningInk)
+            Text(UtilityPodCopy.text("terminal.sessionExited", "Shell session ended"))
+                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                .foregroundColor(tokens.hudPrimaryInk)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                manager.restartShell(
+                    fontFamily: state.fontFamily,
+                    fontSize: CGFloat(state.fontSize),
+                    palette: palette
+                )
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 8, weight: .bold))
+                    Text("terminal.restartShell".localized)
+                        .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                }
+                .foregroundColor(warningInk)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(tokens.warningAccent.opacity(0.16))
+                .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+            }
+            .buttonStyle(.tactile)
+            .fixedSize()
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4.5)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.warningAccent.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .strokeBorder(tokens.warningAccent.opacity(0.32), lineWidth: 0.7)
+        )
     }
 
     // MARK: - AI status
@@ -201,8 +275,9 @@ public struct TerminalHeaderAccessoryView: View {
                     }
                 }
             } else {
-                ForEach(manager.tabs) { tab in
+                ForEach(Array(manager.tabs.enumerated()), id: \.element.id) { index, tab in
                     let isActive = (tab.id == manager.activeTabId)
+                    let tabHelp = "\(tab.currentDirectory ?? tab.displayTitle) (⌘\(index + 1))"
                     PurahHeaderChip(tint: color, isSelected: isActive) {
                         HStack(spacing: 3) {
                             Button {
@@ -221,13 +296,13 @@ public struct TerminalHeaderAccessoryView: View {
                                                       design: .monospaced))
                                         .lineLimit(1)
                                 }
-                                .foregroundColor(isActive ? color : .secondary)
+                                .foregroundColor(isActive ? color : tokens.hudSecondaryInk)
                                 // The gap between the dot and the title is
                                 // part of the target, not dead space.
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .help(tab.currentDirectory ?? tab.displayTitle)
+                            .help(tabHelp)
 
                             if manager.tabs.count > 1 {
                                 Button {
@@ -236,7 +311,7 @@ public struct TerminalHeaderAccessoryView: View {
                                 } label: {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 6.5, weight: .bold))
-                                        .foregroundColor(isActive ? color.opacity(0.85) : .secondary.opacity(0.75))
+                                        .foregroundColor(isActive ? color.opacity(0.85) : tokens.hudSecondaryInk.opacity(0.75))
                                         // A 6.5pt glyph is not a click target.
                                         .frame(width: 10, height: 12)
                                         .contentShape(Rectangle())
@@ -392,7 +467,7 @@ private struct TerminalFontSizePanel: View {
                         .font(.system(size: 9, weight: .medium))
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(isDefault ? .secondary.opacity(0.45) : .secondary)
+                .foregroundColor(isDefault ? tokens.hudSecondaryInk.opacity(0.45) : tokens.hudSecondaryInk)
                 .disabled(isDefault)
             }
         }
@@ -444,8 +519,24 @@ private struct TerminalSearchBarView: View {
             if !countLabel.isEmpty {
                 Text(countLabel)
                     .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(manager.searchMatches.isEmpty ? tokens.dangerAccent : tokens.hudSecondaryInk)
                     .layoutPriority(1)
+            }
+
+            if !manager.searchQuery.isEmpty {
+                Button {
+                    manager.updateSearchQuery("")
+                    isQueryFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                        .frame(width: 14, height: 14)
+                }
+                .buttonStyle(.plain)
+                .help("help.clearSearch".localized)
+                .accessibilityLabel("help.clearSearch".localized)
             }
 
             Button {

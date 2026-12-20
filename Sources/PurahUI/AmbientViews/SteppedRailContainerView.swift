@@ -14,6 +14,7 @@ public struct SteppedRailContainerView: View {
     public let screenHeight: CGFloat
     @State private var isDropTargeted: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var palette: ThemePalette {
         ThemeManager.shared.palette
@@ -131,8 +132,8 @@ public struct SteppedRailContainerView: View {
                 .frame(maxWidth: .infinity, minHeight: displaySpanH, maxHeight: displaySpanH, alignment: edge == .left ? .topLeading : .topTrailing)
             }
         }
-        .animation(PurahMotionPolicy.railReflow, value: totalHeight)
-        .animation(PurahMotionPolicy.railReflow, value: store.activeDrawerItemId)
+        .animation(PurahMotionPolicy.animation(PurahMotionPolicy.railReflow, reduceMotion: reduceMotion), value: totalHeight)
+        .animation(PurahMotionPolicy.animation(PurahMotionPolicy.railReflow, reduceMotion: reduceMotion), value: store.activeDrawerItemId)
         .overlay(alignment: edge == .left ? .leading : .trailing) {
             if isDropTargeted,
                store.activeDrawerItemId == nil || !plugin.ownsSubItemId(store.activeDrawerItemId ?? "", store: store),
@@ -146,7 +147,7 @@ public struct SteppedRailContainerView: View {
             isTargeted: Binding(
                 get: { isDropTargeted },
                 set: { targeted in
-                    withAnimation(PurahMotionPolicy.hover) {
+                    withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)) {
                         isDropTargeted = targeted
                     }
                 }
@@ -174,14 +175,14 @@ public struct SteppedRailContainerView: View {
                 store.activateDrawer(podId: pod.id, itemId: subItem.id)
             },
             requestDismiss: {
-                withAnimation(PurahMotionPolicy.drawerExit) {
-                    if store.activeDrawerItemId == subItem.id {
-                        store.activeDrawerItemId = nil
+                withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.drawerExit, reduceMotion: reduceMotion)) {
+                    if store.activeDrawerItemId == subItem.id || store.activeDrawerPodId == pod.id {
+                        store.dismissActiveDrawer()
                     }
                 }
             },
             togglePin: {
-                withAnimation(PurahMotionPolicy.pin) {
+                withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.pin, reduceMotion: reduceMotion)) {
                     store.togglePinItem(id: subItem.id)
                 }
             },
@@ -324,7 +325,13 @@ public struct SteppedRailContainerView: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: itemH, maxHeight: itemH, alignment: edge == .right ? .trailing : .leading)
-            .animation(isExpanded ? PurahMotionPolicy.drawerEntrance : PurahMotionPolicy.drawerExit, value: isExpanded)
+            .animation(
+                PurahMotionPolicy.animation(
+                    isExpanded ? PurahMotionPolicy.drawerEntrance : PurahMotionPolicy.drawerExit,
+                    reduceMotion: reduceMotion
+                ),
+                value: isExpanded
+            )
         )
     }
 
@@ -661,6 +668,22 @@ public struct SteppedRailContainerView: View {
                 ),
                 accentColor: tintColor
             )
+            .purahContextMenu(
+                PurahContextMenuBuilder.hostEntries(
+                    pluginActions: plugin.contextMenuActions(subItemId: subItem.id, context: subContext),
+                    displayName: plugin.manifest.displayName,
+                    isPinned: isPinned,
+                    pinTarget: .item,
+                    onConfigure: { store.openPluginSettings(id: pod.id) },
+                    onTogglePin: {
+                        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.pin, reduceMotion: reduceMotion)) {
+                            store.togglePinItem(id: subItem.id)
+                        }
+                    }
+                ),
+                store: store,
+                isFallbackHostMenu: true
+            )
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: edge == .right ? .topTrailing : .topLeading)
     }
@@ -691,7 +714,13 @@ public struct SteppedRailContainerView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: cardH, maxHeight: cardH, alignment: edge == .right ? .trailing : .leading)
-        .animation(isExpanded ? PurahMotionPolicy.drawerEntrance : PurahMotionPolicy.drawerExit, value: isExpanded)
+        .animation(
+            PurahMotionPolicy.animation(
+                isExpanded ? PurahMotionPolicy.drawerEntrance : PurahMotionPolicy.drawerExit,
+                reduceMotion: reduceMotion
+            ),
+            value: isExpanded
+        )
     }
 
     @ViewBuilder
@@ -728,7 +757,7 @@ public struct SteppedRailContainerView: View {
 
             if subItem.state == .running {
                 if plugin.usesActivitySweepForRunningChips {
-                    PurahActivitySweepView(isAnimated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                    PurahActivitySweepView(isAnimated: PurahMotionPolicy.allowsAmbientAnimation(reduceMotion: reduceMotion))
                         .frame(width: barW, height: itemH)
                         .allowsHitTesting(false)
                 } else {

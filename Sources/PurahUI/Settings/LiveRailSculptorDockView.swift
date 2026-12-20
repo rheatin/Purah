@@ -24,6 +24,35 @@ private struct SculptorDockContentHeightKey: PreferenceKey {
     }
 }
 
+/// Pure summary of mounted vs unmounted pods shown in the Live Rail Sculptor dock.
+public struct SculptorDockSummary: Equatable, Sendable {
+    public let leftMountedCount: Int
+    public let rightMountedCount: Int
+    public let unmountedCount: Int
+
+    public var totalMountedCount: Int { leftMountedCount + rightMountedCount }
+    public var totalPods: Int { totalMountedCount + unmountedCount }
+    public var allMounted: Bool { unmountedCount == 0 }
+
+    public init(pods: [SlotPod]) {
+        var left = 0
+        var right = 0
+        var unmounted = 0
+        for pod in pods {
+            if !pod.isEnabled {
+                unmounted += 1
+            } else if pod.edge == .left {
+                left += 1
+            } else {
+                right += 1
+            }
+        }
+        self.leftMountedCount = left
+        self.rightMountedCount = right
+        self.unmountedCount = unmounted
+    }
+}
+
 public struct LiveRailSculptorDockView: View {
     public let store: PurahWorkspaceStore
     private let onContentHeightChange: (@MainActor (CGFloat) -> Void)?
@@ -71,6 +100,10 @@ public struct LiveRailSculptorDockView: View {
             } else {
                 dockHeader
 
+                if store.isRehearsingBreathingInSculptor {
+                    livePreviewBanner
+                }
+
                 Divider()
                     .background(tokens.hairlineBorder.opacity(0.5))
 
@@ -111,10 +144,17 @@ public struct LiveRailSculptorDockView: View {
 
     // MARK: - Dock Header
 
-    /// Row 1: title, live preview, revert, dynamic-breathing toggle, auto-layout, and Done.
+    /// Row 1: title, rail balance summary, live preview, revert, dynamic-breathing toggle, auto-layout, and Done.
     private var dockHeader: some View {
         let isPreviewing = store.isRehearsingBreathingInSculptor
         let canRevert = store.canRevertSculptSession
+        let summary = SculptorDockSummary(pods: store.pods)
+        let balanceHelp = SettingsUXCopy.format(
+            "sculptor.dock.railBalanceHelp",
+            "Mounted pods: %d on Left Rail, %d on Right Rail",
+            summary.leftMountedCount,
+            summary.rightMountedCount
+        )
 
         return HStack(spacing: 6) {
             Image(systemName: "scope")
@@ -126,6 +166,25 @@ public struct LiveRailSculptorDockView: View {
                 .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
+
+            Text(
+                SettingsUXCopy.format(
+                    "sculptor.dock.railBalance",
+                    "L %d · R %d",
+                    summary.leftMountedCount,
+                    summary.rightMountedCount
+                )
+            )
+            .font(tokens.monoFont(size: 9, weight: .semibold))
+            .foregroundColor(tokens.hudSecondaryInk)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule()
+                    .fill(tokens.controlFill)
+            )
+            .help(balanceHelp)
+            .accessibilityLabel(balanceHelp)
 
             Spacer(minLength: 4)
 
@@ -185,6 +244,7 @@ public struct LiveRailSculptorDockView: View {
             }
             .buttonStyle(.tactile)
             .disabled(!canRevert)
+            .keyboardShortcut("z", modifiers: .command)
             .help("help.sculptorRevert".localized)
             .accessibilityLabel("help.sculptorRevert".localized)
 
@@ -272,6 +332,57 @@ public struct LiveRailSculptorDockView: View {
         }
     }
 
+    /// Inline banner shown while Live Preview is active so the user knows why
+    /// screen edges are rehearsing breathing and how to return to sculpting.
+    private var livePreviewBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "eye.fill")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundColor(accentInk)
+
+            Text(
+                SettingsUXCopy.text(
+                    "sculptor.dock.previewActiveBanner",
+                    "Live Preview active — hover screen edges to test breathing, or exit to keep sculpting."
+                )
+            )
+            .font(tokens.bodyFont(size: 9.5, weight: .medium))
+            .foregroundColor(tokens.hudPrimaryInk)
+            .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(PurahMotionPolicy.surface) {
+                    store.isRehearsingBreathingInSculptor = false
+                    store.triggerControlHaptic(.alignment)
+                }
+            } label: {
+                Text(SettingsUXCopy.text("sculptor.dock.exitPreview", "Exit Preview"))
+                    .font(tokens.bodyFont(size: 9, weight: .bold))
+                    .foregroundColor(accentInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(accentInk.opacity(isDark ? 0.20 : 0.14))
+                    )
+            }
+            .buttonStyle(.tactile)
+            .help("help.sculptorPreview".localized)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(accentInk.opacity(isDark ? 0.14 : 0.09))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                        .stroke(accentInk.opacity(0.35), lineWidth: 0.8)
+                )
+        )
+    }
+
     // MARK: - Unmounted Dock
 
     @ViewBuilder
@@ -290,7 +401,7 @@ public struct LiveRailSculptorDockView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                unmountedDockStatusLine
+                unmountedDockStatusLine(unmountedCount: unmounted.count)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -305,11 +416,21 @@ public struct LiveRailSculptorDockView: View {
 
     /// The hint above the chips: what a drag in flight will do, or the idle tip.
     @ViewBuilder
-    private var unmountedDockStatusLine: some View {
+    private func unmountedDockStatusLine(unmountedCount: Int) -> some View {
         HStack(spacing: 6) {
             Text("sculptor.dock.unmounted".localized)
                 .font(tokens.bodyFont(size: 10, weight: .semibold))
                 .foregroundColor(tokens.hudSecondaryInk)
+
+            Text("\(unmountedCount)")
+                .font(tokens.monoFont(size: 8.5, weight: .bold))
+                .foregroundColor(accentInk)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(
+                    Capsule()
+                        .fill(accentInk.opacity(isDark ? 0.18 : 0.12))
+                )
 
             Spacer(minLength: 4)
 

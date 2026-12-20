@@ -34,6 +34,7 @@ extension HardwareVitalsDrawerView {
             if !value.isEmpty {
                 Text(value)
                     .font(.system(size: valueSize, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -80,6 +81,7 @@ extension HardwareVitalsDrawerView {
                         .lineLimit(1)
                     Text(item.1)
                         .font(.system(size: 7, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.8))
                         .lineLimit(1)
                 }
@@ -123,6 +125,7 @@ extension HardwareVitalsDrawerView {
                         .lineLimit(1)
                     Text(cell.1)
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)

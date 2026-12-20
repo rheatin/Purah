@@ -14,6 +14,9 @@ public struct ShelfFileItem: Identifiable, Codable, Sendable, Equatable, PurahSt
     public let id: String
     public var name: String
     public var sizeDescription: String
+    /// Cached byte size captured at ingest time so batch size summaries avoid
+    /// synchronous `stat()` churn on every render pass.
+    public var sizeBytes: Int64?
     public var fileExtension: String
     public var filePath: String?
     public var bookmarkData: Data?
@@ -29,10 +32,20 @@ public struct ShelfFileItem: Identifiable, Codable, Sendable, Equatable, PurahSt
     }
 
     public var fileSize: Int {
+        if let sizeBytes, sizeBytes >= 0 {
+            return Int(sizeBytes)
+        }
         let path = resolvedURL?.path ?? filePath
         guard let path else { return 0 }
         let attr = try? FileManager.default.attributesOfItem(atPath: path)
         return (attr?[.size] as? Int) ?? 0
+    }
+
+    public var effectiveByteCount: Int64 {
+        if let sizeBytes, sizeBytes >= 0 {
+            return sizeBytes
+        }
+        return Int64(max(fileSize, 0))
     }
 
     public var resolvedURL: URL? {
@@ -57,6 +70,7 @@ public struct ShelfFileItem: Identifiable, Codable, Sendable, Equatable, PurahSt
         id: String = UUID().uuidString,
         name: String,
         sizeDescription: String,
+        sizeBytes: Int64? = nil,
         fileExtension: String,
         filePath: String? = nil,
         bookmarkData: Data? = nil,
@@ -68,6 +82,7 @@ public struct ShelfFileItem: Identifiable, Codable, Sendable, Equatable, PurahSt
         self.id = id
         self.name = name
         self.sizeDescription = sizeDescription
+        self.sizeBytes = sizeBytes
         self.fileExtension = fileExtension
         self.filePath = filePath
         self.bookmarkData = bookmarkData
@@ -81,6 +96,7 @@ public struct ShelfFileItem: Identifiable, Codable, Sendable, Equatable, PurahSt
         case id
         case name
         case sizeDescription
+        case sizeBytes
         case fileExtension
         case filePath
         case bookmarkData
@@ -95,6 +111,7 @@ public struct ShelfFileItem: Identifiable, Codable, Sendable, Equatable, PurahSt
         self.id = try container.decode(String.self, forKey: .id)
         self.name = try container.decode(String.self, forKey: .name)
         self.sizeDescription = try container.decodeIfPresent(String.self, forKey: .sizeDescription) ?? ""
+        self.sizeBytes = try container.decodeIfPresent(Int64.self, forKey: .sizeBytes)
         self.fileExtension = try container.decodeIfPresent(String.self, forKey: .fileExtension) ?? ""
         self.filePath = try container.decodeIfPresent(String.self, forKey: .filePath)
         self.bookmarkData = try container.decodeIfPresent(Data.self, forKey: .bookmarkData)

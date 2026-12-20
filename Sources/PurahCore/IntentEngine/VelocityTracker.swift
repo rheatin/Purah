@@ -14,10 +14,18 @@ public struct VelocityTracker: Sendable {
     public init() {}
 
     public mutating func add(point: CGPoint, timestamp: Date = Date()) {
-        // Prevent duplicate events within sub-millisecond window from collapsing dt
-        if let last = samples.last, abs(timestamp.timeIntervalSince(last.timestamp)) < 0.003 {
-            samples[samples.count - 1] = Sample(point: point, timestamp: timestamp)
-            return
+        // Guard against out-of-order timestamps so dt can never turn negative.
+        if let last = samples.last {
+            let delta = timestamp.timeIntervalSince(last.timestamp)
+            if delta < 0 {
+                samples = [Sample(point: point, timestamp: timestamp)]
+                return
+            }
+            // Prevent duplicate events within sub-millisecond window from collapsing dt
+            if delta < 0.003 {
+                samples[samples.count - 1] = Sample(point: point, timestamp: timestamp)
+                return
+            }
         }
 
         samples.append(Sample(point: point, timestamp: timestamp))
@@ -30,14 +38,16 @@ public struct VelocityTracker: Sendable {
               let last = samples.last else {
             return .zero
         }
-        // Find earliest sample separated by at least 12ms to guarantee stable velocity
-        guard let first = samples.first(where: { last.timestamp.timeIntervalSince($0.timestamp) >= 0.012 }) ?? samples.first else {
+        // Pick the most recent sample separated by at least 12ms so velocity
+        // tracks the trailing gesture cleanly without 100ms ghost-velocity lag
+        // when the user brakes sharply on top of a pod.
+        guard let anchor = samples.last(where: { last.timestamp.timeIntervalSince($0.timestamp) >= 0.012 }) ?? samples.first else {
             return .zero
         }
-        let dt = last.timestamp.timeIntervalSince(first.timestamp)
+        let dt = last.timestamp.timeIntervalSince(anchor.timestamp)
         guard dt > 0.003 else { return .zero }
-        let dx = last.point.x - first.point.x
-        let dy = last.point.y - first.point.y
+        let dx = last.point.x - anchor.point.x
+        let dy = last.point.y - anchor.point.y
         return CGPoint(x: dx / dt, y: dy / dt)
     }
 

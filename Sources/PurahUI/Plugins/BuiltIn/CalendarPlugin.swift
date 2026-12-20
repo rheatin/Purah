@@ -113,16 +113,26 @@ public struct CalendarPlugin: PurahPodPlugin {
                         context.performHaptic(.alignment)
                     }
                 } else {
+                    let calStatus = PermissionManager.shared.calendarStatus
+                    let isDenied = calStatus == .denied || calStatus == .restricted
                     PurahHeaderButton(
-                        systemImage: "exclamationmark.triangle",
-                        help: "help.sampleCalendar".localized,
+                        systemImage: isDenied ? "lock.shield" : "exclamationmark.triangle",
+                        help: isDenied
+                            ? UtilityPodCopy.text("calendar.permission.openSettingsHelp", "Open macOS Calendar Privacy Settings")
+                            : "help.sampleCalendar".localized,
                         tint: context.palette.warningAccent
                     ) {
-                        Task {
-                            let granted = await PermissionManager.shared.requestCalendarAccess()
-                            if granted {
-                                state.syncEvents(into: context.store)
-                                SystemCalendarSyncService.shared.syncEvents(into: context.store)
+                        if isDenied {
+                            PermissionManager.shared.openSystemSettings(for: "Privacy_Calendars")
+                        } else {
+                            Task {
+                                let granted = await PermissionManager.shared.requestCalendarAccess()
+                                if granted {
+                                    state.syncEvents(into: context.store)
+                                    SystemCalendarSyncService.shared.syncEvents(into: context.store)
+                                } else if PermissionManager.shared.calendarStatus == .denied {
+                                    PermissionManager.shared.openSystemSettings(for: "Privacy_Calendars")
+                                }
                             }
                         }
                     }
@@ -674,16 +684,24 @@ public struct CalendarPluginSettingsView: View {
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                     Spacer()
+                    let isDenied = PermissionManager.shared.calendarStatus == .denied
+                        || PermissionManager.shared.calendarStatus == .restricted
                     Button {
-                        Task {
-                            let granted = await PermissionManager.shared.requestCalendarAccess()
-                            if granted {
-                                state.syncEvents(into: store)
-                                SystemCalendarSyncService.shared.syncEvents(into: store)
+                        if isDenied {
+                            PermissionManager.shared.openSystemSettings(for: "Privacy_Calendars")
+                        } else {
+                            Task {
+                                let granted = await PermissionManager.shared.requestCalendarAccess()
+                                if granted {
+                                    state.syncEvents(into: store)
+                                    SystemCalendarSyncService.shared.syncEvents(into: store)
+                                } else if PermissionManager.shared.calendarStatus == .denied {
+                                    PermissionManager.shared.openSystemSettings(for: "Privacy_Calendars")
+                                }
                             }
                         }
                     } label: {
-                        Text("calendar.connect".localized)
+                        Text(isDenied ? "permissions.row.openSettings".localized : "calendar.connect".localized)
                             .font(tokens.bodyFont(size: 10.5, weight: .semibold))
                             .foregroundColor(tokens.warningAccent.adaptiveInk(for: colorScheme))
                             .padding(.horizontal, 10)

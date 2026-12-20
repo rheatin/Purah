@@ -50,12 +50,24 @@ public struct TransientHUDCapsuleView: View {
         // Finder errors are long. Let the capsule grow in height and wrap
         // instead of forcing one line that the panel then clips.
         .frame(maxWidth: 420)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text)
     }
 
     private var measuredTextWidth: CGFloat {
-        let font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let baseFont = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let nsDesign: NSFontDescriptor.SystemDesign = switch tokens.fontDesign {
+        case .monospaced: .monospaced
+        case .rounded: .rounded
+        case .serif: .serif
+        default: .default
+        }
+        let font: NSFont = baseFont.fontDescriptor
+            .withDesign(nsDesign)
+            .flatMap { NSFont(descriptor: $0, size: 13.5) } ?? baseFont
         let singleLine = (text as NSString).size(withAttributes: [.font: font]).width
-        return min(ceil(singleLine) + 2, 356)
+        let maxTextWidth: CGFloat = icon != nil ? 334 : 356
+        return min(ceil(singleLine) + 4, maxTextWidth)
     }
 }
 
@@ -140,9 +152,7 @@ public final class TransientHUDController {
         panel.contentView = hostingView
 
         positionPanel(panel, hostingView: hostingView, minWidth: 180)
-
-        panel.alphaValue = 1.0
-        panel.orderFrontRegardless()
+        presentPanel(panel)
 
         scheduleDismiss(
             for: panel,
@@ -171,16 +181,17 @@ public final class TransientHUDController {
         panel.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
             showInFullScreenSpaces: store?.showInFullScreenSpaces ?? true
         )
-        let hudView = TransientHUDCapsuleView(text: message)
+        let hudView = TransientHUDCapsuleView(
+            text: message,
+            icon: isFrozen ? "snowflake" : "sparkles"
+        )
         let hostingView = NSHostingView(rootView: hudView)
         hostingView.sizingOptions = [.intrinsicContentSize]
         hostingView.wantsLayer = true
         panel.contentView = hostingView
 
         positionPanel(panel, hostingView: hostingView, minWidth: 180)
-
-        panel.alphaValue = 1.0
-        panel.orderFrontRegardless()
+        presentPanel(panel)
 
         scheduleDismiss(
             for: panel,
@@ -188,6 +199,30 @@ public final class TransientHUDController {
             fadeDuration: 0.20,
             pausesOnHover: true
         )
+    }
+
+    /// Presents the HUD capsule cleanly, cancelling any in-flight AppKit fade-out
+    /// animation so rapid back-to-back toasts never dip or flicker.
+    private func presentPanel(_ panel: NSPanel) {
+        let wasVisible = panel.isVisible && panel.alphaValue > 0.05
+        let shouldAnimateIn = !wasVisible
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && !EdgeMouseMonitor.isTestingEnvironment
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = shouldAnimateIn ? 0.0 : 1.0
+        }
+        panel.alphaValue = shouldAnimateIn ? 0.0 : 1.0
+        panel.orderFrontRegardless()
+
+        if shouldAnimateIn {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1.0
+            }
+        }
     }
 
     private func scheduleDismiss(
@@ -271,29 +306,63 @@ public final class TransientHUDController {
         }
     }
 
+    /// Computes the centered, safely clamped HUD panel frame inside `visibleFrame`
+    /// so left/right macOS Docks and short displays never clip or off-center toasts.
+    internal static func resolvedPanelFrame(
+        contentSize: CGSize,
+        visibleFrame: NSRect,
+        minWidth: CGFloat = 180
+    ) -> NSRect {
+        let inset: CGFloat = 12
+        let maxAvailW = max(visibleFrame.width - inset * 2, minWidth)
+        let maxAvailH = max(visibleFrame.height - inset * 2, 36)
+        let rawW = contentSize.width.isFinite ? contentSize.width : minWidth
+        let rawH = contentSize.height.isFinite ? contentSize.height : 40
+        let width = min(max(ceil(rawW), minWidth), min(460, maxAvailW))
+        let height = min(max(ceil(rawH), 36), min(220, maxAvailH))
+
+        let idealX = round(visibleFrame.midX - width * 0.5)
+        let idealY = round(visibleFrame.minY + 90.0)
+        let clampedX = min(max(idealX, visibleFrame.minX + inset), visibleFrame.maxX - width - inset)
+        let clampedY = min(max(idealY, visibleFrame.minY + inset), visibleFrame.maxY - height - inset)
+        return NSRect(x: clampedX, y: clampedY, width: width, height: height)
+    }
+
     private func positionPanel(_ panel: NSPanel, hostingView: NSView, minWidth: CGFloat = 180) {
         hostingView.layoutSubtreeIfNeeded()
         let fittingSize = hostingView.fittingSize
-        let rawW = fittingSize.width.isFinite ? fittingSize.width : minWidth
-        let rawH = fittingSize.height.isFinite ? fittingSize.height : 40
-        let width = min(max(ceil(rawW), minWidth), 460)
-        let height = min(max(ceil(rawH), 36), 220)
-
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
-        hostingView.layer?.cornerRadius = min(20, height * 0.5)
-        hostingView.layer?.cornerCurve = .continuous
-        hostingView.layer?.masksToBounds = true
 
         let mouseLoc = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
 
+        let targetFrame: NSRect
         if let screen {
-            let x = round(screen.frame.midX - width * 0.5)
-            let y = round(screen.visibleFrame.minY + 90.0)
-            panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+            targetFrame = Self.resolvedPanelFrame(
+                contentSize: fittingSize,
+                visibleFrame: screen.visibleFrame,
+                minWidth: minWidth
+            )
+        } else {
+            let rawW = fittingSize.width.isFinite ? fittingSize.width : minWidth
+            let rawH = fittingSize.height.isFinite ? fittingSize.height : 40
+            targetFrame = NSRect(
+                x: 0,
+                y: 0,
+                width: min(max(ceil(rawW), minWidth), 460),
+                height: min(max(ceil(rawH), 36), 220)
+            )
+        }
+
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        hostingView.layer?.cornerRadius = min(20, targetFrame.height * 0.5)
+        hostingView.layer?.cornerCurve = .continuous
+        hostingView.layer?.masksToBounds = true
+
+        if screen != nil {
+            panel.setFrame(targetFrame, display: true)
             panel.invalidateShadow()
         }
     }

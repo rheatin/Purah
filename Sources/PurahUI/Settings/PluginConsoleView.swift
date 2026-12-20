@@ -41,6 +41,7 @@ public struct PluginConsoleView: View {
     @State private var levelFilter: LevelFilter = .all
     @State private var searchQuery: String = ""
     @State private var copiedFeedback: Bool = false
+    @State private var searchFocusNonce: Int = 0
     @FocusState private var isSearchFocused: Bool
 
     @Environment(\.colorScheme) private var colorScheme
@@ -74,10 +75,18 @@ public struct PluginConsoleView: View {
         return ids.sorted()
     }
 
-    private var filteredEvents: [PluginDiagnosticEvent] {
-        console.events(
+    private var filterSummary: PluginConsoleFilterSummary {
+        let allScopeEvents = console.events(for: nil, minimumLevel: nil, searchQuery: nil)
+        let matchingEvents = console.events(
             for: selectedPluginId,
             minimumLevel: levelFilter.minimumLevel,
+            searchQuery: searchQuery
+        )
+        return PluginConsoleFilterSummary(
+            allEvents: allScopeEvents,
+            matchingEvents: matchingEvents,
+            selectedPluginId: selectedPluginId,
+            hasLevelFilter: levelFilter != .all,
             searchQuery: searchQuery
         )
     }
@@ -87,16 +96,16 @@ public struct PluginConsoleView: View {
         let currentTokens = tokens
         let cardRadius = CGFloat(currentTokens.geometry.cardRadius)
         let controlRadius = CGFloat(currentTokens.geometry.controlRadius)
-        let events = filteredEvents
+        let summary = filterSummary
 
         VStack(alignment: .leading, spacing: 12) {
-            headerRow(tokens: currentTokens, controlRadius: controlRadius, eventCount: events.count)
+            headerRow(tokens: currentTokens, controlRadius: controlRadius, summary: summary)
             filterBar(tokens: currentTokens, controlRadius: controlRadius)
 
             Divider()
                 .background(currentTokens.hairlineBorder)
 
-            logBody(events: events, tokens: currentTokens, cardRadius: cardRadius)
+            logBody(summary: summary, tokens: currentTokens, cardRadius: cardRadius)
         }
         .padding(18)
         .frame(minWidth: 600, minHeight: 420)
@@ -106,9 +115,10 @@ public struct PluginConsoleView: View {
     private func headerRow(
         tokens: PurahSurfaceTokens,
         controlRadius: CGFloat,
-        eventCount: Int
+        summary: PluginConsoleFilterSummary
     ) -> some View {
-        HStack(spacing: 10) {
+        let eventCount = summary.matchingCount
+        return HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                     .fill(tokens.primaryAccent.opacity(0.16))
@@ -128,12 +138,30 @@ public struct PluginConsoleView: View {
                         .font(tokens.displayFont(size: 14, weight: .bold))
                         .foregroundColor(tokens.hudPrimaryInk)
 
-                    Text("\(eventCount)")
+                    Text(summary.countBadgeText)
                         .font(tokens.monoFont(size: 10, weight: .semibold))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(tokens.controlFill))
+
+                    if summary.errorCount > 0 {
+                        Text(SettingsUXCopy.format("pluginConsole.errorsBadge", "%@ err", String(summary.errorCount)))
+                            .font(tokens.monoFont(size: 9.5, weight: .semibold))
+                            .foregroundColor(tokens.dangerAccent.adaptiveInk(for: colorScheme))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(tokens.dangerAccent.opacity(0.14)))
+                    }
+
+                    if summary.warningCount > 0 {
+                        Text(SettingsUXCopy.format("pluginConsole.warningsBadge", "%@ warn", String(summary.warningCount)))
+                            .font(tokens.monoFont(size: 9.5, weight: .semibold))
+                            .foregroundColor(tokens.warningAccent.adaptiveInk(for: colorScheme))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(tokens.warningAccent.opacity(0.14)))
+                    }
                 }
 
                 Text("pluginConsole.subtitle".localized)
@@ -204,6 +232,7 @@ public struct PluginConsoleView: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
                 .help("help.dismiss".localized)
                 .accessibilityLabel("help.dismiss".localized)
             }
@@ -261,6 +290,8 @@ public struct PluginConsoleView: View {
                 if !searchQuery.isEmpty {
                     Button {
                         searchQuery = ""
+                        searchFocusNonce &+= 1
+                        isSearchFocused = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption)
@@ -269,30 +300,94 @@ public struct PluginConsoleView: View {
                     .buttonStyle(.plain)
                     .help("help.clearSearch".localized)
                     .accessibilityLabel("help.clearSearch".localized)
+                } else if !isSearchFocused {
+                    Text("⌘F")
+                        .font(tokens.monoFont(size: 9, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.65))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(tokens.hudPrimaryInk.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        searchFocusNonce &+= 1
+                        isSearchFocused = true
+                    }
+            }
             .purahRecessedWell(cornerRadius: controlRadius, isFocused: isSearchFocused)
+            .purahAutoFocusTextField(trigger: searchFocusNonce)
             .frame(maxWidth: .infinity)
+            .overlay {
+                Button {
+                    searchFocusNonce &+= 1
+                    isSearchFocused = true
+                } label: {
+                    EmptyView()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityLabel(SettingsUXCopy.text("marketplace.search.focusHelp", "Focus search (⌘F)"))
+            }
         }
     }
 
     private func logBody(
-        events: [PluginDiagnosticEvent],
+        summary: PluginConsoleFilterSummary,
         tokens: PurahSurfaceTokens,
         cardRadius: CGFloat
     ) -> some View {
-        Group {
+        let events = summary.matchingEvents
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return Group {
             if events.isEmpty {
                 VStack(spacing: 8) {
                     Spacer()
-                    Image(systemName: "checkmark.seal")
+                    Image(systemName: summary.isFilteredEmpty ? "line.3.horizontal.decrease.circle" : "checkmark.seal")
                         .font(.system(size: 26))
                         .foregroundColor(tokens.hudSecondaryInk.opacity(0.65))
-                    Text("pluginConsole.empty".localized)
+                    if summary.isFilteredEmpty {
+                        Text(
+                            SettingsUXCopy.format(
+                                "pluginConsole.filteredEmpty",
+                                "No events match the active filters (%@ hidden).",
+                                String(summary.hiddenCount)
+                            )
+                        )
                         .font(tokens.bodyFont(size: 11.5, weight: .medium))
                         .foregroundColor(tokens.hudSecondaryInk)
+
+                        Button {
+                            withAnimation(PurahMotionPolicy.hoverSoft) {
+                                selectedPluginId = nil
+                                levelFilter = .all
+                                searchQuery = ""
+                            }
+                        } label: {
+                            Text(SettingsUXCopy.text("pluginConsole.resetFilters", "Reset Filters"))
+                                .font(tokens.bodyFont(size: 11, weight: .semibold))
+                                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(tokens.primaryAccent.opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .stroke(tokens.primaryAccent.opacity(0.4), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.tactile)
+                    } else {
+                        Text("pluginConsole.empty".localized)
+                            .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, minHeight: 260)
@@ -333,9 +428,17 @@ public struct PluginConsoleView: View {
                 .padding(.vertical, 1.5)
                 .background(Capsule().fill(tint.opacity(0.16)))
 
-            Text("[\(event.pluginId)]")
-                .font(tokens.monoFont(size: 9.5, weight: .semibold))
-                .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+            Button {
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    selectedPluginId = selectedPluginId == event.pluginId ? nil : event.pluginId
+                }
+            } label: {
+                Text("[\(event.pluginId)]")
+                    .font(tokens.monoFont(size: 9.5, weight: .semibold))
+                    .foregroundColor(tokens.primaryAccent.adaptiveInk(for: colorScheme))
+            }
+            .buttonStyle(.plain)
+            .help(SettingsUXCopy.format("pluginConsole.filterByPluginHelp", "Filter console to %@", event.pluginId))
 
             Text("(\(event.source))")
                 .font(tokens.monoFont(size: 9.5, weight: .regular))
@@ -412,5 +515,45 @@ public struct PluginConsoleView: View {
         } else {
             console.clearAll()
         }
+    }
+}
+
+// MARK: - Plugin Console Filter Summary
+
+struct PluginConsoleFilterSummary: Equatable, Sendable {
+    let totalCount: Int
+    let matchingCount: Int
+    let errorCount: Int
+    let warningCount: Int
+    let hasActiveFilter: Bool
+    let matchingEvents: [PluginDiagnosticEvent]
+
+    var hiddenCount: Int {
+        max(0, totalCount - matchingCount)
+    }
+
+    var isFilteredEmpty: Bool {
+        matchingCount == 0 && totalCount > 0 && hasActiveFilter
+    }
+
+    var countBadgeText: String {
+        hasActiveFilter ? "\(matchingCount) / \(totalCount)" : "\(totalCount)"
+    }
+
+    init(
+        allEvents: [PluginDiagnosticEvent],
+        matchingEvents: [PluginDiagnosticEvent],
+        selectedPluginId: String?,
+        hasLevelFilter: Bool,
+        searchQuery: String
+    ) {
+        self.totalCount = allEvents.count
+        self.matchingCount = matchingEvents.count
+        self.matchingEvents = matchingEvents
+        self.errorCount = allEvents.filter { $0.level == .error }.count
+        self.warningCount = allEvents.filter { $0.level == .warning }.count
+        let trimmedPlugin = selectedPluginId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hasActiveFilter = !trimmedPlugin.isEmpty || hasLevelFilter || !trimmedQuery.isEmpty
     }
 }

@@ -4,6 +4,78 @@ import AppKit
 import UniformTypeIdentifiers
 import PurahCore
 
+@MainActor
+enum GeneralUpdaterStatusSummary {
+    enum Tone: Equatable {
+        case neutral
+        case ok
+        case accent
+        case warning
+    }
+
+    struct Display: Equatable {
+        let text: String
+        let tone: Tone
+        let downloadURL: URL?
+    }
+
+    static func resolve(state: UpdateCheckState, isChecking: Bool) -> Display? {
+        if isChecking {
+            return Display(
+                text: SettingsUXCopy.text("general.updater.checking", "Checking for updates…"),
+                tone: .neutral,
+                downloadURL: nil
+            )
+        }
+        switch state {
+        case .idle:
+            return nil
+        case .checking:
+            return Display(
+                text: SettingsUXCopy.text("general.updater.checking", "Checking for updates…"),
+                tone: .neutral,
+                downloadURL: nil
+            )
+        case .upToDate(let version):
+            return Display(
+                text: SettingsUXCopy.format("general.updater.upToDate", "Up to date (v%@)", version),
+                tone: .ok,
+                downloadURL: nil
+            )
+        case .updateAvailable(let release):
+            return Display(
+                text: SettingsUXCopy.format("general.updater.available", "Update available: v%@", release.version),
+                tone: .accent,
+                downloadURL: release.downloadURL
+            )
+        case .manualUpdateRequired(let release, _):
+            return Display(
+                text: SettingsUXCopy.format("general.updater.manualRequired", "v%@ available (manual install required)", release.version),
+                tone: .warning,
+                downloadURL: release.downloadURL
+            )
+        case .downloading(let progress):
+            return Display(
+                text: SettingsUXCopy.format("general.updater.downloading", "Downloading update (%d%%)…", Int((progress * 100).rounded())),
+                tone: .accent,
+                downloadURL: nil
+            )
+        case .installing:
+            return Display(
+                text: SettingsUXCopy.text("general.updater.installing", "Installing update…"),
+                tone: .accent,
+                downloadURL: nil
+            )
+        case .failed(let error):
+            return Display(
+                text: SettingsUXCopy.format("general.updater.failed", "Update check failed: %@", error),
+                tone: .warning,
+                downloadURL: nil
+            )
+        }
+    }
+}
+
 public struct GeneralSettingsView: View {
     public let store: PurahWorkspaceStore
     private let onBrowseThemesInMarket: (() -> Void)?
@@ -12,8 +84,10 @@ public struct GeneralSettingsView: View {
     @State private var showingResetAlert = false
     @State private var showingOnboardingAlert = false
     @State private var statusMessage: String?
+    @State private var lastExportedURL: URL?
     @State private var isErrorMessage = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
@@ -157,23 +231,48 @@ public struct GeneralSettingsView: View {
                 PurahSettingsCard(title: "general.startup.card".localized, icon: "sparkles", usesNeutralIcon: true) {
                     VStack(alignment: .leading, spacing: 14) {
                         // Launch at Login
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("general.startup.launchAtLogin.title".localized)
-                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                                    .foregroundColor(tokens.hudPrimaryInk)
-                                Text("general.startup.launchAtLogin.subtitle".localized)
-                                    .font(.caption2)
-                                    .foregroundColor(tokens.hudSecondaryInk)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("general.startup.launchAtLogin.title".localized)
+                                        .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                        .foregroundColor(tokens.hudPrimaryInk)
+                                    Text("general.startup.launchAtLogin.subtitle".localized)
+                                        .font(.caption2)
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { LaunchAtLoginService.shared.isEnabled },
+                                    set: { LaunchAtLoginService.shared.setEnabled($0) }
+                                ))
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .purahRowAccessibility("general.startup.launchAtLogin.title".localized, detail: "general.startup.launchAtLogin.subtitle".localized)
                             }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { LaunchAtLoginService.shared.isEnabled },
-                                set: { LaunchAtLoginService.shared.setEnabled($0) }
-                            ))
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                            .purahRowAccessibility("general.startup.launchAtLogin.title".localized, detail: "general.startup.launchAtLogin.subtitle".localized)
+
+                            if LaunchAtLoginService.shared.statusDescription.hasPrefix("Status:") {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundColor(tokens.warningAccent)
+                                    Text(LaunchAtLoginService.shared.statusDescription)
+                                        .font(.caption2)
+                                        .foregroundColor(tokens.warningAccent)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 4)
+                                    Button("permissions.action.openLoginItems".localized) {
+                                        PermissionManager.shared.openSystemSettings(for: "LoginItems")
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                                    .foregroundColor(palette.primaryAccent)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(tokens.warningAccent.opacity(0.10))
+                                .cornerRadius(6)
+                            }
                         }
 
                         Divider()
@@ -208,23 +307,101 @@ public struct GeneralSettingsView: View {
                         Divider()
 
                         // Update Check
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("general.startup.autoUpdate.title".localized)
-                                    .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("general.startup.autoUpdate.title".localized)
+                                        .font(tokens.bodyFont(size: 11.5, weight: .medium))
+                                        .foregroundColor(tokens.hudPrimaryInk)
+                                    Text("general.startup.autoUpdate.subtitle".localized)
+                                        .font(.caption2)
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 8)
+
+                                Button {
+                                    Task { @MainActor in
+                                        await AppUpdaterManager.shared.checkForUpdates(force: true)
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if AppUpdaterManager.shared.isChecking {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                        } else {
+                                            Image(systemName: "arrow.triangle.2.circlepath")
+                                                .font(.system(size: 10, weight: .semibold))
+                                        }
+                                        Text(SettingsUXCopy.text("general.updater.checkNow", "Check Now"))
+                                            .font(tokens.bodyFont(size: 11, weight: .semibold))
+                                    }
                                     .foregroundColor(tokens.hudPrimaryInk)
-                                Text("general.startup.autoUpdate.subtitle".localized)
-                                    .font(.caption2)
-                                    .foregroundColor(tokens.hudSecondaryInk)
-                            }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { AppUpdaterManager.shared.isAutoCheckEnabled },
-                                set: { AppUpdaterManager.shared.isAutoCheckEnabled = $0 }
-                            ))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(tokens.controlFill)
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .stroke(tokens.cardBorder, lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.tactile)
+                                .disabled(AppUpdaterManager.shared.isChecking)
+                                .help(SettingsUXCopy.text("general.updater.checkNowHelp", "Check for a newer Purah release now"))
+
+                                Toggle("", isOn: Binding(
+                                    get: { AppUpdaterManager.shared.isAutoCheckEnabled },
+                                    set: { AppUpdaterManager.shared.isAutoCheckEnabled = $0 }
+                                ))
                                 .toggleStyle(.switch)
                                 .labelsHidden()
                                 .purahRowAccessibility("general.startup.autoUpdate.title".localized, detail: "general.startup.autoUpdate.subtitle".localized)
+                            }
+
+                            if let status = GeneralUpdaterStatusSummary.resolve(
+                                state: AppUpdaterManager.shared.state,
+                                isChecking: AppUpdaterManager.shared.isChecking
+                            ) {
+                                let statusTint: Color = {
+                                    switch status.tone {
+                                    case .neutral: return tokens.hudSecondaryInk
+                                    case .ok: return tokens.successAccent
+                                    case .accent: return palette.primaryAccent
+                                    case .warning: return tokens.warningAccent
+                                    }
+                                }()
+
+                                HStack(spacing: 6) {
+                                    Image(
+                                        systemName: status.tone == .ok
+                                            ? "checkmark.circle.fill"
+                                            : (status.tone == .warning ? "exclamationmark.triangle.fill" : "arrow.down.circle.fill")
+                                    )
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(statusTint)
+
+                                    Text(status.text)
+                                        .font(.caption2)
+                                        .foregroundColor(statusTint)
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    Spacer(minLength: 4)
+
+                                    if let downloadURL = status.downloadURL {
+                                        Button(SettingsUXCopy.text("general.updater.openDownload", "Download…")) {
+                                            NSWorkspace.shared.open(downloadURL)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                                        .foregroundColor(palette.primaryAccent)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(statusTint.opacity(0.09))
+                                .cornerRadius(6)
+                            }
                         }
                     }
                 }
@@ -252,95 +429,66 @@ public struct GeneralSettingsView: View {
                             .foregroundColor(tokens.hudSecondaryInk)
                             .lineLimit(nil)
 
-                        HStack(spacing: 10) {
-                            Button {
-                                exportPortableBackup()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "archivebox.fill")
-                                    Text("general.config.exportArchive".localized)
-                                }
-                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(palette.primaryAccent.opacity(0.14))
-                                .foregroundColor(tokens.hudPrimaryInk)
-                                .cornerRadius(8)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(palette.primaryAccent.opacity(0.45), lineWidth: 1)
-                                )
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                configPrimaryButtons(palette: palette)
+                                Spacer(minLength: 8)
+                                configResetButton
                             }
-                            .buttonStyle(.tactile)
-
-                            Button {
-                                exportConfig()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "square.and.arrow.up")
-                                    Text("general.config.export".localized)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 10) {
+                                    configPrimaryButtons(palette: palette)
                                 }
-                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(palette.surfaceBackground.opacity(0.8))
-                                .foregroundColor(tokens.hudPrimaryInk)
-                                .cornerRadius(8)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(palette.borderColor.opacity(0.5), lineWidth: 1)
-                                )
+                                configResetButton
                             }
-                            .buttonStyle(.tactile)
-
-                            Button {
-                                importConfig()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "square.and.arrow.down")
-                                    Text("general.config.import".localized)
-                                }
-                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(palette.surfaceBackground.opacity(0.8))
-                                .foregroundColor(tokens.hudPrimaryInk)
-                                .cornerRadius(8)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(palette.borderColor.opacity(0.5), lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.tactile)
-
-                            Spacer()
-
-                            Button {
-                                showingResetAlert = true
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.counterclockwise")
-                                    Text("general.config.reset".localized)
-                                }
-                                .font(tokens.bodyFont(size: 11.5, weight: .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(tokens.dangerAccent.opacity(0.12))
-                                .foregroundColor(tokens.dangerAccent)
-                                .cornerRadius(8)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(tokens.dangerAccent.opacity(0.4), lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.tactile)
                         }
 
                         if let statusMessage {
-                            Text(statusMessage)
-                                .font(.caption2)
-                                .foregroundColor(isErrorMessage ? tokens.dangerAccent : palette.primaryAccent)
-                                .transition(.opacity)
+                            let bannerTint = isErrorMessage ? tokens.dangerAccent : tokens.successAccent
+                            HStack(spacing: 8) {
+                                Image(systemName: isErrorMessage ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(bannerTint)
+
+                                Text(statusMessage)
+                                    .font(.caption2)
+                                    .foregroundColor(tokens.hudPrimaryInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Spacer(minLength: 4)
+
+                                if let exportedURL = lastExportedURL, !isErrorMessage {
+                                    Button(SettingsUXCopy.text("general.config.revealInFinder", "Reveal in Finder")) {
+                                        NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                                    .foregroundColor(palette.primaryAccent)
+                                }
+
+                                Button {
+                                    withAnimation(reduceMotion ? nil : PurahMotionPolicy.hover) {
+                                        self.statusMessage = nil
+                                        self.lastExportedURL = nil
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                }
+                                .buttonStyle(.plain)
+                                .help(SettingsUXCopy.text("general.config.dismissStatus", "Dismiss status message"))
+                                .accessibilityLabel(SettingsUXCopy.text("general.config.dismissStatus", "Dismiss status message"))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(bannerTint.opacity(0.10))
+                            .cornerRadius(6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(bannerTint.opacity(0.30), lineWidth: 1)
+                            )
+                            .transition(.opacity)
                         }
                     }
                 }
@@ -357,7 +505,7 @@ public struct GeneralSettingsView: View {
             Button("general.config.reset".localized, role: .destructive) {
                 resetToDefaults()
             }
-            Button("Cancel", role: .cancel) {}
+            Button("common.cancel".localized, role: .cancel) {}
         } message: {
             Text("general.config.resetConfirmMessage".localized)
         }
@@ -368,10 +516,95 @@ public struct GeneralSettingsView: View {
             Button("general.startup.onboarding.button".localized) {
                 store.startInteractiveOnboarding(clearAllPods: false)
             }
-            Button("Cancel", role: .cancel) {}
+            Button("common.cancel".localized, role: .cancel) {}
         } message: {
             Text("general.startup.onboarding.confirmMessage".localized)
         }
+    }
+
+    @ViewBuilder
+    private func configPrimaryButtons(palette: ThemePalette) -> some View {
+        Button {
+            exportPortableBackup()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "archivebox.fill")
+                Text("general.config.exportArchive".localized)
+            }
+            .font(tokens.bodyFont(size: 11.5, weight: .medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(palette.primaryAccent.opacity(0.14))
+            .foregroundColor(tokens.hudPrimaryInk)
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(palette.primaryAccent.opacity(0.45), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.tactile)
+
+        Button {
+            exportConfig()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.and.arrow.up")
+                Text("general.config.export".localized)
+            }
+            .font(tokens.bodyFont(size: 11.5, weight: .medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(tokens.controlFill)
+            .foregroundColor(tokens.hudPrimaryInk)
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(tokens.cardBorder, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.tactile)
+
+        Button {
+            importConfig()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.and.arrow.down")
+                Text("general.config.import".localized)
+            }
+            .font(tokens.bodyFont(size: 11.5, weight: .medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(tokens.controlFill)
+            .foregroundColor(tokens.hudPrimaryInk)
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(tokens.cardBorder, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.tactile)
+    }
+
+    private var configResetButton: some View {
+        Button {
+            showingResetAlert = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.counterclockwise")
+                Text("general.config.reset".localized)
+            }
+            .font(tokens.bodyFont(size: 11.5, weight: .medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(tokens.dangerAccent.opacity(0.12))
+            .foregroundColor(tokens.dangerAccent)
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(tokens.dangerAccent.opacity(0.4), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.tactile)
     }
 
     private static var portableBackupUTType: UTType {
@@ -397,14 +630,24 @@ public struct GeneralSettingsView: View {
                 from: store,
                 themeStore: ThemeManager.shared.packStore
             )
-            withAnimation {
+            withAnimation(reduceMotion ? nil : PurahMotionPolicy.surface) {
                 isErrorMessage = false
-                statusMessage = "Portable backup exported successfully to \(url.lastPathComponent)"
+                lastExportedURL = url
+                statusMessage = SettingsUXCopy.format(
+                    "general.config.status.exportedArchive",
+                    "Portable backup exported to %@",
+                    url.lastPathComponent
+                )
             }
         } catch {
-            withAnimation {
+            withAnimation(reduceMotion ? nil : PurahMotionPolicy.surface) {
                 isErrorMessage = true
-                statusMessage = "Export failed: \(error.localizedDescription)"
+                lastExportedURL = nil
+                statusMessage = SettingsUXCopy.format(
+                    "general.config.status.exportFailed",
+                    "Export failed: %@",
+                    error.localizedDescription
+                )
             }
         }
     }
@@ -425,14 +668,24 @@ public struct GeneralSettingsView: View {
                 themeStore: ThemeManager.shared.packStore
             )
             try data.write(to: url, options: .atomic)
-            withAnimation {
+            withAnimation(reduceMotion ? nil : PurahMotionPolicy.surface) {
                 isErrorMessage = false
-                statusMessage = "Configuration exported successfully to \(url.lastPathComponent)"
+                lastExportedURL = url
+                statusMessage = SettingsUXCopy.format(
+                    "general.config.status.exportedConfig",
+                    "Configuration exported to %@",
+                    url.lastPathComponent
+                )
             }
         } catch {
-            withAnimation {
+            withAnimation(reduceMotion ? nil : PurahMotionPolicy.surface) {
                 isErrorMessage = true
-                statusMessage = "Export failed: \(error.localizedDescription)"
+                lastExportedURL = nil
+                statusMessage = SettingsUXCopy.format(
+                    "general.config.status.exportFailed",
+                    "Export failed: %@",
+                    error.localizedDescription
+                )
             }
         }
     }
@@ -459,23 +712,37 @@ public struct GeneralSettingsView: View {
                     ThemeManager.shared.reloadFromDefaults()
                 }
             )
-            withAnimation {
+            withAnimation(reduceMotion ? nil : PurahMotionPolicy.surface) {
                 isErrorMessage = false
-                statusMessage = "Configuration successfully imported from \(url.lastPathComponent)"
+                lastExportedURL = nil
+                statusMessage = SettingsUXCopy.format(
+                    "general.config.status.importedConfig",
+                    "Configuration imported from %@",
+                    url.lastPathComponent
+                )
             }
         } catch {
-            withAnimation {
+            withAnimation(reduceMotion ? nil : PurahMotionPolicy.surface) {
                 isErrorMessage = true
-                statusMessage = "Import failed: \(error.localizedDescription)"
+                lastExportedURL = nil
+                statusMessage = SettingsUXCopy.format(
+                    "general.config.status.importFailed",
+                    "Import failed: %@",
+                    error.localizedDescription
+                )
             }
         }
     }
 
     private func resetToDefaults() {
         PurahConfigBackupManager.resetToFactoryDefaults(store: store, triggerOnboarding: true)
-        withAnimation {
+        withAnimation(reduceMotion ? nil : PurahMotionPolicy.surface) {
             isErrorMessage = false
-            statusMessage = "Reset to factory defaults completed"
+            lastExportedURL = nil
+            statusMessage = SettingsUXCopy.text(
+                "general.config.status.resetDone",
+                "Reset to factory defaults completed"
+            )
         }
         ThemeManager.shared.reloadFromDefaults()
     }

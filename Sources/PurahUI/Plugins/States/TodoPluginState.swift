@@ -32,6 +32,8 @@ public final class TodoPluginState: Sendable {
     public var availableLists: [ReminderListInfo] = []
     /// Preferred Reminders list title for newly created tasks (nil = system default).
     public var selectedNewTodoListTitle: String?
+    /// Ephemeral most-recently deleted task for in-drawer Undo (never persisted).
+    public private(set) var lastDeletedTodo: TodoItem?
     public let storage: any PurahPluginStorage
     public let remindersService: SystemRemindersSyncService
 
@@ -266,14 +268,17 @@ public final class TodoPluginState: Sendable {
     }
 
     public func updateTitle(id: String, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
         if let idx = todos.firstIndex(where: { $0.id == id }) {
-            todos[idx].title = title
+            guard todos[idx].title != trimmed else { return }
+            todos[idx].title = trimmed
             save()
         }
         if let boundStore, let idx = boundStore._todos.firstIndex(where: { $0.id == id }) {
-            boundStore._todos[idx].title = title
+            boundStore._todos[idx].title = trimmed
         }
-        remindersService.updateReminderTitle(id: id, title: title)
+        remindersService.updateReminderTitle(id: id, title: trimmed)
     }
 
     public func setDueDate(id: String, date: Date?) {
@@ -291,6 +296,10 @@ public final class TodoPluginState: Sendable {
         remindersService.updateReminderDueDate(id: id, dueDate: date)
     }
 
+    public static func dueInOneHour(from now: Date = Date()) -> Date {
+        now.addingTimeInterval(3600)
+    }
+
     public static func dueTodayAt18(from now: Date = Date()) -> Date {
         let cal = Calendar.current
         if let date = cal.date(bySettingHour: 18, minute: 0, second: 0, of: now), date > now {
@@ -303,6 +312,12 @@ public final class TodoPluginState: Sendable {
         let cal = Calendar.current
         let tomorrow = cal.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86400)
         return cal.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+    }
+
+    public static func dueNextWeekAt09(from now: Date = Date()) -> Date {
+        let cal = Calendar.current
+        let nextWeek = cal.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(7 * 86400)
+        return cal.date(bySettingHour: 9, minute: 0, second: 0, of: nextWeek) ?? nextWeek
     }
 
     public func setList(id: String, listTitle: String, store: PurahWorkspaceStore? = nil) {
@@ -335,13 +350,14 @@ public final class TodoPluginState: Sendable {
         title: String,
         dueDate: Date? = nil,
         listTitle: String? = nil,
+        recurrence: TodoRecurrence? = nil,
         persistToReminders: Bool = false,
         store: PurahWorkspaceStore? = nil
     ) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let resolvedList = listTitle ?? selectedNewTodoListTitle
-        let item: TodoItem
+        var item: TodoItem
         if persistToReminders,
            let synced = remindersService.createSyncedReminder(
                title: trimmed,
@@ -349,6 +365,10 @@ public final class TodoPluginState: Sendable {
                listTitle: resolvedList
            ) {
             item = synced
+            if let recurrence {
+                item.recurrence = recurrence
+                remindersService.setRecurrence(id: item.id, recurrence: recurrence)
+            }
         } else {
             let matchedColor = resolvedList.flatMap { name in
                 availableLists.first(where: {
@@ -363,7 +383,8 @@ public final class TodoPluginState: Sendable {
                 listTitle: resolvedList ?? "Reminders",
                 listColorHex: matchedColor,
                 dueDate: dueDate,
-                isCompleted: false
+                isCompleted: false,
+                recurrence: recurrence
             )
         }
         todos.append(item)
@@ -375,6 +396,9 @@ public final class TodoPluginState: Sendable {
     }
 
     public func removeTodo(id: String, store: PurahWorkspaceStore? = nil) {
+        if let removed = todos.first(where: { $0.id == id }) {
+            lastDeletedTodo = removed
+        }
         todos.removeAll { $0.id == id }
         save()
         let targetStore = store ?? boundStore
@@ -382,6 +406,45 @@ public final class TodoPluginState: Sendable {
         targetStore?.invalidateLayoutCache()
         targetStore?.onWindowsRebuildNeeded?()
         remindersService.deleteReminder(id: id)
+    }
+
+    /// Restores the most recently deleted task (as a local-safe entry or re-synced
+    /// reminder) so an accidental delete is recoverable in one click.
+    @discardableResult
+    public func undoLastDelete(store: PurahWorkspaceStore? = nil) -> TodoItem? {
+        guard let deleted = lastDeletedTodo else { return nil }
+        lastDeletedTodo = nil
+        let restored: TodoItem
+        if !deleted.id.hasPrefix(TodoItem.localIdPrefix),
+           remindersService.isAuthorized,
+           let recreated = remindersService.createSyncedReminder(
+               title: deleted.title,
+               dueDate: deleted.dueDate,
+               listTitle: deleted.listTitle
+           ) {
+            var copy = recreated
+            copy.isCompleted = deleted.isCompleted
+            copy.recurrence = deleted.recurrence
+            copy.recurrenceCount = deleted.recurrenceCount
+            if let rec = deleted.recurrence {
+                remindersService.setRecurrence(id: copy.id, recurrence: rec)
+            }
+            restored = copy
+        } else {
+            restored = deleted
+        }
+        guard !todos.contains(where: { $0.id == restored.id }) else { return restored }
+        todos.append(restored)
+        save()
+        let targetStore = store ?? boundStore
+        targetStore?._todos.append(restored)
+        targetStore?.invalidateLayoutCache()
+        targetStore?.onWindowsRebuildNeeded?()
+        return restored
+    }
+
+    public func dismissUndoDelete() {
+        lastDeletedTodo = nil
     }
 
     public func add(todo: TodoItem, store: PurahWorkspaceStore? = nil) {

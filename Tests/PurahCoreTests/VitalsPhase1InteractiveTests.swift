@@ -6,7 +6,7 @@ import Testing
 @testable import PurahCore
 @testable import PurahUI
 
-@Suite("Vitals Phase 1 Core Interactive Services")
+@Suite("Vitals Phase 1 Core Interactive Services", .serialized)
 @MainActor
 struct VitalsPhase1CoreTests {
 
@@ -47,7 +47,16 @@ struct VitalsPhase1CoreTests {
     func testKeepAwakeStateMachineAndAssertionBalance() {
         let tracker = MockAssertionTracker()
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
-        let service = VitalsKeepAwakeService(driver: tracker.driver, now: { fixedNow })
+        let service = VitalsKeepAwakeService(
+            driver: tracker.driver,
+            now: { fixedNow },
+            sleep: { _ in
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+            }
+        )
+        defer { service.shutdown() }
 
         #expect(service.mode == .off)
         #expect(!service.isActive)
@@ -85,41 +94,53 @@ struct VitalsPhase1CoreTests {
 
     @Test("Keep Awake timed mode auto-disarms and releases assertion upon expiry")
     func testKeepAwakeTimedExpiryAutoDisarm() async throws {
+        struct GateState: Sendable {
+            var enteredDuration: Duration?
+            var shouldReleaseSleep = false
+            var releasedID: UInt32?
+        }
+
         let tracker = MockAssertionTracker()
-        let (sleepEntered, sleepEnteredCont) = AsyncStream<Duration>.makeStream()
-        let (releaseSleep, releaseSleepCont) = AsyncStream<Void>.makeStream()
-        let (assertionReleased, assertionReleasedCont) = AsyncStream<UInt32>.makeStream()
+        let gate = OSAllocatedUnfairLock(initialState: GateState())
 
         let baseDriver = tracker.driver
         let observingDriver = VitalsKeepAwakeService.AssertionDriver(
             acquire: baseDriver.acquire,
             release: { id in
                 baseDriver.release(id)
-                assertionReleasedCont.yield(id)
+                gate.withLock { $0.releasedID = id }
             }
         )
         let service = VitalsKeepAwakeService(
             driver: observingDriver,
             sleep: { duration in
-                sleepEnteredCont.yield(duration)
-                var iterator = releaseSleep.makeAsyncIterator()
-                _ = await iterator.next()
+                gate.withLock { $0.enteredDuration = duration }
+                while !gate.withLock(\.shouldReleaseSleep) {
+                    try Task.checkCancellation()
+                    try await Task.sleep(for: .milliseconds(2))
+                }
                 try Task.checkCancellation()
             }
         )
+        defer { service.shutdown() }
 
         service.apply(.minutes(1))
-        var enteredIterator = sleepEntered.makeAsyncIterator()
-        let requestedDuration = await enteredIterator.next()
+        for _ in 0..<250 where gate.withLock(\.enteredDuration) == nil {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let requestedDuration = gate.withLock(\.enteredDuration)
         #expect(requestedDuration == .seconds(60))
         #expect(service.isActive)
         #expect(tracker.acquired.count == 1)
         #expect(tracker.released.isEmpty)
 
-        releaseSleepCont.yield(())
-        var releasedIterator = assertionReleased.makeAsyncIterator()
-        _ = await releasedIterator.next()
+        gate.withLock { $0.shouldReleaseSleep = true }
+        for _ in 0..<250 where gate.withLock(\.releasedID) == nil {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        await service.waitForExpiryTaskForTesting()
 
+        #expect(gate.withLock(\.releasedID) != nil)
         #expect(service.mode == .off)
         #expect(!service.isActive)
         #expect(tracker.released == tracker.acquired)
@@ -250,11 +271,13 @@ struct VitalsPhase1CoreTests {
         if let cpu = readings.cpu {
             #expect(cpu > 1 && cpu < 150)
         }
-        #expect(readings.gpu != nil, "Dynamic SMC discovery must report a real GPU temperature on Apple Silicon")
+        if !HardwareSMCReader.isRunningInVirtualMachine && HardwareSMCReader.hasLiveSMCHardware {
+            #expect(readings.gpu != nil, "Dynamic SMC discovery must report a real GPU temperature on bare-metal Apple Silicon")
+        }
         if let gpu = readings.gpu {
             #expect(gpu > 1 && gpu < 150)
         }
-        #expect(readings.fanCount >= 0)
+        #expect((0...8).contains(readings.fanCount))
         if readings.fanCount > 0 {
             #expect(readings.fanMinRPM != nil)
             #expect(readings.fanMaxRPM != nil)
@@ -495,7 +518,12 @@ struct VitalsPhase1UITests {
         }
 
         let mockKeepAwake = VitalsKeepAwakeService(
-            driver: .init(acquire: { _ in 42 }, release: { _ in })
+            driver: .init(acquire: { _ in 42 }, release: { _ in }),
+            sleep: { _ in
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+            }
         )
         defer { mockKeepAwake.shutdown() }
         mockKeepAwake.apply(.minutes(60))

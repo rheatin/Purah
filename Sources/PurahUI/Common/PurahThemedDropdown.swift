@@ -219,6 +219,7 @@ public struct PurahDropdown<Trigger: View>: View {
     @ViewBuilder public var trigger: () -> Trigger
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var instanceID = UUID()
     @State private var isExpanded = false
     @State private var submenuPath: [PurahDropdownItem] = []
@@ -318,13 +319,17 @@ public struct PurahDropdown<Trigger: View>: View {
                         .onHover { hovering in
                             updatePointerHover(hovering, isPanel: true)
                         }
-                        .transition(.opacity.combined(with: .scale(
-                            scale: 0.97,
-                            anchor: inlineScaleAnchor(
-                                expandsUpward: expandsUpward,
-                                alignTrailing: alignTrailing
-                            )
-                        )))
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .scale(
+                                    scale: 0.97,
+                                    anchor: inlineScaleAnchor(
+                                        expandsUpward: expandsUpward,
+                                        alignTrailing: alignTrailing
+                                    )
+                                ))
+                        )
                 }
             }
             .zIndex(1)
@@ -347,6 +352,7 @@ public struct PurahDropdown<Trigger: View>: View {
                     removeMonitors()
                     panelSize = .zero
                     submenuPath = []
+                    hoveringOptionID = nil
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: PurahDropdownCoordinator.didOpenNotification)) { note in
@@ -392,13 +398,24 @@ public struct PurahDropdown<Trigger: View>: View {
                         name: PurahDropdownCoordinator.didOpenNotification,
                         object: instanceID
                     )
+                    installKeyboardMonitorOnly()
                 } else {
+                    removeMonitors()
                     submenuPath = []
+                    hoveringOptionID = nil
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: PurahDropdownCoordinator.didOpenNotification)) { note in
                 guard isExpanded, (note.object as? UUID) != instanceID else { return }
                 close()
+            }
+            .onAppear {
+                if isExpanded {
+                    installKeyboardMonitorOnly()
+                }
+            }
+            .onDisappear {
+                removeMonitors()
             }
     }
 
@@ -447,7 +464,7 @@ public struct PurahDropdown<Trigger: View>: View {
                     guard isExpanded else { return }
                     hoverExitTask?.cancel()
                     hoverExitTask = nil
-                    withAnimation(PurahMotionPolicy.microLight) {
+                    withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
                         _ = submenuPath.popLast()
                     }
                 }
@@ -526,7 +543,7 @@ public struct PurahDropdown<Trigger: View>: View {
                 guard isExpanded else { return }
                 hoverExitTask?.cancel()
                 hoverExitTask = nil
-                withAnimation(PurahMotionPolicy.microLight) {
+                withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
                     submenuPath.append(item)
                 }
             }
@@ -552,7 +569,7 @@ public struct PurahDropdown<Trigger: View>: View {
         if !isExpanded {
             submenuPath = []
         }
-        withAnimation(PurahMotionPolicy.microLight) {
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
             isExpanded.toggle()
         }
     }
@@ -560,8 +577,9 @@ public struct PurahDropdown<Trigger: View>: View {
     private func close() {
         hoverExitTask?.cancel()
         hoverExitTask = nil
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.menuCommit, reduceMotion: reduceMotion)) {
             isExpanded = false
+            hoveringOptionID = nil
         }
     }
 
@@ -592,6 +610,16 @@ public struct PurahDropdown<Trigger: View>: View {
             }
             return event
         }
+        attachKeyMonitor()
+    }
+
+    private func installKeyboardMonitorOnly() {
+        removeMonitors()
+        attachKeyMonitor()
+    }
+
+    private func attachKeyMonitor() {
+        let stepAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard isExpanded else { return event }
             switch PurahMenuKeyboardNavigator.handle(
@@ -614,7 +642,7 @@ public struct PurahDropdown<Trigger: View>: View {
                    !item.children.isEmpty {
                     hoverExitTask?.cancel()
                     hoverExitTask = nil
-                    withAnimation(PurahMotionPolicy.microLight) {
+                    withAnimation(stepAnimation) {
                         submenuPath.append(item)
                         hoveringOptionID = PurahMenuKeyboardNavigator.selectableItems(in: item.children).first?.id
                     }
@@ -624,7 +652,7 @@ public struct PurahDropdown<Trigger: View>: View {
                 hoverExitTask?.cancel()
                 hoverExitTask = nil
                 let parentID = submenuPath.last?.id
-                withAnimation(PurahMotionPolicy.microLight) {
+                withAnimation(stepAnimation) {
                     _ = submenuPath.popLast()
                     hoveringOptionID = parentID
                 }
@@ -687,11 +715,21 @@ internal struct PurahMenuRowLabel: View {
     let isHighlighted: Bool
 
     var body: some View {
+        let destructiveInk = tokens.dangerAccent.adaptiveInk(for: tokens.colorScheme)
+        let checkmarkInk = tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
+        let resolvedIconTint: Color = if item.isDestructive {
+            destructiveInk
+        } else if let customTint = item.iconTint {
+            customTint.adaptiveInk(for: tokens.colorScheme)
+        } else {
+            tokens.hudSecondaryInk
+        }
+
         HStack(spacing: 7) {
             if let icon = item.systemImage {
                 Image(systemName: icon)
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundColor(item.iconTint ?? tokens.hudSecondaryInk)
+                    .foregroundColor(resolvedIconTint)
                     .frame(width: 13)
             } else if let swatch = item.swatchColor {
                 Circle()
@@ -707,18 +745,18 @@ internal struct PurahMenuRowLabel: View {
                 .lineLimit(1)
                 .foregroundColor(
                     item.isDestructive
-                        ? tokens.dangerAccent
-                        : tokens.hudPrimaryInk.opacity(item.isSelected ? 1.0 : 0.90)
+                        ? destructiveInk
+                        : tokens.hudPrimaryInk.opacity(item.isSelected || isHighlighted ? 1.0 : 0.90)
                 )
             Spacer(minLength: 0)
             if !item.children.isEmpty {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(isHighlighted ? 0.9 : 0.7))
             } else if item.isSelected && item.showsCheckmark {
                 Image(systemName: "checkmark")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundColor(tokens.primaryAccent)
+                    .foregroundColor(checkmarkInk)
             }
         }
         .padding(.horizontal, 9)
@@ -729,19 +767,28 @@ internal struct PurahMenuRowLabel: View {
                     cornerRadius: CGFloat(tokens.geometry.controlRadius),
                     style: .continuous
                 )
+                let fillTint: Color = item.isDestructive
+                    ? tokens.dangerAccent.opacity(tokens.isDark ? 0.16 : 0.11)
+                    : tokens.hudPrimaryInk.opacity(
+                        tokens.surfaceSpec.backdropMode == .hudGlass
+                            ? (tokens.isDark ? 0.12 : 0.085)
+                            : (tokens.isDark ? 0.09 : 0.065)
+                    )
                 if tokens.surfaceSpec.backdropMode == .hudGlass {
                     highlightShape
-                        .fill(tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.12 : 0.085))
+                        .fill(fillTint)
                         .overlay(
                             highlightShape.strokeBorder(
-                                tokens.innerSpecularBorder.opacity(tokens.isDark ? 0.22 : 0.45),
+                                item.isDestructive
+                                    ? destructiveInk.opacity(tokens.isDark ? 0.30 : 0.24)
+                                    : tokens.innerSpecularBorder.opacity(tokens.isDark ? 0.22 : 0.45),
                                 lineWidth: 0.5
                             )
                         )
                         .padding(.horizontal, 3)
                 } else {
                     highlightShape
-                        .fill(tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.09 : 0.065))
+                        .fill(fillTint)
                         .padding(.horizontal, 3)
                 }
             }
@@ -756,6 +803,7 @@ internal struct PurahMenuSubmenuBackRow: View {
     let tokens: PurahSurfaceTokens
     var rowHeight: CGFloat = 24
     let action: () -> Void
+    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
@@ -767,12 +815,21 @@ internal struct PurahMenuSubmenuBackRow: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundColor(tokens.hudSecondaryInk)
+            .foregroundColor(isHovered ? tokens.hudPrimaryInk : tokens.hudSecondaryInk)
             .padding(.horizontal, 9)
             .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            .background {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                        .fill(tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.08 : 0.055))
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 1.5)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(tokens.hairlineBorder)

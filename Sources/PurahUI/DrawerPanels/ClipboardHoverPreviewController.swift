@@ -4,6 +4,122 @@ import SwiftUI
 import Observation
 import PurahCore
 
+/// Localization lookup wrapper with immediate English fallback for newly added daily-pod
+/// UX strings, resolving through `LocalizationManager.shared` once table keys are merged.
+@MainActor
+internal enum DailyPodsUXCopy {
+    static func text(_ key: String, fallback: String) -> String {
+        let resolved = LocalizationManager.shared.localized(key)
+        return resolved == key ? fallback : resolved
+    }
+
+    static func format(_ key: String, fallback: String, _ args: CVarArg...) -> String {
+        let template = text(key, fallback: fallback)
+        return String(format: template, arguments: args)
+    }
+}
+
+/// Routes bare Up/Down arrow presses from a focused AppKit search `TextField` to list
+/// selection callbacks while leaving CJK IME candidate navigation (`hasMarkedText()`)
+/// and modified arrow chords (`⇧↑`, `⌥↑`, `⌘↑`) completely untouched.
+@MainActor
+internal final class PurahSearchFieldKeyRouterNSView: NSView {
+    var isRoutingEnabled: Bool = true {
+        didSet {
+            if isRoutingEnabled != oldValue {
+                refreshMonitor()
+            }
+        }
+    }
+    var onMoveUp: (() -> Void)?
+    var onMoveDown: (() -> Void)?
+    nonisolated(unsafe) private var eventMonitor: Any?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshMonitor()
+    }
+
+    deinit {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    private func refreshMonitor() {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
+        }
+        guard isRoutingEnabled, window != nil else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isRoutingEnabled,
+                  let win = self.window, event.window === win else {
+                return event
+            }
+            if let fieldEditor = win.firstResponder as? NSTextView, fieldEditor.hasMarkedText() {
+                return event
+            }
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard modifiers.isEmpty else { return event }
+            switch event.keyCode {
+            case 126: // Up arrow
+                self.onMoveUp?()
+                return nil
+            case 125: // Down arrow
+                self.onMoveDown?()
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+}
+
+internal struct PurahSearchFieldKeyRouter: NSViewRepresentable {
+    let isEnabled: Bool
+    let onMoveUp: () -> Void
+    let onMoveDown: () -> Void
+
+    func makeNSView(context: Context) -> PurahSearchFieldKeyRouterNSView {
+        let view = PurahSearchFieldKeyRouterNSView(frame: .zero)
+        view.isRoutingEnabled = isEnabled
+        view.onMoveUp = onMoveUp
+        view.onMoveDown = onMoveDown
+        return view
+    }
+
+    func updateNSView(_ nsView: PurahSearchFieldKeyRouterNSView, context: Context) {
+        nsView.isRoutingEnabled = isEnabled
+        nsView.onMoveUp = onMoveUp
+        nsView.onMoveDown = onMoveDown
+    }
+
+    static func dismantleNSView(_ nsView: PurahSearchFieldKeyRouterNSView, coordinator: ()) {
+        nsView.isRoutingEnabled = false
+    }
+}
+
+internal extension View {
+    func purahSearchFieldNavigation(
+        isEnabled: Bool = true,
+        onMoveUp: @escaping () -> Void,
+        onMoveDown: @escaping () -> Void
+    ) -> some View {
+        background(
+            PurahSearchFieldKeyRouter(
+                isEnabled: isEnabled,
+                onMoveUp: onMoveUp,
+                onMoveDown: onMoveDown
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
+    }
+}
+
 // MARK: - Detached Floating QuickLook Aperture View
 public struct ClipboardHoverApertureView: View {
     public let item: ClipboardItem?
@@ -15,6 +131,7 @@ public struct ClipboardHoverApertureView: View {
     public var customTitle: String? = nil
     public var onClosePinned: (() -> Void)? = nil
     @State private var showRawMarkdown: Bool = false
+    @State private var copiedActionId: String? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     private var isDark: Bool { colorScheme == .dark }
@@ -275,6 +392,69 @@ public struct ClipboardHoverApertureView: View {
     }
 
     @ViewBuilder
+    private func pinnedActionPill(
+        id: String,
+        icon: String,
+        label: String,
+        help: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isConfirmed = copiedActionId == id
+        let activeTint = isConfirmed ? tokens.successAccent : tint
+        Button {
+            action()
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: isConfirmed ? "checkmark" : icon)
+                    .font(.system(size: 8.5, weight: .bold))
+                Text(isConfirmed ? "notes.copied".localized : label)
+                    .font(tokens.displayFont(size: 8.5, weight: .semibold))
+                    .tracking(tokens.titleTracking)
+            }
+            .foregroundColor(activeTint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                Capsule()
+                    .fill(activeTint.opacity(isDark ? 0.18 : 0.12))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(activeTint.opacity(0.35), lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private func flashCopied(_ actionId: String) {
+        withAnimation(PurahMotionPolicy.confirm) {
+            copiedActionId = actionId
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+            if copiedActionId == actionId {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    copiedActionId = nil
+                }
+            }
+        }
+    }
+
+    private func copyStringToPasteboard(_ value: String, actionId: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        flashCopied(actionId)
+    }
+
+    private func copyFileURLToPasteboard(_ url: URL, actionId: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([url as NSURL])
+        flashCopied(actionId)
+    }
+    @ViewBuilder
     private var pinnedHeaderBadge: some View {
         if isPinned {
             HStack(spacing: 4) {
@@ -364,12 +544,39 @@ public struct ClipboardHoverApertureView: View {
             }
 
             if isPinned {
-                HStack {
+                HStack(spacing: 5) {
                     Spacer()
-                    Text("clipboard.preview.hint".localized)
-                        .font(.system(size: 9))
-                        .foregroundColor(palette.primaryAccent)
-                        .lineLimit(1)
+                    pinnedActionPill(
+                        id: "color-hex",
+                        icon: "number",
+                        label: "Hex",
+                        help: "clipboard.copyHex".localized,
+                        tint: palette.primaryAccent
+                    ) {
+                        copyStringToPasteboard(hex.uppercased(), actionId: "color-hex")
+                    }
+                    if let css = item?.cssColorSnippet {
+                        pinnedActionPill(
+                            id: "color-rgb",
+                            icon: "drop.halffull",
+                            label: "RGB",
+                            help: String(format: "help.copyAs".localized, css),
+                            tint: palette.primaryAccent
+                        ) {
+                            copyStringToPasteboard(css, actionId: "color-rgb")
+                        }
+                    }
+                    if let snippet = item?.swiftUIColorSnippet {
+                        pinnedActionPill(
+                            id: "color-swiftui",
+                            icon: "swift",
+                            label: "SwiftUI",
+                            help: String(format: "help.copyAs".localized, snippet),
+                            tint: palette.primaryAccent
+                        ) {
+                            copyStringToPasteboard(snippet, actionId: "color-swiftui")
+                        }
+                    }
                 }
             }
         }
@@ -412,17 +619,58 @@ public struct ClipboardHoverApertureView: View {
                     )
             }
 
-            HStack {
+            HStack(spacing: 5) {
                 let formatText = shelfFile != nil ? "\((shelfFile?.fileExtension.isEmpty == false ? shelfFile!.fileExtension.uppercased() : "IMAGE")) File" : "PNG Disk Cache"
                 Text(String(format: "clipboard.preview.sizeAndType".localized, max(bytes / 1024, 1), formatText))
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundColor(tokens.hudSecondaryInk)
-                Spacer()
-                Text(isPinned ? "Scroll or select text · Pin to keep open" : (shelfFile?.filePath ?? "Drag thumbnail to export"))
-                    .font(.system(size: 9))
-                    .foregroundColor(isPinned ? palette.primaryAccent : .secondary.opacity(0.8))
                     .lineLimit(1)
-                    .truncationMode(isPinned || shelfFile == nil ? .tail : .middle)
+                Spacer(minLength: 4)
+                if isPinned {
+                    let fileURL = shelfURL ?? URL(fileURLWithPath: path)
+                    if shelfFile != nil {
+                        pinnedActionPill(
+                            id: "img-open",
+                            icon: "arrow.up.forward.app",
+                            label: DailyPodsUXCopy.text("dropshelf.open", fallback: "Open"),
+                            help: DailyPodsUXCopy.text("dropshelf.openHelp", fallback: "Open file in default app"),
+                            tint: palette.primaryAccent
+                        ) {
+                            NSWorkspace.shared.open(fileURL)
+                        }
+                    }
+                    if FileManager.default.fileExists(atPath: fileURL.path) {
+                        pinnedActionPill(
+                            id: "img-reveal",
+                            icon: "folder",
+                            label: DailyPodsUXCopy.text("dropshelf.revealShort", fallback: "Finder"),
+                            help: "dropshelf.reveal".localized,
+                            tint: palette.primaryAccent
+                        ) {
+                            NSWorkspace.shared.selectFile(fileURL.path, inFileViewerRootedAtPath: "")
+                        }
+                    }
+                    pinnedActionPill(
+                        id: "img-copy",
+                        icon: "doc.on.doc",
+                        label: "notes.copy".localized,
+                        help: "contextMenu.clipboard.copyToClipboard".localized,
+                        tint: palette.primaryAccent
+                    ) {
+                        if let item, shelfFile == nil {
+                            SystemClipboardSyncService.shared.copyToPasteboard(item)
+                            flashCopied("img-copy")
+                        } else {
+                            copyFileURLToPasteboard(fileURL, actionId: "img-copy")
+                        }
+                    }
+                } else {
+                    Text(shelfFile?.filePath ?? "Drag thumbnail to export")
+                        .font(.system(size: 9))
+                        .foregroundColor(.secondary.opacity(0.8))
+                        .lineLimit(1)
+                        .truncationMode(shelfFile == nil ? .tail : .middle)
+                }
             }
         }
     }
@@ -550,16 +798,50 @@ public struct ClipboardHoverApertureView: View {
                 )
             }
 
-            HStack {
+            HStack(spacing: 5) {
                 Text(preview.lineCountLabel)
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundColor(tokens.hudSecondaryInk)
-                Spacer()
-                Text(isPinned ? "Scroll or select text · Pin to keep open" : (shelfFile?.filePath ?? "Click card to copy all"))
-                    .font(.system(size: 9))
-                    .foregroundColor(isPinned ? palette.primaryAccent : .secondary.opacity(0.8))
                     .lineLimit(1)
-                    .truncationMode(isPinned || shelfFile == nil ? .tail : .middle)
+                Spacer(minLength: 4)
+                if isPinned {
+                    if let url = shelfURL, shelfFile != nil {
+                        pinnedActionPill(
+                            id: "txt-open",
+                            icon: "arrow.up.forward.app",
+                            label: DailyPodsUXCopy.text("dropshelf.open", fallback: "Open"),
+                            help: DailyPodsUXCopy.text("dropshelf.openHelp", fallback: "Open file in default app"),
+                            tint: palette.primaryAccent
+                        ) {
+                            NSWorkspace.shared.open(url)
+                        }
+                        pinnedActionPill(
+                            id: "txt-reveal",
+                            icon: "folder",
+                            label: DailyPodsUXCopy.text("dropshelf.revealShort", fallback: "Finder"),
+                            help: "dropshelf.reveal".localized,
+                            tint: palette.primaryAccent
+                        ) {
+                            NSWorkspace.shared.selectFile(url.path, inFileViewerRootedAtPath: "")
+                        }
+                    }
+                    pinnedActionPill(
+                        id: "txt-copy",
+                        icon: "doc.on.doc",
+                        label: "notes.copy".localized,
+                        help: "contextMenu.clipboard.copyToClipboard".localized,
+                        tint: palette.primaryAccent
+                    ) {
+                        let full = (item.flatMap { SystemClipboardSyncService.shared.fullText(for: $0) }) ?? text
+                        copyStringToPasteboard(full, actionId: "txt-copy")
+                    }
+                } else {
+                    Text(shelfFile?.filePath ?? "Click card to copy all")
+                        .font(.system(size: 9))
+                        .foregroundColor(.secondary.opacity(0.8))
+                        .lineLimit(1)
+                        .truncationMode(shelfFile == nil ? .tail : .middle)
+                }
             }
         }
     }
@@ -595,16 +877,47 @@ public struct ClipboardHoverApertureView: View {
             FilePreviewThumbnailView(url: url)
                 .frame(maxWidth: 340, maxHeight: 200)
 
-            HStack {
+            HStack(spacing: 5) {
                 Text(file.sizeDescription)
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundColor(tokens.hudSecondaryInk)
-                Spacer()
-                Text(isPinned ? "Scroll or select text · Pin to keep open" : url.path)
-                    .font(.system(size: 9, design: isPinned ? .default : .monospaced))
-                    .foregroundColor(isPinned ? palette.primaryAccent : .secondary.opacity(0.75))
                     .lineLimit(1)
-                    .truncationMode(isPinned ? .tail : .middle)
+                Spacer(minLength: 4)
+                if isPinned {
+                    pinnedActionPill(
+                        id: "file-open",
+                        icon: "arrow.up.forward.app",
+                        label: DailyPodsUXCopy.text("dropshelf.open", fallback: "Open"),
+                        help: DailyPodsUXCopy.text("dropshelf.openHelp", fallback: "Open file in default app"),
+                        tint: shelfInk
+                    ) {
+                        NSWorkspace.shared.open(url)
+                    }
+                    pinnedActionPill(
+                        id: "file-reveal",
+                        icon: "folder",
+                        label: DailyPodsUXCopy.text("dropshelf.revealShort", fallback: "Finder"),
+                        help: "dropshelf.reveal".localized,
+                        tint: shelfInk
+                    ) {
+                        NSWorkspace.shared.selectFile(url.path, inFileViewerRootedAtPath: "")
+                    }
+                    pinnedActionPill(
+                        id: "file-copy",
+                        icon: "doc.on.doc",
+                        label: "notes.copy".localized,
+                        help: DailyPodsUXCopy.text("dropshelf.copyFileHelp", fallback: "Copy file to clipboard"),
+                        tint: shelfInk
+                    ) {
+                        copyFileURLToPasteboard(url, actionId: "file-copy")
+                    }
+                } else {
+                    Text(url.path)
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundColor(.secondary.opacity(0.75))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
         }
     }
@@ -926,9 +1239,49 @@ public final class ClipboardHoverPreviewController {
         presentApertureView(view, edge: edge, drawerWidth: drawerWidth, isInteractive: isPinned)
     }
 
+    /// Edge-inclusive screen hit-test: AppKit's `NSRect.contains` excludes `maxX` and `maxY`,
+    /// which caused cursors resting on the right or top screen bezel of a secondary display
+    /// to miss `screen.frame.contains(...)` and jump the preview to `NSScreen.main`.
+    public nonisolated static func screenFrameContainsCursor(_ screenFrame: NSRect, cursor: NSPoint) -> Bool {
+        screenFrame.insetBy(dx: -1.0, dy: -1.0).contains(cursor)
+    }
+
+    /// Computes a clamped sidecar frame adjacent to the active drawer on `visibleRect`.
+    public nonisolated static func computeSidecarFrame(
+        fittingSize: NSSize,
+        visibleRect: NSRect,
+        edge: MountEdge,
+        drawerWidth: CGFloat,
+        anchorY: CGFloat
+    ) -> NSRect {
+        let rawWidth = fittingSize.width.isFinite ? fittingSize.width : 360
+        let rawHeight = fittingSize.height.isFinite ? fittingSize.height : 200
+        let width = min(max(ceil(rawWidth), 280), 400)
+        let height = min(max(ceil(rawHeight), 100), 460)
+
+        let minXBound = visibleRect.minX + 4.0
+        let maxXBound = max(minXBound, visibleRect.maxX - width - 4.0)
+        let x: CGFloat = {
+            if edge == .left {
+                return min(max(visibleRect.minX + drawerWidth + 4.0, minXBound), maxXBound)
+            } else {
+                return min(max(visibleRect.maxX - drawerWidth - width - 4.0, minXBound), maxXBound)
+            }
+        }()
+
+        let minYBound = visibleRect.minY + 10.0
+        let maxYBound = max(minYBound, visibleRect.maxY - height - 10.0)
+        let rawY = anchorY - (height / 2.0)
+        let y = min(max(rawY, minYBound), maxYBound)
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+
     private func presentApertureView(_ view: ClipboardHoverApertureView, edge: MountEdge, drawerWidth: CGFloat, isInteractive: Bool = false) {
+        let mouseLoc = NSEvent.mouseLocation
         // Resolve destination screen before allocating or attaching hostingView
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = NSScreen.screens.first(where: { Self.screenFrameContainsCursor($0.frame, cursor: mouseLoc) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first else { return }
 
         let targetPanel = getOrCreatePanel()
         targetPanel.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
@@ -949,31 +1302,15 @@ public final class ClipboardHoverPreviewController {
         hostingView.layer?.cornerCurve = .continuous
         hostingView.layer?.masksToBounds = true
 
-        let fittingSize = hostingView.fittingSize
-        let rawWidth = fittingSize.width.isFinite ? fittingSize.width : 360
-        let rawHeight = fittingSize.height.isFinite ? fittingSize.height : 200
-        let width = min(max(ceil(rawWidth), 280), 400)
-        let height = min(max(ceil(rawHeight), 100), 460)
+        let frame = Self.computeSidecarFrame(
+            fittingSize: hostingView.fittingSize,
+            visibleRect: screen.visibleFrame,
+            edge: edge,
+            drawerWidth: drawerWidth,
+            anchorY: mouseLoc.y
+        )
 
-        // Calculate detached sidecar position right adjacent to the drawer
-        let visibleRect = screen.visibleFrame
-        let mouseLoc = NSEvent.mouseLocation
-
-        let x: CGFloat = {
-            if edge == .left {
-                // To the right of the drawer
-                return min(visibleRect.minX + drawerWidth + 4.0, visibleRect.maxX - width - 4.0)
-            } else {
-                // To the left of the drawer
-                return max(visibleRect.maxX - drawerWidth - width - 4.0, visibleRect.minX + 4.0)
-            }
-        }()
-
-        // Vertically centered on mouse cursor, clamped safely within visible screen boundaries
-        let rawY = mouseLoc.y - (height / 2.0)
-        let y = min(max(rawY, visibleRect.minY + 10.0), visibleRect.maxY - height - 10.0)
-
-        targetPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        targetPanel.setFrame(frame, display: true)
         targetPanel.invalidateShadow()
         // Cancel any residual animator state and present at full opacity synchronously
         // (matching TransientHUDController & PurahContextMenu) so inactive LSUIElement

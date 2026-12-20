@@ -44,6 +44,16 @@ public final class ClipboardPluginState: Sendable {
     /// opens them in a popover and the list below is the same list.
     public var searchText: String = ""
     public var selectedFilter: ClipboardCategoryFilter = .all
+    /// Keyboard-highlighted clip ID inside `filteredItems` (`nil` at rest so mouse hover
+    /// sweeps never trigger selection invalidations).
+    public var selectedItemId: String? = nil
+    /// Drives the header search popover so `⌘F` or clicking the active-filter pill
+    /// inside the drawer can open and focus the search bar directly.
+    public var isSearchPresented: Bool = false
+    public var searchFocusNonce: Int = 0
+    /// Bumped only by explicit keyboard navigation so `ScrollViewReader` scrolls
+    /// to the newly selected card without interfering with 120Hz trackpad scrolling.
+    public var keyboardScrollNonce: Int = 0
     public let storage: any PurahPluginStorage
     private let service: SystemClipboardSyncService
     @ObservationIgnored private weak var boundStore: PurahWorkspaceStore?
@@ -55,6 +65,27 @@ public final class ClipboardPluginState: Sendable {
     /// show that the drawer is not showing everything.
     public var isFiltering: Bool {
         selectedFilter != .all || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Compact human-readable summary of active category and/or search query.
+    public var activeFilterSummary: String {
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (selectedFilter != .all, !trimmedQuery.isEmpty) {
+        case (true, true):
+            return "\(selectedFilter.rawValue) · \"\(trimmedQuery)\""
+        case (true, false):
+            return selectedFilter.rawValue
+        case (false, true):
+            return "\"\(trimmedQuery)\""
+        case (false, false):
+            return ""
+        }
+    }
+
+    /// The currently selected item if it is present in `filteredItems`.
+    public var effectiveSelectedItem: ClipboardItem? {
+        guard let selectedItemId else { return nil }
+        return filteredItems.first(where: { $0.id == selectedItemId })
     }
 
     public var filteredItems: [ClipboardItem] {
@@ -124,6 +155,104 @@ public final class ClipboardPluginState: Sendable {
     public func clearFilters() {
         searchText = ""
         selectedFilter = .all
+    }
+
+    public func openSearch() {
+        searchFocusNonce &+= 1
+        isSearchPresented = true
+        syncSelectionForActiveFilter()
+    }
+
+    public func closeSearch() {
+        isSearchPresented = false
+    }
+
+    /// Ensures `selectedItemId` points at the top filtered match when a search/filter
+    /// is active and the previous selection is absent.
+    public func syncSelectionForActiveFilter() {
+        let list = filteredItems
+        guard !list.isEmpty else {
+            selectedItemId = nil
+            return
+        }
+        if let selectedItemId, list.contains(where: { $0.id == selectedItemId }) {
+            return
+        }
+        selectedItemId = list.first?.id
+    }
+
+    /// Moves keyboard selection by `delta` (`-1` up, `+1` down) within `filteredItems`.
+    @discardableResult
+    public func selectOffset(_ delta: Int) -> ClipboardItem? {
+        let list = filteredItems
+        guard !list.isEmpty else {
+            selectedItemId = nil
+            return nil
+        }
+        let targetIndex: Int
+        if let currentId = selectedItemId,
+           let currentIdx = list.firstIndex(where: { $0.id == currentId }) {
+            targetIndex = min(max(currentIdx + delta, 0), list.count - 1)
+        } else {
+            targetIndex = delta < 0 ? (list.count - 1) : 0
+        }
+        let chosen = list[targetIndex]
+        selectedItemId = chosen.id
+        keyboardScrollNonce &+= 1
+        return chosen
+    }
+
+    /// Copies the currently selected item in `filteredItems`, falling back to the top match.
+    @discardableResult
+    public func copySelectedOrFirst(writeToPasteboard: Bool = true) -> ClipboardItem? {
+        let list = filteredItems
+        guard let target = effectiveSelectedItem ?? list.first else { return nil }
+        selectedItemId = target.id
+        if writeToPasteboard {
+            copyItem(target)
+        }
+        return target
+    }
+
+    /// Quick-copies the 1-based visible item (`⌘1`…`⌘9`) from `filteredItems`.
+    @discardableResult
+    public func copyFilteredItem(at oneBasedIndex: Int, writeToPasteboard: Bool = true) -> ClipboardItem? {
+        let idx = oneBasedIndex - 1
+        let list = filteredItems
+        guard list.indices.contains(idx) else { return nil }
+        let target = list[idx]
+        selectedItemId = target.id
+        if writeToPasteboard {
+            copyItem(target)
+        }
+        return target
+    }
+
+    /// Toggles favorite/star on the selected (or top filtered) item.
+    @discardableResult
+    public func toggleFavoriteForSelected() -> ClipboardItem? {
+        guard let target = effectiveSelectedItem ?? filteredItems.first else { return nil }
+        toggleFavorite(id: target.id)
+        selectedItemId = target.id
+        return items.first(where: { $0.id == target.id })
+    }
+
+    /// Deletes the selected item and advances selection to the adjacent item in `filteredItems`.
+    @discardableResult
+    public func deleteSelectedItem() -> String? {
+        let list = filteredItems
+        guard let target = effectiveSelectedItem ?? (isFiltering ? list.first : nil) else {
+            return nil
+        }
+        let previousIndex = list.firstIndex(where: { $0.id == target.id }) ?? 0
+        deleteItem(id: target.id)
+        let remaining = filteredItems
+        if remaining.isEmpty {
+            selectedItemId = nil
+        } else {
+            selectedItemId = remaining[min(previousIndex, remaining.count - 1)].id
+        }
+        return target.id
     }
 
     public init(

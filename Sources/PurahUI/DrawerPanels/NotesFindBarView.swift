@@ -62,6 +62,59 @@ enum NoteSearch {
         }
         return result as String
     }
+
+    /// Extracts a compact single-line excerpt around the first match in `content`
+    /// for cross-note search results, stripping leading Markdown block markers.
+    static func contextSnippet(for query: String, in content: String, maxLength: Int = 60) -> String? {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty, !content.isEmpty, maxLength > 8 else { return nil }
+        let primaryNeedle: String = {
+            if content.localizedCaseInsensitiveContains(trimmedQuery) {
+                return trimmedQuery
+            }
+            return trimmedQuery
+                .split(whereSeparator: { $0.isWhitespace })
+                .map(String.init)
+                .first(where: { content.localizedCaseInsensitiveContains($0) }) ?? ""
+        }()
+        guard !primaryNeedle.isEmpty else { return nil }
+
+        for rawLine in content.components(separatedBy: .newlines) {
+            guard rawLine.localizedCaseInsensitiveContains(primaryNeedle) else { continue }
+            var cleaned = rawLine.trimmingCharacters(in: .whitespaces)
+            for prefix in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "- ", "* ", "+ ", "> "] {
+                if cleaned.hasPrefix(prefix) {
+                    cleaned.removeFirst(prefix.count)
+                    break
+                }
+            }
+            if cleaned.hasPrefix("#") {
+                cleaned = String(cleaned.drop(while: { $0 == "#" || $0 == " " || $0 == "\t" }))
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            if cleaned.count <= maxLength {
+                return cleaned
+            }
+            guard let matchRange = cleaned.range(of: primaryNeedle, options: .caseInsensitive) else {
+                return String(cleaned.prefix(maxLength - 1)) + "…"
+            }
+            let matchStartOffset = cleaned.distance(from: cleaned.startIndex, to: matchRange.lowerBound)
+            let halfWindow = max(4, (maxLength - primaryNeedle.count) / 2)
+            let startOffset = max(0, min(matchStartOffset - halfWindow, max(0, cleaned.count - maxLength)))
+            let sliceStart = cleaned.index(cleaned.startIndex, offsetBy: startOffset)
+            let sliceEnd = cleaned.index(sliceStart, offsetBy: min(maxLength, cleaned.distance(from: sliceStart, to: cleaned.endIndex)))
+            var excerpt = String(cleaned[sliceStart..<sliceEnd])
+            if sliceStart > cleaned.startIndex {
+                excerpt = "…" + excerpt
+            }
+            if sliceEnd < cleaned.endIndex {
+                excerpt = excerpt + "…"
+            }
+            return excerpt
+        }
+        return nil
+    }
 }
 
 struct NotesFindBarView: View {
@@ -80,6 +133,8 @@ struct NotesFindBarView: View {
     let onReplace: () -> Void
     let onReplaceAll: () -> Void
     let onClose: () -> Void
+    var onSubmitQuery: (() -> Void)? = nil
+    var onMoveResultSelection: ((Int) -> Void)? = nil
 
     @FocusState private var isQueryFocused: Bool
     @State private var wellTapNonce: Int = 0
@@ -119,6 +174,13 @@ struct NotesFindBarView: View {
                     .textFieldStyle(.plain)
                     .font(tokens.monoFont(size: 10, weight: .regular))
                     .focused($isQueryFocused)
+                    .onSubmit {
+                        if let onSubmitQuery {
+                            onSubmitQuery()
+                        } else if scope == .current {
+                            onNext()
+                        }
+                    }
 
                 if !countLabel.isEmpty {
                     Text(countLabel)
@@ -170,6 +232,11 @@ struct NotesFindBarView: View {
                     TextField("notes.replace.placeholder".localized, text: $replacement)
                         .textFieldStyle(.plain)
                         .font(tokens.bodyFont(size: 10, weight: .regular))
+                        .onSubmit {
+                            if matchCount > 0 {
+                                onReplace()
+                            }
+                        }
 
                     Button("notes.find.replace".localized) { onReplace() }
                         .buttonStyle(.plain)
@@ -214,6 +281,11 @@ struct NotesFindBarView: View {
                 isQueryFocused = true
             }
         }
+        .purahSearchFieldNavigation(
+            isEnabled: scope == .all && onMoveResultSelection != nil,
+            onMoveUp: { onMoveResultSelection?(-1) },
+            onMoveDown: { onMoveResultSelection?(1) }
+        )
         .onExitCommand { onClose() }
     }
 

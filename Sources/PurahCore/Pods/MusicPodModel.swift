@@ -242,3 +242,48 @@ public struct MusicTrackInfo: Codable, Sendable {
         }
     }
 }
+
+/// Pure seek & duration formatting math for Music lyrics and transport bars.
+public enum MusicLyricSeekMath {
+    /// Detects whether a lyrics string carries at least one LRC `[MM:SS` timestamp.
+    public static func hasTimestamps(in rawLyrics: String) -> Bool {
+        rawLyrics.range(of: #"\[\d{2}:\d{2}(?:\.\d{2,3})?\]"#, options: .regularExpression) != nil
+    }
+
+    /// Computes normalized 0...1 seek progress for tapping a synced lyric line,
+    /// allowing t == 0 lines and compensating for any manual lyrics offset.
+    public static func targetProgress(
+        lineTime: TimeInterval,
+        lyricsOffsetSeconds: Double,
+        durationSeconds: Double,
+        isSynced: Bool
+    ) -> Double? {
+        guard isSynced, durationSeconds > 0, lineTime >= 0 else { return nil }
+        let targetSeconds = max(lineTime - lyricsOffsetSeconds, 0.0)
+        return min(max(targetSeconds / durationSeconds, 0.0), 1.0)
+    }
+
+    /// Formats playback timestamps (`MM:SS`, or `H:MM:SS` for long podcasts/mixes),
+    /// with optional remaining-time formatting (`-MM:SS`).
+    public static func formatTime(
+        currentSeconds: Double,
+        totalDuration: Double,
+        showRemaining: Bool = false
+    ) -> String {
+        if showRemaining {
+            let remaining = max(Int(ceil(max(totalDuration - currentSeconds, 0.0))), 0)
+            return "-\(clockString(totalSeconds: remaining))"
+        }
+        return clockString(totalSeconds: max(Int(currentSeconds), 0))
+    }
+
+    private static func clockString(totalSeconds: Int) -> String {
+        let h = totalSeconds / 3600
+        let m = (totalSeconds % 3600) / 60
+        let s = totalSeconds % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
+    }
+}

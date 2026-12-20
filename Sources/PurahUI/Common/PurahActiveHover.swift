@@ -165,6 +165,7 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     func resetHoverState() {
+        slideGate.reset()
         if isPointerInside {
             isPointerInside = false
             onHover?(false)
@@ -172,7 +173,7 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard let win = window, isHorizontallySettledInWindow(win) else { return }
+        guard let win = window, !win.ignoresMouseEvents, isHorizontallySettledInWindow(win) else { return }
         let rect = clippedVisibleBounds
         let localPoint = convert(event.locationInWindow, from: nil)
         guard !rect.isEmpty, rect.contains(localPoint) else { return }
@@ -182,7 +183,7 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard let win = window, isHorizontallySettledInWindow(win) else {
+        guard let win = window, !win.ignoresMouseEvents, isHorizontallySettledInWindow(win) else {
             if isPointerInside {
                 isPointerInside = false
                 onHover?(false)
@@ -212,11 +213,14 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil, isPointerInside {
-            isPointerInside = false
-            let callback = onHover
-            DispatchQueue.main.async {
-                callback?(false)
+        if window == nil {
+            slideGate.reset()
+            if isPointerInside {
+                isPointerInside = false
+                let callback = onHover
+                DispatchQueue.main.async {
+                    callback?(false)
+                }
             }
         }
     }
@@ -224,6 +228,7 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     func dismantle() {
         let wasInside = isPointerInside
         let callback = onHover
+        slideGate.reset()
         isPointerInside = false
         onHover = nil
         if wasInside {

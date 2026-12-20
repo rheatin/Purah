@@ -450,6 +450,7 @@ struct Phase9NamespacedTriPartiteMemoryTests {
         state.selectedProvider = .localCLI
         state.selectedCLI = .claude
         state.cliBatchIdleDelay = 0.08
+        state.appleIntelligenceAvailabilityOverride = false
 
         #expect(state.resolvedSettingsSnapshot(for: .backgroundMemory, isAppleIntelligenceAvailable: false) == nil)
         #expect(state.shouldUseCLIBatchMemoryConsolidation == true)

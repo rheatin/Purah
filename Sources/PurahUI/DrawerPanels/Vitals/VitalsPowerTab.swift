@@ -805,6 +805,16 @@ extension HardwareVitalsDrawerView {
                 .padding(.vertical, 6)
             }
             .zIndex(10)
+
+            if showsPowerFlow(metrics) {
+                vitalsTile(tint: powerColor) {
+                    powerFlowBand(
+                        metrics: metrics,
+                        powerColor: powerColor
+                    )
+                    .frame(height: Self.powerFlowNaturalHeight(for: metrics))
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

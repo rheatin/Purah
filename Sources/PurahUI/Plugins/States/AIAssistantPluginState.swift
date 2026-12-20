@@ -202,6 +202,7 @@ public final class AIAssistantPluginState: Sendable {
     @ObservationIgnored private var activeCLIBatchConsolidationTask: Task<Void, Never>?
     @ObservationIgnored public var cliBatchIdleDelay: TimeInterval = 30.0
     @ObservationIgnored public var allowCLIBatchSubprocessInTests: Bool = false
+    @ObservationIgnored public var appleIntelligenceAvailabilityOverride: Bool? = nil
     public static let cliBatchMinTurnThreshold: Int = 3
 
     // MARK: - Background Subagents & Follow-up Queue
@@ -727,6 +728,7 @@ public final class AIAssistantPluginState: Sendable {
         isAppleIntelligenceAvailable: Bool? = nil
     ) -> AISettingsSnapshot? {
         let appleAvailable = isAppleIntelligenceAvailable
+            ?? appleIntelligenceAvailabilityOverride
             ?? aiService.checkAppleIntelligenceStatus().isAvailable
         return AIModelRouter.resolveSnapshot(
             for: slot,

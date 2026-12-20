@@ -186,53 +186,61 @@ open class PurahTerminalView: LocalProcessTerminalView {
         activeScrollLines = nil
     }
 
-    // MARK: - ⌘C / ⌘V / ⌘A / ⌘K / ⌘F / ⌘T / ⌘W / ⌘1–⌘5 Keyboard Shortcut Interception
+    // MARK: - ⌘C / ⌘V / ⌘A / ⌘K / ⌘F / ⌘G / ⌘T / ⌘W / ⌘1–⌘5 / ⌘+ / ⌘- / ⌘0 / Tab Cycling
     open override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if flags == .command {
-            guard let chars = event.charactersIgnoringModifiers?.lowercased() else {
-                return super.performKeyEquivalent(with: event)
-            }
-            switch chars {
-            case "c":
-                if selectionActive || (getSelection()?.isEmpty == false) {
-                    copy(self)
-                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-                    return true
-                }
-            case "v":
-                if let str = NSPasteboard.general.string(forType: .string), !str.isEmpty {
-                    paste(self)
-                    return true
-                }
-            case "a":
-                selectAll()
-                return true
-            case "k":
-                TerminalManager.shared.clearScreen()
-                return true
-            case "f":
-                TerminalManager.shared.openSearch()
-                return true
-            case "t":
-                _ = TerminalManager.shared.createNewTab()
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                return true
-            case "w":
-                TerminalManager.shared.closeActiveTab()
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-                return true
-            case "1", "2", "3", "4", "5":
-                if let digit = Int(chars) {
-                    TerminalManager.shared.selectTab(atIndex: digit - 1)
-                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                    return true
-                }
-            default:
-                break
-            }
+        let chars = event.charactersIgnoringModifiers ?? ""
+        let hasSelection = selectionActive || (getSelection()?.isEmpty == false)
+        let hasPasteboardText = (NSPasteboard.general.string(forType: .string)?.isEmpty == false)
+        guard let action = TerminalShortcutAction.resolve(
+            characters: chars,
+            modifiers: flags,
+            hasSelection: hasSelection,
+            hasPasteboardText: hasPasteboardText,
+            isSearchPresented: TerminalManager.shared.isSearchPresented
+        ) else {
+            return super.performKeyEquivalent(with: event)
         }
-        return super.performKeyEquivalent(with: event)
+
+        switch action {
+        case .copy:
+            copy(self)
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        case .paste:
+            paste(self)
+        case .selectAll:
+            selectAll()
+        case .clearScreen:
+            TerminalManager.shared.clearScreen()
+        case .openSearch:
+            TerminalManager.shared.openSearch()
+        case .nextSearchMatch:
+            TerminalManager.shared.nextSearchMatch()
+        case .previousSearchMatch:
+            TerminalManager.shared.previousSearchMatch()
+        case .newTab:
+            _ = TerminalManager.shared.createNewTab()
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        case .closeTab:
+            TerminalManager.shared.closeActiveTab()
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        case .selectTab(let index):
+            TerminalManager.shared.selectTab(atIndex: index)
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        case .nextTab:
+            TerminalManager.shared.selectNextTab()
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        case .previousTab:
+            TerminalManager.shared.selectPreviousTab()
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        case .increaseFontSize:
+            TerminalManager.shared.adjustActiveFontSize(by: 0.5)
+        case .decreaseFontSize:
+            TerminalManager.shared.adjustActiveFontSize(by: -0.5)
+        case .resetFontSize:
+            TerminalManager.shared.resetActiveFontSize()
+        }
+        return true
     }
 
     // MARK: - Themed Context Menu
@@ -269,6 +277,35 @@ open class PurahTerminalView: LocalProcessTerminalView {
             entries.append(sendTo)
         }
         entries.append(.separator("terminal-edit-sep"))
+        entries.append(.item(PurahDropdownItem(
+            id: "terminal-find",
+            title: "terminal.search.help".localized,
+            systemImage: "magnifyingglass",
+            showsCheckmark: false,
+            action: { TerminalManager.shared.openSearch() }
+        )))
+        if let cwd = TerminalManager.shared.activeTabCurrentDirectory, !cwd.isEmpty {
+            entries.append(.item(PurahDropdownItem(
+                id: "terminal-copy-cwd",
+                title: UtilityPodCopy.text("terminal.context.copyPath", "Copy Working Directory"),
+                systemImage: "folder",
+                showsCheckmark: false,
+                action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(cwd, forType: .string)
+                    TerminalManager.shared.workspaceStore?.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                }
+            )))
+            entries.append(.item(PurahDropdownItem(
+                id: "terminal-reveal-cwd",
+                title: UtilityPodCopy.text("terminal.context.revealFinder", "Open Folder in Finder"),
+                systemImage: "arrow.up.forward.app",
+                showsCheckmark: false,
+                action: {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: cwd))
+                }
+            )))
+        }
         entries.append(.item(PurahDropdownItem(
             id: "terminal-select-all",
             title: "contextMenu.terminal.selectAll".localized,
@@ -313,6 +350,78 @@ open class PurahTerminalView: LocalProcessTerminalView {
 
     @objc private func clearBufferAction() {
         TerminalManager.shared.clearScreen()
+    }
+}
+
+// MARK: - Terminal Keyboard Shortcut Resolution
+public enum TerminalShortcutAction: Equatable, Sendable {
+    case copy
+    case paste
+    case selectAll
+    case clearScreen
+    case openSearch
+    case nextSearchMatch
+    case previousSearchMatch
+    case newTab
+    case closeTab
+    case selectTab(Int)
+    case nextTab
+    case previousTab
+    case increaseFontSize
+    case decreaseFontSize
+    case resetFontSize
+
+    public static func resolve(
+        characters: String,
+        modifiers: NSEvent.ModifierFlags,
+        hasSelection: Bool = false,
+        hasPasteboardText: Bool = false,
+        isSearchPresented: Bool = false
+    ) -> TerminalShortcutAction? {
+        let lower = characters.lowercased()
+        let flags = modifiers.intersection([.command, .control, .option, .shift])
+
+        if flags == .command {
+            switch lower {
+            case "c": return hasSelection ? .copy : nil
+            case "v": return hasPasteboardText ? .paste : nil
+            case "a": return .selectAll
+            case "k": return .clearScreen
+            case "f": return .openSearch
+            case "g": return isSearchPresented ? .nextSearchMatch : nil
+            case "t": return .newTab
+            case "w": return .closeTab
+            case "+", "=": return .increaseFontSize
+            case "-": return .decreaseFontSize
+            case "0": return .resetFontSize
+            case "1", "2", "3", "4", "5":
+                if let digit = Int(lower) {
+                    return .selectTab(digit - 1)
+                }
+            default:
+                break
+            }
+        }
+
+        if flags == [.command, .shift] {
+            switch lower {
+            case "]": return .nextTab
+            case "[": return .previousTab
+            case "g": return isSearchPresented ? .previousSearchMatch : nil
+            case "+", "=": return .increaseFontSize
+            default:
+                break
+            }
+        }
+
+        if flags == .control && characters == "\t" {
+            return .nextTab
+        }
+        if flags == [.control, .shift] && (characters == "\t" || characters == "\u{19}") {
+            return .previousTab
+        }
+
+        return nil
     }
 }
 
@@ -467,6 +576,11 @@ public final class TerminalManager: ObservableObject {
             return active.terminalView
         }
         return tabs.first?.terminalView
+    }
+
+    public var activeTabCurrentDirectory: String? {
+        tabs.first(where: { $0.id == activeTabId })?.currentDirectory
+            ?? tabs.first?.currentDirectory
     }
 
     private weak var currentDelegate: LocalProcessTerminalViewDelegate?
@@ -627,6 +741,9 @@ public final class TerminalManager: ObservableObject {
         if focus {
             focusTerminal()
         }
+        if isSearchPresented && !searchQuery.isEmpty {
+            updateSearchQuery(searchQuery)
+        }
         flushPendingHandoffCommands()
     }
 
@@ -638,6 +755,56 @@ public final class TerminalManager: ObservableObject {
     public func selectTab(atIndex index: Int, focus: Bool = true) {
         guard tabs.indices.contains(index) else { return }
         selectTab(id: tabs[index].id, focus: focus)
+    }
+
+    public func selectNextTab(focus: Bool = true) {
+        guard tabs.count > 1,
+              let idx = tabs.firstIndex(where: { $0.id == activeTabId }) else { return }
+        let nextIdx = (idx + 1) % tabs.count
+        selectTab(id: tabs[nextIdx].id, focus: focus)
+    }
+
+    public func selectPreviousTab(focus: Bool = true) {
+        guard tabs.count > 1,
+              let idx = tabs.firstIndex(where: { $0.id == activeTabId }) else { return }
+        let prevIdx = (idx - 1 + tabs.count) % tabs.count
+        selectTab(id: tabs[prevIdx].id, focus: focus)
+    }
+
+    public func adjustActiveFontSize(by delta: Double) {
+        let newSize: Double
+        if let plugin = PluginRegistry.shared.plugin(for: "terminal") as? TerminalPlugin {
+            newSize = plugin.state.adjustFontSize(by: delta)
+        } else {
+            let base = lastAppliedFontSize > 0 ? Double(lastAppliedFontSize) : TerminalPluginState.defaultFontSize
+            let stepped = ((base + delta) * 2.0).rounded() / 2.0
+            newSize = min(max(stepped, TerminalPluginState.fontSizeRange.lowerBound), TerminalPluginState.fontSizeRange.upperBound)
+        }
+        applyFontSizeLive(CGFloat(newSize))
+    }
+
+    public func resetActiveFontSize() {
+        let newSize: Double
+        if let plugin = PluginRegistry.shared.plugin(for: "terminal") as? TerminalPlugin {
+            newSize = plugin.state.resetFontSize()
+        } else {
+            newSize = TerminalPluginState.defaultFontSize
+        }
+        applyFontSizeLive(CGFloat(newSize))
+    }
+
+    private func applyFontSizeLive(_ fontSize: CGFloat) {
+        let family = lastAppliedFontFamily.isEmpty ? "Auto (Nerd Font)" : lastAppliedFontFamily
+        for tab in tabs {
+            applyAppearanceSettings(
+                to: tab.terminalView,
+                fontFamily: family,
+                fontSize: fontSize,
+                palette: lastAppliedPalette
+            )
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        workspaceStore?.onToast?(String(format: "%.1f pt", Double(fontSize)), "textformat.size")
     }
 
     // MARK: - OSC 7 Live Directory & Window Title Updates
@@ -820,6 +987,9 @@ public final class TerminalManager: ObservableObject {
 
         let command = "cd \(Self.shellEscapedPath(targetPath))\n"
         terminalView?.send(txt: command)
+        let folderName = URL(fileURLWithPath: targetPath).lastPathComponent
+        let label = folderName.isEmpty ? targetPath : folderName
+        workspaceStore?.onToast?("cd → \(label)", "folder")
         return targetPath
     }
 

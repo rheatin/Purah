@@ -148,6 +148,40 @@ public struct ClipboardItem: Identifiable, Codable, Sendable, Equatable, PurahSt
         }
     }
 
+    /// Generates CSS `rgb(...)` / `rgba(...)` color literal for web and design workflows.
+    public var cssColorSnippet: String? {
+        switch type {
+        case .color(_, let r, let g, let b, let a):
+            let rInt = min(max(Int((r * 255.0).rounded()), 0), 255)
+            let gInt = min(max(Int((g * 255.0).rounded()), 0), 255)
+            let bInt = min(max(Int((b * 255.0).rounded()), 0), 255)
+            if a < 0.999 {
+                return String(format: "rgba(%d, %d, %d, %.2f)", rInt, gInt, bInt, a)
+            } else {
+                return "rgb(\(rInt), \(gInt), \(bInt))"
+            }
+        default:
+            return nil
+        }
+    }
+
+    /// Allocation-light compact relative age token (`"now"`, `"3m"`, `"2h"`, `"4d"`, `"2w"`),
+    /// avoiding `RelativeDateTimeFormatter` churn during 120Hz scroll sweeps.
+    public func relativeAgeLabel(relativeTo now: Date = Date()) -> String {
+        let elapsed = max(0, Int(now.timeIntervalSince(timestamp)))
+        if elapsed < 60 {
+            return "now"
+        } else if elapsed < 3_600 {
+            return "\(elapsed / 60)m"
+        } else if elapsed < 86_400 {
+            return "\(elapsed / 3_600)h"
+        } else if elapsed < 604_800 {
+            return "\(elapsed / 86_400)d"
+        } else {
+            return "\(elapsed / 604_800)w"
+        }
+    }
+
     public var plainTextToCopy: String {
         switch type {
         case .text(let str):

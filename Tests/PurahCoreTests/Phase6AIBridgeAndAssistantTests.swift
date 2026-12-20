@@ -601,7 +601,13 @@ struct Phase6AIBridgeAndAssistantTests {
 
         // Verify purah.askAI succeeds when manifest.usesAI == true
         _ = jsPlugin.sandbox.callString("triggerAskAI", extraArgs: ["Should I drink water?"])
-        try await Task.sleep(for: .milliseconds(40))
+        for _ in 0..<200 {
+            if receivedRequest.get() != nil,
+               jsPlugin.sandbox.storage.string(forKey: "lastAnswer")?.contains("Drink 250 ml now.") == true {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(receivedRequest.get()?.prompt == "Should I drink water?")
         #expect(receivedRequest.get()?.system == "Be concise")
         #expect(receivedRequest.get()?.privacyMode == .localOnly)
@@ -637,7 +643,12 @@ struct Phase6AIBridgeAndAssistantTests {
         }
 
         _ = deniedPlugin.sandbox.callString("triggerAskAI", extraArgs: ["Sneaky request"])
-        try await Task.sleep(for: .milliseconds(25))
+        for _ in 0..<200 {
+            if deniedPlugin.sandbox.storage.string(forKey: "lastError") != nil {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(calledWhenDenied.get() == false)
         #expect(deniedPlugin.sandbox.storage.string(forKey: "lastError")?.contains("did not declare AI use") == true)
     }
@@ -746,7 +757,9 @@ struct Phase6AIBridgeAndAssistantTests {
         #expect(snapshotBlock.contains("Session #3 active"))
 
         aiState.sendPrompt("Pause my timer", role: AIRolePreset.from(action: .ask))
-        try await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<200 where capturedRequest.get() == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
 
         let req = try #require(capturedRequest.get())
         #expect(req.messages.last?.content.contains("12 min remaining in Focus") == true)

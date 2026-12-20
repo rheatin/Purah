@@ -37,6 +37,42 @@ public struct ScriptRunwayPlugin: PurahPodPlugin {
         .badge(String(format: "runway.actionCount".localized, state.actions.count))
     }
 
+    public func headerTrailingItems(context: PurahPluginContext) -> [PurahHeaderTrailingItem] {
+        let hasActiveFilter = !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return [
+            PurahHeaderTrailingItem.button(
+                id: "toggleFilter",
+                systemIcon: "magnifyingglass",
+                help: UtilityPodCopy.text("runway.search.placeholder", "Filter scripts…"),
+                isActive: state.isFilterExpanded || hasActiveFilter
+            ),
+            PurahHeaderTrailingItem.button(
+                id: "addScript",
+                systemIcon: "plus",
+                help: "runway.addAction".localized,
+                isActive: false
+            )
+        ]
+    }
+
+    public func onHeaderAction(actionId: String, context: PurahPluginContext) {
+        switch actionId {
+        case "toggleFilter":
+            withAnimation(PurahMotionPolicy.surface) {
+                state.isFilterExpanded.toggle()
+                if state.isFilterExpanded {
+                    state.filterFocusTrigger &+= 1
+                }
+            }
+            context.performHaptic(.alignment)
+        case "addScript":
+            context.store.openPluginSettings(id: "scripts")
+            context.performHaptic(.alignment)
+        default:
+            break
+        }
+    }
+
     public func makeSettingsView(store: PurahWorkspaceStore) -> AnyView? {
         AnyView(ScriptsPluginSettingsView(state: state, store: store))
     }

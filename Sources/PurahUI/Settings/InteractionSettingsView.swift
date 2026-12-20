@@ -272,7 +272,7 @@ public struct InteractionSettingsView: View {
                             .frame(width: 210)
                         }
 
-                        HStack {
+                        HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("interaction.trigger.sensitivity.title".localized)
                                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
@@ -282,6 +282,32 @@ public struct InteractionSettingsView: View {
                                     .foregroundColor(tokens.hudSecondaryInk)
                             }
                             Spacer()
+                            if store.edgeTriggerSensitivity == .custom {
+                                Button {
+                                    withAnimation(PurahMotionPolicy.surface) {
+                                        store.applySensitivityPreset(.balanced)
+                                        store.onboardingGateTargetValue = (store.edgeTriggerMode == .hoverDwell ? Int(store.activeInitialDwellSeconds * 1000) : Int(store.activePushResistanceBarrier))
+                                        store.onboardingGateState = .idle
+                                        store.onboardingGateProgress = 0.0
+                                        store.onboardingGateCurrentValue = 0
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "arrow.counterclockwise")
+                                            .font(.system(size: 9, weight: .semibold))
+                                        Text(SettingsUXCopy.text("interaction.trigger.resetBalanced", "Reset"))
+                                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    }
+                                    .foregroundColor(palette.primaryAccent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(palette.primaryAccent.opacity(0.12))
+                                    .cornerRadius(6)
+                                }
+                                .buttonStyle(.tactile)
+                                .help(SettingsUXCopy.text("interaction.trigger.resetBalancedHelp", "Restore Balanced sensitivity preset"))
+                                .accessibilityLabel(SettingsUXCopy.text("interaction.trigger.resetBalancedHelp", "Restore Balanced sensitivity preset"))
+                            }
                             PurahThemedMenuPicker(
                                 options: EdgeTriggerSensitivity.allCases,
                                 selection: Binding(
@@ -296,7 +322,7 @@ public struct InteractionSettingsView: View {
                                 ),
                                 titleForOption: { $0.localizedDisplayName }
                             )
-                            .frame(width: 280)
+                            .frame(width: 240)
                         }
 
                         // Live Anti-Touch Gate Telemetry Meter
@@ -472,6 +498,18 @@ public struct InteractionSettingsView: View {
                             .opacity(0.45)
 
                         VStack(spacing: 0) {
+                            if alertingPods.isEmpty {
+                                Text(
+                                    SettingsUXCopy.text(
+                                        "interaction.alerts.pods.empty",
+                                        "No enabled pods currently support notifications. Enable a pod from the Layout tab to customize its alerts here."
+                                    )
+                                )
+                                .font(.caption2)
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 6)
+                            }
                             ForEach(alertingPods) { entry in
                                 let isExpanded = expandedAlertPodId == entry.pod.id
                                 let isFlashing = flashingAlertPodId == entry.pod.id
@@ -573,6 +611,31 @@ public struct InteractionSettingsView: View {
                                                     podChannelToggle(.sound, podId: entry.pod.id)
                                                 }
                                             }
+
+                                            let hasOverrides = store.podAlertStyles[entry.pod.id] != nil
+                                                || store.podAlertSounds[entry.pod.id] != nil
+                                                || store.allowedChannels(forPodId: entry.pod.id) != Set(AlertChannel.allCases)
+                                            if hasOverrides {
+                                                HStack {
+                                                    Spacer()
+                                                    Button {
+                                                        store.setAlertStyle(nil, forPodId: entry.pod.id)
+                                                        store.setAlertSound(nil, forPodId: entry.pod.id)
+                                                        for channel in AlertChannel.allCases {
+                                                            store.setAlertChannel(channel, isEnabled: true, forPodId: entry.pod.id)
+                                                        }
+                                                    } label: {
+                                                        HStack(spacing: 4) {
+                                                            Image(systemName: "arrow.counterclockwise")
+                                                                .font(.system(size: 8.5, weight: .semibold))
+                                                            Text(SettingsUXCopy.text("interaction.alerts.pods.resetOverrides", "Reset pod overrides"))
+                                                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                                        }
+                                                        .foregroundColor(palette.primaryAccent)
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                            }
                                         }
                                         .padding(.top, 2)
                                         .padding(.bottom, 6)
@@ -627,6 +690,7 @@ public struct InteractionSettingsView: View {
                                         .foregroundColor(tokens.hudSecondaryInk)
                                 }
                             }
+                            .accessibilityLabel("sensory.haptics.title".localized)
 
                             if store.isTrackpadHapticsEnabled {
                                 VStack(alignment: .leading, spacing: 6) {
@@ -742,6 +806,7 @@ public struct InteractionSettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .accessibilityLabel("interaction.quiet.toggle".localized)
 
                 if store.quietHours.isEnabled {
                     VStack(alignment: .leading, spacing: 10) {
@@ -795,7 +860,7 @@ public struct InteractionSettingsView: View {
                                 } label: {
                                     Text(day.localizedShortName)
                                         .font(.system(size: 10, weight: isOn ? .bold : .medium, design: .rounded))
-                                        .foregroundColor(isOn ? palette.primaryAccent : .secondary)
+                                        .foregroundColor(isOn ? palette.primaryAccent : tokens.hudSecondaryInk)
                                         .frame(width: 30, height: 22)
                                         .background(
                                             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -807,6 +872,7 @@ public struct InteractionSettingsView: View {
                                         )
                                 }
                                 .buttonStyle(.plain)
+                                .help(day.localizedShortName)
                                 .accessibilityLabel(day.localizedShortName)
                                 .accessibilityAddTraits(isOn ? [.isSelected] : [])
                             }
@@ -846,7 +912,7 @@ public struct InteractionSettingsView: View {
                 .font(.system(size: 9.5))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundColor(isWarning ? .orange : .secondary)
+        .foregroundColor(isWarning ? tokens.warningAccent : tokens.hudSecondaryInk)
     }
 
     /// Half-hour steps, which is the resolution people actually pick with.

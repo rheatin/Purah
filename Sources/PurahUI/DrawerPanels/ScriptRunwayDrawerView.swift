@@ -4,7 +4,7 @@ import AppKit
 import PurahCore
 
 public struct ScriptRunwayDrawerView: View {
-    public let state: ScriptsPluginState
+    @Bindable public var state: ScriptsPluginState
     public let store: PurahWorkspaceStore
     @State private var isOutputDismissed: Bool = false
     @State private var isOutputExpanded: Bool = false
@@ -15,6 +15,7 @@ public struct ScriptRunwayDrawerView: View {
     @State private var isDiagnosing: Bool = false
     @State private var hoveredActionId: String? = nil
     @State private var armedActionId: String? = nil
+    @FocusState private var isFilterFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     private var runway: ScriptRunwayService {
@@ -58,157 +59,209 @@ public struct ScriptRunwayDrawerView: View {
 
     public var body: some View {
         let scriptColor = palette.podInkColor(for: "scripts", colorScheme: colorScheme)
+        let displayedActions = state.filteredActions()
+        let isSearching = !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         VStack(alignment: .leading, spacing: PurahItemRhythm.sectionGap) {
-            PurahScrollableBody {
-                VStack(spacing: PurahItemRhythm.rowGap) {
-                    ForEach(state.actions) { action in
-                        let isThisRunning = isRunning(action)
-                        let isHovered = hoveredActionId == action.id
-                        let latestRecord = runway.latestRunRecord(for: action.id)
-                        let historyCount = runway.runHistory(for: action.id).count
+            if state.isFilterExpanded {
+                searchFilterBar(accentColor: scriptColor)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 5)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
-                        HStack(spacing: 8) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                    .fill(scriptColor.opacity(0.12))
-                                    .frame(width: 26, height: 26)
-                                Image(systemName: action.systemIcon)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(scriptColor)
-                            }
+            if displayedActions.isEmpty {
+                emptyActionsView(isSearching: isSearching, scriptColor: scriptColor)
+            } else {
+                ScrollViewReader { scrollProxy in
+                    PurahScrollableBody {
+                        VStack(spacing: PurahItemRhythm.rowGap) {
+                            ForEach(displayedActions) { action in
+                                let isThisRunning = isRunning(action)
+                                let isHovered = hoveredActionId == action.id
+                                let isHighlighted = state.highlightedActionId == action.id
+                                let latestRecord = runway.latestRunRecord(for: action.id)
+                                let historyCount = runway.runHistory(for: action.id).count
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 4) {
-                                    Text(action.name)
-                                        .font(tokens.bodyFont(size: 11, weight: .semibold))
-                                        .foregroundColor(tokens.hudPrimaryInk)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-
-                                    if let latestRecord, !isThisRunning {
-                                        Circle()
-                                            .fill(latestRecord.succeeded ? tokens.successAccent : tokens.dangerAccent)
-                                            .frame(width: 4.5, height: 4.5)
+                                HStack(spacing: 8) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                            .fill(scriptColor.opacity(isHighlighted ? 0.22 : 0.12))
+                                            .frame(width: 26, height: 26)
+                                        Image(systemName: action.systemIcon)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(scriptColor)
                                     }
-                                }
 
-                                HStack(spacing: 4) {
-                                    Text(action.description.isEmpty ? action.command : action.description)
-                                        .font(.system(size: 9, design: .monospaced))
-                                        .foregroundColor(tokens.hudSecondaryInk)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 4) {
+                                            Text(action.name)
+                                                .font(tokens.bodyFont(size: 11, weight: .semibold))
+                                                .foregroundColor(tokens.hudPrimaryInk)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
 
-                                    if let cwd = action.workingDirectory, !cwd.isEmpty {
-                                        Text("· \(URL(fileURLWithPath: cwd).lastPathComponent)")
-                                            .font(.system(size: 8, design: .monospaced))
-                                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
-                                            .lineLimit(1)
-                                    }
-                                }
-                            }
+                                            if isHighlighted {
+                                                Text(UtilityPodCopy.text("runway.handoffBadge", "NEW"))
+                                                    .font(.system(size: 6.5, weight: .bold, design: .monospaced))
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 0.5)
+                                                    .background(scriptColor.opacity(0.20))
+                                                    .foregroundColor(scriptColor)
+                                                    .cornerRadius(3)
+                                                    .fixedSize()
+                                            }
 
-                            Spacer(minLength: 4)
+                                            if let latestRecord, !isThisRunning {
+                                                Circle()
+                                                    .fill(latestRecord.succeeded ? tokens.successAccent : tokens.dangerAccent)
+                                                    .frame(width: 4.5, height: 4.5)
+                                            }
+                                        }
 
-                            if historyCount > 0 && !isThisRunning {
-                                Button {
-                                    inspectedActionId = action.id
-                                    selectedRunRecordId = runway.latestRunRecord(for: action.id)?.id
-                                    isOutputDismissed = false
-                                    showsDiagnosis = false
-                                    withAnimation(PurahMotionPolicy.microLight) {
-                                        isOutputExpanded = true
-                                    }
-                                } label: {
-                                    HStack(spacing: 2) {
-                                        Image(systemName: "clock.arrow.circlepath")
-                                            .font(.system(size: 7.5, weight: .semibold))
-                                        if historyCount > 1 {
-                                            Text("\(historyCount)")
-                                                .font(.system(size: 7, weight: .bold, design: .monospaced))
+                                        HStack(spacing: 4) {
+                                            Text(action.description.isEmpty ? action.command : action.description)
+                                                .font(.system(size: 9, design: .monospaced))
+                                                .foregroundColor(tokens.hudSecondaryInk)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
+
+                                            if let cwd = action.workingDirectory, !cwd.isEmpty {
+                                                Text("· \(URL(fileURLWithPath: cwd).lastPathComponent)")
+                                                    .font(.system(size: 8, design: .monospaced))
+                                                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                                                    .lineLimit(1)
+                                            }
                                         }
                                     }
-                                    .foregroundColor(tokens.hudSecondaryInk)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
-                                    .background(tokens.hudPrimaryInk.opacity(0.06))
-                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+
+                                    Spacer(minLength: 4)
+
+                                    if historyCount > 0 && !isThisRunning {
+                                        Button {
+                                            inspectedActionId = action.id
+                                            selectedRunRecordId = runway.latestRunRecord(for: action.id)?.id
+                                            isOutputDismissed = false
+                                            showsDiagnosis = false
+                                            withAnimation(PurahMotionPolicy.microLight) {
+                                                isOutputExpanded = true
+                                            }
+                                        } label: {
+                                            HStack(spacing: 2) {
+                                                Image(systemName: "clock.arrow.circlepath")
+                                                    .font(.system(size: 7.5, weight: .semibold))
+                                                if historyCount > 1 {
+                                                    Text("\(historyCount)")
+                                                        .font(.system(size: 7, weight: .bold, design: .monospaced))
+                                                }
+                                            }
+                                            .foregroundColor(tokens.hudSecondaryInk)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 2)
+                                            .background(tokens.hudPrimaryInk.opacity(0.06))
+                                            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("runway.history.inspect".localized)
+                                        .accessibilityLabel("runway.history.inspect".localized)
+                                    }
+
+                                    badgeForType(action.commandType, color: scriptColor)
+
+                                    // A whole row that runs on one click must not
+                                    // fire `sudo …` because the pointer was passing
+                                    // by. Destructive commands take a second click.
+                                    if armedActionId == action.id {
+                                        Text("runway.confirmRun".localized)
+                                            .font(tokens.bodyFont(size: 8, weight: .bold))
+                                            .foregroundColor(tokens.dangerAccent)
+                                            .lineLimit(1)
+                                            .fixedSize()
+                                            .layoutPriority(2)
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .help("runway.history.inspect".localized)
-                                .accessibilityLabel("runway.history.inspect".localized)
-                            }
-
-                            badgeForType(action.commandType, color: scriptColor)
-
-                            // A whole row that runs on one click must not
-                            // fire `sudo …` because the pointer was passing
-                            // by. Destructive commands take a second click.
-                            if armedActionId == action.id {
-                                Text("runway.confirmRun".localized)
-                                    .font(tokens.bodyFont(size: 8, weight: .bold))
-                                    .foregroundColor(tokens.dangerAccent)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .layoutPriority(2)
-                            }
-                        }
-                        .padding(.horizontal, PurahItemRhythm.rowHorizontalInset)
-                        .padding(.vertical, PurahItemRhythm.rowVerticalInset)
-                        .background {
-                            // No percentage can be known for a shell script,
-                            // so this sweeps instead of filling: the row is
-                            // visibly busy, and nothing claims to know how
-                            // far along it is. The result colour arrives
-                            // when the run actually ends.
-                            if isThisRunning {
-                                ScriptRunwaySweep(color: scriptColor, reduceMotion: reduceMotion)
-                                    .clipShape(RoundedRectangle(cornerRadius: PurahItemRhythm.rowCornerRadius, style: .continuous))
-                            }
-                        }
-                        .overlay(alignment: .leading) {
-                            Capsule()
-                                .fill(scriptColor.opacity(isThisRunning ? 0.9 : 0))
-                                .frame(width: 2, height: 18)
-                                .padding(.leading, 2)
-                        }
-                        // Same frame as a Shelf row: present at rest, lit on
-                        // hover, tinted while running. No scale, no offset —
-                        // the row used to lift 1pt and shadow itself, which
-                        // read as a different component from the Shelf.
-                        .purahItemCard(accent: scriptColor, isHovered: isHovered, isActive: isThisRunning)
-                        .contentShape(RoundedRectangle(cornerRadius: PurahItemRhythm.rowCornerRadius, style: .continuous))
-                        // The run button is gone: the row is the control. One
-                        // click starts, the same click while it runs stops.
-                        .onTapGesture {
-                            runOrStop(action)
-                        }
-                        // The row is the run button and shows it with colour
-                        // only, so VoiceOver read nothing and could not run it.
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text(action.name))
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { runOrStop(action) }
-                        .help(isThisRunning ? "help.stopScript".localized : "runway.run".localized)
-                        .purahContextMenu(store: store) {
-                            rowContextEntries(for: action, isThisRunning: isThisRunning)
-                        }
-                        .onHover { hovering in
-                            if hovering {
-                                hoveredActionId = action.id
-                            } else if hoveredActionId == action.id {
-                                hoveredActionId = nil
-                                // A half-armed destructive row must not stay
-                                // armed once the pointer has left it.
-                                if armedActionId == action.id { armedActionId = nil }
+                                .padding(.horizontal, PurahItemRhythm.rowHorizontalInset)
+                                .padding(.vertical, PurahItemRhythm.rowVerticalInset)
+                                .background {
+                                    // No percentage can be known for a shell script,
+                                    // so this sweeps instead of filling: the row is
+                                    // visibly busy, and nothing claims to know how
+                                    // far along it is. The result colour arrives
+                                    // when the run actually ends.
+                                    if isThisRunning {
+                                        ScriptRunwaySweep(color: scriptColor, reduceMotion: reduceMotion)
+                                            .clipShape(RoundedRectangle(cornerRadius: PurahItemRhythm.rowCornerRadius, style: .continuous))
+                                    }
+                                }
+                                .overlay(alignment: .leading) {
+                                    Capsule()
+                                        .fill(scriptColor.opacity((isThisRunning || isHighlighted) ? 0.9 : 0))
+                                        .frame(width: 2, height: 18)
+                                        .padding(.leading, 2)
+                                }
+                                // Same frame as a Shelf row: present at rest, lit on
+                                // hover, tinted while running. No scale, no offset —
+                                // the row used to lift 1pt and shadow itself, which
+                                // read as a different component from the Shelf.
+                                .purahItemCard(accent: scriptColor, isHovered: isHovered, isActive: isThisRunning || isHighlighted)
+                                .contentShape(RoundedRectangle(cornerRadius: PurahItemRhythm.rowCornerRadius, style: .continuous))
+                                // The run button is gone: the row is the control. One
+                                // click starts, the same click while it runs stops.
+                                .onTapGesture {
+                                    if state.highlightedActionId == action.id {
+                                        state.highlightedActionId = nil
+                                    }
+                                    runOrStop(action)
+                                }
+                                // The row is the run button and shows it with colour
+                                // only, so VoiceOver read nothing and could not run it.
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(Text(action.name))
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { runOrStop(action) }
+                                .accessibilityAction(named: Text("runway.history.inspect".localized)) {
+                                    if let latest = runway.latestRunRecord(for: action.id) {
+                                        inspectedActionId = action.id
+                                        selectedRunRecordId = latest.id
+                                        isOutputDismissed = false
+                                        showsDiagnosis = false
+                                        isOutputExpanded = true
+                                    }
+                                }
+                                .help(isThisRunning ? "help.stopScript".localized : "runway.run".localized)
+                                .purahContextMenu(store: store) {
+                                    rowContextEntries(for: action, isThisRunning: isThisRunning)
+                                }
+                                .onHover { hovering in
+                                    if hovering {
+                                        hoveredActionId = action.id
+                                    } else if hoveredActionId == action.id {
+                                        hoveredActionId = nil
+                                        // A half-armed destructive row must not stay
+                                        // armed once the pointer has left it.
+                                        if armedActionId == action.id { armedActionId = nil }
+                                    }
+                                }
+                                .id(action.id)
+                                .zIndex(isHovered ? 1 : 0)
                             }
                         }
-                        .zIndex(isHovered ? 1 : 0)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    }
+                    .onChange(of: state.highlightedActionId) { _, newId in
+                        if let newId {
+                            withAnimation(PurahMotionPolicy.surface) {
+                                scrollProxy.scrollTo(newId, anchor: .center)
+                            }
+                        }
+                    }
+                    .onAppear {
+                        if let highlighted = state.highlightedActionId {
+                            scrollProxy.scrollTo(highlighted, anchor: .center)
+                        }
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
             }
 
             let focusedActionId = activeActionIdForOutput
@@ -270,7 +323,22 @@ public struct ScriptRunwayDrawerView: View {
                     }
                 }
 
-                if let record, !isActionRunning {
+                if isActionRunning {
+                    let runningName = actionId.flatMap { state.action(for: $0)?.name }
+                        ?? "runway.running".localized
+                    Text(runningName)
+                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
+                        .lineLimit(1)
+
+                    Text("runway.running".localized)
+                        .font(.system(size: 7, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(scriptColor.opacity(0.16))
+                        .foregroundColor(scriptColor)
+                        .cornerRadius(3)
+                } else if let record {
                     Text(record.actionName)
                         .font(tokens.bodyFont(size: 8.5, weight: .semibold))
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
@@ -286,6 +354,7 @@ public struct ScriptRunwayDrawerView: View {
 
                     Text(Self.formatDuration(record.durationSeconds))
                         .font(.system(size: 7.5, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundColor(tokens.hudSecondaryInk)
 
                     if record.wasTruncated {
@@ -296,6 +365,27 @@ public struct ScriptRunwayDrawerView: View {
                 }
 
                 Spacer(minLength: 4)
+
+                if isActionRunning {
+                    Button {
+                        state.stopRunningScript(actionId: actionId)
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 6.5, weight: .bold))
+                            Text(UtilityPodCopy.text("runway.stop", "Stop"))
+                                .font(tokens.bodyFont(size: 7.5, weight: .bold))
+                        }
+                        .foregroundColor(tokens.dangerAccent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(tokens.dangerAccent.opacity(0.16))
+                        .cornerRadius(3)
+                    }
+                    .buttonStyle(.plain)
+                    .help("help.stopScript".localized)
+                    .accessibilityLabel("help.stopScript".localized)
+                }
 
                 if !isActionRunning && history.count > 1 {
                     let currentIdx = record.flatMap { rec in history.firstIndex(where: { $0.id == rec.id }) } ?? 0
@@ -357,8 +447,9 @@ public struct ScriptRunwayDrawerView: View {
                     }
 
                     Button {
+                        let copyText = isShowingDiagnosis ? (diagnosis ?? message) : message
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(message, forType: .string)
+                        NSPasteboard.general.setString(copyText, forType: .string)
                         store.onToast?("runway.outputCopied".localized, "doc.on.doc")
                         SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                     } label: {
@@ -474,6 +565,132 @@ public struct ScriptRunwayDrawerView: View {
         .padding(.bottom, 4)
     }
 
+    private func searchFilterBar(accentColor: Color) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(
+                    state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? tokens.hudSecondaryInk.opacity(0.75)
+                        : accentColor
+                )
+
+            TextField(UtilityPodCopy.text("runway.search.placeholder", "Filter scripts…"), text: $state.searchQuery)
+                .textFieldStyle(.plain)
+                .focused($isFilterFocused)
+                .font(tokens.bodyFont(size: 10, weight: .regular))
+                .foregroundColor(tokens.hudPrimaryInk)
+                .onExitCommand {
+                    withAnimation(PurahMotionPolicy.surface) {
+                        state.isFilterExpanded = false
+                    }
+                }
+
+            if !state.searchQuery.isEmpty {
+                Button {
+                    state.searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+                .help("help.clearSearch".localized)
+                .accessibilityLabel("help.clearSearch".localized)
+            }
+
+            Button {
+                withAnimation(PurahMotionPolicy.surface) {
+                    state.isFilterExpanded = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.tactile)
+            .help("help.dismiss".localized)
+            .accessibilityLabel("help.dismiss".localized)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4.5)
+        .purahRecessedWell(
+            cornerRadius: controlRadius,
+            isFocused: isFilterFocused,
+            accentColor: accentColor
+        )
+        .purahAutoFocusTextField(trigger: state.filterFocusTrigger, selectAll: true)
+    }
+
+    @ViewBuilder
+    private func emptyActionsView(isSearching: Bool, scriptColor: Color) -> some View {
+        VStack(spacing: 8) {
+            Spacer(minLength: 8)
+            Image(systemName: isSearching ? "magnifyingglass" : "terminal")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundColor(tokens.hudSecondaryInk.opacity(0.55))
+
+            Text(
+                isSearching
+                    ? UtilityPodCopy.text("runway.search.noMatches", "No matching scripts")
+                    : UtilityPodCopy.text("runway.empty.title", "No saved scripts yet")
+            )
+            .font(tokens.bodyFont(size: 10.5, weight: .medium))
+            .foregroundColor(tokens.hudPrimaryInk)
+
+            HStack(spacing: 8) {
+                if isSearching {
+                    Button {
+                        state.searchQuery = ""
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        Text("help.clearSearch".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .foregroundColor(scriptColor)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule(style: .continuous).fill(scriptColor.opacity(0.14)))
+                    }
+                    .buttonStyle(.tactile)
+                } else {
+                    Button {
+                        store.openPluginSettings(id: "scripts")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text("runway.addAction".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                        }
+                        .foregroundColor(scriptColor.contrastingSolidInk)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule(style: .continuous).fill(scriptColor))
+                    }
+                    .buttonStyle(.tactile)
+
+                    Button {
+                        state.resetToDefaults()
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        Text("runway.reset".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule(style: .continuous).fill(tokens.controlFill))
+                            .overlay(Capsule(style: .continuous).stroke(tokens.cardBorder, lineWidth: 0.7))
+                    }
+                    .buttonStyle(.tactile)
+                }
+            }
+            Spacer(minLength: 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func rowContextEntries(for action: ScriptActionItem, isThisRunning: Bool) -> [PurahDropdownEntry] {
         var entries: [PurahDropdownEntry] = [
             .item(PurahDropdownItem(
@@ -482,6 +699,17 @@ public struct ScriptRunwayDrawerView: View {
                 systemImage: isThisRunning ? "stop.fill" : "play.fill",
                 showsCheckmark: false,
                 action: { runOrStop(action) }
+            )),
+            .item(PurahDropdownItem(
+                id: "script-copy-cmd-\(action.id)",
+                title: UtilityPodCopy.text("runway.action.copyCommand", "Copy Command"),
+                systemImage: "doc.on.doc",
+                showsCheckmark: false,
+                action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(action.scriptContent, forType: .string)
+                    store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                }
             ))
         ]
         if let latest = runway.latestRunRecord(for: action.id) {
@@ -504,8 +732,17 @@ public struct ScriptRunwayDrawerView: View {
             record: runway.latestRunRecord(for: action.id),
             fallbackOutput: runway.lastOutputByActionId[action.id]
         ), let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+            entries.append(.separator("script-handoff-sep-\(action.id)"))
             entries.append(sendTo)
         }
+        entries.append(.separator("script-settings-sep-\(action.id)"))
+        entries.append(.item(PurahDropdownItem(
+            id: "script-edit-settings-\(action.id)",
+            title: "runway.editAction".localized,
+            systemImage: "gearshape",
+            showsCheckmark: false,
+            action: { store.openPluginSettings(id: "scripts") }
+        )))
         return entries
     }
 
@@ -559,8 +796,19 @@ public struct ScriptRunwayDrawerView: View {
             let res = await state.executeAction(action, store: store)
             selectedRunRecordId = runway.latestRunRecord(for: action.id)?.id
             if action.showNotification {
-                let text = res.success ? "Ran \(action.name)" : "Failed: \(res.message)"
-                store.onCapacityWarningToast?(text)
+                if res.success {
+                    store.onToast?(
+                        UtilityPodCopy.format("runway.ranToast", "Ran %@", action.name),
+                        "checkmark.circle.fill"
+                    )
+                } else {
+                    let text = UtilityPodCopy.format("runway.failedToast", "Failed: %@", res.message)
+                    if let warningToast = store.onCapacityWarningToast {
+                        warningToast(text)
+                    } else {
+                        store.onToast?(text, "exclamationmark.triangle.fill")
+                    }
+                }
             }
         }
     }

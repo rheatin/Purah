@@ -6,6 +6,21 @@ import Observation
 import EventKit
 import PurahCore
 
+/// Shared fallback copy resolver for new UX keys across utility/time/media/dev
+/// pods until merged into the localization tables. Resolves localized values
+/// automatically once keys land in `LocalizationTables`.
+@MainActor
+enum UtilityPodCopy {
+    static func text(_ key: String, _ fallback: String) -> String {
+        let resolved = LocalizationManager.shared.localized(key)
+        return resolved == key ? fallback : resolved
+    }
+
+    static func format(_ key: String, _ fallback: String, _ args: any CVarArg...) -> String {
+        String(format: text(key, fallback), arguments: args)
+    }
+}
+
 @Observable
 @MainActor
 public final class CalendarPluginState: Sendable {
@@ -64,13 +79,15 @@ public final class CalendarPluginState: Sendable {
     public var editingEvent: CalendarEventItem? = nil
     public var isShowingCalendarFilter: Bool = false
     public var eventEditorError: String? = nil
+    /// Monotonic focus trigger consumed by `purahAutoFocusTextField` when opening the event editor.
+    public var editorFocusTrigger: Int = 0
 
     public let storage: any PurahPluginStorage
     public let calendarService: SystemCalendarSyncService
 
     @ObservationIgnored public var cachedSubItemHeaders: [(id: String, title: String)] = []
     @ObservationIgnored public var cacheTimestamp: TimeInterval = 0
-    @ObservationIgnored private var allEvents: [CalendarEventItem] = []
+    @ObservationIgnored public internal(set) var allEvents: [CalendarEventItem] = []
     @ObservationIgnored private var eventStoreObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var syncGeneration: UInt64 = 0
@@ -184,6 +201,17 @@ public final class CalendarPluginState: Sendable {
         Self.filterEvents(events, hiddenIdentifiers: hiddenCalendarIdentifiers)
     }
 
+    /// True when events exist in the active scope, but every single one is hidden
+    /// by the user's per-calendar visibility filter.
+    public var allEventsHiddenByFilter: Bool {
+        events.isEmpty && !allEvents.isEmpty && !hiddenCalendarIdentifiers.isEmpty
+    }
+
+    /// Number of events in the current scope excluded by `hiddenCalendarIdentifiers`.
+    public var hiddenEventCount: Int {
+        max(allEvents.count - events.count, 0)
+    }
+
     /// Calendars available for visibility filtering — prefers real EventKit
     /// calendars and falls back to calendars observed on loaded/sample events.
     public var filterableCalendars: [CalendarSourceInfo] {
@@ -276,6 +304,7 @@ public final class CalendarPluginState: Sendable {
         eventEditorError = nil
         isShowingCalendarFilter = false
         isShowingEventEditor = true
+        editorFocusTrigger &+= 1
     }
 
     public func openEditEventEditor(_ event: CalendarEventItem) {
@@ -284,6 +313,7 @@ public final class CalendarPluginState: Sendable {
         eventEditorError = nil
         isShowingCalendarFilter = false
         isShowingEventEditor = true
+        editorFocusTrigger &+= 1
     }
 
     public func closeEventEditor() {

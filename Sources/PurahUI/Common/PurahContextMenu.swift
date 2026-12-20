@@ -639,13 +639,15 @@ public final class PurahContextMenuController {
         case .openSubmenu(let id):
             if let item = PurahMenuKeyboardNavigator.selectableItems(in: entries).first(where: { $0.id == id }),
                !item.children.isEmpty {
-                withAnimation(PurahMotionPolicy.microLight) {
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
                     session.pushSubmenu(item)
                 }
             }
             return true
         case .closeSubmenu:
-            withAnimation(PurahMotionPolicy.microLight) {
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
                 session.popSubmenu()
             }
             return true
@@ -696,6 +698,7 @@ internal struct PurahContextMenuPanelView: View {
     let tokens: PurahSurfaceTokens
     let onSelect: (PurahDropdownItem) -> Void
     var onHeightChange: ((CGFloat) -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         session: PurahContextMenuSession,
@@ -763,7 +766,7 @@ internal struct PurahContextMenuPanelView: View {
                     tokens: tokens,
                     rowHeight: rowHeight
                 ) {
-                    withAnimation(PurahMotionPolicy.microLight) {
+                    withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
                         session.popSubmenu()
                     }
                 }
@@ -815,7 +818,7 @@ internal struct PurahContextMenuPanelView: View {
             if item.children.isEmpty {
                 onSelect(item)
             } else {
-                withAnimation(PurahMotionPolicy.microLight) {
+                withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
                     session.pushSubmenu(item)
                 }
             }

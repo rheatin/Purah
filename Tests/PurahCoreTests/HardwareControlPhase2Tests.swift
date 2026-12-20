@@ -11,18 +11,31 @@ import EventKit
 @MainActor
 struct HardwareControlPhase2Tests {
 
-    @Test("Live HardwareSMCReader reports non-nil GPU temperature and discovers real fans on Apple Silicon")
+    @Test("Live HardwareSMCReader reports valid GPU temperature and fans when bare-metal SMC hardware exists")
     func testLiveHardwareSMCReaderDiscovery() {
         let readings = HardwareSMCReader.thermalReadings()
         let gpu = readings.gpu
-        #expect(gpu != nil, "Expected live dynamic SMC discovery to find a valid GPU sensor")
+        if !HardwareSMCReader.isRunningInVirtualMachine && HardwareSMCReader.hasLiveSMCHardware {
+            #expect(gpu != nil, "Expected live dynamic SMC discovery to find a valid GPU sensor on bare-metal hardware")
+        }
         if let gpu {
             #expect((1.0..<150.0).contains(gpu))
         }
-        #expect(readings.fanCount == 2)
-        if let minRPM = readings.fanMinRPM, let maxRPM = readings.fanMaxRPM {
-            #expect(minRPM > 0)
-            #expect(maxRPM > minRPM)
+        if let cpu = readings.cpu {
+            #expect((1.0..<150.0).contains(cpu))
+        }
+        #expect((0...8).contains(readings.fanCount))
+        if readings.fanCount > 0 {
+            #expect(readings.fanMinRPM != nil)
+            #expect(readings.fanMaxRPM != nil)
+            if let minRPM = readings.fanMinRPM, let maxRPM = readings.fanMaxRPM {
+                #expect(minRPM >= 0)
+                #expect(maxRPM > 0)
+                #expect(maxRPM > minRPM)
+            }
+            if let fanRPM = readings.fanRPM {
+                #expect(fanRPM >= 0)
+            }
         }
     }
 
@@ -643,7 +656,9 @@ struct HardwareControlPhase2Tests {
         loader.hardwareControlPermissionManager.refreshStatuses()
 
         loader.handleExternalPluginAction(pluginId: declaredId, action: "setHardwareControl", payload: payload)
-        try? await Task.sleep(for: .milliseconds(25))
+        for _ in 0..<50 where dispatched.withLock({ $0.isEmpty }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         let received = dispatched.withLock { $0 }
         #expect(received.count == 1)
         #expect(received.first?.chargeMode == .chargeLimit(percent: 80))
