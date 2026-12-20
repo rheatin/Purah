@@ -65,7 +65,8 @@ public final class VitalsKeepAwakeService {
     @ObservationIgnored private let nowProvider: @Sendable () -> Date
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let assertionLock = OSAllocatedUnfairLock<UInt32?>(initialState: nil)
-    @ObservationIgnored private var expiryTask: Task<Void, Never>?
+    @ObservationIgnored private let expiryTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    @ObservationIgnored private var expiryGeneration: UInt64 = 0
 
     public init(
         driver: AssertionDriver = .live,
@@ -78,6 +79,13 @@ public final class VitalsKeepAwakeService {
     }
 
     deinit {
+        let pendingTask = expiryTaskLock.withLock { current -> Task<Void, Never>? in
+            let task = current
+            current = nil
+            return task
+        }
+        pendingTask?.cancel()
+
         if let heldID = assertionLock.withLock({ state -> UInt32? in
             let current = state
             state = nil
@@ -122,31 +130,47 @@ public final class VitalsKeepAwakeService {
         let expiresAt = nowProvider().addingTimeInterval(duration)
         mode = .timed(minutes: minutes, expiresAt: expiresAt)
 
+        expiryGeneration &+= 1
+        let generation = expiryGeneration
         let sleep = self.sleep
-        expiryTask = Task { [weak self] in
+        let task = Task { @MainActor [weak self] in
             do {
                 try await sleep(.seconds(duration))
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
-            self?.turnOff()
+            self?.handleExpiry(generation: generation)
         }
+        expiryTaskLock.withLock { $0 = task }
     }
 
     public func turnOff() {
         cancelExpiryTask()
-        releaseAssertionIfHeld()
         mode = .off
+        releaseAssertionIfHeld()
     }
 
     public func shutdown() {
         turnOff()
     }
 
+    internal func waitForExpiryTaskForTesting() async {
+        let task = expiryTaskLock.withLock { $0 }
+        await task?.value
+    }
+
     public func remainingSeconds(now: Date = Date()) -> Int? {
         guard case .timed(_, let expiresAt) = mode else { return nil }
         return max(Int(ceil(expiresAt.timeIntervalSince(now))), 0)
+    }
+
+    private func handleExpiry(generation: UInt64) {
+        guard expiryGeneration == generation else { return }
+        // Clear our task handle without self-cancelling the currently executing task.
+        expiryTaskLock.withLock { $0 = nil }
+        mode = .off
+        releaseAssertionIfHeld()
     }
 
     private func ensureAssertionAcquired() -> Bool {
@@ -173,7 +197,12 @@ public final class VitalsKeepAwakeService {
     }
 
     private func cancelExpiryTask() {
-        expiryTask?.cancel()
-        expiryTask = nil
+        expiryGeneration &+= 1
+        let previous = expiryTaskLock.withLock { current -> Task<Void, Never>? in
+            let task = current
+            current = nil
+            return task
+        }
+        previous?.cancel()
     }
 }

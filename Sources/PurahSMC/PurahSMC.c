@@ -38,6 +38,7 @@ typedef struct {
 
 static pthread_mutex_t purah_smc_mutex = PTHREAD_MUTEX_INITIALIZER;
 static io_connect_t purah_smc_connection = 0;
+static int purah_smc_service_absent = 0;
 
 static io_connect_t purah_smc_open(void) {
     pthread_mutex_lock(&purah_smc_mutex);
@@ -46,11 +47,21 @@ static io_connect_t purah_smc_open(void) {
         pthread_mutex_unlock(&purah_smc_mutex);
         return conn;
     }
+    if (purah_smc_service_absent) {
+        pthread_mutex_unlock(&purah_smc_mutex);
+        return 0;
+    }
+    CFMutableDictionaryRef matching = IOServiceMatching("AppleSMC");
+    if (matching == NULL) {
+        pthread_mutex_unlock(&purah_smc_mutex);
+        return 0;
+    }
     io_service_t service = IOServiceGetMatchingService(
         kIOMainPortDefault,
-        IOServiceMatching("AppleSMC")
+        matching
     );
     if (service == 0) {
+        purah_smc_service_absent = 1;
         pthread_mutex_unlock(&purah_smc_mutex);
         return 0;
     }

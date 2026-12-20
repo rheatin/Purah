@@ -1,13 +1,31 @@
 import Foundation
+import Darwin
 import PurahSMC
 
 public enum HardwareSMCReader {
     struct DiscoveredSensors: Sendable {
+        let hasLiveSMCHardware: Bool
         let cpuKeys: [String]
         let gpuKeys: [String]
         let fanCount: Int
         let fanMinRPM: Int?
         let fanMaxRPM: Int?
+    }
+
+    /// True when executing inside a hypervisor/VM (e.g., Apple Virtualization
+    /// Framework on headless CI runners) where bare-metal AppleSMC thermal and
+    /// fan keys are absent.
+    static let isRunningInVirtualMachine: Bool = {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.hv_vmm_present", &value, &size, nil, 0) == 0 else {
+            return false
+        }
+        return value == 1
+    }()
+
+    static var hasLiveSMCHardware: Bool {
+        discoveredSensors.hasLiveSMCHardware
     }
 
     private static let legacyCPUKeys = [
@@ -70,7 +88,8 @@ public enum HardwareSMCReader {
         var gpuCandidates: [String] = []
 
         var keyCount: UInt32 = 0
-        if purah_smc_get_key_count(&keyCount) == 1, keyCount > 0, keyCount < 16_384 {
+        let hasLiveHardware = purah_smc_get_key_count(&keyCount) == 1 && keyCount > 0 && keyCount < 16_384
+        if hasLiveHardware {
             var keyBuffer = [CChar](repeating: 0, count: 5)
             for index in 0..<keyCount {
                 guard purah_smc_get_key_at_index(index, &keyBuffer, nil, nil) == 1 else {
@@ -125,6 +144,7 @@ public enum HardwareSMCReader {
         }
 
         return DiscoveredSensors(
+            hasLiveSMCHardware: hasLiveHardware,
             cpuKeys: cpuKeys,
             gpuKeys: gpuKeys,
             fanCount: fanCount,
