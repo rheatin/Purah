@@ -53,13 +53,13 @@ public final class PurahFontResolver: @unchecked Sendable {
 
     public static func systemDesignAlias(for name: String) -> Font.Design? {
         switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "new york":
+        case "new york", "ui-serif":
             return .serif
-        case "sf mono":
+        case "sf mono", "ui-monospace":
             return .monospaced
-        case "sf pro", "sf pro text", "sf pro display":
+        case "sf pro", "sf pro text", "sf pro display", "system", "system-ui", "-apple-system", "ui-sans-serif":
             return .default
-        case "sf pro rounded", "sf rounded":
+        case "sf pro rounded", "sf rounded", "ui-rounded":
             return .rounded
         default:
             return nil
@@ -68,13 +68,13 @@ public final class PurahFontResolver: @unchecked Sendable {
 
     public static func systemNSFontDesignAlias(for name: String) -> NSFontDescriptor.SystemDesign? {
         switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "new york":
+        case "new york", "ui-serif":
             return .serif
-        case "sf mono":
+        case "sf mono", "ui-monospace":
             return .monospaced
-        case "sf pro", "sf pro text", "sf pro display":
+        case "sf pro", "sf pro text", "sf pro display", "system", "system-ui", "-apple-system", "ui-sans-serif":
             return .default
-        case "sf pro rounded", "sf rounded":
+        case "sf pro rounded", "sf rounded", "ui-rounded":
             return .rounded
         default:
             return nil
@@ -147,14 +147,23 @@ public final class PurahFontResolver: @unchecked Sendable {
                 .map { NSFont(descriptor: $0, size: size) }
                 ?? font
         } else if let family {
-            font = NSFont(name: family, size: size)
-                ?? NSFont(
-                    descriptor: NSFontDescriptor(fontAttributes: [.family: family]),
-                    size: size
-                )
-
-            if let installedFont = font, weight.rawValue >= NSFont.Weight.semibold.rawValue {
-                font = NSFontManager.shared.convert(installedFont, toHaveTrait: .boldFontMask)
+            let weightedDescriptor = NSFontDescriptor(fontAttributes: [
+                .family: family,
+                .traits: [NSFontDescriptor.TraitKey.weight: weight]
+            ])
+            let weightedCandidate = NSFont(descriptor: weightedDescriptor, size: size)
+            if let weightedCandidate,
+               weightedCandidate.familyName?.caseInsensitiveCompare(family) == .orderedSame {
+                font = weightedCandidate
+            } else {
+                font = NSFont(name: family, size: size)
+                    ?? NSFont(
+                        descriptor: NSFontDescriptor(fontAttributes: [.family: family]),
+                        size: size
+                    )
+                if let installedFont = font, weight.rawValue >= NSFont.Weight.semibold.rawValue {
+                    font = NSFontManager.shared.convert(installedFont, toHaveTrait: .boldFontMask)
+                }
             }
         }
 

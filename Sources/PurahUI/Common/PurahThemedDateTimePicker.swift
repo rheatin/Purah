@@ -20,9 +20,11 @@ public struct PurahThemedDateTimePicker: View {
     public var accessibilityLabel: String
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var instanceID = UUID()
     @State private var isExpanded = false
+    @State private var isHoveringReadout = false
     @State private var panelGlobalFrame: CGRect? = nil
     @State private var anchorBox = AnchorViewBox()
 
@@ -35,7 +37,12 @@ public struct PurahThemedDateTimePicker: View {
     }
 
     private var adaptedAccentInk: Color {
-        resolvedAccent.adaptiveInk(for: colorScheme)
+        resolvedAccent.adaptiveInk(for: tokens.colorScheme)
+    }
+
+    private var canStepTriggerBackward: Bool {
+        guard let minimumDate else { return true }
+        return date > minimumDate
     }
 
     public init(
@@ -61,6 +68,8 @@ public struct PurahThemedDateTimePicker: View {
             : "datetime.picker.openDate".localized
         let effectiveAccessibility = accessibilityLabel.isEmpty ? openHelp : accessibilityLabel
 
+        let hoverAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)
+
         HStack(spacing: compact ? 3 : 4) {
             Button {
                 togglePanel()
@@ -72,6 +81,7 @@ public struct PurahThemedDateTimePicker: View {
 
                     Text(formattedTriggerLabel)
                         .font(tokens.monoFont(size: compact ? 10.5 : 11.5, weight: .medium))
+                        .monospacedDigit()
                         .foregroundColor(tokens.hudPrimaryInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.88)
@@ -79,15 +89,31 @@ public struct PurahThemedDateTimePicker: View {
                     Spacer(minLength: 2)
                 }
                 .padding(.leading, compact ? 6 : 7)
+                .padding(.trailing, 4)
                 .padding(.vertical, compact ? 4 : 5)
+                .background(
+                    RoundedRectangle(cornerRadius: max(controlRadius - 1, 3), style: .continuous)
+                        .fill(isHoveringReadout && isEnabled ? tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.05 : 0.035) : .clear)
+                        .padding(.leading, 2)
+                        .padding(.vertical, 2)
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(hoverAnimation) {
+                    isHoveringReadout = isEnabled && hovering
+                }
+            }
             .help(openHelp)
             .accessibilityLabel("\(effectiveAccessibility), \(formattedTriggerLabel)")
 
             HStack(spacing: 2) {
-                stepButton(systemImage: "minus", help: "datetime.picker.stepBack".localized) {
+                stepButton(
+                    systemImage: "minus",
+                    help: "datetime.picker.stepBack".localized,
+                    isDisabled: !canStepTriggerBackward
+                ) {
                     stepDate(direction: -1)
                 }
                 stepButton(systemImage: "plus", help: "datetime.picker.stepForward".localized) {
@@ -97,6 +123,7 @@ public struct PurahThemedDateTimePicker: View {
             .padding(.trailing, 3)
         }
         .frame(maxWidth: .infinity)
+        .opacity(isEnabled ? 1.0 : 0.45)
         .purahRecessedWell(
             cornerRadius: controlRadius,
             isFocused: isExpanded,
@@ -136,6 +163,7 @@ public struct PurahThemedDateTimePicker: View {
     private func stepButton(
         systemImage: String,
         help: String,
+        isDisabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let radius = max(CGFloat(tokens.geometry.controlRadius) - 1, 3)
@@ -154,6 +182,7 @@ public struct PurahThemedDateTimePicker: View {
                 )
         }
         .buttonStyle(.tactile)
+        .disabled(isDisabled)
         .help(help)
         .accessibilityLabel(help)
     }
@@ -186,6 +215,7 @@ public struct PurahThemedDateTimePicker: View {
                 ?? date.addingTimeInterval(TimeInterval(direction * 86_400))
         }
         let clamped = clampToMinimum(candidate)
+        guard clamped != date else { return }
         date = clamped
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
     }
@@ -320,7 +350,7 @@ private final class PurahDateTimePanelSession {
 }
 
 @MainActor
-private final class PurahDateTimePanelController {
+internal final class PurahDateTimePanelController {
     static let shared = PurahDateTimePanelController()
 
     private var panel: NSPanel?
@@ -331,6 +361,14 @@ private final class PurahDateTimePanelController {
     private var keyMonitor: Any?
 
     private init() {}
+
+    internal var isVisible: Bool {
+        panel?.isVisible == true
+    }
+
+    internal var currentPanelAppearanceName: NSAppearance.Name? {
+        panel?.appearance?.name
+    }
 
     func present(
         ownerID: UUID,
@@ -362,9 +400,13 @@ private final class PurahDateTimePanelController {
         let panelHeight: CGFloat = includesTime ? 292 : 226
         let panelSize = CGSize(width: panelWidth, height: panelHeight)
 
+        let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let panel = getOrCreatePanel()
+        panel.appearance = NSAppearance(named: tokens.isDark ? .darkAqua : .aqua)
         let contentView = PurahDateTimePanelContentView(session: session)
-            .environment(\.colorScheme, colorScheme)
+            .environment(\.colorScheme, tokens.colorScheme)
+            .fontDesign(tokens.fontDesign)
+            .tint(tokens.primaryAccent)
         let hostingView = NSHostingView(rootView: contentView)
         hostingView.frame = NSRect(origin: .zero, size: panelSize)
         panel.contentView = hostingView
@@ -500,12 +542,47 @@ private final class PurahDateTimePanelController {
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let panel = self.panel, panel.isVisible else { return event }
-            if event.keyCode == 53 { // Escape
-                self.dismissCurrent(notifyOwner: true)
-                return nil
-            }
-            return event
+            return self.handleKeyCode(event.keyCode) ? nil : event
         }
+    }
+
+    /// Handles keyboard navigation while the calendar & time panel is visible:
+    /// Left/Right arrows step ±1 day, Up/Down arrows step ±7 days, Return/Enter confirms & closes, Escape closes.
+    @discardableResult
+    internal func handleKeyCode(_ keyCode: UInt16) -> Bool {
+        guard isVisible, let session = activeSession else { return false }
+        let dayDelta: Int?
+        switch keyCode {
+        case 53, 36, 76: // Escape, Return, Keypad Enter
+            dismissCurrent(notifyOwner: true)
+            return true
+        case 123: // Left arrow
+            dayDelta = -1
+        case 124: // Right arrow
+            dayDelta = 1
+        case 126: // Up arrow
+            dayDelta = -7
+        case 125: // Down arrow
+            dayDelta = 7
+        default:
+            dayDelta = nil
+        }
+        guard let dayDelta else { return false }
+        let cal = Calendar.current
+        let candidate = cal.date(byAdding: .day, value: dayDelta, to: session.date)
+            ?? session.date.addingTimeInterval(TimeInterval(dayDelta * 86_400))
+        let resolved: Date
+        if let minDate = session.minimumDate, candidate < minDate {
+            resolved = minDate
+        } else {
+            resolved = candidate
+        }
+        if resolved != session.date {
+            session.date = resolved
+            session.displayedMonth = PurahDateTimePanelSession.startOfMonth(for: resolved)
+            session.onDateChange(resolved)
+        }
+        return true
     }
 
     private func removeMonitors() {
@@ -533,7 +610,7 @@ private struct PurahDateTimePanelContentView: View {
     }
 
     private var adaptedAccentInk: Color {
-        session.accentColor.adaptiveInk(for: colorScheme)
+        session.accentColor.adaptiveInk(for: tokens.colorScheme)
     }
 
     private var calendar: Calendar {
@@ -728,6 +805,7 @@ private struct PurahDateTimePanelContentView: View {
                         VStack(spacing: 1) {
                             Text("\(dayNumber)")
                                 .font(tokens.monoFont(size: 10, weight: isSelected || isToday ? .bold : .medium))
+                                .monospacedDigit()
                                 .foregroundColor(
                                     isSelected
                                         ? session.accentColor.contrastingSolidInk
@@ -761,11 +839,17 @@ private struct PurahDateTimePanelContentView: View {
 
     // MARK: Time Selector Bar
 
+    private func canStepBackward(minutes: Int) -> Bool {
+        guard minutes < 0, let minDate = session.minimumDate else { return true }
+        return session.date > minDate
+    }
+
     @ViewBuilder
     private func timeSection(controlRadius: CGFloat) -> some View {
         let comps = calendar.dateComponents([.hour, .minute], from: session.date)
         let hour = comps.hour ?? 0
         let minute = comps.minute ?? 0
+        let canStepBack = canStepBackward(minutes: -5)
 
         VStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -774,6 +858,7 @@ private struct PurahDateTimePanelContentView: View {
                     decrementHelp: "datetime.picker.prevHour".localized,
                     incrementHelp: "datetime.picker.nextHour".localized,
                     controlRadius: controlRadius,
+                    isDecrementDisabled: !canStepBack,
                     onDecrement: { adjustTime(minutes: -60) },
                     onIncrement: { adjustTime(minutes: 60) }
                 )
@@ -787,13 +872,14 @@ private struct PurahDateTimePanelContentView: View {
                     decrementHelp: "datetime.picker.prevMinute".localized,
                     incrementHelp: "datetime.picker.nextMinute".localized,
                     controlRadius: controlRadius,
+                    isDecrementDisabled: !canStepBack,
                     onDecrement: { adjustTime(minutes: -5) },
                     onIncrement: { adjustTime(minutes: 5) }
                 )
             }
 
             HStack(spacing: 4) {
-                quickDeltaPill(label: "-15m", minutes: -15, controlRadius: controlRadius)
+                quickDeltaPill(label: "-15m", minutes: -15, controlRadius: controlRadius, isDisabled: !canStepBack)
                 quickDeltaPill(label: "+15m", minutes: 15, controlRadius: controlRadius)
                 quickDeltaPill(label: "+30m", minutes: 30, controlRadius: controlRadius)
                 quickDeltaPill(label: "+1h", minutes: 60, controlRadius: controlRadius)
@@ -807,6 +893,7 @@ private struct PurahDateTimePanelContentView: View {
         decrementHelp: String,
         incrementHelp: String,
         controlRadius: CGFloat,
+        isDecrementDisabled: Bool = false,
         onDecrement: @escaping () -> Void,
         onIncrement: @escaping () -> Void
     ) -> some View {
@@ -819,11 +906,13 @@ private struct PurahDateTimePanelContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.tactile)
+            .disabled(isDecrementDisabled)
             .help(decrementHelp)
             .accessibilityLabel(decrementHelp)
 
             Text(valueText)
                 .font(tokens.monoFont(size: 11.5, weight: .semibold))
+                .monospacedDigit()
                 .foregroundColor(tokens.hudPrimaryInk)
                 .frame(minWidth: 22)
 
@@ -845,12 +934,18 @@ private struct PurahDateTimePanelContentView: View {
     }
 
     @ViewBuilder
-    private func quickDeltaPill(label: String, minutes: Int, controlRadius: CGFloat) -> some View {
+    private func quickDeltaPill(
+        label: String,
+        minutes: Int,
+        controlRadius: CGFloat,
+        isDisabled: Bool = false
+    ) -> some View {
         Button {
             adjustTime(minutes: minutes)
         } label: {
             Text(label)
                 .font(tokens.monoFont(size: 9.5, weight: .semibold))
+                .monospacedDigit()
                 .foregroundColor(tokens.hudPrimaryInk)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 3.5)
@@ -864,6 +959,7 @@ private struct PurahDateTimePanelContentView: View {
                 )
         }
         .buttonStyle(.tactile)
+        .disabled(isDisabled)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -915,11 +1011,14 @@ private struct PurahDateTimePanelContentView: View {
         } else {
             resolved = candidate
         }
+        let changed = resolved != session.date
         session.date = resolved
         if updateDisplayedMonth {
             session.displayedMonth = PurahDateTimePanelSession.startOfMonth(for: resolved)
         }
-        session.onDateChange(resolved)
-        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        if changed {
+            session.onDateChange(resolved)
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        }
     }
 }

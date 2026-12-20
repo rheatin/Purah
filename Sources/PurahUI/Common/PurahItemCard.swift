@@ -19,9 +19,11 @@ public struct PurahItemCardModifier: ViewModifier {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isDark: Bool { colorScheme == .dark }
-    private var effectiveAccent: Color { accent.adaptiveInk(for: colorScheme) }
+    private func effectiveAccent(for tokens: PurahSurfaceTokens) -> Color {
+        accent.adaptiveInk(for: tokens.colorScheme)
+    }
 
     public func body(content: Content) -> some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
@@ -39,14 +41,15 @@ public struct PurahItemCardModifier: ViewModifier {
 
         let glowRadius: CGFloat = tokens.glowEnabled
             ? max(3.0, 3.0 * CGFloat(tokens.glowStrength / 0.30))
-            : 3.0
+            : 0.0
+        let glowScale = min(1.25, max(0.5, tokens.glowStrength / 0.35))
 
         content
             .background(
                 Group {
-                    if isDark && !reduceTransparency && isHighlighted {
+                    if tokens.isDark && tokens.glowEnabled && !reduceTransparency && isHighlighted {
                         shape
-                            .stroke(accent.opacity(isActive ? 0.45 : 0.34), lineWidth: 3)
+                            .stroke(accent.opacity((isActive ? 0.45 : 0.34) * glowScale), lineWidth: 3)
                             .blur(radius: glowRadius)
                             .opacity(isHighlighted ? 1 : 0)
                     }
@@ -135,7 +138,10 @@ public struct PurahItemCardModifier: ViewModifier {
                 }
                 .allowsHitTesting(false)
             )
-            .animation(PurahMotionPolicy.hover, value: (isHovered ? 1 : 0) | (isActive ? 2 : 0))
+            .animation(
+                PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion),
+                value: (isHovered ? 1 : 0) | (isActive ? 2 : 0) | (isSelected ? 4 : 0)
+            )
     }
 
     private func baseFill(tokens: PurahSurfaceTokens) -> Color {
@@ -150,28 +156,31 @@ public struct PurahItemCardModifier: ViewModifier {
     }
 
     private func stateTintFill(tokens: PurahSurfaceTokens) -> Color {
+        let inkAccent = effectiveAccent(for: tokens)
         if tokens.isDark {
             if isSelected { return accent.opacity(0.20) }
             if isActive { return accent.opacity(0.14) }
             if isHovered { return accent.opacity(0.09) }
             return .clear
         } else {
-            if isSelected { return effectiveAccent.opacity(0.13) }
-            if isActive { return effectiveAccent.opacity(0.09) }
+            if isSelected { return inkAccent.opacity(0.13) }
+            if isActive { return inkAccent.opacity(0.09) }
+            if isHovered { return inkAccent.opacity(0.045) }
             return .clear
         }
     }
 
     private func border(tokens: PurahSurfaceTokens) -> Color {
+        let inkAccent = effectiveAccent(for: tokens)
         if tokens.isDark {
             if isSelected { return accent }
             if isActive { return accent.opacity(0.40) }
             if isHovered { return accent.opacity(0.55) }
             return tokens.cardBorder
         } else {
-            if isSelected { return effectiveAccent.opacity(0.75) }
-            if isActive { return effectiveAccent.opacity(0.42) }
-            if isHovered { return effectiveAccent.opacity(0.48) }
+            if isSelected { return inkAccent.opacity(0.75) }
+            if isActive { return inkAccent.opacity(0.42) }
+            if isHovered { return inkAccent.opacity(0.48) }
             return tokens.cardBorder
         }
     }

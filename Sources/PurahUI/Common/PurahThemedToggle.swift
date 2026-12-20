@@ -11,11 +11,20 @@ public struct PurahThemedToggle: View {
     public var helpText: String?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    @MainActor
+    internal static func localizedStateValue(isOn: Bool) -> String {
+        let key = isOn ? "common.on" : "common.off"
+        let fallback = isOn ? "On" : "Off"
+        let resolved = LocalizationManager.shared.localized(key)
+        return resolved == key ? fallback : resolved
     }
 
     public init(
@@ -35,6 +44,7 @@ public struct PurahThemedToggle: View {
         let trackShape = Capsule(style: .continuous)
         let toggleAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.press, reduceMotion: reduceMotion)
         let hoverAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)
+        let effectiveHovered = isEnabled && isHovered
 
         Button {
             withAnimation(toggleAnimation) {
@@ -42,50 +52,93 @@ public struct PurahThemedToggle: View {
             }
             SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
         } label: {
-            ZStack {
-                trackShape
-                    .fill(isOn ? activeAccent : tokens.recessedWellFill)
-                    .overlay(
-                        trackShape.strokeBorder(
-                            isOn ? tokens.innerSpecularBorder : tokens.cardBorder,
-                            lineWidth: isOn ? 0.75 : max(0.75, CGFloat(tokens.geometry.borderWidth))
-                        )
-                    )
-
-                Circle()
-                    .fill(isOn ? activeAccent.contrastingSolidInk : tokens.controlElevatedFill)
-                    .frame(width: 13, height: 13)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                isOn
-                                    ? Color.clear
-                                    : tokens.cardBorder.opacity(0.9),
-                                lineWidth: 0.6
-                            )
-                    )
-                    .shadow(
-                        color: isOn ? tokens.contactShadow : tokens.elevatedBottomContactShadow,
-                        radius: 1.5,
-                        x: 0,
-                        y: 0.75
-                    )
-                    .offset(x: isOn ? 6.5 : -6.5)
-            }
-            .frame(width: 30, height: 17)
-            .brightness(isHovered ? (tokens.isDark ? 0.04 : -0.02) : 0)
-            .contentShape(trackShape)
+            EmptyView()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(
+            PurahTogglePressStyle(
+                isOn: isOn,
+                isEnabled: isEnabled,
+                isHovered: effectiveHovered,
+                reduceMotion: reduceMotion,
+                activeAccent: activeAccent,
+                tokens: tokens,
+                trackShape: trackShape
+            )
+        )
+        .opacity(isEnabled ? 1.0 : 0.45)
         .onHover { hovering in
+            guard isEnabled else {
+                isHovered = false
+                return
+            }
             withAnimation(hoverAnimation) {
                 isHovered = hovering
             }
         }
         .animation(toggleAnimation, value: isOn)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(Self.localizedStateValue(isOn: isOn))
         .accessibilityAddTraits(.isButton)
         .help(helpText ?? accessibilityLabel)
+    }
+}
+
+private struct PurahTogglePressStyle: ButtonStyle {
+    let isOn: Bool
+    let isEnabled: Bool
+    let isHovered: Bool
+    let reduceMotion: Bool
+    let activeAccent: Color
+    let tokens: PurahSurfaceTokens
+    let trackShape: Capsule
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = isEnabled && configuration.isPressed
+        let stretchesThumb = isPressed && !reduceMotion
+        let thumbWidth: CGFloat = stretchesThumb ? 15.5 : 13.0
+        let thumbOffset: CGFloat = isOn
+            ? (stretchesThumb ? 5.25 : 6.5)
+            : (stretchesThumb ? -5.25 : -6.5)
+        let offBorderOpacity: Double = isHovered ? 1.0 : 0.85
+
+        ZStack {
+            trackShape
+                .fill(isOn ? activeAccent : tokens.recessedWellFill)
+                .overlay(
+                    trackShape.strokeBorder(
+                        isOn
+                            ? tokens.innerSpecularBorder
+                            : tokens.cardBorder.opacity(offBorderOpacity),
+                        lineWidth: isOn ? 0.75 : max(0.75, CGFloat(tokens.geometry.borderWidth))
+                    )
+                )
+
+            Capsule(style: .continuous)
+                .fill(isOn ? activeAccent.contrastingSolidInk : tokens.controlElevatedFill)
+                .frame(width: thumbWidth, height: 13)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            isOn
+                                ? Color.clear
+                                : tokens.cardBorder.opacity(0.9),
+                            lineWidth: 0.6
+                        )
+                )
+                .shadow(
+                    color: isOn ? tokens.contactShadow : tokens.elevatedBottomContactShadow,
+                    radius: 1.5,
+                    x: 0,
+                    y: 0.75
+                )
+                .offset(x: thumbOffset)
+        }
+        .frame(width: 30, height: 17)
+        .brightness(isPressed ? -0.02 : (isHovered ? (tokens.isDark ? 0.04 : -0.02) : 0))
+        .contentShape(trackShape)
+        .animation(
+            PurahMotionPolicy.animation(PurahMotionPolicy.press, reduceMotion: reduceMotion),
+            value: isPressed
+        )
     }
 }

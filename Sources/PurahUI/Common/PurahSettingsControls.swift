@@ -13,6 +13,7 @@ public struct PurahSettingsCard<Content: View>: View {
     public let usesNeutralIcon: Bool
     @ViewBuilder public let content: () -> Content
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
@@ -35,12 +36,15 @@ public struct PurahSettingsCard<Content: View>: View {
         let radius = CGFloat(tokens.geometry.cardRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .elevatedCard)
+        let headerIconTint = usesNeutralIcon
+            ? tokens.hudSecondaryInk
+            : tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(usesNeutralIcon ? tokens.hudSecondaryInk : tokens.primaryAccent)
+                    .foregroundStyle(headerIconTint)
                 Text(title)
                     .font(tokens.displayFont(size: 13, weight: .semibold))
                     .tracking(tokens.titleTracking)
@@ -57,61 +61,74 @@ public struct PurahSettingsCard<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             ZStack {
-                Rectangle().fill(tokens.cardFill)
-                if !replacesAll {
-                    PurahTopLightSheenOverlay(
-                        strength: spec.topLightSheenStrength * 0.65,
-                        isDark: tokens.isDark,
-                        backdropMode: spec.backdropMode,
-                        crispness: spec.sheenSpecularCrispness
-                    )
-                    PurahMaterialGrainOverlay(
-                        texture: spec.texture,
-                        themeId: tokens.themeId,
-                        isDark: tokens.isDark,
-                        intensityScale: 0.50
-                    )
+                if reduceTransparency {
+                    Rectangle().fill(tokens.surface1)
+                } else {
+                    Rectangle().fill(tokens.cardFill)
+                    if !replacesAll {
+                        PurahTopLightSheenOverlay(
+                            strength: spec.topLightSheenStrength * 0.65,
+                            isDark: tokens.isDark,
+                            backdropMode: spec.backdropMode,
+                            crispness: spec.sheenSpecularCrispness
+                        )
+                        PurahMaterialGrainOverlay(
+                            texture: spec.texture,
+                            themeId: tokens.themeId,
+                            isDark: tokens.isDark,
+                            intensityScale: 0.50
+                        )
+                    }
                 }
                 PurahSurfaceCustomChromeLayer(
                     tokens: tokens,
                     slot: .elevatedCard,
                     placement: .underlay,
                     cornerRadius: radius,
-                    surfaceFillHex: tokens.variant.cardFillHex
+                    surfaceFillHex: tokens.variant.cardFillHex,
+                    glowStrengthOverride: reduceTransparency ? 0.0 : nil
                 )
             }
         )
         .clipShape(shape)
         .overlay(
             ZStack {
-                if !replacesAll {
-                    PurahInnerShadowStackOverlay(
+                if reduceTransparency {
+                    shape.strokeBorder(
+                        tokens.hairlineBorder,
+                        lineWidth: CGFloat(tokens.geometry.borderWidth)
+                    )
+                } else {
+                    if !replacesAll {
+                        PurahInnerShadowStackOverlay(
+                            shape: shape,
+                            shadows: spec.cardInnerShadows,
+                            tokens: tokens
+                        )
+                    }
+
+                    PurahStrokeStackOverlay(
                         shape: shape,
-                        shadows: spec.cardInnerShadows,
+                        strokes: spec.cardStrokes,
+                        slot: .elevatedCard,
                         tokens: tokens
                     )
                 }
-
-                PurahStrokeStackOverlay(
-                    shape: shape,
-                    strokes: spec.cardStrokes,
-                    slot: .elevatedCard,
-                    tokens: tokens
-                )
 
                 PurahSurfaceCustomChromeLayer(
                     tokens: tokens,
                     slot: .elevatedCard,
                     placement: .overlay,
                     cornerRadius: radius,
-                    surfaceFillHex: tokens.variant.cardFillHex
+                    surfaceFillHex: tokens.variant.cardFillHex,
+                    glowStrengthOverride: reduceTransparency ? 0.0 : nil
                 )
                 .clipShape(shape)
             }
             .allowsHitTesting(false)
         )
         .background {
-            if !spec.cardOuterShadows.isEmpty {
+            if !reduceTransparency && !spec.cardOuterShadows.isEmpty {
                 PurahSeatedShadowStackBackground(
                     shape: shape,
                     baseFill: tokens.cardFill,
@@ -130,10 +147,8 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
     public let iconForOption: ((T) -> String?)?
     @Binding public var selection: T
     @Environment(\.colorScheme) private var colorScheme
-
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredOption: T? = nil
 
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
@@ -152,11 +167,17 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
     }
 
     public var body: some View {
+        let adaptedAccent = tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
+        let switchAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.tabSwitch, reduceMotion: reduceMotion)
+        let hoverAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)
+        let pillShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { option in
                 let isSelected = (selection == option)
+                let isHovered = (hoveredOption == option)
                 Button {
-                    withAnimation(PurahMotionPolicy.tabSwitch) {
+                    withAnimation(switchAnimation) {
                         selection = option
                     }
                 } label: {
@@ -169,7 +190,11 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
                             .font(tokens.bodyFont(size: 11, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
                     }
-                    .foregroundColor(isSelected ? tokens.primaryAccent.adaptiveInk(for: colorScheme) : .secondary)
+                    .foregroundColor(
+                        isSelected
+                            ? adaptedAccent
+                            : (isHovered ? tokens.hudPrimaryInk.opacity(0.88) : tokens.hudSecondaryInk)
+                    )
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity)
@@ -177,7 +202,6 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
                     .background(
                         ZStack {
                             if isSelected {
-                                let pillShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
                                 pillShape
                                     .fill(tokens.controlElevatedFill)
                                     .shadow(
@@ -202,7 +226,7 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
                                             }
                                             pillShape
                                                 .strokeBorder(
-                                                    colorScheme == .dark
+                                                    tokens.isDark
                                                         ? tokens.primaryAccent.opacity(0.35)
                                                         : tokens.cardBorder,
                                                     lineWidth: 0.8
@@ -210,11 +234,24 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
                                         }
                                         .allowsHitTesting(false)
                                     )
+                            } else if isHovered {
+                                pillShape
+                                    .fill(tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.05 : 0.04))
                             }
                         }
                     )
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(hoverAnimation) {
+                        if hovering {
+                            hoveredOption = option
+                        } else if hoveredOption == option {
+                            hoveredOption = nil
+                        }
+                    }
+                }
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
         }
         .padding(2)
@@ -222,7 +259,7 @@ public struct PurahThemedSegmentedPicker<T: Hashable>: View {
         .clipShape(RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius) + 2, style: .continuous)
-                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
     }
 }
@@ -234,10 +271,9 @@ public struct PurahThemedMenuPicker<T: Hashable>: View {
     @Binding public var selection: T
     public let fillsAvailableWidth: Bool
 
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
@@ -255,6 +291,10 @@ public struct PurahThemedMenuPicker<T: Hashable>: View {
     }
 
     public var body: some View {
+        let controlShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+        let commitAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.confirm, reduceMotion: reduceMotion)
+        let hoverAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)
+
         PurahDropdown(
             entries: options.map { option in
                 .item(PurahDropdownItem(
@@ -262,7 +302,7 @@ public struct PurahThemedMenuPicker<T: Hashable>: View {
                     title: titleForOption(option),
                     isSelected: selection == option,
                     action: {
-                        withAnimation(PurahMotionPolicy.confirm) {
+                        withAnimation(commitAnimation) {
                             selection = option
                         }
                     }
@@ -278,22 +318,33 @@ public struct PurahThemedMenuPicker<T: Hashable>: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
+                if fillsAvailableWidth {
+                    Spacer(minLength: 4)
+                }
+
                 // Small and quiet: at full size the arrow's ink sat to the
                 // right of the value and pulled the whole field off centre,
                 // even when the two were measured as centred together.
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(isHovered ? 0.95 : 0.7))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: fillsAvailableWidth ? .infinity : nil, alignment: .leading)
-            .background(tokens.controlFill)
-            .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+            .background(isHovered ? tokens.controlElevatedFill : tokens.controlFill)
+            .clipShape(controlShape)
             .overlay(
-                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                controlShape.strokeBorder(
+                    isHovered ? tokens.hudSecondaryInk.opacity(0.38) : tokens.cardBorder,
+                    lineWidth: tokens.geometry.borderWidth
+                )
             )
+            .onHover { hovering in
+                withAnimation(hoverAnimation) {
+                    isHovered = hovering
+                }
+            }
         }
         .help(titleForOption(selection))
     }
@@ -308,10 +359,6 @@ public struct PurahThemedSliderRow: View {
     public var step: Double?
     public let valueBadgeText: String
     public var onEditingChanged: ((Double) -> Void)?
-
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
 
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
@@ -337,6 +384,9 @@ public struct PurahThemedSliderRow: View {
     }
 
     public var body: some View {
+        let badgeAccent = tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
+        let badgeShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
@@ -346,7 +396,7 @@ public struct PurahThemedSliderRow: View {
 
                     if let sub = subtitle {
                         Text(sub)
-                            .font(.caption2)
+                            .font(tokens.bodyFont(size: 10))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                 }
@@ -355,11 +405,17 @@ public struct PurahThemedSliderRow: View {
 
                 Text(valueBadgeText)
                     .font(tokens.monoFont(size: 10.5, weight: .semibold))
-                    .foregroundColor(palette.primaryAccent)
+                    .monospacedDigit()
+                    .foregroundColor(badgeAccent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2.5)
-                    .background(palette.primaryAccent.opacity(0.12))
-                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                    .background(badgeShape.fill(tokens.primaryAccent.opacity(tokens.isDark ? 0.14 : 0.11)))
+                    .overlay(
+                        badgeShape.strokeBorder(
+                            badgeAccent.opacity(0.22),
+                            lineWidth: 0.65
+                        )
+                    )
             }
 
             let sliderBinding = Binding(
@@ -375,9 +431,11 @@ public struct PurahThemedSliderRow: View {
                 if let step {
                     Slider(value: sliderBinding, in: range, step: step)
                         .purahRowAccessibility(title, detail: subtitle)
+                        .accessibilityValue(valueBadgeText)
                 } else {
                     Slider(value: sliderBinding, in: range)
                         .purahRowAccessibility(title, detail: subtitle)
+                        .accessibilityValue(valueBadgeText)
                 }
             }
             .tint(tokens.primaryAccent)
@@ -407,6 +465,8 @@ private struct PurahCheckboxToggleBody: View {
     let configuration: ToggleStyle.Configuration
     let helpText: String
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var tokens: PurahSurfaceTokens {
@@ -421,23 +481,32 @@ private struct PurahCheckboxToggleBody: View {
             cornerRadius: min(CGFloat(tokens.geometry.controlRadius), 6),
             style: .continuous
         )
-        let ink = tokens.primaryAccent.adaptiveInk(for: colorScheme)
+        let ink = tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
+        let effectiveHovered = isEnabled && isHovered
+        let toggleAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.micro, reduceMotion: reduceMotion)
+        let hoverAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)
+        let uncheckedBorder = effectiveHovered
+            ? tokens.hudSecondaryInk.opacity(0.75)
+            : tokens.hudSecondaryInk.opacity(tokens.isDark ? 0.44 : 0.48)
 
         Button {
-            configuration.isOn.toggle()
+            withAnimation(toggleAnimation) {
+                configuration.isOn.toggle()
+            }
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
         } label: {
             HStack(spacing: 7) {
                 shape
                     .fill(configuration.isOn
                           ? tokens.primaryAccent.opacity(tokens.isDark ? 0.26 : 0.16)
-                          : tokens.controlFill)
+                          : (effectiveHovered ? tokens.controlElevatedFill : tokens.controlFill))
                     .frame(width: 14, height: 14)
                     .overlay(
                         shape.strokeBorder(
                             configuration.isOn
-                                ? tokens.primaryAccent.opacity(0.9)
-                                : tokens.hudSecondaryInk.opacity(0.9),
-                            lineWidth: max(0.75, tokens.geometry.borderWidth)
+                                ? ink.opacity(0.92)
+                                : uncheckedBorder,
+                            lineWidth: max(0.8, tokens.geometry.borderWidth)
                         )
                     )
                     .overlay {
@@ -450,14 +519,25 @@ private struct PurahCheckboxToggleBody: View {
 
                 configuration.label
                     .font(tokens.bodyFont(size: 10.5, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk)
+                    .foregroundColor(
+                        configuration.isOn || effectiveHovered
+                            ? tokens.hudPrimaryInk.opacity(0.92)
+                            : tokens.hudSecondaryInk
+                    )
             }
             .contentShape(Rectangle())
-            .opacity(isHovered ? 1.0 : 0.92)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .animation(PurahMotionPolicy.hover, value: isHovered)
+        .buttonStyle(.tactile)
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .onHover { hovering in
+            guard isEnabled else {
+                isHovered = false
+                return
+            }
+            withAnimation(hoverAnimation) {
+                isHovered = hovering
+            }
+        }
         .help(helpText)
         .accessibilityAddTraits(configuration.isOn ? [.isSelected] : [])
     }
@@ -467,10 +547,6 @@ public struct PurahSettingToggleRow: View {
     public let title: String
     public var subtitle: String?
     @Binding public var isOn: Bool
-
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
 
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
@@ -496,7 +572,7 @@ public struct PurahSettingToggleRow: View {
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption2)
+                        .font(tokens.bodyFont(size: 10))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -524,11 +600,9 @@ public struct PurahSettingPillPickerRow<T: Hashable>: View {
     @Binding public var selection: T
     public let titleForOption: (T) -> String
 
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
-
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredOption: T? = nil
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
@@ -550,6 +624,11 @@ public struct PurahSettingPillPickerRow<T: Hashable>: View {
     }
 
     public var body: some View {
+        let adaptedAccent = tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
+        let selectAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.micro, reduceMotion: reduceMotion)
+        let hoverAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)
+        let pillShape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
@@ -559,7 +638,7 @@ public struct PurahSettingPillPickerRow<T: Hashable>: View {
 
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.caption2)
+                            .font(tokens.bodyFont(size: 10))
                             .foregroundColor(tokens.hudSecondaryInk)
                     }
                 }
@@ -569,7 +648,8 @@ public struct PurahSettingPillPickerRow<T: Hashable>: View {
                 if let badge = badgeText, !badge.isEmpty {
                     Text(badge)
                         .font(tokens.monoFont(size: 10, weight: .bold))
-                        .foregroundColor(palette.primaryAccent)
+                        .monospacedDigit()
+                        .foregroundColor(adaptedAccent)
                 }
             }
 
@@ -577,26 +657,44 @@ public struct PurahSettingPillPickerRow<T: Hashable>: View {
                 HStack(spacing: 5) {
                     ForEach(options, id: \.self) { opt in
                         let isSelected = (selection == opt)
+                        let isHovered = (hoveredOption == opt)
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
+                            withAnimation(selectAnimation) {
                                 selection = opt
                             }
                         } label: {
                             Text(titleForOption(opt))
                                 .font(tokens.bodyFont(size: 10, weight: isSelected ? .bold : .medium))
-                                .foregroundColor(isSelected ? tokens.primaryAccent : tokens.hudPrimaryInk)
+                                .foregroundColor(isSelected ? adaptedAccent : tokens.hudPrimaryInk)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .fill(isSelected ? palette.primaryAccent.opacity(0.14) : tokens.controlFill)
+                                    pillShape.fill(
+                                        isSelected
+                                            ? tokens.primaryAccent.opacity(tokens.isDark ? 0.16 : 0.12)
+                                            : (isHovered ? tokens.controlElevatedFill : tokens.controlFill)
+                                    )
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                        .stroke(isSelected ? palette.primaryAccent : tokens.cardBorder, lineWidth: isSelected ? 1.2 : tokens.geometry.borderWidth)
+                                    pillShape.strokeBorder(
+                                        isSelected
+                                            ? adaptedAccent.opacity(0.85)
+                                            : (isHovered ? tokens.hudSecondaryInk.opacity(0.38) : tokens.cardBorder),
+                                        lineWidth: isSelected ? 1.2 : tokens.geometry.borderWidth
+                                    )
                                 )
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            withAnimation(hoverAnimation) {
+                                if hovering {
+                                    hoveredOption = opt
+                                } else if hoveredOption == opt {
+                                    hoveredOption = nil
+                                }
+                            }
+                        }
+                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     }
                 }
                 .padding(.vertical, 2)
@@ -613,10 +711,6 @@ public struct PurahSettingStepperRow: View {
     @Binding public var value: Double
     public let range: ClosedRange<Double>
     public let step: Double
-
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
 
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
@@ -640,6 +734,9 @@ public struct PurahSettingStepperRow: View {
     }
 
     public var body: some View {
+        let adaptedAccent = tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
+        let spokenValue = (badgeText?.isEmpty == false) ? badgeText! : String(format: "%g", value)
+
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -648,7 +745,7 @@ public struct PurahSettingStepperRow: View {
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption2)
+                        .font(tokens.bodyFont(size: 10))
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
@@ -659,12 +756,16 @@ public struct PurahSettingStepperRow: View {
                 if let badge = badgeText, !badge.isEmpty {
                     Text(badge)
                         .font(tokens.monoFont(size: 11, weight: .bold))
-                        .foregroundColor(palette.primaryAccent)
+                        .monospacedDigit()
+                        .foregroundColor(adaptedAccent)
                 }
 
                 Stepper("", value: $value, in: range, step: step)
                     .labelsHidden()
                     .controlSize(.small)
+                    .purahRowAccessibility(title, detail: subtitle)
+                    .accessibilityValue(spokenValue)
+                    .help(subtitle ?? title)
             }
         }
     }
@@ -678,10 +779,6 @@ public struct PurahSettingActionRow: View {
     public var systemIcon: String?
     public var role: String?
     public let action: () -> Void
-
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
 
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
@@ -713,7 +810,7 @@ public struct PurahSettingActionRow: View {
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption2)
+                        .font(tokens.bodyFont(size: 10))
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
@@ -738,34 +835,36 @@ public struct PurahSettingActionRow: View {
                 fillColor: buttonBgColor,
                 borderColor: buttonBorderColor
             ))
+            .accessibilityLabel(PurahA11y.rowLabel(buttonTitle, detail: title))
+            .help(subtitle ?? buttonTitle)
         }
     }
 
     private var buttonBgColor: Color {
         if role == "destructive" {
-            return tokens.dangerAccent.opacity(0.15)
+            return tokens.dangerAccent.opacity(tokens.isDark ? 0.16 : 0.12)
         } else if role == "accent" {
-            return palette.primaryAccent.opacity(0.15)
+            return tokens.primaryAccent.opacity(tokens.isDark ? 0.16 : 0.12)
         }
         return tokens.hudPrimaryInk.opacity(0.06)
     }
 
     private var buttonFgColor: Color {
         if role == "destructive" {
-            return tokens.dangerAccent
+            return tokens.dangerAccent.adaptiveInk(for: tokens.colorScheme)
         } else if role == "accent" {
-            return palette.primaryAccent
+            return tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme)
         }
-        return .primary
+        return tokens.hudPrimaryInk
     }
 
     private var buttonBorderColor: Color {
         if role == "destructive" {
-            return tokens.dangerAccent.opacity(0.4)
+            return tokens.dangerAccent.adaptiveInk(for: tokens.colorScheme).opacity(0.42)
         } else if role == "accent" {
-            return palette.primaryAccent.opacity(0.4)
+            return tokens.primaryAccent.adaptiveInk(for: tokens.colorScheme).opacity(0.42)
         }
-        return palette.borderColor.opacity(0.25)
+        return tokens.cardBorder
     }
 
 }
@@ -776,10 +875,6 @@ public struct PurahSettingInfoRow: View {
     public var subtitle: String?
     public let valueText: String
     public var systemIcon: String?
-
-    private var palette: ThemePalette {
-        ThemeManager.shared.palette
-    }
 
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
@@ -814,7 +909,7 @@ public struct PurahSettingInfoRow: View {
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption2)
+                        .font(tokens.bodyFont(size: 10))
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
             }
@@ -823,6 +918,7 @@ public struct PurahSettingInfoRow: View {
 
             Text(valueText)
                 .font(tokens.monoFont(size: 10.5, weight: .semibold))
+                .monospacedDigit()
                 .foregroundColor(tokens.hudSecondaryInk)
         }
     }

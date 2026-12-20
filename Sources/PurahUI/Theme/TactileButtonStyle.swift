@@ -27,25 +27,33 @@ private extension View {
 private struct TactileButtonBody: View {
     let configuration: ButtonStyle.Configuration
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     var body: some View {
         let kinematics = PurahSurfaceTokens(colorScheme: colorScheme).surfaceSpec.kinematics
-        let isPressed = configuration.isPressed
-        let hoverEnabled = kinematics.hoverScale != 1.0
-        let scale: CGFloat = isPressed ? kinematics.pressScale : (isHovered ? kinematics.hoverScale : 1.0)
+        let isPressed = isEnabled && configuration.isPressed
+        let effectiveHovered = isEnabled && isHovered
+        let hoverEnabled = isEnabled && kinematics.hoverScale != 1.0
+        let scale: CGFloat = reduceMotion
+            ? 1.0
+            : (isPressed ? kinematics.pressScale : (effectiveHovered ? kinematics.hoverScale : 1.0))
 
         configuration.label
             .scaleEffect(scale)
             .offset(
-                x: isPressed ? kinematics.pressOffsetX : 0.0,
-                y: isPressed ? kinematics.pressOffsetY : 0.0
+                x: (!reduceMotion && isPressed) ? kinematics.pressOffsetX : 0.0,
+                y: (!reduceMotion && isPressed) ? kinematics.pressOffsetY : 0.0
             )
             .brightness(isPressed ? -0.04 : 0.0)
-            .opacity(isPressed ? 0.92 : 1.0)
+            .opacity(isEnabled ? (isPressed ? 0.92 : 1.0) : 0.45)
             .tactileOnHover(if: hoverEnabled) { isHovered = $0 }
-            .animation(PurahMotionPolicy.press, value: isPressed)
-            .animation(hoverEnabled ? PurahMotionPolicy.hover : nil, value: isHovered)
+            .animation(PurahMotionPolicy.animation(PurahMotionPolicy.press, reduceMotion: reduceMotion), value: isPressed)
+            .animation(
+                hoverEnabled ? PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion) : nil,
+                value: effectiveHovered
+            )
     }
 }
 
@@ -88,6 +96,8 @@ private struct TactileKeycapButtonBody: View {
     let borderColor: Color?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     var body: some View {
@@ -96,18 +106,22 @@ private struct TactileKeycapButtonBody: View {
         let kinematics = spec.kinematics
         let radius = cornerRadius ?? CGFloat(tokens.geometry.controlRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let isPressed = configuration.isPressed
+        let isPressed = isEnabled && configuration.isPressed
+        let effectiveHovered = isEnabled && isHovered
         let fill = fillColor ?? tokens.controlElevatedFill
         let seatFill = fillColor != nil ? tokens.controlElevatedFill : fill
         let strokeOpacityMult: Double = isPressed
             ? 0.45
-            : (isHovered ? min(1.6, 1.0 + kinematics.hoverBorderBoost) : 1.0)
-        let shadowOpacityMult: Double = isPressed ? 0.22 : (isHovered ? 1.12 : 1.0)
-        let shadowRadiusScale: CGFloat = isPressed ? 0.35 : (isHovered ? 1.15 : 1.0)
+            : (effectiveHovered ? min(1.6, 1.0 + kinematics.hoverBorderBoost) : 1.0)
+        let shadowOpacityMult: Double = isPressed ? 0.22 : (effectiveHovered ? 1.12 : 1.0)
+        let shadowRadiusScale: CGFloat = isPressed ? 0.35 : (effectiveHovered ? 1.15 : 1.0)
         let shadowOffsetScale: CGFloat = isPressed ? 0.35 : 1.0
-        let scale: CGFloat = isPressed ? kinematics.pressScale : (isHovered ? kinematics.hoverScale : 1.0)
+        let scale: CGFloat = reduceMotion
+            ? 1.0
+            : (isPressed ? kinematics.pressScale : (effectiveHovered ? kinematics.hoverScale : 1.0))
         let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .tactileButton)
-        let hoverEnabled = kinematics.hoverScale != 1.0 || kinematics.hoverBorderBoost != 0
+        let hoverEnabled = isEnabled && (kinematics.hoverScale != 1.0 || kinematics.hoverBorderBoost != 0)
+        let sheenMult: Double = isPressed ? 0.25 : (effectiveHovered ? 0.85 : 0.65)
 
         configuration.label
             .background(
@@ -127,7 +141,7 @@ private struct TactileKeycapButtonBody: View {
                     }
                     if !replacesAll {
                         PurahTopLightSheenOverlay(
-                            strength: spec.topLightSheenStrength * (isPressed ? 0.25 : 0.65),
+                            strength: spec.topLightSheenStrength * sheenMult,
                             isDark: tokens.isDark,
                             backdropMode: spec.backdropMode,
                             crispness: spec.sheenSpecularCrispness
@@ -139,7 +153,7 @@ private struct TactileKeycapButtonBody: View {
                         slot: .tactileButton,
                         placement: .underlay,
                         cornerRadius: radius,
-                        isHovered: isHovered,
+                        isHovered: effectiveHovered,
                         isPressed: isPressed,
                         accentColor: borderColor ?? tokens.primaryAccent,
                         surfaceFillHex: tokens.variant.controlElevatedFillHex
@@ -175,7 +189,7 @@ private struct TactileKeycapButtonBody: View {
                         slot: .tactileButton,
                         placement: .overlay,
                         cornerRadius: radius,
-                        isHovered: isHovered,
+                        isHovered: effectiveHovered,
                         isPressed: isPressed,
                         accentColor: borderColor ?? tokens.primaryAccent,
                         surfaceFillHex: tokens.variant.controlElevatedFillHex
@@ -184,14 +198,19 @@ private struct TactileKeycapButtonBody: View {
                 }
                 .allowsHitTesting(false)
             )
+            .brightness(isPressed ? -0.025 : (effectiveHovered ? (tokens.isDark ? 0.022 : 0.012) : 0.0))
+            .opacity(isEnabled ? 1.0 : 0.45)
             .offset(
-                x: isPressed ? kinematics.pressOffsetX : 0.0,
-                y: isPressed ? kinematics.pressOffsetY : 0.0
+                x: (!reduceMotion && isPressed) ? kinematics.pressOffsetX : 0.0,
+                y: (!reduceMotion && isPressed) ? kinematics.pressOffsetY : 0.0
             )
             .scaleEffect(scale)
             .tactileOnHover(if: hoverEnabled) { isHovered = $0 }
-            .animation(PurahMotionPolicy.press, value: isPressed)
-            .animation(hoverEnabled ? PurahMotionPolicy.hover : nil, value: isHovered)
+            .animation(PurahMotionPolicy.animation(PurahMotionPolicy.press, reduceMotion: reduceMotion), value: isPressed)
+            .animation(
+                hoverEnabled ? PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion) : nil,
+                value: effectiveHovered
+            )
     }
 }
 

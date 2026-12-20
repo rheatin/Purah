@@ -25,6 +25,8 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
     private let minSegmentWidth: CGFloat
     private let onSelect: (Value) -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredSegment: Value? = nil
 
     /// `height` defaults to the header's 20pt hit box; a tab row that lives in
     /// the drawer body (Vitals) passes its own row height so it lines up with
@@ -47,27 +49,57 @@ public struct PurahSegmentedTabs<Value: Hashable>: View {
 
     public var body: some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
+        let adaptedTint = tint.adaptiveInk(for: tokens.colorScheme)
+        let pillRadius = CGFloat(tokens.geometry.controlRadius)
+        let pillShape = RoundedRectangle(cornerRadius: pillRadius, style: .continuous)
+        let switchAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.tabSwitch, reduceMotion: reduceMotion)
+        let hoverAnimation = PurahMotionPolicy.animation(PurahMotionPolicy.hover, reduceMotion: reduceMotion)
+
         HStack(spacing: 2) {
             ForEach(segments) { segment in
                 let isOn = segment.id == selection
+                let isHovered = hoveredSegment == segment.id
                 Button {
-                    withAnimation(PurahMotionPolicy.tabSwitch) { onSelect(segment.id) }
+                    withAnimation(switchAnimation) { onSelect(segment.id) }
                 } label: {
                     Text(segment.title)
                         .font(tokens.bodyFont(size: PurahHeaderMetrics.pillFontSize + 0.5, weight: isOn ? .bold : .medium))
+                        .opticalTracking(size: PurahHeaderMetrics.pillFontSize + 0.5)
                         .lineLimit(1)
                         // The whole segment is the button, not the glyphs:
                         // clicking the empty half of the pill used to do
                         // nothing because only the text carried the hit area.
                         .frame(minWidth: minSegmentWidth, maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
-                        .foregroundColor(isOn ? tint : tokens.hudSecondaryInk)
+                        .foregroundColor(
+                            isOn
+                                ? adaptedTint
+                                : (isHovered ? tokens.hudPrimaryInk.opacity(0.88) : tokens.hudSecondaryInk)
+                        )
                         .background(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(isOn ? tint.opacity(PurahHeaderMetrics.selectedFill) : .clear)
+                            pillShape.fill(
+                                isOn
+                                    ? tint.opacity(PurahHeaderMetrics.selectedFill)
+                                    : (isHovered ? tokens.hudPrimaryInk.opacity(tokens.isDark ? 0.045 : 0.035) : .clear)
+                            )
+                        )
+                        .overlay(
+                            pillShape.strokeBorder(
+                                isOn ? adaptedTint.opacity(tokens.isDark ? 0.28 : 0.20) : .clear,
+                                lineWidth: 0.7
+                            )
                         )
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(hoverAnimation) {
+                        if hovering {
+                            hoveredSegment = segment.id
+                        } else if hoveredSegment == segment.id {
+                            hoveredSegment = nil
+                        }
+                    }
+                }
                 .accessibilityAddTraits(isOn ? [.isSelected] : [])
             }
         }

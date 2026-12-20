@@ -223,8 +223,7 @@ internal struct HostedThemeSurfaceNSView: NSViewRepresentable {
     @MainActor
     func updateNSView(_ nsView: PassThroughThemeHostContainerView, context: Context) {
         let quantized = renderContext.quantizedForABI()
-        let contextChanged = context.coordinator.lastSentContext != quantized
-            && context.coordinator.lastCommittedContext != quantized
+        let contextChanged = context.coordinator.lastCommittedContext != quantized
         let needsRebuild = context.coordinator.mountedPointer == nil
             || context.coordinator.lastRendererId != rendererId
             || (updateFn == nil && contextChanged)
@@ -243,7 +242,7 @@ internal struct HostedThemeSurfaceNSView: NSViewRepresentable {
             return
         }
         // Zero-redundant-update gate: skip JSON encoding & C-ABI call completely
-        // unless quantized geometry or visual state actually changed.
+        // unless quantized geometry or visual state actually changed since last commit.
         guard contextChanged else { return }
         guard let updateFn, let pointer = context.coordinator.mountedPointer else {
             return
@@ -251,6 +250,7 @@ internal struct HostedThemeSurfaceNSView: NSViewRepresentable {
         guard let json = quantized.encodedSortedJSONString() else {
             return
         }
+        context.coordinator.lastSentContext = quantized
         context.coordinator.lastCommittedContext = quantized
         json.withCString { updateFn(pointer, $0) }
     }

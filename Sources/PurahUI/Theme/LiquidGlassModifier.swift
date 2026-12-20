@@ -746,7 +746,7 @@ public struct LiquidCardBackgroundModifier: ViewModifier {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
         let radius = cornerRadius ?? CGFloat(tokens.geometry.cardRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let accent = strokeColor ?? Color.accentColor
+        let accent = strokeColor ?? (tokens.themePack.usesSystemSemanticPalette ? Color.accentColor : tokens.primaryAccent)
 
         content
             .background(

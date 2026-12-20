@@ -12,6 +12,8 @@ public struct PurahRecessedWellModifier: ViewModifier {
     public var themePack: PurahThemePack?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         cornerRadius: CGFloat? = nil,
@@ -31,24 +33,28 @@ public struct PurahRecessedWellModifier: ViewModifier {
         let spec = tokens.surfaceSpec
         let radius = cornerRadius ?? CGFloat(tokens.geometry.controlRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let focusColor = (accentColor ?? tokens.primaryAccent).adaptiveInk(for: colorScheme)
+        let focusColor = (accentColor ?? tokens.primaryAccent).adaptiveInk(for: tokens.colorScheme)
         let isDark = tokens.isDark
         let replacesAll = PurahSurfaceChromePolicy.replacesAllChrome(tokens: tokens, slot: .recessedWell)
 
         content
             .background(
                 ZStack {
-                    shape.fill(tokens.recessedWellFill)
-                    if !isDark && spec.recessedFillStyle == .darkenedCutout {
-                        shape.fill(tokens.hudPrimaryInk.opacity(0.035))
-                    }
-                    if !replacesAll {
-                        PurahInnerShadowStackOverlay(
-                            shape: shape,
-                            shadows: spec.wellInnerShadows,
-                            tokens: tokens,
-                            accent: focusColor
-                        )
+                    if reduceTransparency {
+                        shape.fill(tokens.surface2)
+                    } else {
+                        shape.fill(tokens.recessedWellFill)
+                        if !isDark && spec.recessedFillStyle == .darkenedCutout {
+                            shape.fill(tokens.hudPrimaryInk.opacity(0.035))
+                        }
+                        if !replacesAll {
+                            PurahInnerShadowStackOverlay(
+                                shape: shape,
+                                shadows: spec.wellInnerShadows,
+                                tokens: tokens,
+                                accent: focusColor
+                            )
+                        }
                     }
                     PurahSurfaceCustomChromeLayer(
                         tokens: tokens,
@@ -69,25 +75,41 @@ public struct PurahRecessedWellModifier: ViewModifier {
             // view and hit-testing.
             .overlay(
                 ZStack {
-                    PurahStrokeStackOverlay(
-                        shape: shape,
-                        strokes: spec.wellStrokes,
-                        slot: .recessedWell,
-                        tokens: tokens,
-                        accent: focusColor,
-                        borderColorOverride: isFocused
-                            ? focusColor.opacity(isDark ? 0.72 : 0.62)
-                            : nil,
-                        borderWidthBoost: isFocused ? 0.35 : 0.0
-                    )
+                    if isFocused && !reduceTransparency {
+                        shape
+                            .inset(by: -1.25)
+                            .strokeBorder(
+                                focusColor.opacity(isDark ? 0.22 : 0.16),
+                                lineWidth: 2.0
+                            )
+                    }
 
-                    if isFocused
-                        && !spec.wellStrokes.contains(where: { $0.colorRole == .border })
-                        && !PurahSurfaceChromePolicy.skipsParametricStrokes(tokens: tokens, slot: .recessedWell) {
+                    if reduceTransparency {
                         shape.strokeBorder(
-                            focusColor.opacity(isDark ? 0.72 : 0.62),
-                            lineWidth: max(1.1, CGFloat(tokens.geometry.borderWidth) + 0.35)
+                            isFocused ? focusColor : tokens.hairlineBorder,
+                            lineWidth: isFocused ? max(1.2, CGFloat(tokens.geometry.borderWidth) + 0.4) : CGFloat(tokens.geometry.borderWidth)
                         )
+                    } else {
+                        PurahStrokeStackOverlay(
+                            shape: shape,
+                            strokes: spec.wellStrokes,
+                            slot: .recessedWell,
+                            tokens: tokens,
+                            accent: focusColor,
+                            borderColorOverride: isFocused
+                                ? focusColor.opacity(isDark ? 0.78 : 0.68)
+                                : nil,
+                            borderWidthBoost: isFocused ? 0.35 : 0.0
+                        )
+
+                        if isFocused
+                            && !spec.wellStrokes.contains(where: { $0.colorRole == .border })
+                            && !PurahSurfaceChromePolicy.skipsParametricStrokes(tokens: tokens, slot: .recessedWell) {
+                            shape.strokeBorder(
+                                focusColor.opacity(isDark ? 0.78 : 0.68),
+                                lineWidth: max(1.1, CGFloat(tokens.geometry.borderWidth) + 0.35)
+                            )
+                        }
                     }
 
                     PurahSurfaceCustomChromeLayer(
@@ -104,14 +126,20 @@ public struct PurahRecessedWellModifier: ViewModifier {
                 .allowsHitTesting(false)
             )
             .background {
-                PurahSeatedShadowStackBackground(
-                    shape: shape,
-                    baseFill: tokens.recessedWellFill,
-                    shadows: spec.wellOuterShadows,
-                    tokens: tokens,
-                    accent: focusColor
-                )
+                if !reduceTransparency && !spec.wellOuterShadows.isEmpty {
+                    PurahSeatedShadowStackBackground(
+                        shape: shape,
+                        baseFill: tokens.recessedWellFill,
+                        shadows: spec.wellOuterShadows,
+                        tokens: tokens,
+                        accent: focusColor
+                    )
+                }
             }
+            .animation(
+                PurahMotionPolicy.animation(PurahMotionPolicy.micro, reduceMotion: reduceMotion),
+                value: isFocused
+            )
     }
 }
 

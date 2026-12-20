@@ -20,19 +20,30 @@ public extension View {
 public extension Text {
     @MainActor
     private static var activeColorScheme: ColorScheme {
-        NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        let systemScheme: ColorScheme =
+            NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        return ThemeManager.shared.effectiveColorScheme(fallback: systemScheme)
     }
 
     @MainActor
     func purahCaption(size: CGFloat = 9, weight: Font.Weight = .regular, design: Font.Design = .default) -> Text {
         let tokens = PurahSurfaceTokens(colorScheme: Self.activeColorScheme)
+        let isCJK = LocalizationManager.shared.resolvedLanguage == .chinese
+            || LocalizationManager.shared.resolvedLanguage == .traditionalChinese
         let font: Font = switch design {
         case .monospaced:
             tokens.monoFont(size: size, weight: weight)
         case .default:
             tokens.bodyFont(size: size, weight: weight)
         default:
-            Font.system(size: size, weight: weight, design: design)
+            PurahFontResolver.resolvedFont(
+                preferredFamily: tokens.typography.bodyFontFamily,
+                cjkFamily: tokens.typography.cjkFontFamily,
+                fallbackDesign: design,
+                size: size,
+                weight: weight,
+                isCJKLocale: isCJK
+            )
         }
         return self
             .font(font)
@@ -47,6 +58,7 @@ public extension Text {
             : tokens.bodyFont(size: size, weight: weight)
         return self
             .font(font)
+            .monospacedDigit()
             .tracking(CGFloat(PurahTypography.opticalTracking(for: Double(size))))
     }
 }

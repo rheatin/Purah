@@ -23,7 +23,7 @@ public enum PurahTabRailChrome {
     }
 
     public static func fill(_ tokens: PurahSurfaceTokens) -> Color {
-        tokens.hudPrimaryInk.opacity(inkOpacity)
+        tokens.hudPrimaryInk.opacity(tokens.isDark ? inkOpacity : inkOpacity * 1.35)
     }
 
     public static func shape(_ tokens: PurahSurfaceTokens) -> RoundedRectangle {
