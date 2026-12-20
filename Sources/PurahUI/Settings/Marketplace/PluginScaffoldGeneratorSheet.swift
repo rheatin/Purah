@@ -54,6 +54,16 @@ struct PluginScaffoldGeneratorSheet: View {
         "wand.and.stars"
     ]
 
+    private var validation: PluginScaffoldValidation {
+        PluginScaffoldValidator.validate(
+            displayName: displayName,
+            pluginId: pluginId,
+            colorHex: defaultColorHex,
+            symbolName: systemIcon,
+            isKnownSymbol: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }
+        )
+    }
+
     private var previewColor: Color {
         let trimmed = defaultColorHex.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? palette.primaryAccent : Color(hex: trimmed)
@@ -89,6 +99,11 @@ struct PluginScaffoldGeneratorSheet: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(palette.background)
         .animation(reduceMotion ? nil : PurahMotionPolicy.surface, value: generatedURL == nil)
+        .onAppear {
+            if generatedURL == nil {
+                focusedField = .displayName
+            }
+        }
     }
 
     private var headerView: some View {
@@ -271,7 +286,7 @@ struct PluginScaffoldGeneratorSheet: View {
                                 .overlay(
                                     Image(systemName: symbol)
                                         .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(isSelected ? previewColor : .secondary)
+                                        .foregroundColor(isSelected ? previewColor : tokens.hudSecondaryInk)
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -345,6 +360,18 @@ struct PluginScaffoldGeneratorSheet: View {
                 }
             }
 
+            if let issue = validation.primaryIssue {
+                HStack(spacing: 5) {
+                    Image(systemName: issue.isBlocking ? "exclamationmark.circle.fill" : "info.circle")
+                        .font(.system(size: 10))
+                        .foregroundColor(issue.isBlocking ? tokens.warningAccent : tokens.hudSecondaryInk)
+                    Text(issue.localizedMessage)
+                        .font(.system(size: 10))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             if let error = errorMessage {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -394,7 +421,8 @@ struct PluginScaffoldGeneratorSheet: View {
                 }
                 .buttonStyle(.tactile)
                 .keyboardShortcut(.defaultAction)
-                .disabled(pluginId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!validation.canGenerate)
+                .opacity(validation.canGenerate ? 1 : 0.5)
             }
         }
     }
@@ -467,6 +495,7 @@ struct PluginScaffoldGeneratorSheet: View {
                         .cornerRadius(6)
                 }
                 .buttonStyle(.tactile)
+                .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 4)
 
@@ -478,7 +507,7 @@ struct PluginScaffoldGeneratorSheet: View {
                     onCancel()
                 }
                 .buttonStyle(.tactile)
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.cancelAction)
             }
         }
         .frame(minHeight: 340)
@@ -536,11 +565,57 @@ struct ThemePasteImportSheet: View {
 
     var body: some View {
         let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
-        let isImportDisabled = json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(alignment: .leading, spacing: 14) {
-            Text("market.theme.pasteJSON".localized)
-                .font(.headline)
-                .foregroundColor(tokens.hudPrimaryInk)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let validation = ThemeJSONPasteValidator.validate(json)
+        let isImportDisabled = !validation.canImport
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("market.theme.pasteJSON".localized)
+                    .font(.headline)
+                    .foregroundColor(tokens.hudPrimaryInk)
+
+                Spacer()
+
+                Button {
+                    if let clip = NSPasteboard.general.string(forType: .string) {
+                        json = clip
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10, weight: .medium))
+                        Text(SettingsUXCopy.text("market.theme.pasteFromClipboard", "Paste"))
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(tokens.controlFill)
+                    .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.tactile)
+                .help(SettingsUXCopy.text("market.theme.pasteHelp", "Paste theme JSON from clipboard"))
+                .accessibilityLabel(SettingsUXCopy.text("market.theme.pasteHelp", "Paste theme JSON from clipboard"))
+
+                if !json.isEmpty {
+                    Button {
+                        json = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .help(SettingsUXCopy.text("market.theme.clearEditorHelp", "Clear JSON editor"))
+                    .accessibilityLabel(SettingsUXCopy.text("market.theme.clearEditorHelp", "Clear JSON editor"))
+                }
+            }
+
             TextEditor(text: $json)
                 .font(.system(.footnote, design: .monospaced))
                 .frame(minHeight: 240)
@@ -548,8 +623,16 @@ struct ThemePasteImportSheet: View {
                 .background(tokens.controlFill)
                 .cornerRadius(8)
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(tokens.cardBorder, lineWidth: 1))
+
+            validationFooter(validation, tokens: tokens)
+
             HStack(spacing: 8) {
+                Text(SettingsUXCopy.text("market.theme.importShortcutHint", "⌘↩ to import"))
+                    .font(tokens.monoFont(size: 9.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+
                 Spacer()
+
                 Button(action: onCancel) {
                     Text("common.cancel".localized)
                         .font(.system(size: 11, weight: .medium))
@@ -557,13 +640,14 @@ struct ThemePasteImportSheet: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(tokens.controlFill)
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .cornerRadius(controlRadius)
                         .overlay(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                 .stroke(tokens.cardBorder, lineWidth: 1)
                         )
                 }
                 .buttonStyle(.tactile)
+                .keyboardShortcut(.cancelAction)
 
                 Button {
                     onImport(json)
@@ -574,13 +658,14 @@ struct ThemePasteImportSheet: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(tokens.primaryAccent.opacity(colorScheme == .dark ? 0.20 : 0.14))
-                        .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                        .cornerRadius(controlRadius)
                         .overlay(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                 .stroke(tokens.primaryAccent.opacity(0.45), lineWidth: 1)
                         )
                 }
                 .buttonStyle(.tactile)
+                .keyboardShortcut(.return, modifiers: .command)
                 .opacity(isImportDisabled ? 0.45 : 1.0)
                 .disabled(isImportDisabled)
             }
@@ -588,6 +673,228 @@ struct ThemePasteImportSheet: View {
         .padding(20)
         .frame(width: 520)
         .background(tokens.surface0)
+    }
+
+    @ViewBuilder
+    private func validationFooter(_ validation: ThemeJSONPasteValidation, tokens: PurahSurfaceTokens) -> some View {
+        switch validation {
+        case .empty:
+            EmptyView()
+        case .valid(let preview):
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(tokens.successAccent)
+                Text(
+                    SettingsUXCopy.format(
+                        "market.theme.jsonValidPreview",
+                        "Valid theme: %@",
+                        preview.summaryLine
+                    )
+                )
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(tokens.hudPrimaryInk)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tokens.successAccent.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        case .missingRequiredFields:
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(tokens.warningAccent)
+                Text(
+                    SettingsUXCopy.text(
+                        "market.theme.jsonMissingFields",
+                        "Theme JSON must include non-empty \"id\" and \"name\" fields."
+                    )
+                )
+                .font(.system(size: 10.5))
+                .foregroundColor(tokens.hudPrimaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tokens.warningAccent.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        case .invalidJSON(let message):
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(tokens.dangerAccent)
+                Text(
+                    SettingsUXCopy.format(
+                        "market.theme.jsonInvalid",
+                        "Invalid JSON: %@",
+                        message
+                    )
+                )
+                .font(.system(size: 10.5))
+                .foregroundColor(tokens.dangerAccent)
+                .lineLimit(2)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tokens.dangerAccent.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+    }
+}
+
+// MARK: - Scaffold & Theme JSON Validation
+
+enum PluginScaffoldValidationIssue: Equatable, Sendable {
+    case emptyDisplayName
+    case invalidPluginId
+    case invalidColorHex
+    case unknownSymbol
+
+    var isBlocking: Bool {
+        switch self {
+        case .emptyDisplayName, .invalidPluginId, .invalidColorHex:
+            return true
+        case .unknownSymbol:
+            return false
+        }
+    }
+
+    @MainActor
+    var localizedMessage: String {
+        switch self {
+        case .emptyDisplayName:
+            return "marketplace.scaffold.displayName".localized
+        case .invalidPluginId:
+            return SettingsUXCopy.text(
+                "marketplace.scaffold.invalidId",
+                "Plugin ID must use reverse-DNS characters (letters, digits, '.', '-', '_')."
+            )
+        case .invalidColorHex:
+            return SettingsUXCopy.text(
+                "marketplace.scaffold.invalidHex",
+                "Accent color must be a 6-digit hex code like #00D1FF."
+            )
+        case .unknownSymbol:
+            return SettingsUXCopy.text(
+                "marketplace.scaffold.unknownSymbol",
+                "Unknown SF Symbol — falling back to default icon in preview."
+            )
+        }
+    }
+}
+
+struct PluginScaffoldValidation: Equatable, Sendable {
+    let issues: [PluginScaffoldValidationIssue]
+
+    var canGenerate: Bool {
+        !issues.contains(where: \.isBlocking)
+    }
+
+    var primaryIssue: PluginScaffoldValidationIssue? {
+        issues.first(where: \.isBlocking) ?? issues.first
+    }
+}
+
+enum PluginScaffoldValidator {
+    private static let pluginIdAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+    private static let hexDigits = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
+
+    static func validate(
+        displayName: String,
+        pluginId: String,
+        colorHex: String,
+        symbolName: String,
+        isKnownSymbol: (String) -> Bool
+    ) -> PluginScaffoldValidation {
+        var issues: [PluginScaffoldValidationIssue] = []
+
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty {
+            issues.append(.emptyDisplayName)
+        }
+
+        let trimmedId = pluginId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let idValid = !trimmedId.isEmpty
+            && trimmedId.unicodeScalars.allSatisfy { pluginIdAllowed.contains($0) }
+            && !trimmedId.hasPrefix(".")
+            && !trimmedId.hasSuffix(".")
+            && !trimmedId.contains("..")
+        if !idValid {
+            issues.append(.invalidPluginId)
+        }
+
+        let trimmedHex = colorHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hexBody = trimmedHex.hasPrefix("#") ? String(trimmedHex.dropFirst()) : trimmedHex
+        let hexValid = (hexBody.count == 6 || hexBody.count == 8)
+            && hexBody.unicodeScalars.allSatisfy { hexDigits.contains($0) }
+        if !hexValid {
+            issues.append(.invalidColorHex)
+        }
+
+        let trimmedSymbol = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSymbol.isEmpty && !isKnownSymbol(trimmedSymbol) {
+            issues.append(.unknownSymbol)
+        }
+
+        return PluginScaffoldValidation(issues: issues)
+    }
+}
+
+struct ThemeJSONPreviewSummary: Equatable, Sendable {
+    let id: String
+    let name: String
+    let author: String?
+    let version: String?
+
+    var summaryLine: String {
+        var parts = [name]
+        if let version, !version.isEmpty {
+            parts.append("v\(version)")
+        }
+        if let author, !author.isEmpty {
+            parts.append(author)
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+enum ThemeJSONPasteValidation: Equatable, Sendable {
+    case empty
+    case valid(ThemeJSONPreviewSummary)
+    case missingRequiredFields
+    case invalidJSON(String)
+
+    var canImport: Bool {
+        if case .valid = self { return true }
+        return false
+    }
+}
+
+enum ThemeJSONPasteValidator {
+    static func validate(_ raw: String) -> ThemeJSONPasteValidation {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .empty }
+
+        do {
+            let object = try JSONSerialization.jsonObject(with: Data(trimmed.utf8))
+            guard let dict = object as? [String: Any] else {
+                return .missingRequiredFields
+            }
+            let id = (dict["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = (dict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !id.isEmpty, !name.isEmpty else {
+                return .missingRequiredFields
+            }
+            let author = (dict["author"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let version = (dict["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .valid(ThemeJSONPreviewSummary(id: id, name: name, author: author, version: version))
+        } catch {
+            return .invalidJSON(error.localizedDescription)
+        }
     }
 }
 

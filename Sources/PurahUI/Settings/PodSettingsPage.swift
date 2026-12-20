@@ -61,6 +61,80 @@ enum PodStorageSummary {
     }
 }
 
+/// Read-only permission summary shown on a pod's settings page, linking to the
+/// centralized System Access page (Single Control Point).
+@MainActor
+enum PodPermissionSummary {
+    struct Result: Equatable {
+        let text: String
+        let needsAttention: Bool
+    }
+
+    static func evaluate(
+        permissions declared: [PluginPermission],
+        statusFor: (PluginPermission) -> AccessStatus
+    ) -> Result? {
+        let actionable = declared.filter { permission in
+            permission.isTCCRestricted
+                && permission.privacySettingsAnchor != nil
+                && statusFor(permission) != .standardCapability
+        }
+        guard !actionable.isEmpty else { return nil }
+
+        var grantedCount = 0
+        var attentionNames: [String] = []
+        var pendingNames: [String] = []
+
+        for permission in actionable {
+            switch statusFor(permission) {
+            case .authorized:
+                grantedCount += 1
+            case .denied, .restricted, .requiresApproval:
+                attentionNames.append(PermissionGuidance.localizedName(for: permission))
+            case .notDetermined:
+                pendingNames.append(PermissionGuidance.localizedName(for: permission))
+            case .standardCapability:
+                break
+            }
+        }
+
+        if !attentionNames.isEmpty {
+            return Result(
+                text: SettingsUXCopy.format(
+                    "podPage.permissions.needsAttention",
+                    "%d need attention · %@",
+                    attentionNames.count,
+                    attentionNames.joined(separator: ", ")
+                ),
+                needsAttention: true
+            )
+        }
+
+        if !pendingNames.isEmpty {
+            return Result(
+                text: SettingsUXCopy.format(
+                    "podPage.permissions.partial",
+                    "%d of %d granted · Pending: %@",
+                    grantedCount,
+                    actionable.count,
+                    pendingNames.joined(separator: ", ")
+                ),
+                needsAttention: false
+            )
+        }
+
+        return Result(
+            text: SettingsUXCopy.format(
+                "podPage.permissions.allGranted",
+                "%d of %d granted",
+                grantedCount,
+                actionable.count
+            ),
+            needsAttention: false
+        )
+    }
+}
+
 /// The settings detail for one pod.
 ///
 /// Preferences and the plugin center both route here so a pod has one settings
@@ -209,6 +283,20 @@ public struct PodSettingsPage: View {
                     )
                 }
 
+                if let permissionSummary = PodPermissionSummary.evaluate(
+                    permissions: activePlugin.manifest.permissions,
+                    statusFor: { PermissionManager.shared.status(for: $0) }
+                ) {
+                    pointerCard(
+                        title: "tab.permissions".localized,
+                        icon: "lock.shield",
+                        summary: permissionSummary.text,
+                        target: .permissions,
+                        podId: podId,
+                        accentOverride: permissionSummary.needsAttention ? tokens.warningAccent : nil
+                    )
+                }
+
                 pointerCard(
                     title: "podPage.storage".localized,
                     icon: "internaldrive",
@@ -245,7 +333,10 @@ public struct PodSettingsPage: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Theme Accent Color", systemImage: "paintpalette.fill")
+                Label(
+                    SettingsUXCopy.text("podPage.accentColor", "Theme Accent Color"),
+                    systemImage: "paintpalette.fill"
+                )
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
@@ -256,13 +347,13 @@ public struct PodSettingsPage: View {
                     HStack(spacing: 6) {
                         HStack(spacing: 3) {
                             Circle()
-                                .fill(Color(red: 0.0, green: 0.90, blue: 0.60))
+                                .fill(tokens.successAccent)
                                 .frame(width: 5, height: 5)
                             Circle()
-                                .fill(Color(red: 1.0, green: 0.72, blue: 0.15))
+                                .fill(tokens.warningAccent)
                                 .frame(width: 5, height: 5)
                             Circle()
-                                .fill(Color(red: 1.0, green: 0.28, blue: 0.38))
+                                .fill(tokens.dangerAccent)
                                 .frame(width: 5, height: 5)
                         }
                         Text("plugins.adaptiveTelemetry".localized)
@@ -274,13 +365,14 @@ public struct PodSettingsPage: View {
                     .background(tokens.hudPrimaryInk.opacity(0.04))
                     .cornerRadius(6)
                 } else if store.customPodColors[podId] != nil {
-                    Button("Reset") {
+                    Button(SettingsUXCopy.text("podPage.colorReset", "Reset")) {
                         store.customPodColors.removeValue(forKey: podId)
                         store.savePersistentState()
                     }
                     .buttonStyle(.tactile)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(palette.primaryAccent)
+                    .help(SettingsUXCopy.text("podPage.colorResetHelp", "Restore default pod accent color"))
                 }
             }
 
@@ -295,7 +387,13 @@ public struct PodSettingsPage: View {
 
             HStack(spacing: 8) {
                 Label(
-                    "Default Edge: \(activePlugin.manifest.defaultEdge.rawValue.capitalized)",
+                    SettingsUXCopy.format(
+                        "podPage.defaultEdge",
+                        "Default Edge: %@",
+                        activePlugin.manifest.defaultEdge == .left
+                            ? SettingsUXCopy.text("layout.rail.left", "Left Rail")
+                            : SettingsUXCopy.text("layout.rail.right", "Right Rail")
+                    ),
                     systemImage: "sidebar.squares.left"
                 )
                 .font(.system(size: 9))
@@ -305,7 +403,11 @@ public struct PodSettingsPage: View {
                     .foregroundColor(tokens.hudSecondaryInk)
 
                 Label(
-                    "Preferred: \(activePlugin.manifest.preferredZone.defaultLocalizedKey.localized)",
+                    SettingsUXCopy.format(
+                        "podPage.preferredZone",
+                        "Preferred: %@",
+                        activePlugin.manifest.preferredZone.defaultLocalizedKey.localized
+                    ),
                     systemImage: "hand.tap.fill"
                 )
                 .font(.system(size: 9))
@@ -344,6 +446,7 @@ public struct PodSettingsPage: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(hasCustomWidth ? palette.primaryAccent : tokens.hudSecondaryInk.opacity(0.5))
                     .disabled(!hasCustomWidth)
+                    .help(SettingsUXCopy.text("podPage.resetWidthHelp", "Restore default drawer width"))
 
                     Text("\(Int(currentWidth.rounded())) pt")
                         .font(tokens.monoFont(size: 10.5, weight: .semibold))
@@ -370,6 +473,14 @@ public struct PodSettingsPage: View {
                         }
                     }
                     .tint(tokens.primaryAccent)
+
+                    HStack {
+                        Text("\(Int(bounds.minimum.rounded())) pt")
+                        Spacer()
+                        Text("\(Int(bounds.maximum.rounded())) pt")
+                    }
+                    .font(tokens.monoFont(size: 8.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
                 }
             }
 
@@ -431,15 +542,17 @@ public struct PodSettingsPage: View {
         icon: String,
         summary: String,
         target: PreferencesSelection,
-        podId: String
+        podId: String,
+        accentOverride: Color? = nil
     ) -> some View {
-        Button {
+        let iconTint = accentOverride ?? palette.primaryAccent
+        return Button {
             onNavigate?(target, podId)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(palette.primaryAccent)
+                    .foregroundColor(iconTint)
                     .frame(width: 16)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -450,7 +563,7 @@ public struct PodSettingsPage: View {
 
                     Text(summary)
                         .font(.system(size: 9.5, design: .rounded))
-                        .foregroundColor(tokens.hudSecondaryInk)
+                        .foregroundColor(accentOverride ?? tokens.hudSecondaryInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -470,7 +583,10 @@ public struct PodSettingsPage: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                    .stroke(
+                        accentOverride != nil ? iconTint.opacity(0.45) : tokens.cardBorder,
+                        lineWidth: tokens.geometry.borderWidth
+                    )
             )
         }
         .buttonStyle(.tactile)
@@ -520,7 +636,10 @@ public struct PodSettingsPage: View {
 
     private func managementCard(podId: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Management", systemImage: "trash")
+            Label(
+                SettingsUXCopy.text("podPage.management", "Management"),
+                systemImage: "trash"
+            )
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .lineLimit(1)
@@ -556,7 +675,11 @@ public struct PodSettingsPage: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "trash.fill")
-                        Text(confirmingUninstall ? "Confirm Uninstall" : "Uninstall")
+                        Text(
+                            confirmingUninstall
+                                ? SettingsUXCopy.text("podPage.confirmUninstall", "Confirm Uninstall")
+                                : SettingsUXCopy.text("podPage.uninstall", "Uninstall")
+                        )
                     }
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundColor(tokens.dangerAccent.highContrastInk)
@@ -582,17 +705,41 @@ public struct PodSettingsPage: View {
     }
 
     private var unregisteredPlugin: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Spacer()
             Image(systemName: "puzzlepiece.extension")
                 .font(.system(size: 32))
                 .foregroundColor(tokens.hudSecondaryInk)
-            Text("This pod is not registered with a plugin implementation.")
+            Text(
+                SettingsUXCopy.text(
+                    "podPage.unregistered.title",
+                    "This pod is not registered with a plugin implementation."
+                )
+            )
                 .font(.subheadline)
                 .foregroundColor(tokens.hudSecondaryInk)
             Text(pluginId)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundColor(tokens.hudSecondaryInk)
+
+            if let onNavigate {
+                Button {
+                    onNavigate(.market, nil)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bag.fill")
+                        Text(SettingsUXCopy.text("podPage.unregistered.browseMarket", "Browse Plugin Marketplace"))
+                    }
+                    .font(tokens.bodyFont(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(palette.primaryAccent)
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                }
+                .buttonStyle(.tactile)
+                .padding(.top, 4)
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

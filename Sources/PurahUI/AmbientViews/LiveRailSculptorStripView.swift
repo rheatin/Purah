@@ -3,6 +3,95 @@ import SwiftUI
 import AppKit
 import PurahCore
 
+/// Localized fallback chip titles and onboarding sample chips for decomposed
+/// pod previews in the Live Rail Sculptor strip.
+@MainActor
+public enum SculptorChipPreviewCatalog {
+    public struct SampleChip: Equatable, Sendable {
+        public let icon: String
+        public let label: String
+
+        public init(icon: String, label: String) {
+            self.icon = icon
+            self.label = label
+        }
+    }
+
+    /// Concise fallback titles shown when a decomposed plugin has no live stepped
+    /// items yet (for example before first data sync).
+    public static func fallbackChipTitles(forPodId podId: String, podName: String) -> [String] {
+        switch podId {
+        case "vitals":
+            return [
+                "CPU",
+                "RAM",
+                SettingsUXCopy.text("sculptor.chip.power", "PWR")
+            ]
+        case "scripts":
+            return [
+                SettingsUXCopy.text("sculptor.chip.run", "RUN"),
+                SettingsUXCopy.text("sculptor.chip.kill", "STOP"),
+                SettingsUXCopy.text("sculptor.chip.clean", "CLEAN")
+            ]
+        case "clipboard":
+            return [
+                SettingsUXCopy.format("sculptor.chip.clipItem", "CLIP %d", 1),
+                SettingsUXCopy.format("sculptor.chip.clipItem", "CLIP %d", 2)
+            ]
+        case "ai":
+            return [
+                SettingsUXCopy.text("sculptor.chip.chat", "CHAT"),
+                SettingsUXCopy.text("sculptor.chip.agent", "AGENT")
+            ]
+        default:
+            return [podName]
+        }
+    }
+
+    /// Illustrative sample chips rendered only during the onboarding
+    /// decomposition walkthrough.
+    public static func onboardingSampleChips(forPodId podId: String) -> [SampleChip] {
+        switch podId {
+        case "vitals":
+            let pwr = SettingsUXCopy.text("sculptor.chip.power", "PWR")
+            return [
+                SampleChip(icon: "cpu", label: "CPU 24%"),
+                SampleChip(icon: "memorychip", label: "RAM 62%"),
+                SampleChip(icon: "network", label: "1.2 MB/s"),
+                SampleChip(icon: "battery.100", label: "\(pwr) 98%")
+            ]
+        case "scripts":
+            return [
+                SampleChip(icon: "bolt.fill", label: SettingsUXCopy.text("sculptor.sample.flushDns", "Flush DNS")),
+                SampleChip(icon: "trash", label: SettingsUXCopy.text("sculptor.sample.emptyTrash", "Empty Trash")),
+                SampleChip(icon: "moon", label: SettingsUXCopy.text("sculptor.sample.darkMode", "Dark Mode")),
+                SampleChip(icon: "arrow.clockwise", label: SettingsUXCopy.text("sculptor.sample.restartDock", "Restart Dock"))
+            ]
+        case "clipboard":
+            return (1...4).map { idx in
+                SampleChip(
+                    icon: "doc.on.doc",
+                    label: SettingsUXCopy.format("sculptor.sample.snippet", "Snippet %d", idx)
+                )
+            }
+        case "calendar":
+            return [
+                SampleChip(icon: "calendar", label: SettingsUXCopy.text("sculptor.sample.sync", "10:00 Sync")),
+                SampleChip(icon: "calendar", label: SettingsUXCopy.text("sculptor.sample.review", "14:30 Review")),
+                SampleChip(icon: "calendar", label: SettingsUXCopy.text("sculptor.sample.oneOnOne", "16:00 1-on-1")),
+                SampleChip(icon: "calendar", label: SettingsUXCopy.text("sculptor.sample.standup", "17:30 Standup"))
+            ]
+        default:
+            return [
+                SampleChip(icon: "bubble.left", label: SettingsUXCopy.format("sculptor.sample.prompt", "Prompt %d", 1)),
+                SampleChip(icon: "cpu", label: SettingsUXCopy.text("sculptor.chip.agent", "AGENT")),
+                SampleChip(icon: "bolt.fill", label: SettingsUXCopy.text("sculptor.sample.quickChat", "Quick Chat")),
+                SampleChip(icon: "folder", label: SettingsUXCopy.text("sculptor.sample.context", "Context"))
+            ]
+        }
+    }
+}
+
 public enum OnboardingStackRole: Sendable {
     case none
     case target
@@ -1137,6 +1226,7 @@ public struct LiveRailSculptorStripView: View {
                             )
                     }
                     .buttonStyle(.tactile)
+                    .opacity((canSplitNewPage || isCreatePageHighlighted) ? 1.0 : 0.45)
                     .disabled(!canSplitNewPage && !isCreatePageHighlighted)
                     .help("help.moveBottomToNewPage".localized)
                     .accessibilityLabel("help.moveBottomToNewPage".localized)
@@ -1738,6 +1828,9 @@ public struct LiveSculptMajorClusterBoxView: View {
             SculptorPodContextMenu.railDirectionName(for: oppositeEdge)
         )
 
+        let canMoveUp = store.canMovePod(id: pod.id, direction: .up)
+        let canMoveDown = store.canMovePod(id: pod.id, direction: .down)
+
         return HStack(spacing: 4) {
             // Move Up [↑]
             Button {
@@ -1754,9 +1847,10 @@ public struct LiveSculptMajorClusterBoxView: View {
                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                             .fill(tokens.controlElevatedFill)
                     )
+                    .opacity(canMoveUp ? 1.0 : 0.35)
             }
             .buttonStyle(.tactile)
-            .disabled(!store.canMovePod(id: pod.id, direction: .up))
+            .disabled(!canMoveUp)
             .help("help.moveUpInStack".localized)
             .accessibilityLabel("help.moveUpInStack".localized)
 
@@ -1775,9 +1869,10 @@ public struct LiveSculptMajorClusterBoxView: View {
                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                             .fill(tokens.controlElevatedFill)
                     )
+                    .opacity(canMoveDown ? 1.0 : 0.35)
             }
             .buttonStyle(.tactile)
-            .disabled(!store.canMovePod(id: pod.id, direction: .down))
+            .disabled(!canMoveDown)
             .help("help.moveDownInStack".localized)
             .accessibilityLabel("help.moveDownInStack".localized)
 
@@ -1842,9 +1937,10 @@ public struct LiveSculptMajorClusterBoxView: View {
                 .fill(Color.clear)
                 .frame(height: 11)
 
-            Text("── ══ ──")
-                .font(tokens.monoFont(size: 6.5, weight: .bold))
-                .foregroundColor(isSubResizeHovered ? tokens.hudPrimaryInk : podColor.opacity(0.85))
+            Capsule()
+                .fill(isSubResizeHovered ? tokens.hudPrimaryInk : podColor.opacity(0.80))
+                .frame(width: isSubResizeHovered ? 38 : 26, height: 3)
+                .animation(PurahMotionPolicy.micro, value: isSubResizeHovered)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 11)
@@ -1896,16 +1992,17 @@ public struct LiveSculptMajorClusterBoxView: View {
         .accessibilityLabel(String(format: "help.dragResizeInStack".localized, pod.name))
     }
 
-    /// Unified bottom resize grip bar (`══════`) wired to `sculptResizeCluster`.
+    /// Unified bottom resize grip bar wired to `sculptResizeCluster`.
     private func bottomResizeGrip(_ m: ClusterMetrics) -> some View {
         ZStack {
             Rectangle()
                 .fill(Color.clear)
                 .frame(height: m.gripH)
 
-            Text("══════")
-                .font(tokens.monoFont(size: 7.5, weight: .black))
-                .foregroundColor(isResizeHovered ? tokens.hudPrimaryInk : warningInk)
+            Capsule()
+                .fill(isResizeHovered ? tokens.hudPrimaryInk : warningInk.opacity(0.85))
+                .frame(width: isResizeHovered ? 46 : 32, height: 3.5)
+                .animation(PurahMotionPolicy.micro, value: isResizeHovered)
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
@@ -2188,6 +2285,9 @@ public struct LiveSculptPodCapsuleView: View {
             SculptorPodContextMenu.railDirectionName(for: oppositeEdge)
         )
 
+        let canMoveUp = store.canMovePod(id: pod.id, direction: .up)
+        let canMoveDown = store.canMovePod(id: pod.id, direction: .down)
+
         return HStack(spacing: 4) {
             // Move Up
             Button {
@@ -2204,9 +2304,10 @@ public struct LiveSculptPodCapsuleView: View {
                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                             .fill(tokens.controlElevatedFill)
                     )
+                    .opacity(canMoveUp ? 1.0 : 0.35)
             }
             .buttonStyle(.tactile)
-            .disabled(!store.canMovePod(id: pod.id, direction: .up))
+            .disabled(!canMoveUp)
             .help("help.moveUp".localized)
             .accessibilityLabel("help.moveUp".localized)
 
@@ -2225,9 +2326,10 @@ public struct LiveSculptPodCapsuleView: View {
                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                             .fill(tokens.controlElevatedFill)
                     )
+                    .opacity(canMoveDown ? 1.0 : 0.35)
             }
             .buttonStyle(.tactile)
-            .disabled(!store.canMovePod(id: pod.id, direction: .down))
+            .disabled(!canMoveDown)
             .help("help.moveDown".localized)
             .accessibilityLabel("help.moveDown".localized)
 
@@ -2495,30 +2597,18 @@ public struct LiveSculptPodCapsuleView: View {
     /// Illustrative chips shown only while the onboarding decomposition demo is
     /// on screen. These are sample labels, not live plugin data.
     private var onboardingSampleChips: some View {
-        let subChips: [(String, String)] = {
-            if pod.id == "vitals" {
-                return [("cpu", "CPU 24%"), ("memorychip", "RAM 62%"), ("network", "1.2 MB/s"), ("battery.100", "PWR 98%")]
-            } else if pod.id == "scripts" {
-                return [("bolt.fill", "Flush DNS"), ("trash", "Empty Trash"), ("moon", "Dark Mode"), ("arrow.clockwise", "Restart Dock")]
-            } else if pod.id == "clipboard" {
-                return [("doc.on.doc", "Snippet 1"), ("doc.on.doc", "Snippet 2"), ("doc.on.doc", "Snippet 3"), ("doc.on.doc", "Snippet 4")]
-            } else if pod.id == "calendar" {
-                return [("calendar", "10:00 Sync"), ("calendar", "14:30 Review"), ("calendar", "16:00 1-on-1"), ("calendar", "17:30 Standup")]
-            } else {
-                return [("bubble.left", "Prompt 1"), ("cpu", "Agent"), ("bolt.fill", "Quick Chat"), ("folder", "Context")]
-            }
-        }()
+        let subChips = SculptorChipPreviewCatalog.onboardingSampleChips(forPodId: pod.id)
 
         return VStack(spacing: 3) {
-            ForEach(subChips, id: \.1) { chip in
+            ForEach(Array(subChips.enumerated()), id: \.offset) { _, chip in
                 HStack(spacing: 4) {
-                    Image(systemName: chip.0)
+                    Image(systemName: chip.icon)
                         .font(.system(size: 8, weight: .bold))
                         .foregroundColor(podColor)
                     Text("·")
                         .font(tokens.bodyFont(size: 8, weight: .bold))
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.4))
-                    Text(chip.1)
+                    Text(chip.label)
                         .font(tokens.monoFont(size: 8, weight: .semibold))
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.9))
                     Spacer()
@@ -2568,11 +2658,7 @@ public struct LiveSculptPodCapsuleView: View {
                 return Array(titles.prefix(3))
             }
         }
-        if pod.id == "vitals" { return ["CPU", "RAM", "PWR"] }
-        if pod.id == "scripts" { return ["RUN", "KILL", "CLEAN"] }
-        if pod.id == "clipboard" { return ["CLIP 1", "CLIP 2"] }
-        if pod.id == "ai" { return ["CHAT", "AGENT"] }
-        return [pod.name]
+        return SculptorChipPreviewCatalog.fallbackChipTitles(forPodId: pod.id, podName: pod.name)
     }
 
     private var decomposedChipPreview: some View {

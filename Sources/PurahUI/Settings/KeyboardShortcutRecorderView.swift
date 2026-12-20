@@ -4,9 +4,14 @@ import AppKit
 import Carbon
 import PurahCore
 
-public enum HotKeyTarget: Sendable {
+public enum HotKeyTarget: Sendable, Equatable {
     case freeze
     case sculptor
+}
+
+public enum ShortcutValidationIssue: Sendable, Equatable {
+    case requiresModifier
+    case conflictsWithOther(HotKeyTarget)
 }
 
 @MainActor
@@ -14,6 +19,7 @@ public enum HotKeyTarget: Sendable {
 public final class ShortcutRecorderState {
     public var isRecording: Bool = false
     public var pulseOutline: Bool = false
+    public var validationIssue: ShortcutValidationIssue? = nil
     public var target: HotKeyTarget
     private var localMonitor: Any? = nil
 
@@ -23,7 +29,8 @@ public final class ShortcutRecorderState {
 
     public func startRecording(store: PurahWorkspaceStore) {
         isRecording = true
-        pulseOutline = true
+        pulseOutline = false
+        validationIssue = nil
         stopLocalMonitor()
         guard !PurahWorkspaceStore.isTestingEnvironment else { return }
 
@@ -36,6 +43,7 @@ public final class ShortcutRecorderState {
     public func stopRecording() {
         isRecording = false
         pulseOutline = false
+        validationIssue = nil
         stopLocalMonitor()
     }
 
@@ -61,10 +69,23 @@ public final class ShortcutRecorderState {
 
         // Validation: Must contain at least one modifier unless it's a function key
         guard carbonMods != 0 || isFn else {
+            validationIssue = .requiresModifier
             return nil
         }
 
         let shortcut = HotKeyShortcut(keyCode: UInt32(event.keyCode), modifiers: carbonMods)
+
+        // Prevent Freeze and Sculptor from accidentally colliding on the exact same chord
+        let otherTarget: HotKeyTarget = (target == .freeze) ? .sculptor : .freeze
+        let otherShortcut: HotKeyShortcut = (otherTarget == .freeze)
+            ? store.hotKeyShortcut
+            : store.sculptorHotKeyShortcut
+        if shortcut == otherShortcut {
+            validationIssue = .conflictsWithOther(otherTarget)
+            return nil
+        }
+
+        validationIssue = nil
         applyShortcut(shortcut, store: store)
         stopRecording()
         return nil
@@ -176,90 +197,134 @@ public struct KeyboardShortcutRecorderView: View {
         self._state = State(initialValue: ShortcutRecorderState(target: target))
     }
 
+    private var validationText: String? {
+        guard let issue = state.validationIssue else { return nil }
+        switch issue {
+        case .requiresModifier:
+            return SettingsUXCopy.text(
+                "interaction.hotkeys.error.requiresModifier",
+                "Include ⌘, ⌥, ⌃, or ⇧ — or press a function key (F1–F12). Press Esc to cancel."
+            )
+        case .conflictsWithOther(let otherTarget):
+            let otherTitle = otherTarget == .freeze
+                ? "interaction.hotkeys.freeze.title".localized
+                : "interaction.hotkeys.sculptor.title".localized
+            return SettingsUXCopy.format(
+                "interaction.hotkeys.error.conflict",
+                "Already used by %@. Press a different shortcut or Esc to cancel.",
+                otherTitle
+            )
+        }
+    }
+
     public var body: some View {
-        HStack(spacing: 14) {
-            // Hotkey label and state description
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleText)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(tokens.hudPrimaryInk)
-                Text(subtitleText)
-                    .font(.caption2)
-                    .foregroundColor(state.isRecording ? palette.primaryAccent : .secondary)
-            }
-
-            Spacer()
-
-            // Recording Button / Idle Badge
-            Button {
-                if state.isRecording {
-                    stopRecording()
-                } else {
-                    startRecording()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                // Hotkey label and state description
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(titleText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(tokens.hudPrimaryInk)
+                    Text(subtitleText)
+                        .font(.caption2)
+                        .foregroundColor(state.isRecording ? palette.primaryAccent : tokens.hudSecondaryInk)
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    if state.isRecording {
-                        Circle()
-                            .fill(palette.primaryAccent)
-                            .frame(width: 8, height: 8)
-                            .opacity(state.pulseOutline ? 1.0 : 0.2)
-                        Text("interaction.hotkeys.recordingPrompt".localized)
-                            .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                            .foregroundColor(palette.primaryAccent)
-                    } else {
-                        Image(systemName: iconName)
-                            .font(.caption)
-                            .foregroundColor(palette.primaryAccent)
-                        Text(currentShortcut.displayString)
-                            .font(.system(.subheadline, design: .monospaced).weight(.bold))
-                            .foregroundColor(tokens.hudPrimaryInk)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(
-                    state.isRecording
-                        ? palette.primaryAccent.opacity(0.12)
-                        : palette.surfaceBackground
-                )
-                .cornerRadius(8)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(
-                            state.isRecording
-                                ? palette.primaryAccent.opacity(state.pulseOutline ? 1.0 : 0.35)
-                                : palette.borderColor.opacity(0.5),
-                            lineWidth: state.isRecording ? 1.5 : 1.0
-                        )
-                )
-                .modifier(OptionalGlow(color: palette.primaryAccent, enabled: state.isRecording && palette.useGlow))
-            }
-            .buttonStyle(.tactile)
 
-            // Reset to Default button
-            if currentShortcut != defaultShortcut {
+                Spacer()
+
+                // Recording Button / Idle Badge
                 Button {
-                    resetToDefault()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption2)
-                        Text("\("interaction.hotkeys.resetToDefault".localized) (\(defaultShortcut.displayString))")
-                            .font(.caption.weight(.medium))
+                    if state.isRecording {
+                        stopRecording()
+                    } else {
+                        startRecording()
                     }
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .padding(.horizontal, 10)
+                } label: {
+                    HStack(spacing: 6) {
+                        if state.isRecording {
+                            Circle()
+                                .fill(palette.primaryAccent)
+                                .frame(width: 8, height: 8)
+                                .opacity(state.pulseOutline ? 1.0 : 0.25)
+                            Text("interaction.hotkeys.recordingPrompt".localized)
+                                .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                .foregroundColor(palette.primaryAccent)
+                        } else {
+                            Image(systemName: iconName)
+                                .font(.caption)
+                                .foregroundColor(palette.primaryAccent)
+                            Text(currentShortcut.displayString)
+                                .font(.system(.subheadline, design: .monospaced).weight(.bold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                        }
+                    }
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(tokens.controlFill)
+                    .background(
+                        state.isRecording
+                            ? palette.primaryAccent.opacity(0.12)
+                            : palette.surfaceBackground
+                    )
                     .cornerRadius(8)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .stroke(palette.borderColor.opacity(0.3), lineWidth: 1)
+                            .stroke(
+                                state.isRecording
+                                    ? palette.primaryAccent.opacity(state.pulseOutline ? 1.0 : 0.35)
+                                    : palette.borderColor.opacity(0.5),
+                                lineWidth: state.isRecording ? 1.5 : 1.0
+                            )
                     )
+                    .modifier(OptionalGlow(color: palette.primaryAccent, enabled: state.isRecording && palette.useGlow))
                 }
                 .buttonStyle(.tactile)
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                .help(state.isRecording ? "interaction.hotkeys.recordingSubtitle".localized : subtitleText)
+                .accessibilityLabel("\(titleText), \(currentShortcut.displayString)")
+
+                // Reset to Default button
+                if currentShortcut != defaultShortcut {
+                    Button {
+                        resetToDefault()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption2)
+                            Text("\("interaction.hotkeys.resetToDefault".localized) (\(defaultShortcut.displayString))")
+                                .font(.caption.weight(.medium))
+                        }
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(tokens.controlFill)
+                        .cornerRadius(8)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(palette.borderColor.opacity(0.3), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.tactile)
+                    .help("\("interaction.hotkeys.resetToDefault".localized) (\(defaultShortcut.displayString))")
+                    .accessibilityLabel("\("interaction.hotkeys.resetToDefault".localized) (\(defaultShortcut.displayString))")
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                }
+            }
+
+            if let validationText {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(tokens.warningAccent)
+                    Text(validationText)
+                        .font(.caption2)
+                        .foregroundColor(tokens.warningAccent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(tokens.warningAccent.opacity(0.10))
+                .cornerRadius(6)
+                .transition(.opacity)
             }
         }
         .onAppear {
@@ -276,11 +341,12 @@ public struct KeyboardShortcutRecorderView: View {
                 return
             }
             if newValue {
+                state.pulseOutline = false
                 withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
                     state.pulseOutline = true
                 }
             } else {
-                withAnimation(.default) {
+                withAnimation(PurahMotionPolicy.hover) {
                     state.pulseOutline = false
                 }
             }

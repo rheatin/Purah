@@ -24,28 +24,17 @@ struct GitPluginInstallSheet: View {
 
     @State private var urlString: String = ""
     @State private var isCloning: Bool = false
+    @State private var cloneTask: Task<Void, Never>? = nil
     @State private var errorMessage: String? = nil
     @FocusState private var isUrlFocused: Bool
 
+    private var validationState: GitPluginURLValidation {
+        GitPluginURLValidator.validate(urlString)
+    }
+
     private var parsedRepoSlug: String? {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        var cleaned = trimmed
-        if cleaned.hasSuffix(".git") {
-            cleaned = String(cleaned.dropLast(4))
-        }
-        if !cleaned.contains("://"), let colonIndex = cleaned.lastIndex(of: ":"), cleaned.contains("@") {
-            let path = cleaned[cleaned.index(after: colonIndex)...]
-            let parts = path.split(separator: "/").filter { !$0.isEmpty }
-            if parts.count >= 2 {
-                return "\(parts[parts.count - 2])/\(parts[parts.count - 1])"
-            }
-        }
-        if let url = URL(string: cleaned) {
-            let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
-            if parts.count >= 2 {
-                return "\(parts[parts.count - 2])/\(parts[parts.count - 1])"
-            }
+        if case .valid(_, let slug) = validationState {
+            return slug
         }
         return nil
     }
@@ -92,6 +81,18 @@ struct GitPluginInstallSheet: View {
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
         .background(palette.background)
+        .onAppear {
+            isUrlFocused = true
+        }
+        .onDisappear {
+            cloneTask?.cancel()
+            cloneTask = nil
+        }
+        .onChange(of: urlString) { _, _ in
+            if errorMessage != nil {
+                errorMessage = nil
+            }
+        }
     }
 
     private var headerView: some View {
@@ -150,6 +151,12 @@ struct GitPluginInstallSheet: View {
                 Button {
                     if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
                         urlString = clip
+                        errorMessage = nil
+                    } else {
+                        errorMessage = SettingsUXCopy.text(
+                            "marketplace.git.emptyClipboard",
+                            "Clipboard has no text to paste."
+                        )
                     }
                 } label: {
                     HStack(spacing: 3) {
@@ -164,6 +171,8 @@ struct GitPluginInstallSheet: View {
                     .cornerRadius(5)
                 }
                 .buttonStyle(.plain)
+                .help(SettingsUXCopy.text("marketplace.git.pasteHelp", "Paste Git repository URL from clipboard"))
+                .accessibilityLabel(SettingsUXCopy.text("marketplace.git.pasteHelp", "Paste Git repository URL from clipboard"))
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -194,6 +203,17 @@ struct GitPluginInstallSheet: View {
                 .padding(.vertical, 3)
                 .background(palette.primaryAccent.opacity(0.12))
                 .cornerRadius(5)
+            } else if case .invalid(let reason) = validationState, errorMessage == nil {
+                HStack(spacing: 5) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                        .foregroundColor(tokens.warningAccent)
+                    Text(reason.localizedMessage)
+                        .font(.system(size: 10))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 2)
             }
         }
     }
@@ -201,15 +221,15 @@ struct GitPluginInstallSheet: View {
     private var securityPipelineCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                stepCapsule(number: "1", title: "marketplace.git.step1".localized)
+                stepCapsule(number: "1", title: "marketplace.git.step1".localized, isActive: isCloning)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
-                stepCapsule(number: "2", title: "marketplace.git.step2".localized)
+                stepCapsule(number: "2", title: "marketplace.git.step2".localized, isActive: false)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
-                stepCapsule(number: "3", title: "marketplace.git.step3".localized)
+                stepCapsule(number: "3", title: "marketplace.git.step3".localized, isActive: false)
             }
 
             Text("marketplace.git.pipelineDesc".localized)
@@ -227,20 +247,33 @@ struct GitPluginInstallSheet: View {
         )
     }
 
-    private func stepCapsule(number: String, title: String) -> some View {
+    private func stepCapsule(number: String, title: String, isActive: Bool) -> some View {
         HStack(spacing: 4) {
-            Text(number)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundColor(palette.primaryAccent)
+            if isActive {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Text(number)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(palette.primaryAccent)
+            }
             Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(tokens.hudPrimaryInk)
+                .font(.system(size: 10, weight: isActive ? .semibold : .medium))
+                .foregroundColor(isActive ? palette.primaryAccent : tokens.hudPrimaryInk)
         }
     }
 
     private var bottomActionBar: some View {
-        HStack {
+        let canSubmit: Bool = {
+            if case .valid = validationState { return !isCloning }
+            return false
+        }()
+
+        return HStack {
             Button("marketplace.git.cancel".localized) {
+                cloneTask?.cancel()
+                cloneTask = nil
+                isCloning = false
                 onCancel()
             }
             .foregroundColor(tokens.hudSecondaryInk)
@@ -250,24 +283,34 @@ struct GitPluginInstallSheet: View {
             Spacer()
 
             Button {
-                let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let url = URL(string: trimmed),
-                      url.scheme != nil || trimmed.hasPrefix("git@") || trimmed.hasSuffix(".git") else {
-                    errorMessage = "marketplace.git.invalidUrl".localized
+                guard case .valid(let url, _) = validationState else {
+                    if case .invalid(let reason) = validationState {
+                        errorMessage = reason.localizedMessage
+                    } else {
+                        errorMessage = "marketplace.git.invalidUrl".localized
+                    }
                     return
                 }
                 isCloning = true
                 errorMessage = nil
-                Task {
+                cloneTask?.cancel()
+                cloneTask = Task {
                     do {
                         let parentDir = PurahPluginFileStorage.baseApplicationSupportDirectory
                             .deletingLastPathComponent()
                             .appendingPathComponent("InstalledPlugins", isDirectory: true)
                         let clonedDir = try await PluginJITCompiler.shared.cloneOrPullGitRepository(from: url, into: parentDir)
+                        guard !Task.isCancelled else { return }
                         isCloning = false
+                        cloneTask = nil
                         onInstall(clonedDir)
-                    } catch {
+                    } catch is CancellationError {
                         isCloning = false
+                        cloneTask = nil
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        isCloning = false
+                        cloneTask = nil
                         errorMessage = error.localizedDescription
                     }
                 }
@@ -290,7 +333,90 @@ struct GitPluginInstallSheet: View {
             }
             .buttonStyle(.tactile)
             .keyboardShortcut(.defaultAction)
-            .disabled(isCloning || urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!canSubmit)
+            .opacity(canSubmit ? 1 : 0.5)
         }
+    }
+}
+
+// MARK: - Git Plugin URL Validation
+
+enum GitPluginURLInvalidReason: Equatable, Sendable {
+    case unsupportedScheme
+    case malformed
+
+    @MainActor
+    var localizedMessage: String {
+        switch self {
+        case .unsupportedScheme:
+            return SettingsUXCopy.text(
+                "marketplace.git.unsupportedScheme",
+                "Use an HTTPS or SSH (git@...) repository URL. Local paths belong in Load Local Plugin."
+            )
+        case .malformed:
+            return SettingsUXCopy.text(
+                "marketplace.git.malformedUrl",
+                "Enter a valid repository URL such as https://github.com/org/repo.git"
+            )
+        }
+    }
+}
+
+enum GitPluginURLValidation: Equatable, Sendable {
+    case empty
+    case valid(url: URL, repoSlug: String?)
+    case invalid(GitPluginURLInvalidReason)
+}
+
+enum GitPluginURLValidator {
+    static func validate(_ raw: String) -> GitPluginURLValidation {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .empty }
+
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            return .invalid(.malformed)
+        }
+
+        // SCP-style SSH URL: git@github.com:org/repo.git
+        if !trimmed.contains("://"),
+           trimmed.hasPrefix("git@"),
+           let colonIndex = trimmed.firstIndex(of: ":") {
+            let hostPart = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 4)..<colonIndex]
+            let pathPart = String(trimmed[trimmed.index(after: colonIndex)...])
+            let slug = extractSlug(fromPath: pathPart)
+            if !hostPart.isEmpty, slug != nil, let url = URL(string: trimmed) {
+                return .valid(url: url, repoSlug: slug)
+            }
+            return .invalid(.malformed)
+        }
+
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else {
+            return .invalid(.malformed)
+        }
+
+        let allowedSchemes: Set<String> = ["https", "http", "ssh", "git"]
+        guard allowedSchemes.contains(scheme) else {
+            return .invalid(.unsupportedScheme)
+        }
+
+        guard let host = url.host, !host.isEmpty else {
+            return .invalid(.malformed)
+        }
+
+        let slug = extractSlug(fromPath: url.path)
+        guard slug != nil || trimmed.hasSuffix(".git") else {
+            return .invalid(.malformed)
+        }
+        return .valid(url: url, repoSlug: slug)
+    }
+
+    private static func extractSlug(fromPath rawPath: String) -> String? {
+        var cleaned = rawPath
+        if cleaned.hasSuffix(".git") {
+            cleaned = String(cleaned.dropLast(4))
+        }
+        let parts = cleaned.split(separator: "/").filter { !$0.isEmpty }
+        guard parts.count >= 2 else { return nil }
+        return "\(parts[parts.count - 2])/\(parts[parts.count - 1])"
     }
 }

@@ -11,6 +11,10 @@ public struct DiagnosticReportView: View {
     @State private var logEntries: [DiagnosticLogEntry] = []
     @State private var crashLogText: String? = nil
     @State private var copyFeedback: Bool = false
+    @State private var exportFeedback: DiagnosticExportFeedback? = nil
+    @State private var traceLevelFilter: DiagnosticTraceLevelFilter = .all
+    @State private var traceSearchQuery: String = ""
+    @FocusState private var isTraceSearchFocused: Bool
     @State private var focusTask: Task<Void, Never>?
     @State private var storageSnapshot: SystemStorageSnapshot?
 
@@ -50,6 +54,9 @@ public struct DiagnosticReportView: View {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 16) {
                     headerCard
+                    if let feedback = exportFeedback {
+                        exportFeedbackBanner(feedback)
+                    }
                     crashCard
                     runtimeCard
                     diskCard
@@ -123,15 +130,65 @@ public struct DiagnosticReportView: View {
 
     private func badgeColor(for level: DiagnosticLogLevel) -> Color {
         switch level {
-        case .debug: return .gray
-        case .info: return .blue
-        case .warning: return .orange
-        case .error: return .red
+        case .debug: return tokens.hudSecondaryInk
+        case .info: return tokens.primaryAccent
+        case .warning: return tokens.warningAccent
+        case .error: return tokens.dangerAccent
+        }
+    }
+
+    private func toneColor(for tone: SystemReadoutTone) -> Color {
+        switch tone {
+        case .ok: return tokens.successAccent
+        case .warning: return tokens.warningAccent
+        case .neutral: return tokens.hudSecondaryInk
         }
     }
 
     @ViewBuilder
+    private func exportFeedbackBanner(_ feedback: DiagnosticExportFeedback) -> some View {
+        let accent = feedback.isError ? tokens.dangerAccent : tokens.successAccent
+        HStack(spacing: 8) {
+            Image(systemName: feedback.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundColor(accent)
+            Text(feedback.message)
+                .font(.caption.weight(.medium))
+                .foregroundColor(tokens.hudPrimaryInk)
+                .lineLimit(2)
+            Spacer()
+            if let fileURL = feedback.fileURL {
+                Button("diagnostics.cache.reveal".localized) {
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                }
+                .buttonStyle(.tactile)
+                .font(.caption.weight(.medium))
+            }
+            Button {
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    exportFeedback = nil
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .buttonStyle(.plain)
+            .help("help.dismiss".localized)
+            .accessibilityLabel("help.dismiss".localized)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(accent.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(accent.opacity(0.32), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
     private var headerCard: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
         HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -158,16 +215,26 @@ public struct DiagnosticReportView: View {
             Button {
                 exportDiagnosticReport()
             } label: {
-                Label("Export Report (.log)", systemImage: "square.and.arrow.up")
-                    .font(.caption.weight(.medium))
+                Label(
+                    SettingsUXCopy.text("diagnostics.exportReport", "Export Report (.log)"),
+                    systemImage: "square.and.arrow.up"
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(palette.primaryAccent)
+                .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.tactile)
 
             Button {
                 copyReportToClipboard()
             } label: {
                 Label(
-                    copyFeedback ? "Copied!" : "Copy Report",
+                    copyFeedback
+                        ? SettingsUXCopy.text("diagnostics.copied", "Copied")
+                        : SettingsUXCopy.text("diagnostics.copyReport", "Copy Report"),
                     systemImage: copyFeedback ? "checkmark" : "doc.on.doc"
                 )
                 .font(.caption.weight(.medium))
@@ -283,25 +350,25 @@ public struct DiagnosticReportView: View {
         return sectionCard(title: "system.runtime".localized) {
             VStack(spacing: 0) {
                 readoutRow(
-                    key: "Main thread",
-                    value: "\(stalls) stalls",
+                    key: SettingsUXCopy.text("diagnostics.runtime.mainThread", "Main thread"),
+                    value: SettingsUXCopy.format("diagnostics.runtime.stallsCount", "%@ stalls", String(stalls)),
                     tail: "",
                     tone: SystemRuntimeSummary.stallTone(stalls)
                 )
                 readoutRow(
-                    key: "Telemetry",
+                    key: SettingsUXCopy.text("diagnostics.runtime.telemetry", "Telemetry"),
                     value: "1.0 s",
-                    tail: "native",
+                    tail: SettingsUXCopy.text("diagnostics.runtime.native", "native"),
                     tone: .neutral
                 )
                 readoutRow(
-                    key: "Left rail",
+                    key: SettingsUXCopy.text("diagnostics.runtime.leftRail", "Left rail"),
                     value: left.text,
                     tail: leftTail.text,
                     tone: left.tone
                 )
                 readoutRow(
-                    key: "Right rail",
+                    key: SettingsUXCopy.text("diagnostics.runtime.rightRail", "Right rail"),
                     value: right.text,
                     tail: rightTail.text,
                     tone: right.tone
@@ -321,7 +388,7 @@ public struct DiagnosticReportView: View {
         return sectionCard(title: "system.disk".localized) {
             VStack(spacing: 0) {
                 readoutRow(
-                    key: "Total",
+                    key: SettingsUXCopy.text("diagnostics.disk.total", "Total"),
                     value: snapshot.map { PurahPluginFileStorage.format($0.totalBytes) } ?? "…",
                     tail: snapshot.map { SystemStoreCount.text($0.storeCount) } ?? "…",
                     tone: .neutral
@@ -350,38 +417,131 @@ public struct DiagnosticReportView: View {
 
     @ViewBuilder
     private var logCard: some View {
+        let traceResult = DiagnosticTraceFilter.filter(
+            logEntries,
+            levelFilter: traceLevelFilter,
+            searchQuery: traceSearchQuery
+        )
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Diagnostic Trace Log", systemImage: "terminal.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(tokens.hudPrimaryInk)
+            HStack(spacing: 8) {
+                Label(
+                    SettingsUXCopy.text("diagnostics.trace.title", "Diagnostic Trace Log"),
+                    systemImage: "terminal.fill"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(tokens.hudPrimaryInk)
+
+                Text(traceResult.countBadgeText)
+                    .font(tokens.monoFont(size: 9.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(tokens.controlFill))
+
+                if traceResult.errorCount > 0 {
+                    Text(SettingsUXCopy.format("pluginConsole.errorsBadge", "%@ err", String(traceResult.errorCount)))
+                        .font(tokens.monoFont(size: 9, weight: .semibold))
+                        .foregroundColor(tokens.dangerAccent.adaptiveInk(for: colorScheme))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(tokens.dangerAccent.opacity(0.14)))
+                }
 
                 Spacer()
 
-                Button("Refresh") {
+                Button("vitals.refresh".localized) {
                     refreshLogs()
                 }
                 .buttonStyle(.tactile)
                 .font(.caption)
 
-                Button("Clear") {
+                Button("pluginConsole.clear".localized) {
                     logger.clear()
                     refreshLogs()
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
                 .foregroundColor(tokens.hudSecondaryInk)
+                .disabled(logEntries.isEmpty)
+                .opacity(logEntries.isEmpty ? 0.45 : 1)
+            }
+
+            HStack(spacing: 8) {
+                PurahThemedSegmentedPicker(
+                    options: DiagnosticTraceLevelFilter.allCases,
+                    selection: $traceLevelFilter,
+                    titleForOption: { $0.localizedTitle }
+                )
+                .fixedSize(horizontal: true, vertical: false)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    TextField(
+                        SettingsUXCopy.text("diagnostics.trace.searchPlaceholder", "Filter category or message…"),
+                        text: $traceSearchQuery
+                    )
+                    .textFieldStyle(.plain)
+                    .font(tokens.bodyFont(size: 10.5, weight: .regular))
+                    .foregroundColor(tokens.hudPrimaryInk)
+                    .focused($isTraceSearchFocused)
+
+                    if !traceSearchQuery.isEmpty {
+                        Button {
+                            traceSearchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                        .help("help.clearSearch".localized)
+                        .accessibilityLabel("help.clearSearch".localized)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .purahRecessedWell(cornerRadius: controlRadius, isFocused: isTraceSearchFocused)
+                .frame(maxWidth: .infinity)
             }
 
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 3) {
-                    if logEntries.isEmpty {
-                        Text("diagnostics.empty".localized)
-                            .font(.caption.monospaced())
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .padding(8)
+                    if traceResult.entries.isEmpty {
+                        if traceResult.isFilteredEmpty {
+                            VStack(spacing: 8) {
+                                Text(
+                                    SettingsUXCopy.format(
+                                        "diagnostics.trace.filteredEmpty",
+                                        "No trace entries match the current filter (%@ hidden).",
+                                        String(traceResult.hiddenCount)
+                                    )
+                                )
+                                .font(.caption)
+                                .foregroundColor(tokens.hudSecondaryInk)
+
+                                Button(SettingsUXCopy.text("pluginConsole.resetFilters", "Reset Filters")) {
+                                    withAnimation(PurahMotionPolicy.hoverSoft) {
+                                        traceLevelFilter = .all
+                                        traceSearchQuery = ""
+                                    }
+                                }
+                                .buttonStyle(.tactile)
+                                .font(.caption.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 32)
+                        } else {
+                            Text("diagnostics.empty".localized)
+                                .font(.caption.monospaced())
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .padding(8)
+                        }
                     } else {
-                        ForEach(logEntries) { entry in
+                        ForEach(traceResult.entries) { entry in
                             HStack(alignment: .top, spacing: 6) {
                                 Text(Self.timeFormatter.string(from: entry.timestamp))
                                     .font(.system(size: 8.5, weight: .medium, design: .monospaced))
@@ -392,7 +552,7 @@ public struct DiagnosticReportView: View {
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
                                     .background(badgeColor(for: entry.level).opacity(0.18))
-                                    .foregroundColor(badgeColor(for: entry.level))
+                                    .foregroundColor(badgeColor(for: entry.level).adaptiveInk(for: colorScheme))
                                     .cornerRadius(3)
 
                                 Text("[\(entry.category)]")
@@ -402,6 +562,7 @@ public struct DiagnosticReportView: View {
                                 Text(entry.message)
                                     .font(.system(size: 9, design: .monospaced))
                                     .foregroundColor(tokens.hudPrimaryInk)
+                                    .textSelection(.enabled)
 
                                 Spacer()
                             }
@@ -448,17 +609,17 @@ public struct DiagnosticReportView: View {
             Text(value)
                 .font(.system(size: 11.5, design: .monospaced))
                 .monospacedDigit()
-                .foregroundColor(tone == .warning ? tone.color : .primary)
+                .foregroundColor(tone == .warning ? toneColor(for: tone) : tokens.hudPrimaryInk)
 
             HStack(spacing: 5) {
                 if tail.isEmpty, tone != .neutral {
                     Circle()
-                        .fill(tone.color)
+                        .fill(toneColor(for: tone))
                         .frame(width: 5, height: 5)
                 } else if !tail.isEmpty {
                     Text(tail)
                         .font(.system(size: 9.5, design: .rounded))
-                        .foregroundColor(tone == .neutral ? .secondary : tone.color)
+                        .foregroundColor(tone == .neutral ? tokens.hudSecondaryInk : toneColor(for: tone))
                 }
             }
             .frame(width: 110, alignment: .trailing)
@@ -470,13 +631,13 @@ public struct DiagnosticReportView: View {
         let report = logger.generateReport(store: store)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(report, forType: .string)
-        withAnimation {
+        withAnimation(PurahMotionPolicy.hoverSoft) {
             copyFeedback = true
         }
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             await MainActor.run {
-                withAnimation {
+                withAnimation(PurahMotionPolicy.hoverSoft) {
                     copyFeedback = false
                 }
             }
@@ -486,17 +647,120 @@ public struct DiagnosticReportView: View {
     private func exportDiagnosticReport() {
         let report = logger.generateReport(store: store)
         let savePanel = NSSavePanel()
-        savePanel.title = "Export Purah Diagnostic Report"
+        savePanel.title = SettingsUXCopy.text("diagnostics.exportReport", "Export Report (.log)")
         let fileName = "Purah-Diagnostic-Report-\(Date().ISO8601Format()).log"
         PurahExportPathManager.configureSavePanel(savePanel, suggestedFileName: fileName)
         savePanel.allowedContentTypes = [.plainText]
 
         savePanel.begin { result in
-            if result == .OK, let url = savePanel.url {
-                PurahExportPathManager.updateLastDirectory(from: url)
-                try? report.write(to: url, atomically: true, encoding: .utf8)
+            guard result == .OK, let url = savePanel.url else { return }
+            PurahExportPathManager.updateLastDirectory(from: url)
+            do {
+                try report.write(to: url, atomically: true, encoding: .utf8)
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    exportFeedback = DiagnosticExportFeedback(
+                        message: SettingsUXCopy.format(
+                            "diagnostics.exportSaved",
+                            "Report exported to %@",
+                            url.lastPathComponent
+                        ),
+                        isError: false,
+                        fileURL: url
+                    )
+                }
+            } catch {
+                withAnimation(PurahMotionPolicy.hoverSoft) {
+                    exportFeedback = DiagnosticExportFeedback(
+                        message: SettingsUXCopy.format(
+                            "diagnostics.exportFailed",
+                            "Failed to export report: %@",
+                            error.localizedDescription
+                        ),
+                        isError: true,
+                        fileURL: nil
+                    )
+                }
             }
         }
+    }
+}
+
+private struct DiagnosticExportFeedback: Equatable {
+    let message: String
+    let isError: Bool
+    let fileURL: URL?
+}
+
+enum DiagnosticTraceLevelFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case warnings
+    case errors
+
+    var id: String { rawValue }
+
+    @MainActor
+    var localizedTitle: String {
+        switch self {
+        case .all: return "pluginConsole.level.all".localized
+        case .warnings: return "pluginConsole.level.warnings".localized
+        case .errors: return "pluginConsole.level.errors".localized
+        }
+    }
+
+    func matches(_ level: DiagnosticLogLevel) -> Bool {
+        switch self {
+        case .all: return true
+        case .warnings: return level == .warning || level == .error
+        case .errors: return level == .error
+        }
+    }
+}
+
+struct DiagnosticTraceFilterResult: Sendable {
+    let entries: [DiagnosticLogEntry]
+    let totalCount: Int
+    let errorCount: Int
+    let warningCount: Int
+    let hasActiveFilter: Bool
+
+    var hiddenCount: Int {
+        max(0, totalCount - entries.count)
+    }
+
+    var isFilteredEmpty: Bool {
+        entries.isEmpty && totalCount > 0 && hasActiveFilter
+    }
+
+    var countBadgeText: String {
+        hasActiveFilter ? "\(entries.count) / \(totalCount)" : "\(totalCount)"
+    }
+}
+
+enum DiagnosticTraceFilter {
+    static func filter(
+        _ entries: [DiagnosticLogEntry],
+        levelFilter: DiagnosticTraceLevelFilter,
+        searchQuery: String
+    ) -> DiagnosticTraceFilterResult {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let errorCount = entries.filter { $0.level == .error }.count
+        let warningCount = entries.filter { $0.level == .warning }.count
+
+        let matched = entries.filter { entry in
+            guard levelFilter.matches(entry.level) else { return false }
+            guard !trimmed.isEmpty else { return true }
+            return entry.category.localizedCaseInsensitiveContains(trimmed)
+                || entry.message.localizedCaseInsensitiveContains(trimmed)
+                || entry.level.rawValue.localizedCaseInsensitiveContains(trimmed)
+        }
+
+        return DiagnosticTraceFilterResult(
+            entries: matched,
+            totalCount: entries.count,
+            errorCount: errorCount,
+            warningCount: warningCount,
+            hasActiveFilter: levelFilter != .all || !trimmed.isEmpty
+        )
     }
 }
 

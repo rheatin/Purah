@@ -6,6 +6,7 @@ public struct PurahEdgeGateMeterView: View {
     public let store: PurahWorkspaceStore
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var theme: ThemeManager {
         ThemeManager.shared
@@ -23,9 +24,17 @@ public struct PurahEdgeGateMeterView: View {
         let palette = theme.palette
         let thresholdBadge: String = {
             if store.edgeTriggerMode == .hoverDwell {
-                return "\(Int(store.activeInitialDwellSeconds * 1000)) ms Dwell"
+                return SettingsUXCopy.format(
+                    "interaction.trigger.liveMeter.dwellBadge",
+                    "%d ms Dwell",
+                    Int(store.activeInitialDwellSeconds * 1000)
+                )
             } else {
-                return "\(Int(store.activePushResistanceBarrier)) px Barrier"
+                return SettingsUXCopy.format(
+                    "interaction.trigger.liveMeter.barrierBadge",
+                    "%d px Barrier",
+                    Int(store.activePushResistanceBarrier)
+                )
             }
         }()
 
@@ -58,9 +67,9 @@ public struct PurahEdgeGateMeterView: View {
         let statusColor: Color = {
             switch store.onboardingGateState {
             case .suppressedFling:
-                return .orange
+                return tokens.warningAccent
             case .opened:
-                return .green
+                return tokens.successAccent
             case .idle, .dwelling, .pushing:
                 return palette.primaryAccent
             }
@@ -101,7 +110,7 @@ public struct PurahEdgeGateMeterView: View {
                     Capsule()
                         .fill(statusColor)
                         .frame(width: max(geo.size.width * CGFloat(store.onboardingGateProgress), 4), height: 6)
-                        .animation(.linear(duration: 0.05), value: store.onboardingGateProgress)
+                        .animation(reduceMotion ? nil : PurahMotionPolicy.hover, value: store.onboardingGateProgress)
                 }
             }
             .frame(height: 6)
@@ -109,9 +118,9 @@ public struct PurahEdgeGateMeterView: View {
             // Live Status Text
             Text(statusText)
                 .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                .foregroundColor(store.onboardingGateState == .idle ? .secondary : statusColor)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .foregroundColor(store.onboardingGateState == .idle ? tokens.hudSecondaryInk : statusColor)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
         .background(tokens.hudPrimaryInk.opacity(0.035))
@@ -124,5 +133,8 @@ public struct PurahEdgeGateMeterView: View {
                     lineWidth: 1
                 )
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("interaction.trigger.liveMeter.title".localized)
+        .accessibilityValue("\(thresholdBadge), \(Int(store.onboardingGateProgress * 100))%, \(statusText)")
     }
 }

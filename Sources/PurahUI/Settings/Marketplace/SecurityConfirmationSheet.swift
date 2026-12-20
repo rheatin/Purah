@@ -39,17 +39,31 @@ public struct SecurityConfirmationSheet: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
+    private var riskSummary: SecurityReviewRiskSummary {
+        SecurityReviewRiskSummary(manifest: manifest, hasNativeCodeWarning: nativeCodeWarning != nil)
+    }
+
+    private var riskAccent: Color {
+        switch riskSummary.tier {
+        case .sandboxed: return tokens.successAccent
+        case .elevated: return tokens.warningAccent
+        case .nativeCode: return tokens.dangerAccent
+        }
+    }
+
     public var body: some View {
+        let summary = riskSummary
+        let confirmBackground = summary.tier == .nativeCode ? tokens.dangerAccent : palette.primaryAccent
         VStack(spacing: 14) {
             // Header with Security Shield
             HStack(spacing: 12) {
                 ZStack {
                     Circle()
-                        .fill((nativeCodeWarning != nil ? tokens.dangerAccent : tokens.warningAccent).opacity(0.16))
+                        .fill(riskAccent.opacity(0.16))
                         .frame(width: 44, height: 44)
-                    Image(systemName: nativeCodeWarning != nil ? "exclamationmark.shield.fill" : "lock.shield.fill")
+                    Image(systemName: summary.shieldIcon)
                         .font(.system(size: 22))
-                        .foregroundColor(nativeCodeWarning != nil ? tokens.dangerAccent : tokens.warningAccent)
+                        .foregroundColor(riskAccent)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -62,6 +76,18 @@ public struct SecurityConfirmationSheet: View {
                 }
 
                 Spacer()
+
+                Text(summary.tier.localizedTitle)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundColor(riskAccent.adaptiveInk(for: colorScheme))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(riskAccent.opacity(0.14))
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(riskAccent.opacity(0.35), lineWidth: 1)
+                    )
             }
 
             Divider()
@@ -147,11 +173,21 @@ public struct SecurityConfirmationSheet: View {
 
                     // Permissions section
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("marketplace.review.capabilities".localized)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(tokens.hudPrimaryInk)
+                        HStack(spacing: 6) {
+                            Text("marketplace.review.capabilities".localized)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(tokens.hudPrimaryInk)
+                            if summary.capabilityCount > 0 {
+                                Text("\(summary.capabilityCount)")
+                                    .font(tokens.monoFont(size: 9, weight: .semibold))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(tokens.controlFill))
+                            }
+                        }
 
-                        if manifest.permissions.isEmpty && nativeCodeWarning == nil {
+                        if summary.isStrictlySandboxed {
                             HStack(spacing: 6) {
                                 Image(systemName: "checkmark.seal.fill")
                                     .foregroundColor(tokens.successAccent)
@@ -164,28 +200,54 @@ public struct SecurityConfirmationSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(tokens.successAccent.opacity(0.08))
                             .cornerRadius(6)
-                        } else if !manifest.permissions.isEmpty {
+                        } else {
                             VStack(spacing: 6) {
                                 ForEach(manifest.permissions, id: \.rawValue) { perm in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Image(systemName: perm.icon)
-                                            .font(.system(size: 12))
-                                            .foregroundColor(tokens.warningAccent)
-                                            .frame(width: 16)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(perm.rawValue)
-                                                .font(.system(size: 11, weight: .semibold))
-                                                .foregroundColor(tokens.hudPrimaryInk)
-                                            Text(perm.securityDescription)
-                                                .font(.system(size: 9.5))
-                                                .foregroundColor(tokens.hudSecondaryInk)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                        Spacer()
-                                    }
-                                    .padding(6)
-                                    .background(tokens.hudPrimaryInk.opacity(0.04))
-                                    .cornerRadius(6)
+                                    capabilityRow(
+                                        icon: perm.icon,
+                                        tint: tokens.warningAccent,
+                                        title: perm.rawValue,
+                                        detail: perm.securityDescription
+                                    )
+                                }
+
+                                if !summary.allowedDomains.isEmpty {
+                                    capabilityRow(
+                                        icon: "network",
+                                        tint: tokens.primaryAccent,
+                                        title: SettingsUXCopy.text("marketplace.review.networkDomains", "Network Access"),
+                                        detail: summary.allowedDomains.joined(separator: ", ")
+                                    )
+                                }
+
+                                if summary.usesAI {
+                                    capabilityRow(
+                                        icon: "sparkles",
+                                        tint: tokens.primaryAccent,
+                                        title: SettingsUXCopy.text("marketplace.review.usesAI", "AI Assistant"),
+                                        detail: SettingsUXCopy.text(
+                                            "marketplace.review.usesAIDesc",
+                                            "May send prompts to your configured AI provider when invoked."
+                                        )
+                                    )
+                                }
+
+                                if !summary.allowedURLSchemes.isEmpty {
+                                    capabilityRow(
+                                        icon: "arrow.up.forward.app",
+                                        tint: tokens.warningAccent,
+                                        title: SettingsUXCopy.text("marketplace.review.urlSchemes", "Custom URL Schemes"),
+                                        detail: summary.allowedURLSchemes.joined(separator: ", ")
+                                    )
+                                }
+
+                                if !summary.unsupportedPermissions.isEmpty {
+                                    capabilityRow(
+                                        icon: "questionmark.diamond.fill",
+                                        tint: tokens.dangerAccent,
+                                        title: SettingsUXCopy.text("marketplace.review.unsupportedCapabilities", "Unsupported Capabilities"),
+                                        detail: summary.unsupportedPermissions.joined(separator: ", ")
+                                    )
                                 }
                             }
                         }
@@ -225,10 +287,10 @@ public struct SecurityConfirmationSheet: View {
                         Text(confirmButtonTitle ?? "marketplace.review.trustAndInstall".localized)
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                    .foregroundColor(confirmBackground.contrastingSolidInk)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
-                    .background(palette.primaryAccent)
+                    .background(confirmBackground)
                     .cornerRadius(6)
                 }
                 .buttonStyle(.tactile)
@@ -238,5 +300,103 @@ public struct SecurityConfirmationSheet: View {
         .padding(20)
         .frame(width: 480, height: 460)
         .background(palette.background)
+    }
+
+    private func capabilityRow(
+        icon: String,
+        tint: Color,
+        title: String,
+        detail: String
+    ) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundColor(tint)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(tokens.hudPrimaryInk)
+                Text(detail)
+                    .font(.system(size: 9.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .padding(6)
+        .background(tokens.hudPrimaryInk.opacity(0.04))
+        .cornerRadius(6)
+    }
+}
+
+// MARK: - Security Review Risk Summary
+
+enum SecurityReviewRiskTier: Equatable, Sendable {
+    case sandboxed
+    case elevated
+    case nativeCode
+
+    @MainActor
+    var localizedTitle: String {
+        switch self {
+        case .sandboxed:
+            return SettingsUXCopy.text("marketplace.review.risk.sandboxed", "Sandboxed")
+        case .elevated:
+            return SettingsUXCopy.text("marketplace.review.risk.elevated", "Elevated Access")
+        case .nativeCode:
+            return SettingsUXCopy.text("marketplace.review.risk.native", "Native Code")
+        }
+    }
+}
+
+struct SecurityReviewRiskSummary: Equatable, Sendable {
+    let tier: SecurityReviewRiskTier
+    let allowedDomains: [String]
+    let allowedURLSchemes: [String]
+    let unsupportedPermissions: [String]
+    let usesAI: Bool
+    let capabilityCount: Int
+    let isStrictlySandboxed: Bool
+
+    var shieldIcon: String {
+        switch tier {
+        case .sandboxed: return "checkmark.shield.fill"
+        case .elevated: return "lock.shield.fill"
+        case .nativeCode: return "exclamationmark.shield.fill"
+        }
+    }
+
+    init(manifest: PurahPluginManifest, hasNativeCodeWarning: Bool) {
+        let domains = (manifest.allowedDomains ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let schemes = (manifest.allowedURLSchemes ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let unsupported = manifest.unsupportedPermissions
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        self.allowedDomains = domains
+        self.allowedURLSchemes = schemes
+        self.unsupportedPermissions = unsupported
+        self.usesAI = manifest.usesAI
+
+        var count = manifest.permissions.count
+        if !domains.isEmpty { count += 1 }
+        if manifest.usesAI { count += 1 }
+        if !schemes.isEmpty { count += 1 }
+        if !unsupported.isEmpty { count += 1 }
+        self.capabilityCount = count
+
+        self.isStrictlySandboxed = !hasNativeCodeWarning && count == 0
+        if hasNativeCodeWarning {
+            self.tier = .nativeCode
+        } else if count > 0 {
+            self.tier = .elevated
+        } else {
+            self.tier = .sandboxed
+        }
     }
 }

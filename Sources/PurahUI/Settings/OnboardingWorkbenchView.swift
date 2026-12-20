@@ -3,6 +3,174 @@ import SwiftUI
 import AppKit
 import PurahCore
 
+/// Pure navigation & progress model for the 5-step onboarding workbench.
+public struct OnboardingStepProgressModel: Equatable, Sendable {
+    public let step: OnboardingGuideStep
+    public let totalSteps: Int
+
+    public init(step: OnboardingGuideStep, totalSteps: Int = OnboardingGuideStep.allCases.count) {
+        self.step = step
+        self.totalSteps = max(totalSteps, 1)
+    }
+
+    public var stepNumber: Int { step.rawValue + 1 }
+
+    public var progressFraction: Double {
+        min(max(Double(stepNumber) / Double(totalSteps), 0.0), 1.0)
+    }
+
+    public var canGoBack: Bool { step.rawValue > 0 }
+    public var canSkipStep: Bool { step.rawValue < totalSteps - 1 }
+    public var isFinalStep: Bool { step.rawValue >= totalSteps - 1 }
+
+    public var previousStep: OnboardingGuideStep? {
+        OnboardingGuideStep(rawValue: step.rawValue - 1)
+    }
+
+    public var nextStep: OnboardingGuideStep? {
+        OnboardingGuideStep(rawValue: step.rawValue + 1)
+    }
+}
+
+/// Action state resolved for a single permission row in Onboarding Act 5.
+public enum OnboardingPermissionRowAction: Equatable, Sendable {
+    case granted
+    case ready
+    case requestPrompt
+    case openSettings(anchor: String)
+    case unavailable
+}
+
+/// Pure, testable permission row representation for Onboarding Act 5.
+public struct OnboardingPermissionEntry: Identifiable, Equatable, Sendable {
+    public let permission: PluginPermission
+    public let status: AccessStatus
+    public let action: OnboardingPermissionRowAction
+
+    public var id: String { permission.rawValue }
+
+    public init(
+        permission: PluginPermission,
+        status: AccessStatus,
+        action: OnboardingPermissionRowAction
+    ) {
+        self.permission = permission
+        self.status = status
+        self.action = action
+    }
+
+    public var isReady: Bool {
+        action == .granted || action == .ready
+    }
+
+    public var needsSettingsFollowUp: Bool {
+        if case .openSettings = action { return true }
+        return false
+    }
+}
+
+/// Summary metrics for the Onboarding Act 5 permission step.
+public struct OnboardingPermissionSummary: Equatable, Sendable {
+    public let readyCount: Int
+    public let totalCount: Int
+    public let pendingPromptablePermissions: [PluginPermission]
+    public let hasSettingsGatedFollowUp: Bool
+
+    public var allReady: Bool { readyCount >= totalCount }
+}
+
+/// Pure planner deciding which permissions Onboarding Act 5 shows and what
+/// zero-dead-end action each row exposes.
+public enum OnboardingPermissionPlanner {
+    public static func activePermissions(forEnabledPodIds enabledIds: Set<String>) -> [PluginPermission] {
+        var permissions: [PluginPermission] = [.accessibility]
+        if enabledIds.contains("calendar") {
+            permissions.append(.calendar)
+        }
+        if enabledIds.contains("todo") {
+            permissions.append(.reminders)
+        }
+        if enabledIds.contains("ai") {
+            permissions.append(.screenRecording)
+        }
+        if enabledIds.contains("terminal") || enabledIds.contains("scripts") {
+            permissions.append(.shellExecution)
+        }
+        if enabledIds.contains("music") {
+            permissions.append(.appleMusic)
+        }
+        return permissions
+    }
+
+    public static func resolveAction(
+        for permission: PluginPermission,
+        status: AccessStatus,
+        optimisticallyGranted: Bool,
+        wasPromptedThisSession: Bool
+    ) -> OnboardingPermissionRowAction {
+        if status == .authorized || optimisticallyGranted {
+            return .granted
+        }
+        if status == .standardCapability {
+            return .ready
+        }
+        switch status {
+        case .denied, .restricted, .requiresApproval:
+            if let anchor = permission.privacySettingsAnchor {
+                return .openSettings(anchor: anchor)
+            }
+            return .unavailable
+        case .notDetermined:
+            if wasPromptedThisSession,
+               (permission == .accessibility || permission == .screenRecording),
+               let anchor = permission.privacySettingsAnchor {
+                return .openSettings(anchor: anchor)
+            }
+            return .requestPrompt
+        case .authorized:
+            return .granted
+        case .standardCapability:
+            return .ready
+        }
+    }
+
+    public static func entries(
+        enabledPodIds: Set<String>,
+        statusProvider: (PluginPermission) -> AccessStatus,
+        optimisticallyGranted: Set<PluginPermission> = [],
+        promptedThisSession: Set<PluginPermission> = []
+    ) -> [OnboardingPermissionEntry] {
+        activePermissions(forEnabledPodIds: enabledPodIds).map { permission in
+            let status = statusProvider(permission)
+            let action = resolveAction(
+                for: permission,
+                status: status,
+                optimisticallyGranted: optimisticallyGranted.contains(permission),
+                wasPromptedThisSession: promptedThisSession.contains(permission)
+            )
+            return OnboardingPermissionEntry(
+                permission: permission,
+                status: status,
+                action: action
+            )
+        }
+    }
+
+    public static func summarize(entries: [OnboardingPermissionEntry]) -> OnboardingPermissionSummary {
+        let readyCount = entries.filter(\.isReady).count
+        let pendingPromptable = entries
+            .filter { $0.action == .requestPrompt && ($0.permission == .calendar || $0.permission == .reminders) }
+            .map(\.permission)
+        let hasSettingsFollowUp = entries.contains(where: \.needsSettingsFollowUp)
+        return OnboardingPermissionSummary(
+            readyCount: readyCount,
+            totalCount: entries.count,
+            pendingPromptablePermissions: pendingPromptable,
+            hasSettingsGatedFollowUp: hasSettingsFollowUp
+        )
+    }
+}
+
 public struct OnboardingWorkbenchView: View {
     public let store: PurahWorkspaceStore
 
@@ -12,6 +180,11 @@ public struct OnboardingWorkbenchView: View {
         ThemeManager.shared.palette
     }
     private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
+    private var controlRadius: CGFloat { CGFloat(tokens.geometry.controlRadius) }
+    private var cardRadius: CGFloat { CGFloat(tokens.geometry.cardRadius) }
+    private var stepProgress: OnboardingStepProgressModel {
+        OnboardingStepProgressModel(step: store.onboardingStep)
+    }
 
     private func grammarTabColor(_ tab: GrammarTab) -> Color {
         switch tab {
@@ -54,6 +227,8 @@ public struct OnboardingWorkbenchView: View {
 
     // Act 5 Permission state
     @State private var grantedPermissions: Set<PluginPermission> = []
+    @State private var promptedPermissions: Set<PluginPermission> = []
+    @State private var isRequestingPendingPermissions: Bool = false
 
     public init(store: PurahWorkspaceStore) {
         self.store = store
@@ -108,32 +283,64 @@ public struct OnboardingWorkbenchView: View {
     // MARK: - 1. Top Step Navigation Pills
 
     private var topStepNavigationPills: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                ForEach(OnboardingGuideStep.allCases) { step in
-                    stepPillButton(step)
+        let progress = stepProgress
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    ForEach(OnboardingGuideStep.allCases) { step in
+                        stepPillButton(step)
+                    }
                 }
+
+                Spacer()
+
+                Button {
+                    store.triggerControlHaptic(.levelChange)
+                    store.skipAllOnboardingAndLoadDefaults()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("onboarding.wb.skipAll".localized)
+                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+                }
+                .buttonStyle(.tactile)
+                .keyboardShortcut(.cancelAction)
+                .help(SettingsUXCopy.text("onboarding.wb.helpSkipAll", "Skip walkthrough and load the default rail layout (Esc)"))
+                .accessibilityLabel(SettingsUXCopy.text("onboarding.wb.helpSkipAll", "Skip walkthrough and load the default rail layout (Esc)"))
             }
 
-            Spacer()
+            // Continuous step progress track
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(tokens.hudPrimaryInk.opacity(0.08))
+                        .frame(height: 3)
 
-            Button {
-                store.triggerControlHaptic(.levelChange)
-                store.skipAllOnboardingAndLoadDefaults()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: 8.5))
-                    Text("onboarding.wb.skipAll".localized)
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    Capsule()
+                        .fill(palette.primaryAccent)
+                        .frame(width: max(12, geo.size.width * CGFloat(progress.progressFraction)), height: 3)
+                        .animation(PurahMotionPolicy.surface, value: progress.stepNumber)
                 }
-                .foregroundColor(tokens.hudSecondaryInk)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(tokens.controlFill)
-                .cornerRadius(6)
             }
-            .buttonStyle(.plain)
+            .frame(height: 3)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                SettingsUXCopy.format(
+                    "onboarding.wb.progressA11y",
+                    "Step %d of %d",
+                    progress.stepNumber,
+                    progress.totalSteps
+                )
+            )
         }
     }
 
@@ -154,14 +361,24 @@ public struct OnboardingWorkbenchView: View {
                     .font(.system(size: 9, weight: .bold))
                     .foregroundColor(isCurrent ? palette.primaryAccent.highContrastInk : (isPassed ? tokens.successAccent : tokens.hudSecondaryInk))
                 Text(step.shortTitle)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(tokens.bodyFont(size: 10, weight: .bold))
                     .foregroundColor(fg)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(Capsule().fill(bg))
+            .overlay(
+                Capsule()
+                    .stroke(
+                        isCurrent ? tokens.innerSpecularBorder : (isPassed ? tokens.successAccent.opacity(0.35) : .clear),
+                        lineWidth: isCurrent ? 1.0 : 0.8
+                    )
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.tactile)
+        .help(step.title)
+        .accessibilityLabel(step.title)
+        .accessibilityAddTraits(isCurrent ? [.isSelected] : [])
     }
 
     // MARK: - 2. Act Header Banner
@@ -170,7 +387,7 @@ public struct OnboardingWorkbenchView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
                 Text(store.onboardingStep.badge)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 9, weight: .bold))
                     .foregroundColor(palette.primaryAccent)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -178,12 +395,12 @@ public struct OnboardingWorkbenchView: View {
                     .clipShape(Capsule())
 
                 Text(store.onboardingStep.title)
-                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .font(tokens.displayFont(size: 14.5, weight: .bold))
                     .foregroundColor(tokens.hudPrimaryInk)
             }
 
             Text(store.onboardingStep.subtitle)
-                .font(.system(size: 10.5, design: .rounded))
+                .font(tokens.bodyFont(size: 10.5))
                 .foregroundColor(tokens.hudPrimaryInk.opacity(0.76))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -240,15 +457,18 @@ public struct OnboardingWorkbenchView: View {
                         Image(systemName: "play.fill")
                             .font(.system(size: 8.5))
                         Text("onboarding.wb.act1.demoCharge".localized)
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .font(tokens.bodyFont(size: 9.5, weight: .bold))
                     }
                     .foregroundColor(palette.primaryAccent)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(palette.primaryAccent.opacity(0.16))
-                    .cornerRadius(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(palette.primaryAccent.opacity(0.16))
+                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tactile)
+                .help("onboarding.wb.act1.demoCharge".localized)
             }
             .padding(8)
             .background(
@@ -467,15 +687,18 @@ public struct OnboardingWorkbenchView: View {
                             Image(systemName: "hand.raised.slash.fill")
                                 .font(.system(size: 8))
                             Text("onboarding.wb.act1.simulateFlick".localized)
-                                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                .font(tokens.bodyFont(size: 8.5, weight: .bold))
                         }
                         .foregroundColor(tokens.warningAccent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(tokens.warningAccent.opacity(0.16))
-                        .cornerRadius(5)
+                        .background(
+                            RoundedRectangle(cornerRadius: min(controlRadius, 5), style: .continuous)
+                                .fill(tokens.warningAccent.opacity(0.16))
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
+                    .help("onboarding.wb.act1.simulateFlick".localized)
 
                     Button {
                         withAnimation(PurahMotionPolicy.surface) {
@@ -487,15 +710,18 @@ public struct OnboardingWorkbenchView: View {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 8))
                             Text(showBothParameterMeters ? "onboarding.wb.act1.singleMeter".localized : "onboarding.wb.act1.dualMeters".localized)
-                                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                .font(tokens.bodyFont(size: 8.5, weight: .bold))
                         }
                         .foregroundColor(tokens.hudPrimaryInk.opacity(0.85))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(tokens.controlFill)
-                        .cornerRadius(5)
+                        .background(
+                            RoundedRectangle(cornerRadius: min(controlRadius, 5), style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
+                    .help(showBothParameterMeters ? "onboarding.wb.act1.singleMeter".localized : "onboarding.wb.act1.dualMeters".localized)
                 }
 
                 // 24-Segment LED Live Charge Bar
@@ -1144,11 +1370,12 @@ public struct OnboardingWorkbenchView: View {
                     .foregroundColor(index > 0 ? tokens.hudPrimaryInk : tokens.hudSecondaryInk.opacity(0.35))
                     .frame(width: 15, height: 15)
                     .background(index > 0 ? tokens.controlElevatedFill : tokens.controlFill)
-                    .cornerRadius(3)
+                    .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.tactile)
             .disabled(index == 0)
             .help("onboarding.wb.act2.helpMoveUp".localized)
+            .accessibilityLabel("onboarding.wb.act2.helpMoveUp".localized)
 
             // Reorder Down
             Button {
@@ -1164,11 +1391,12 @@ public struct OnboardingWorkbenchView: View {
                     .foregroundColor(index < totalCount - 1 ? tokens.hudPrimaryInk : tokens.hudSecondaryInk.opacity(0.35))
                     .frame(width: 15, height: 15)
                     .background(index < totalCount - 1 ? tokens.controlElevatedFill : tokens.controlFill)
-                    .cornerRadius(3)
+                    .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.tactile)
             .disabled(index >= totalCount - 1)
             .help("onboarding.wb.act2.helpMoveDown".localized)
+            .accessibilityLabel("onboarding.wb.act2.helpMoveDown".localized)
 
             // Height Stretch Badge (- / +)
             Button {
@@ -1182,15 +1410,16 @@ public struct OnboardingWorkbenchView: View {
                 }
             } label: {
                 Text("\(Int(pod.range.length * 100))%")
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .font(tokens.monoFont(size: 8, weight: .bold))
                     .foregroundColor(tokens.warningAccent)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1.5)
                     .background(tokens.warningAccent.opacity(0.14))
-                    .cornerRadius(3)
+                    .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.tactile)
             .help("onboarding.wb.act2.helpHeight".localized)
+            .accessibilityLabel("onboarding.wb.act2.helpHeight".localized)
 
             // Flip Left <-> Right Edge
             Button {
@@ -1206,10 +1435,11 @@ public struct OnboardingWorkbenchView: View {
                     .foregroundColor(palette.primaryAccent)
                     .frame(width: 15, height: 15)
                     .background(palette.primaryAccent.opacity(0.14))
-                    .cornerRadius(3)
+                    .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.tactile)
             .help("onboarding.wb.act2.helpFlip".localized)
+            .accessibilityLabel("onboarding.wb.act2.helpFlip".localized)
 
             // Unmount
             Button {
@@ -1225,10 +1455,11 @@ public struct OnboardingWorkbenchView: View {
                     .foregroundColor(tokens.hudSecondaryInk)
                     .frame(width: 14, height: 15)
                     .background(tokens.controlFill)
-                    .cornerRadius(3)
+                    .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.tactile)
             .help("onboarding.wb.act2.helpUnmount".localized)
+            .accessibilityLabel("onboarding.wb.act2.helpUnmount".localized)
         }
         .padding(.horizontal, 5)
         .padding(.vertical, 3.5)
@@ -1295,14 +1526,16 @@ public struct OnboardingWorkbenchView: View {
                             }
                         } label: {
                             Text("onboarding.wb.act2.addLeft".localized)
-                                .font(.system(size: 8, weight: .bold, design: .rounded))
+                                .font(tokens.bodyFont(size: 8, weight: .bold))
                                 .foregroundColor(palette.primaryAccent)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1.5)
                                 .background(palette.primaryAccent.opacity(0.15))
-                                .cornerRadius(3)
+                                .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.tactile)
+                        .help(String(format: "help.mountLeftRail".localized, pod.name))
+                        .accessibilityLabel(String(format: "help.mountLeftRail".localized, pod.name))
 
                         Button {
                             withAnimation(PurahMotionPolicy.surface) {
@@ -1313,14 +1546,16 @@ public struct OnboardingWorkbenchView: View {
                             }
                         } label: {
                             Text("onboarding.wb.act2.addRight".localized)
-                                .font(.system(size: 8, weight: .bold, design: .rounded))
+                                .font(tokens.bodyFont(size: 8, weight: .bold))
                                 .foregroundColor(tokens.warningAccent)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1.5)
                                 .background(tokens.warningAccent.opacity(0.15))
-                                .cornerRadius(3)
+                                .clipShape(RoundedRectangle(cornerRadius: min(controlRadius, 4), style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.tactile)
+                        .help(String(format: "help.mountRightRail".localized, pod.name))
+                        .accessibilityLabel(String(format: "help.mountRightRail".localized, pod.name))
                     }
                     .padding(.horizontal, 5)
                     .padding(.vertical, 3.5)
@@ -1439,16 +1674,40 @@ public struct OnboardingWorkbenchView: View {
                                 )
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
+                    .help(tab.badge)
+                    .accessibilityAddTraits(isSel ? [.isSelected] : [])
                 }
             }
 
             // Interactive Live Control Row for Selected Grammar Skill
             HStack(spacing: 10) {
-                Text(activeGrammarTab.guideText)
-                    .font(.system(size: 9.5, design: .rounded))
-                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.9))
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(activeGrammarTab.title)
+                            .font(tokens.displayFont(size: 10, weight: .bold))
+                            .foregroundColor(grammarTabColor(activeGrammarTab))
+
+                        Text(
+                            SettingsUXCopy.format(
+                                "onboarding.wb.act3.exploredCount",
+                                "%d/%d explored",
+                                completedGrammarTabs.count,
+                                GrammarTab.allCases.count
+                            )
+                        )
+                        .font(tokens.monoFont(size: 8, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(tokens.controlFill))
+                    }
+
+                    Text(activeGrammarTab.guideText)
+                        .font(tokens.bodyFont(size: 9.5))
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 Spacer()
 
@@ -1456,10 +1715,10 @@ public struct OnboardingWorkbenchView: View {
             }
             .padding(9)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                     .fill(grammarTabColor(activeGrammarTab).opacity(0.10))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9)
+                        RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                             .stroke(grammarTabColor(activeGrammarTab).opacity(0.4), lineWidth: 1)
                     )
             )
@@ -1812,126 +2071,340 @@ public struct OnboardingWorkbenchView: View {
 
     // MARK: - Act 5: Connect Permissions
 
-    private struct PermissionDisplayItem: Identifiable {
-        let permission: PluginPermission
+    private struct PermissionDisplayCopy {
         let name: String
         let icon: String
         let usedBy: String
-
-        var id: String { permission.rawValue }
     }
 
-    private var activePermissionItems: [PermissionDisplayItem] {
-        let enabledIds = Set(store.pods.compactMap { $0.isEnabled ? $0.id : nil })
-        var items: [PermissionDisplayItem] = [
-            PermissionDisplayItem(
-                permission: .fileSystem,
+    private func permissionDisplayCopy(for permission: PluginPermission) -> PermissionDisplayCopy {
+        switch permission {
+        case .accessibility:
+            return PermissionDisplayCopy(
                 name: "onboarding.wb.act5.permAccessibility.name".localized,
                 icon: "hand.point.up.braille.fill",
                 usedBy: "onboarding.wb.act5.permAccessibility.usedBy".localized
             )
-        ]
-        if enabledIds.contains("calendar") {
-            items.append(PermissionDisplayItem(
-                permission: .calendar,
+        case .calendar:
+            return PermissionDisplayCopy(
                 name: "onboarding.wb.act5.permCalendar.name".localized,
                 icon: "calendar.badge.clock",
                 usedBy: "onboarding.wb.act5.permCalendar.usedBy".localized
-            ))
-        }
-        if enabledIds.contains("todo") {
-            items.append(PermissionDisplayItem(
-                permission: .reminders,
+            )
+        case .reminders:
+            return PermissionDisplayCopy(
                 name: "onboarding.wb.act5.permReminders.name".localized,
                 icon: "checklist.checked",
                 usedBy: "onboarding.wb.act5.permReminders.usedBy".localized
-            ))
-        }
-        if enabledIds.contains("terminal") || enabledIds.contains("scripts") {
-            items.append(PermissionDisplayItem(
-                permission: .shellExecution,
+            )
+        case .screenRecording:
+            return PermissionDisplayCopy(
+                name: SettingsUXCopy.text("onboarding.wb.act5.permScreenRecording.name", "Screen Recording (Optional)"),
+                icon: "camera.viewfinder",
+                usedBy: SettingsUXCopy.text("onboarding.wb.act5.permScreenRecording.usedBy", "One-shot window capture in the AI drawer")
+            )
+        case .shellExecution:
+            return PermissionDisplayCopy(
                 name: "onboarding.wb.act5.permAutomation.name".localized,
                 icon: "terminal.fill",
                 usedBy: "onboarding.wb.act5.permAutomation.usedBy".localized
-            ))
-        }
-        if enabledIds.contains("music") {
-            items.append(PermissionDisplayItem(
-                permission: .appleMusic,
+            )
+        case .appleMusic:
+            return PermissionDisplayCopy(
                 name: "onboarding.wb.act5.permMedia.name".localized,
                 icon: "music.note.list",
                 usedBy: "onboarding.wb.act5.permMedia.usedBy".localized
-            ))
+            )
+        default:
+            return PermissionDisplayCopy(
+                name: permission.rawValue,
+                icon: permission.icon,
+                usedBy: permission.securityDescription
+            )
         }
-        return items
+    }
+
+    private var activePermissionEntries: [OnboardingPermissionEntry] {
+        let enabledIds = Set(store.pods.compactMap { $0.isEnabled ? $0.id : nil })
+        let manager = PermissionManager.shared
+        return OnboardingPermissionPlanner.entries(
+            enabledPodIds: enabledIds,
+            statusProvider: { manager.status(for: $0) },
+            optimisticallyGranted: grantedPermissions,
+            promptedThisSession: promptedPermissions
+        )
     }
 
     private var act5PermissionsBody: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(activePermissionItems) { item in
-                let status = PermissionManager.shared.status(for: item.permission)
-                let isGranted = (status == .authorized) || grantedPermissions.contains(item.permission)
+        let entries = activePermissionEntries
+        let summary = OnboardingPermissionPlanner.summarize(entries: entries)
 
-                HStack(spacing: 9) {
-                    Image(systemName: item.icon)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(isGranted ? tokens.successAccent : palette.primaryAccent)
-                        .frame(width: 24, height: 24)
-                        .background((isGranted ? tokens.successAccent : palette.primaryAccent).opacity(0.15))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+        return VStack(alignment: .leading, spacing: 6) {
+            // Permission Readiness Summary Strip
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: summary.allReady ? "checkmark.shield.fill" : "lock.shield.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(summary.allReady ? tokens.successAccent : palette.primaryAccent)
+                    Text(
+                        SettingsUXCopy.format(
+                            "onboarding.wb.act5.progressSummary",
+                            "%d of %d ready",
+                            summary.readyCount,
+                            summary.totalCount
+                        )
+                    )
+                    .font(tokens.monoFont(size: 9.5, weight: .bold))
+                    .foregroundColor(summary.allReady ? tokens.successAccent : tokens.hudPrimaryInk)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill((summary.allReady ? tokens.successAccent : palette.primaryAccent).opacity(0.14))
+                )
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.name)
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundColor(tokens.hudPrimaryInk)
-                        Text(item.usedBy)
-                            .font(.system(size: 8.5, design: .rounded))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                    }
+                Text(
+                    summary.hasSettingsGatedFollowUp
+                        ? SettingsUXCopy.text("onboarding.wb.act5.openSettingsHint", "Enable Purah in System Settings, then click Refresh.")
+                        : SettingsUXCopy.text("onboarding.wb.act5.optionalHint", "All permissions are optional — you can finish now and manage them anytime in Settings.")
+                )
+                .font(tokens.bodyFont(size: 9))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .lineLimit(1)
 
-                    Spacer()
+                Spacer(minLength: 4)
 
+                if !summary.pendingPromptablePermissions.isEmpty {
                     Button {
+                        guard !isRequestingPendingPermissions else { return }
+                        isRequestingPendingPermissions = true
                         Task { @MainActor in
+                            defer { isRequestingPendingPermissions = false }
                             store.triggerControlHaptic(.levelChange)
-                            let ok = await PermissionManager.shared.requestAccess(for: item.permission)
-                            if ok {
-                                grantedPermissions.insert(item.permission)
-                                if item.permission == .calendar {
-                                    SystemCalendarSyncService.shared.syncEvents(into: store)
-                                } else if item.permission == .reminders {
-                                    await SystemRemindersSyncService.shared.syncReminders(into: store)
+                            for perm in summary.pendingPromptablePermissions {
+                                promptedPermissions.insert(perm)
+                                let ok = await PermissionManager.shared.requestAccess(for: perm)
+                                if ok {
+                                    grantedPermissions.insert(perm)
+                                    await syncPermissionDataIfNeeded(for: perm)
                                 }
                             }
+                            PermissionManager.shared.refreshStatuses()
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            if isGranted {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 9, weight: .bold))
-                            }
-                            Text(isGranted ? "onboarding.wb.act5.granted".localized : "onboarding.wb.act5.grant".localized)
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text(SettingsUXCopy.text("onboarding.wb.act5.grantPending", "Grant Pending"))
+                                .font(tokens.bodyFont(size: 9, weight: .bold))
                         }
-                        .foregroundColor(isGranted ? tokens.successAccent : palette.primaryAccent.highContrastInk)
-                        .padding(.horizontal, 9)
+                        .foregroundColor(palette.primaryAccent.highContrastInk)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
-                        .background(isGranted ? tokens.successAccent.opacity(0.16) : palette.primaryAccent)
-                        .cornerRadius(5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.primaryAccent)
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tactile)
+                    .disabled(isRequestingPendingPermissions)
+                    .help(SettingsUXCopy.text("onboarding.wb.act5.helpGrantPending", "Request remaining macOS Calendar and Reminders permissions"))
                 }
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 7).fill(tokens.controlFill))
+
+                Button {
+                    PermissionManager.shared.refreshStatuses()
+                    store.triggerControlHaptic(.alignment)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.tactile)
+                .help(SettingsUXCopy.text("onboarding.wb.act5.helpRefresh", "Re-check macOS permission statuses"))
+                .accessibilityLabel(SettingsUXCopy.text("onboarding.wb.act5.helpRefresh", "Re-check macOS permission statuses"))
             }
+
+            ForEach(entries) { entry in
+                permissionRow(entry)
+            }
+        }
+        .onAppear {
+            PermissionManager.shared.refreshStatuses()
+        }
+    }
+
+    private func permissionRow(_ entry: OnboardingPermissionEntry) -> some View {
+        let copy = permissionDisplayCopy(for: entry.permission)
+        let rowAccent: Color = {
+            switch entry.action {
+            case .granted, .ready:
+                return tokens.successAccent
+            case .openSettings:
+                return tokens.warningAccent
+            case .requestPrompt:
+                return palette.primaryAccent
+            case .unavailable:
+                return tokens.dangerAccent
+            }
+        }()
+
+        return HStack(spacing: 9) {
+            Image(systemName: copy.icon)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(rowAccent)
+                .frame(width: 24, height: 24)
+                .background(rowAccent.opacity(0.15))
+                .clipShape(RoundedRectangle(cornerRadius: controlRadius, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(copy.name)
+                        .font(tokens.bodyFont(size: 10, weight: .bold))
+                        .foregroundColor(tokens.hudPrimaryInk)
+
+                    if entry.action == .openSettings(anchor: entry.permission.privacySettingsAnchor ?? "") && entry.status != .notDetermined {
+                        Text(entry.status.title)
+                            .font(tokens.monoFont(size: 8, weight: .semibold))
+                            .foregroundColor(tokens.warningAccent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(tokens.warningAccent.opacity(0.15))
+                            )
+                    }
+                }
+                Text(copy.usedBy)
+                    .font(tokens.bodyFont(size: 8.5))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            permissionActionControl(for: entry)
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(tokens.controlFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                        .stroke(entry.isReady ? tokens.successAccent.opacity(0.25) : tokens.cardBorder, lineWidth: 0.8)
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func permissionActionControl(for entry: OnboardingPermissionEntry) -> some View {
+        switch entry.action {
+        case .granted:
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                Text("onboarding.wb.act5.granted".localized)
+                    .font(tokens.bodyFont(size: 9.5, weight: .bold))
+            }
+            .foregroundColor(tokens.successAccent)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.successAccent.opacity(0.16))
+            )
+
+        case .ready:
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.shield")
+                    .font(.system(size: 9, weight: .semibold))
+                Text("permissions.status.ready".localized)
+                    .font(tokens.bodyFont(size: 9, weight: .semibold))
+            }
+            .foregroundColor(tokens.hudSecondaryInk)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.hudSecondaryInk.opacity(0.12))
+            )
+
+        case .openSettings(let anchor):
+            Button {
+                store.triggerControlHaptic(.alignment)
+                PermissionManager.shared.openSystemSettings(for: anchor)
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text("permissions.row.openSettings".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .bold))
+                }
+                .foregroundColor(tokens.warningAccent.highContrastInk)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.warningAccent)
+                )
+            }
+            .buttonStyle(.tactile)
+            .help("permissions.action.openPrivacySettings".localized)
+
+        case .requestPrompt:
+            Button {
+                Task { @MainActor in
+                    store.triggerControlHaptic(.levelChange)
+                    promptedPermissions.insert(entry.permission)
+                    let ok = await PermissionManager.shared.requestAccess(for: entry.permission)
+                    if ok {
+                        grantedPermissions.insert(entry.permission)
+                        await syncPermissionDataIfNeeded(for: entry.permission)
+                    }
+                    PermissionManager.shared.refreshStatuses()
+                }
+            } label: {
+                Text("onboarding.wb.act5.grant".localized)
+                    .font(tokens.bodyFont(size: 9.5, weight: .bold))
+                    .foregroundColor(palette.primaryAccent.highContrastInk)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(palette.primaryAccent)
+                    )
+            }
+            .buttonStyle(.tactile)
+            .help("permissions.action.grantAccess".localized)
+
+        case .unavailable:
+            Text("permissions.status.denied".localized)
+                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                .foregroundColor(tokens.dangerAccent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+        }
+    }
+
+    private func syncPermissionDataIfNeeded(for permission: PluginPermission) async {
+        if permission == .calendar {
+            SystemCalendarSyncService.shared.syncEvents(into: store)
+        } else if permission == .reminders {
+            await SystemRemindersSyncService.shared.syncReminders(into: store)
         }
     }
 
     // MARK: - 4. Navigation Footer Row
 
     private var navigationFooter: some View {
-        HStack(spacing: 10) {
-            if store.onboardingStep != .feelTheEdge {
+        let progress = stepProgress
+        return HStack(spacing: 10) {
+            if progress.canGoBack {
                 Button {
                     withAnimation(PurahMotionPolicy.surface) {
                         store.previousOnboardingStep()
@@ -1942,20 +2415,24 @@ public struct OnboardingWorkbenchView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 8.5, weight: .bold))
                         Text("onboarding.back".localized)
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
                     }
                     .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(tokens.controlFill)
-                    .cornerRadius(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tactile)
+                .keyboardShortcut("[", modifiers: .command)
+                .help(SettingsUXCopy.text("onboarding.wb.helpBack", "Return to the previous step (⌘[)"))
             }
 
             Spacer()
 
-            if store.onboardingStep != .permissions {
+            if progress.canSkipStep {
                 Button {
                     withAnimation(PurahMotionPolicy.surface) {
                         store.skipCurrentOnboardingStep()
@@ -1963,14 +2440,17 @@ public struct OnboardingWorkbenchView: View {
                     }
                 } label: {
                     Text("onboarding.wb.skipStep".localized)
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .font(tokens.bodyFont(size: 10, weight: .medium))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(tokens.controlFill)
-                        .cornerRadius(6)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tactile)
+                .help(SettingsUXCopy.text("onboarding.wb.helpSkipStep", "Skip this step without changing your layout"))
 
                 Button {
                     withAnimation(PurahMotionPolicy.surface) {
@@ -1980,17 +2460,21 @@ public struct OnboardingWorkbenchView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text("onboarding.nextStep".localized)
-                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            .font(tokens.displayFont(size: 10.5, weight: .bold))
                         Image(systemName: "chevron.right")
                             .font(.system(size: 8.5, weight: .bold))
                     }
                     .foregroundColor(palette.primaryAccent.highContrastInk)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(palette.primaryAccent)
-                    .cornerRadius(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(palette.primaryAccent)
+                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tactile)
+                .keyboardShortcut(.defaultAction)
+                .help(SettingsUXCopy.text("onboarding.wb.helpNextStep", "Continue to the next step (Return)"))
             } else {
                 Button {
                     store.triggerControlHaptic(.levelChange)
@@ -2000,15 +2484,19 @@ public struct OnboardingWorkbenchView: View {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 10, weight: .bold))
                         Text("onboarding.finish".localized)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(tokens.displayFont(size: 11, weight: .bold))
                     }
                     .foregroundColor(tokens.successAccent.highContrastInk)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 5.5)
-                    .background(tokens.successAccent)
-                    .cornerRadius(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.successAccent)
+                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tactile)
+                .keyboardShortcut(.defaultAction)
+                .help(SettingsUXCopy.text("onboarding.wb.helpFinish", "Finish onboarding and keep your current layout (Return)"))
             }
         }
     }

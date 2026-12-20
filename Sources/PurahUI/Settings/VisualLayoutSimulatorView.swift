@@ -56,6 +56,12 @@ public struct VisualLayoutSimulatorView: View {
                             Image(systemName: "viewfinder.rectangular")
                             Text("sculptor.enterButton".localized)
                                 .fontWeight(.semibold)
+                            Text(store.sculptorHotKeyShortcut.displayString)
+                                .font(tokens.monoFont(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.primaryAccent.opacity(0.18))
+                                .cornerRadius(4)
                         }
                         .foregroundColor(palette.primaryAccent)
                         .padding(.horizontal, 12)
@@ -68,6 +74,13 @@ public struct VisualLayoutSimulatorView: View {
                         )
                     }
                     .buttonStyle(.tactile)
+                    .help(
+                        SettingsUXCopy.format(
+                            "layout.sculptorButtonHelp",
+                            "Open Live Rail Sculptor directly on screen (%@)",
+                            store.sculptorHotKeyShortcut.displayString
+                        )
+                    )
 
                     Button {
                         withAnimation(PurahMotionPolicy.surface) {
@@ -87,6 +100,7 @@ public struct VisualLayoutSimulatorView: View {
                         .modifier(OptionalGlow(color: palette.primaryAccent, enabled: palette.useGlow))
                     }
                     .buttonStyle(.tactile)
+                    .help(SettingsUXCopy.text("layout.magicErgonomicsHelp", "Automatically balance mounted pods across both rails"))
                 }
                 .padding(.horizontal, 4)
 
@@ -109,7 +123,7 @@ public struct VisualLayoutSimulatorView: View {
                 PurahSettingsCard(title: "layout.geometry.title".localized, icon: "ruler.fill") {
                     PurahThemedSliderRow(
                         title: "layout.geometry.railWidth.title".localized,
-                        subtitle: "Physical trigger bezel thickness (4px ~ 16px)",
+                        subtitle: SettingsUXCopy.text("layout.geometry.railWidth.subtitle", "Physical trigger bezel thickness (4px ~ 16px)"),
                         value: Binding(
                             get: { store.railBarWidth },
                             set: {
@@ -148,7 +162,7 @@ public struct VisualLayoutSimulatorView: View {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: store.isDynamicBreathingEnabled ? "lungs.fill" : "lungs")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(store.isDynamicBreathingEnabled ? palette.primaryAccent : .secondary)
+                        .foregroundColor(store.isDynamicBreathingEnabled ? palette.primaryAccent : tokens.hudSecondaryInk)
                         .frame(width: 24, height: 24)
                         .padding(4)
                         .background(
@@ -308,7 +322,7 @@ public struct VisualLayoutSimulatorView: View {
                 HStack(alignment: .top, spacing: 12) {
                     railAssemblyColumn(
                         edge: .left,
-                        title: "Left Rail",
+                        title: SettingsUXCopy.text("layout.rail.left", "Left Rail"),
                         pods: leftMountedPods,
                         pages: railPages(for: .left)
                     )
@@ -316,7 +330,7 @@ public struct VisualLayoutSimulatorView: View {
 
                     railAssemblyColumn(
                         edge: .right,
-                        title: "Right Rail",
+                        title: SettingsUXCopy.text("layout.rail.right", "Right Rail"),
                         pods: rightMountedPods,
                         pages: railPages(for: .right)
                     )
@@ -729,7 +743,7 @@ public struct VisualLayoutSimulatorView: View {
                 entries: otherPods.map { otherPod in
                     .item(PurahDropdownItem(
                         id: otherPod.id,
-                        title: "Stack with \(otherPod.name)",
+                        title: SettingsUXCopy.format("layout.stackWithNamed", "Stack with %@", otherPod.name),
                         action: {
                             withAnimation(PurahMotionPolicy.surface) {
                                 store.addPodToMajorGroup(podId: otherPod.id, targetPodId: pod.id)
@@ -890,14 +904,12 @@ public struct VisualLayoutSimulatorView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11))
                         .frame(maxWidth: 200)
+                        .onSubmit {
+                            saveNewProfile()
+                        }
 
                     Button {
-                        let name = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        store.saveProfile(named: name.isEmpty
-                                          ? "profile.defaultName".localized
-                                          : name)
-                        newProfileName = ""
-                        store.triggerControlHaptic(.alignment)
+                        saveNewProfile()
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "plus.circle.fill")
@@ -915,12 +927,22 @@ public struct VisualLayoutSimulatorView: View {
                         )
                     }
                     .buttonStyle(.tactile)
+                    .help("profile.saveCurrent".localized)
                     .accessibilityLabel("profile.saveCurrent".localized)
 
                     Spacer()
                 }
             }
         }
+    }
+
+    private func saveNewProfile() {
+        let name = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.saveProfile(named: name.isEmpty
+                          ? "profile.defaultName".localized
+                          : name)
+        newProfileName = ""
+        store.triggerControlHaptic(.alignment)
     }
 
     @ViewBuilder
@@ -949,6 +971,7 @@ public struct VisualLayoutSimulatorView: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11))
                     .frame(maxWidth: 180)
+                    .onExitCommand { renamingProfileId = nil }
                 } else {
                     HStack(spacing: 5) {
                         Text(profile.name)
@@ -1011,6 +1034,7 @@ public struct VisualLayoutSimulatorView: View {
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
+                .help("profile.rename".localized)
                 .accessibilityLabel("profile.rename".localized)
 
                 Button {
@@ -1021,6 +1045,7 @@ public struct VisualLayoutSimulatorView: View {
                         .foregroundColor(tokens.hudSecondaryInk)
                 }
                 .buttonStyle(.plain)
+                .help("profile.delete".localized)
                 .accessibilityLabel("profile.delete".localized)
             }
         }
@@ -1071,14 +1096,37 @@ public struct VisualLayoutSimulatorView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .accessibilityLabel("layout.appProfile.toggle".localized)
 
                 if store.isAppProfileSwitchingEnabled {
                     VStack(alignment: .leading, spacing: 10) {
-                        defaultProfileRow(store: store, palette: palette)
-                        appWhitelistList(store: store, palette: palette)
-                        HStack {
-                            addAppMenu(store: store, palette: palette)
-                            Spacer()
+                        if store.contextProfiles.profiles.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(tokens.warningAccent)
+                                Text(
+                                    SettingsUXCopy.text(
+                                        "layout.appProfile.needProfileFirst",
+                                        "Save at least one Context Profile above before assigning frontmost apps."
+                                    )
+                                )
+                                .font(.caption2)
+                                .foregroundColor(tokens.warningAccent)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(tokens.warningAccent.opacity(0.09))
+                            .cornerRadius(6)
+                        } else {
+                            defaultProfileRow(store: store, palette: palette)
+                            appWhitelistList(store: store, palette: palette)
+                            HStack {
+                                addAppMenu(store: store, palette: palette)
+                                Spacer()
+                            }
                         }
                     }
                 }

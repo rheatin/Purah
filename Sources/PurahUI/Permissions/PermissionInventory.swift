@@ -64,3 +64,217 @@ public enum PermissionInventory {
         }
     }
 }
+
+/// Snapshot of macOS privacy & background-service readiness across all
+/// permissions declared by installed plugins.
+public struct PermissionAuditSummary: Sendable, Equatable {
+    public let promptableTotal: Int
+    public let grantedCount: Int
+    public let pendingCount: Int
+    public let attentionCount: Int
+    public let hasDirectPromptPending: Bool
+    public let backgroundServiceStatus: AccessStatus?
+
+    public var allPrivacyGranted: Bool {
+        promptableTotal > 0 && grantedCount == promptableTotal
+    }
+
+    public var progress: Double {
+        guard promptableTotal > 0 else { return 1.0 }
+        return Double(grantedCount) / Double(promptableTotal)
+    }
+
+    public var needsAttention: Bool {
+        attentionCount > 0 || backgroundServiceStatus == .requiresApproval || backgroundServiceStatus == .denied
+    }
+
+    public static func evaluate(
+        groups: [PermissionGroup],
+        statusFor: (PluginPermission) -> AccessStatus
+    ) -> PermissionAuditSummary {
+        var promptableTotal = 0
+        var grantedCount = 0
+        var pendingCount = 0
+        var attentionCount = 0
+        var hasDirectPromptPending = false
+        var backgroundServiceStatus: AccessStatus?
+
+        for group in groups {
+            let permission = group.permission
+            let status = statusFor(permission)
+
+            if permission.isBackgroundHelperService {
+                backgroundServiceStatus = status
+                continue
+            }
+
+            guard permission.isTCCRestricted,
+                  permission.privacySettingsAnchor != nil,
+                  status != .standardCapability else {
+                continue
+            }
+
+            promptableTotal += 1
+            switch status {
+            case .authorized:
+                grantedCount += 1
+            case .notDetermined:
+                pendingCount += 1
+                if permission == .calendar || permission == .reminders || permission == .microphone {
+                    hasDirectPromptPending = true
+                }
+            case .denied, .restricted, .requiresApproval:
+                attentionCount += 1
+            case .standardCapability:
+                break
+            }
+        }
+
+        return PermissionAuditSummary(
+            promptableTotal: promptableTotal,
+            grantedCount: grantedCount,
+            pendingCount: pendingCount,
+            attentionCount: attentionCount,
+            hasDirectPromptPending: hasDirectPromptPending,
+            backgroundServiceStatus: backgroundServiceStatus
+        )
+    }
+}
+
+/// Lightweight badge summary for the Preferences sidebar Permissions tab.
+///
+/// Scopes to currently enabled pods so users are never nagged about permissions
+/// belonging to disabled pods, and keeps opt-in `hardwareControl` quiet unless
+/// macOS explicitly requires Login Items approval or denied it.
+public struct PermissionsRailBadge: Sendable, Equatable {
+    public enum Severity: Sendable, Equatable {
+        case none
+        case pending
+        case attention
+    }
+
+    public let count: Int
+    public let severity: Severity
+
+    public static func evaluate(
+        groups: [PermissionGroup],
+        enabledPodIds: Set<String>?,
+        statusFor: (PluginPermission) -> AccessStatus
+    ) -> PermissionsRailBadge {
+        var attention = 0
+        var pending = 0
+
+        for group in groups {
+            if let enabledPodIds {
+                let usedByEnabledPod = group.manifests.contains { enabledPodIds.contains($0.id) }
+                guard usedByEnabledPod else { continue }
+            }
+
+            let permission = group.permission
+            let status = statusFor(permission)
+
+            if permission.isBackgroundHelperService {
+                if status == .requiresApproval || status == .denied {
+                    attention += 1
+                }
+                continue
+            }
+
+            guard permission.isTCCRestricted,
+                  permission.privacySettingsAnchor != nil,
+                  status != .standardCapability else {
+                continue
+            }
+
+            switch status {
+            case .denied, .restricted, .requiresApproval:
+                attention += 1
+            case .notDetermined:
+                pending += 1
+            case .authorized, .standardCapability:
+                break
+            }
+        }
+
+        let total = attention + pending
+        if attention > 0 {
+            return PermissionsRailBadge(count: total, severity: .attention)
+        } else if pending > 0 {
+            return PermissionsRailBadge(count: total, severity: .pending)
+        } else {
+            return PermissionsRailBadge(count: 0, severity: .none)
+        }
+    }
+}
+
+/// Per-permission macOS setup & recovery guidance so users never hit a dead-end
+/// when TCC requires toggling an entry in System Settings.
+@MainActor
+public enum PermissionGuidance {
+    public static func setupHint(for permission: PluginPermission, status: AccessStatus) -> String? {
+        switch permission {
+        case .hardwareControl:
+            guard status == .requiresApproval else { return nil }
+            return "permissions.hardwareControl.loginItemsHint".localized
+        case .calendar:
+            guard status == .denied || status == .restricted else { return nil }
+            return SettingsUXCopy.text(
+                "permissions.guidance.calendar",
+                "Set Purah to Full Access in System Settings → Privacy & Security → Calendars. “Add Events Only” cannot read your timeline."
+            )
+        case .reminders:
+            guard status == .denied || status == .restricted else { return nil }
+            return SettingsUXCopy.text(
+                "permissions.guidance.reminders",
+                "Enable Purah in System Settings → Privacy & Security → Reminders so tasks stay synced."
+            )
+        case .microphone:
+            guard status == .denied || status == .restricted else { return nil }
+            return SettingsUXCopy.text(
+                "permissions.guidance.microphone",
+                "Enable Purah in System Settings → Privacy & Security → Microphone to allow voice capture."
+            )
+        case .accessibility:
+            guard status == .notDetermined || status == .denied || status == .restricted else { return nil }
+            return SettingsUXCopy.text(
+                "permissions.guidance.accessibility",
+                "Toggle Purah on in System Settings → Privacy & Security → Accessibility. macOS applies trust immediately once enabled."
+            )
+        case .screenRecording:
+            guard status == .notDetermined || status == .denied || status == .restricted else { return nil }
+            return SettingsUXCopy.text(
+                "permissions.guidance.screenRecording",
+                "Toggle Purah on in System Settings → Privacy & Security → Screen & System Audio Recording. You may need to quit and reopen Purah after enabling."
+            )
+        case .appleMusic, .shellExecution, .machTelemetry, .fileSystem, .pasteboard:
+            return nil
+        }
+    }
+
+    public static func localizedName(for permission: PluginPermission) -> String {
+        switch permission {
+        case .calendar:
+            return SettingsUXCopy.text("permissions.name.calendar", permission.rawValue)
+        case .reminders:
+            return SettingsUXCopy.text("permissions.name.reminders", permission.rawValue)
+        case .microphone:
+            return SettingsUXCopy.text("permissions.name.microphone", permission.rawValue)
+        case .appleMusic:
+            return SettingsUXCopy.text("permissions.name.appleMusic", permission.rawValue)
+        case .shellExecution:
+            return SettingsUXCopy.text("permissions.name.shellExecution", permission.rawValue)
+        case .machTelemetry:
+            return SettingsUXCopy.text("permissions.name.machTelemetry", permission.rawValue)
+        case .hardwareControl:
+            return SettingsUXCopy.text("permissions.name.hardwareControl", permission.rawValue)
+        case .fileSystem:
+            return SettingsUXCopy.text("permissions.name.fileSystem", permission.rawValue)
+        case .pasteboard:
+            return SettingsUXCopy.text("permissions.name.pasteboard", permission.rawValue)
+        case .accessibility:
+            return SettingsUXCopy.text("permissions.name.accessibility", permission.rawValue)
+        case .screenRecording:
+            return SettingsUXCopy.text("permissions.name.screenRecording", permission.rawValue)
+        }
+    }
+}
