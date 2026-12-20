@@ -83,7 +83,7 @@ public struct PurahHeaderButton: View {
         }
         .buttonStyle(.tactile)
         .fixedSize(horizontal: true, vertical: false)
-        .onHover { isHovered = $0 }
+        .onPurahHover { isHovered = $0 }
         .help(helpText)
         .accessibilityLabel(helpText)
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
@@ -158,7 +158,7 @@ public struct PurahHeaderMenuButton<Items: View>: View {
         }
         .purahHeaderMenuStyle()
         .fixedSize()
-        .onHover { isHovered = $0 }
+        .onPurahHover { isHovered = $0 }
         .help(helpText)
         .accessibilityLabel(helpText)
     }
@@ -238,7 +238,7 @@ public struct PurahHeaderDropdownButton: View {
             ) { label }
         }
         .fixedSize()
-        .onHover { isHovered = $0 }
+        .onPurahHover { isHovered = $0 }
         .help(helpText)
         .accessibilityLabel(helpText)
     }
@@ -281,6 +281,7 @@ private struct HeaderChrome<Content: View>: View {
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
@@ -301,6 +302,8 @@ private struct HeaderChrome<Content: View>: View {
                 RoundedRectangle(cornerRadius: PurahHeaderMetrics.buttonCorner, style: .continuous)
                     .fill(background)
             )
+            .animation(PurahMotionPolicy.fastSpring(reduceMotion: reduceMotion), value: isHovered)
+            .animation(PurahMotionPolicy.fastSpring(reduceMotion: reduceMotion), value: isActive)
             .contentShape(Rectangle())
     }
 
@@ -439,7 +442,7 @@ public struct PurahHeaderMenuLabel: View {
         )
         .foregroundColor(effectiveTint)
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onPurahHover { isHovered = $0 }
     }
 }
 

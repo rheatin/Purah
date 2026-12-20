@@ -12,6 +12,7 @@ public struct PurahPinButton: View {
     public let showsDisc: Bool
     public let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
@@ -71,7 +72,7 @@ public struct PurahPinButton: View {
     }
 
     private var helpText: String {
-        isPinned ? "Unpin Drawer" : "Pin Drawer"
+        isPinned ? "contextMenu.unpinDrawer".localized : "contextMenu.pinDrawer".localized
     }
 
     private func pinGlyph(pointSize: CGFloat) -> some View {
@@ -80,7 +81,7 @@ public struct PurahPinButton: View {
             .font(.system(size: pointSize, weight: .semibold))
             .rotationEffect(.degrees(isPinned ? -25 : 0))
             .scaleEffect(isPinned ? 1.15 : 1.0)
-            .animation(PurahMotionPolicy.buttonPop, value: isPinned)
+            .animation(PurahMotionPolicy.animation(PurahMotionPolicy.buttonPop, reduceMotion: reduceMotion), value: isPinned)
     }
 
     private func perform() {
@@ -89,7 +90,7 @@ public struct PurahPinButton: View {
             enabled: (UserDefaults.standard.object(forKey: "purah.isTrackpadHapticsEnabled") as? Bool ?? true) &&
                      (UserDefaults.standard.object(forKey: "purah.isControlHapticEnabled") as? Bool ?? true)
         )
-        withAnimation(PurahMotionPolicy.buttonPop) {
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.pin, reduceMotion: reduceMotion)) {
             action()
         }
     }

@@ -1,6 +1,7 @@
 // Sources/PurahApp/WindowControllers/ScreenEdgeCoordinator.swift
 import AppKit
 import SwiftUI
+import Observation
 import PurahCore
 import PurahUI
 
@@ -35,9 +36,21 @@ private final class SculptorDockPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown && event.keyCode == 53 && store.isLiveRailEditingMode {
-            store.setLiveRailEditingMode(false)
-            return true
+        if event.type == .keyDown && event.keyCode == 53 {
+            if store.activeContextMenuScreenFrame != nil {
+                store.onDismissContextMenu?()
+                store.activeContextMenuScreenFrame = nil
+                return true
+            }
+            if store.activeDropdownScreenFrame != nil {
+                PurahDropdownCoordinator.dismissAll()
+                store.activeDropdownScreenFrame = nil
+                return true
+            }
+            if store.isLiveRailEditingMode {
+                store.setLiveRailEditingMode(false)
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -56,6 +69,7 @@ public final class ScreenEdgeCoordinator {
     public private(set) var isFrozen: Bool = false
     private var isDismissingEdge: [MountEdge: Bool] = [:]
     private var collapseTasks: [MountEdge: Task<Void, Never>] = [:]
+    private var previouslyHadPinnedEdge: [MountEdge: Bool] = [.left: false, .right: false]
     nonisolated(unsafe) private var screenChangeObserver: (any NSObjectProtocol)?
     nonisolated(unsafe) private var fullScreenPreferenceObserver: (any NSObjectProtocol)?
     nonisolated(unsafe) private var activeSpaceObserver: (any NSObjectProtocol)?
@@ -72,8 +86,13 @@ public final class ScreenEdgeCoordinator {
     public init(store: PurahWorkspaceStore) {
         self.store = store
         self.cachedScreens = NSScreen.screens
+        self.previouslyHadPinnedEdge = [
+            .left: store.hasPinnedItem(on: .left),
+            .right: store.hasPinnedItem(on: .right)
+        ]
         setupScreenNotifications()
         rebuildWindows()
+        armPinnedCanvasObservation()
     }
 
     deinit {
@@ -294,17 +313,25 @@ public final class ScreenEdgeCoordinator {
         // Smart single-rail sleep: close and release window if rail has zero enabled pods (unless in Live Rail Sculptor mode)
         if leftEnabled {
             if let existing = leftRailWindow {
+                existing.coordinator = self
                 existing.relocate(to: screen)
             } else {
                 let win = AmbientRailWindow(edge: .left, screen: screen, store: store)
+                win.coordinator = self
                 leftRailWindow = win
             }
+            let hasActiveOrPendingLeft = store.activePod?.edge == .left || store.isPendingDrawerActivation(on: .left)
             if isSculptingRails {
                 leftRailWindow?.setExpanded(true)
                 leftRailWindow?.setInteractive(true)
-            } else if store.hasPinnedItem(on: .left) || store.activePod?.edge == .left || store.isPendingDrawerActivation(on: .left) {
+            } else if hasActiveOrPendingLeft {
                 leftRailWindow?.setExpanded(true)
                 leftRailWindow?.setInteractive(true)
+            } else if store.hasPinnedItem(on: .left) {
+                // Keep canvas expanded so restored pinned cards are never clipped, while preserving
+                // click-through until the pointer actually enters the pinned card.
+                leftRailWindow?.setExpanded(true)
+                leftRailWindow?.setInteractive(false)
             } else {
                 leftRailWindow?.setExpanded(false)
                 leftRailWindow?.setInteractive(false)
@@ -317,17 +344,23 @@ public final class ScreenEdgeCoordinator {
 
         if rightEnabled {
             if let existing = rightRailWindow {
+                existing.coordinator = self
                 existing.relocate(to: screen)
             } else {
                 let win = AmbientRailWindow(edge: .right, screen: screen, store: store)
+                win.coordinator = self
                 rightRailWindow = win
             }
+            let hasActiveOrPendingRight = store.activePod?.edge == .right || store.isPendingDrawerActivation(on: .right)
             if isSculptingRails {
                 rightRailWindow?.setExpanded(true)
                 rightRailWindow?.setInteractive(true)
-            } else if store.hasPinnedItem(on: .right) || store.activePod?.edge == .right || store.isPendingDrawerActivation(on: .right) {
+            } else if hasActiveOrPendingRight {
                 rightRailWindow?.setExpanded(true)
                 rightRailWindow?.setInteractive(true)
+            } else if store.hasPinnedItem(on: .right) {
+                rightRailWindow?.setExpanded(true)
+                rightRailWindow?.setInteractive(false)
             } else {
                 rightRailWindow?.setExpanded(false)
                 rightRailWindow?.setInteractive(false)
@@ -337,6 +370,11 @@ public final class ScreenEdgeCoordinator {
             rightRailWindow?.close()
             rightRailWindow = nil
         }
+
+        previouslyHadPinnedEdge = [
+            .left: store.hasPinnedItem(on: .left),
+            .right: store.hasPinnedItem(on: .right)
+        ]
 
         if isLiveEditing {
             let visibleRect = screen.visibleFrame
@@ -496,8 +534,77 @@ public final class ScreenEdgeCoordinator {
         }
     }
 
+    /// Observes `store.pinnedDrawerItemIds` so pinning expands a collapsed canvas
+    /// without clips, and unpinning the last pinned card on an otherwise idle edge
+    /// immediately restores click-through and smoothly collapses the 580pt canvas
+    /// after its bezel retraction slide completes.
+    private func armPinnedCanvasObservation() {
+        withObservationTracking {
+            _ = store.pinnedDrawerItemIds
+            _ = store.isDrawerPinned
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.syncCanvasForPinnedStateChange()
+                self.armPinnedCanvasObservation()
+            }
+        }
+    }
+
+    internal func syncCanvasForPinnedStateChange() {
+        guard !isFrozen else { return }
+        let isSculptingRails = store.isLiveRailEditingMode
+            && !store.isRehearsingBreathingInSculptor
+            && !store.isOnboardingGuideShowingAmbientRail
+
+        for edge in [MountEdge.left, .right] {
+            let hasPinned = store.hasPinnedItem(on: edge)
+            let hadPinned = previouslyHadPinnedEdge[edge] ?? false
+            previouslyHadPinnedEdge[edge] = hasPinned
+
+            if hasPinned && !hadPinned {
+                collapseTasks[edge]?.cancel()
+                collapseTasks[edge] = nil
+                isDismissingEdge[edge] = false
+                if edge == .left {
+                    leftRailWindow?.setExpanded(true)
+                } else {
+                    rightRailWindow?.setExpanded(true)
+                }
+            } else if !hasPinned && hadPinned {
+                let hasActive = (store.activePod?.edge == edge)
+                    && (store.activeDrawerPodId != nil || store.activeDrawerItemId != nil)
+                let hasPending = store.isPendingDrawerActivation(on: edge)
+                let isHoldingHandoff = store.isHoldingHandoffDrawer(on: edge)
+                let isRailDragInteractive = store.isRailDragInteractive(on: edge)
+
+                guard !hasActive && !hasPending && !isSculptingRails && !isHoldingHandoff && !isRailDragInteractive else {
+                    continue
+                }
+
+                // Immediately restore zero-block click-through while letting the unpinned
+                // card slide cleanly back into the bezel before collapsing to 28pt.
+                setInteractive(false, for: edge)
+                isDismissingEdge[edge] = true
+                scheduleDelayedCanvasCollapse(for: edge)
+            }
+        }
+    }
+
+    private func scheduleDelayedCanvasCollapse(for edge: MountEdge) {
+        collapseTasks[edge]?.cancel()
+        collapseTasks[edge] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self = self else { return }
+            self.isDismissingEdge[edge] = false
+            self.collapseTasks[edge] = nil
+            self.collapseCanvas(for: edge)
+        }
+    }
+
     public func dismissDrawer(for edge: MountEdge? = nil) {
         let targetEdges: [MountEdge] = (edge != nil) ? [edge!] : [.left, .right]
+        let exitAnimation = PurahMotionPolicy.resolved(PurahMotionPolicy.drawerExit)
 
         for targetEdge in targetEdges {
             let activeId = store.activeDrawerItemId ?? store.activeDrawerPodId
@@ -513,9 +620,12 @@ public final class ScreenEdgeCoordinator {
                 }
                 store.clearPendingDrawerActivation(for: targetEdge)
                 store.onDismissPreviewPanel?()
+                if store.activeDropdownScreenFrame != nil {
+                    PurahDropdownCoordinator.dismissAll()
+                }
                 store.activePreviewScreenFrame = nil
                 store.activeDropdownScreenFrame = nil
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
+                withAnimation(exitAnimation) {
                     store.activeDrawerItemId = nil
                     store.activeDrawerPodId = nil
                     store.hoveredPodId = nil
@@ -523,24 +633,17 @@ public final class ScreenEdgeCoordinator {
                 }
             } else if let hoveredId = store.hoveredPodId,
                       store.pod(forItemId: hoveredId)?.edge == targetEdge {
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.92)) {
+                withAnimation(exitAnimation) {
                     store.hoveredPodId = nil
                     store.invalidateLayoutCache()
                 }
             }
             // Reset window to pass-through after drawer retraction so clicks pass directly to underlying apps
             setInteractive(false, for: targetEdge)
-            EdgeMouseMonitor.shared?.resetEdgeStateIfBound(to: self)
+            EdgeMouseMonitor.shared?.resetEdgeStateIfBound(to: self, edge: targetEdge)
 
             // Smoothly collapse window canvas back to compact 28pt width once drawer is 100% tucked inside bezel (~160ms animation + 140ms safe buffer = 300ms)
-            collapseTasks[targetEdge]?.cancel()
-            collapseTasks[targetEdge] = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled, let self = self else { return }
-                self.isDismissingEdge[targetEdge] = false
-                self.collapseTasks[targetEdge] = nil
-                self.collapseCanvas(for: targetEdge)
-            }
+            scheduleDelayedCanvasCollapse(for: targetEdge)
         }
     }
 }

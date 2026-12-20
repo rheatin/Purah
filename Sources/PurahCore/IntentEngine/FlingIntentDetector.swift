@@ -29,13 +29,17 @@ public struct FlingIntentDetector: Sendable {
             return .verticalFlingSuppressed
         }
 
-        // 2. Determine whether cursor is resting against edge with minimal vertical drift
+        // 2. Determine whether cursor is resting against edge with minimal vertical drift.
+        // Callers pass either a signed edge-relative offset (-edgeMargin...0 for right edge)
+        // or a non-negative edge distance (0...edgeMargin). Both satisfy abs(point.x) <= edgeMargin
+        // while rejecting interior points (+500pt) and distant off-screen coordinates (-500pt).
+        let margin = max(edgeMargin, 0.0)
         let nearEdge: Bool
         switch edge {
         case .left:
-            nearEdge = point.x <= edgeMargin
+            nearEdge = point.x >= -margin && point.x <= margin
         case .right:
-            nearEdge = point.x >= -edgeMargin // Relative to right edge
+            nearEdge = abs(point.x) <= margin
         }
 
         if nearEdge && absVy <= maxVerticalDrift {

@@ -1,4 +1,5 @@
 // Sources/PurahUI/Common/PurahMotionPolicy.swift
+import AppKit
 import SwiftUI
 
 /// Single source of truth for "may this view animate continuously?".
@@ -87,6 +88,21 @@ public enum PurahMotionPolicy {
         reduceMotion: Bool
     ) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.16) : animation
+    }
+
+    /// A fast spring for responsive control hover and active state transitions.
+    public static func fastSpring(reduceMotion: Bool = false) -> Animation {
+        animation(.spring(response: 0.18, dampingFraction: 0.85), reduceMotion: reduceMotion)
+    }
+
+    /// AppKit-side counterpart to `animation(_:reduceMotion:)` for controllers
+    /// outside SwiftUI's `@Environment(\.accessibilityReduceMotion)` tree.
+    @MainActor
+    public static func resolved(_ animation: Animation) -> Animation {
+        Self.animation(
+            animation,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
     }
 
     /// `TimelineView` schedule for a continuously animating view. When motion
