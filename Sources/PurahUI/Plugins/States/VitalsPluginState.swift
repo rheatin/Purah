@@ -38,6 +38,9 @@ public final class VitalsPluginState: Sendable {
     public var frozenProcesses: [ProcessInfoItem] = []
     public var isProcessSearchPresented: Bool = false
     public var processSearchText: String = ""
+    /// Ephemeral two-step kill arming guard so a live-reordering process row
+    /// cannot be terminated by a single accidental click. Never persisted.
+    public private(set) var armedKillProcessID: Int32? = nil
     public var publicIPState: VitalsPublicIPState = .idle
     /// One range per dashboard. A tab compares several metrics against the
     /// same window, so the range belongs to the page, not to each band.
@@ -140,6 +143,27 @@ public final class VitalsPluginState: Sendable {
         frozenProcesses.removeAll { $0.id == pid }
     }
 
+    /// Two-step safety arming for inline process kill buttons.
+    /// Returns `false` on the first tap (armed) and `true` on the second tap (confirmed).
+    public func armOrConfirmProcessKill(pid: Int32) -> Bool {
+        if armedKillProcessID == pid {
+            armedKillProcessID = nil
+            return true
+        }
+        armedKillProcessID = pid
+        return false
+    }
+
+    public func disarmProcessKill(pid: Int32? = nil) {
+        if let pid {
+            if armedKillProcessID == pid {
+                armedKillProcessID = nil
+            }
+        } else {
+            armedKillProcessID = nil
+        }
+    }
+
     public func setBatteryAlertConfig(_ config: BatteryChargeAlertConfig) {
         batteryAlertConfig = config
         storage.setCodable(config, forKey: "batteryChargeAlertConfig")
@@ -205,7 +229,7 @@ public final class VitalsPluginState: Sendable {
         storage.setCodable(encoded, forKey: "dashboardScopes")
     }
 
-    static func dashboardTab(for metric: VitalsMetricType) -> VitalsDashboardTab {
+    public static func dashboardTab(for metric: VitalsMetricType) -> VitalsDashboardTab {
         switch metric {
         case .cpu, .gpu, .ram: return .compute
         case .network, .disk: return .io

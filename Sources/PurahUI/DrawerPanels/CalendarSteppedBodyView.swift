@@ -203,8 +203,32 @@ public struct CalendarSteppedBodyView: View {
                     showsCheckmark: false
                 ) {
                     launchAppleCalendar(at: event.startTime)
+                }),
+                .item(PurahDropdownItem(
+                    id: "calendar-stepped-copy-\(event.id)",
+                    title: "ai.action.copy".localized,
+                    systemImage: "doc.on.doc",
+                    showsCheckmark: false
+                ) {
+                    if let text = payload.text {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                    }
                 })
             ]
+            if let url = event.url {
+                entries.append(.item(PurahDropdownItem(
+                    id: "calendar-stepped-copy-link-\(event.id)",
+                    title: UtilityPodCopy.text("calendar.action.copyLink", "Copy Link"),
+                    systemImage: "link",
+                    showsCheckmark: false
+                ) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    store.onToast?("handoff.copiedToClipboard".localized, "link")
+                }))
+            }
             if let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
                 entries.append(.separator("calendar-stepped-handoff-\(event.id)"))
                 entries.append(sendTo)

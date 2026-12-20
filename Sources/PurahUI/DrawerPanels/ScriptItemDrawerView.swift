@@ -98,9 +98,14 @@ public struct ScriptItemDrawerView: View {
             // it is running stops. A `.dangerous` command requires double-click
             // confirmation arming, matching ScriptRunwayDrawerView.
             Button {
+                let scriptsState = (PluginRegistry.shared.plugin(for: "scripts") as? ScriptRunwayPlugin)?.state
                 if isRunning {
                     armedForExecution = false
-                    runway.stopRunningScript(actionId: action.id)
+                    if let scriptsState {
+                        scriptsState.stopRunningScript(actionId: action.id)
+                    } else {
+                        runway.stopRunningScript(actionId: action.id)
+                    }
                 } else if isDangerous && !armedForExecution {
                     withAnimation(PurahMotionPolicy.microLight) {
                         armedForExecution = true
@@ -108,10 +113,26 @@ public struct ScriptItemDrawerView: View {
                 } else {
                     armedForExecution = false
                     Task {
-                        let res = await runway.executeAction(action)
+                        let res: (success: Bool, message: String)
+                        if let scriptsState {
+                            res = await scriptsState.executeAction(action, store: store)
+                        } else {
+                            res = await runway.executeAction(action)
+                        }
                         if action.showNotification {
-                            let text = res.success ? "Ran \(action.name)" : "Failed: \(res.message)"
-                            store.onCapacityWarningToast?(text)
+                            if res.success {
+                                store.onToast?(
+                                    UtilityPodCopy.format("runway.ranToast", "Ran %@", action.name),
+                                    "checkmark.circle.fill"
+                                )
+                            } else {
+                                let text = UtilityPodCopy.format("runway.failedToast", "Failed: %@", res.message)
+                                if let warningToast = store.onCapacityWarningToast {
+                                    warningToast(text)
+                                } else {
+                                    store.onToast?(text, "exclamationmark.triangle.fill")
+                                }
+                            }
                         }
                     }
                 }
@@ -228,18 +249,44 @@ public struct ScriptItemDrawerView: View {
         )
         .animation(PurahMotionPolicy.hover, value: isHovered)
         .purahContextMenu(store: store) {
-            var entries: [PurahDropdownEntry] = []
+            var entries: [PurahDropdownEntry] = [
+                .item(PurahDropdownItem(
+                    id: "scripts-chip-copy-cmd-\(action.id)",
+                    title: UtilityPodCopy.text("runway.action.copyCommand", "Copy Command"),
+                    systemImage: "doc.on.doc",
+                    showsCheckmark: false,
+                    action: {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(action.scriptContent, forType: .string)
+                        store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+                    }
+                ))
+            ]
+            if let lastOut = runway.lastOutputByActionId[action.id], !lastOut.isEmpty {
+                entries.append(.item(PurahDropdownItem(
+                    id: "scripts-chip-copy-out-\(action.id)",
+                    title: "runway.copyOutput".localized,
+                    systemImage: "text.alignleft",
+                    showsCheckmark: false,
+                    action: {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(lastOut, forType: .string)
+                        store.onToast?("runway.outputCopied".localized, "doc.on.doc")
+                    }
+                )))
+            }
             if let payload = ScriptRunwayPlugin.handoffPayload(
                 for: action,
                 record: runway.latestRunRecord(for: action.id),
                 fallbackOutput: runway.lastOutputByActionId[action.id]
             ), let sendTo = PurahHandoffRouter.sendToSubmenuEntry(for: payload, store: store) {
+                entries.append(.separator("scripts-chip-handoff-sep"))
                 entries.append(sendTo)
-                entries.append(.separator("scripts-chip-sep"))
             }
+            entries.append(.separator("scripts-chip-sep"))
             entries.append(.item(PurahDropdownItem(
                 id: "scripts-configure",
-                title: String(format: "contextMenu.configure".localized, "Scripts"),
+                title: UtilityPodCopy.format("contextMenu.configure", "Configure %@", UtilityPodCopy.text("pod.scripts", "Scripts")),
                 systemImage: "gearshape",
                 showsCheckmark: false,
                 action: { store.openPluginSettings(id: "scripts") }
@@ -255,7 +302,7 @@ public struct ScriptItemDrawerView: View {
     private var pinButton: some View {
         PurahDrawerHeaderTools(
             onSettings: { store.openPluginSettings(id: "scripts") },
-            settingsHelp: "Open Scripts Settings",
+            settingsHelp: UtilityPodCopy.text("runway.openSettings", "Open Scripts Settings"),
             isPinned: isPinned,
             tintColor: podColor,
             onTogglePin: onTogglePin

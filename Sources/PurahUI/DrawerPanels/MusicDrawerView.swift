@@ -12,6 +12,7 @@ public struct MusicDrawerView: View {
     @State private var isForwardHovered: Bool = false
     @State private var isScrubbing: Bool = false
     @State private var scrubbedProgress: Double = 0.0
+    @State private var showsRemainingTime: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
@@ -130,7 +131,29 @@ public struct MusicDrawerView: View {
         .purahContextMenu(store: store) {
             let activeTrack = !state.track.title.isEmpty ? state.track : store._musicTrack
             guard let payload = MusicPlugin.handoffPayload(for: activeTrack) else { return [] }
+            let sourceName = MusicPlugin.normalizedSourceDisplayName(
+                sourceApp: activeTrack.sourceApp,
+                bundleId: activeTrack.sourceBundleId
+            )
             var entries: [PurahDropdownEntry] = [
+                .item(PurahDropdownItem(
+                    id: "music-toggle-play",
+                    title: "music.playPause".localized,
+                    systemImage: activeTrack.isPlaying ? "pause.fill" : "play.fill",
+                    showsCheckmark: false
+                ) {
+                    store.triggerControlHaptic(.alignment)
+                    state.togglePlayPause(store: store)
+                }),
+                .item(PurahDropdownItem(
+                    id: "music-open-player",
+                    title: String(format: "music.openNamedPlayer".localized, sourceName.isEmpty ? "Music" : sourceName),
+                    systemImage: "arrow.up.forward.app",
+                    showsCheckmark: false
+                ) {
+                    activateMusicPlayerApp()
+                }),
+                .separator("music-copy-sep"),
                 .item(PurahDropdownItem(
                     id: "music-copy-track",
                     title: "ai.action.copy".localized,
@@ -208,6 +231,7 @@ public struct MusicDrawerView: View {
                     // Inline Transport Controls right on Row 1
                     HStack(spacing: 3) {
                         Button {
+                            store.triggerControlHaptic(.alignment)
                             state.previousTrack(store: store)
                         } label: {
                             Image(systemName: "backward.fill")
@@ -220,6 +244,7 @@ public struct MusicDrawerView: View {
                         .accessibilityLabel("music.previous".localized)
 
                         Button {
+                            store.triggerControlHaptic(.alignment)
                             state.togglePlayPause(store: store)
                         } label: {
                             ZStack {
@@ -230,6 +255,7 @@ public struct MusicDrawerView: View {
                                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundColor(musicColor)
+                                    .contentTransition(.symbolEffect(.replace))
                             }
                         }
                         .buttonStyle(HeroPlayPauseButtonStyle())
@@ -237,6 +263,7 @@ public struct MusicDrawerView: View {
                         .accessibilityLabel("music.playPause".localized)
 
                         Button {
+                            store.triggerControlHaptic(.alignment)
                             state.nextTrack(store: store)
                         } label: {
                             Image(systemName: "forward.fill")
@@ -255,12 +282,14 @@ public struct MusicDrawerView: View {
                         progress: displayProgress,
                         color: musicColor,
                         height: 6,
+                        isSeekable: state.track.durationSeconds > 0,
                         onScrubChange: { dragging, prog in
                             isScrubbing = dragging
                             scrubbedProgress = prog
                         },
                         onSeek: { newProg in
                             isScrubbing = false
+                            store.triggerControlHaptic(.alignment)
                             state.seek(to: newProg, store: store)
                         }
                     )
@@ -303,6 +332,7 @@ public struct MusicDrawerView: View {
                     // Micro transport buttons on Row 1 so they are never clipped
                     HStack(spacing: 4) {
                         Button {
+                            store.triggerControlHaptic(.alignment)
                             state.previousTrack(store: store)
                         } label: {
                             Image(systemName: "backward.fill")
@@ -315,6 +345,7 @@ public struct MusicDrawerView: View {
                         .accessibilityLabel("music.previous".localized)
 
                         Button {
+                            store.triggerControlHaptic(.alignment)
                             state.togglePlayPause(store: store)
                         } label: {
                             ZStack {
@@ -325,6 +356,7 @@ public struct MusicDrawerView: View {
                                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundColor(musicColor)
+                                    .contentTransition(.symbolEffect(.replace))
                             }
                         }
                         .buttonStyle(HeroPlayPauseButtonStyle())
@@ -332,6 +364,7 @@ public struct MusicDrawerView: View {
                         .accessibilityLabel("music.playPause".localized)
 
                         Button {
+                            store.triggerControlHaptic(.alignment)
                             state.nextTrack(store: store)
                         } label: {
                             Image(systemName: "forward.fill")
@@ -366,7 +399,7 @@ public struct MusicDrawerView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(musicColor.opacity(0.10))
-                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
 
                 // Row 2: Scrubber + Time
@@ -375,20 +408,29 @@ public struct MusicDrawerView: View {
                         progress: displayProgress,
                         color: musicColor,
                         height: 12,
+                        isSeekable: state.track.durationSeconds > 0,
                         onScrubChange: { dragging, prog in
                             isScrubbing = dragging
                             scrubbedProgress = prog
                         },
                         onSeek: { newProg in
                             isScrubbing = false
+                            store.triggerControlHaptic(.alignment)
                             state.seek(to: newProg, store: store)
                         }
                     )
 
-                    Text("\(timeString(for: displaySec))/\(timeString(for: state.track.durationSeconds))")
-                        .purahCaption(size: 8, weight: .medium, design: .monospaced)
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .lineLimit(1)
+                    if state.track.durationSeconds > 0 {
+                        Text("\(timeString(for: displaySec))/\(timeString(for: state.track.durationSeconds))")
+                            .purahCaption(size: 8, weight: .medium, design: .monospaced)
+                            .monospacedDigit()
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .lineLimit(1)
+                    } else {
+                        Text(UtilityPodCopy.text("music.liveStream", "LIVE"))
+                            .purahBadge(size: 7.5, weight: .bold)
+                            .foregroundColor(musicColor)
+                    }
                 }
             }
             .padding(4)
@@ -399,8 +441,11 @@ public struct MusicDrawerView: View {
     // MARK: - Tier 2: Classic Studio Layout (145pt ~ 214pt)
     @ViewBuilder
     private func classicStudioView(displayProgress: Double, displaySec: Double, isPlaying: Bool, availableHeight: CGFloat = 180.0) -> some View {
+        let rawLyrics = state.track.syncedLyrics ?? state.track.lyrics
+        let hasLyrics = (rawLyrics != nil && !rawLyrics!.isEmpty)
+
         VStack(spacing: 6) {
-            // Row 1: Artwork + Title/Artist + Pin
+            // Row 1: Artwork + Title/Artist + Lyrics Menu
             HStack(spacing: 10) {
                 Button {
                     activateMusicPlayerApp()
@@ -427,12 +472,15 @@ public struct MusicDrawerView: View {
                 .help("music.activatePlayer".localized)
 
                 Spacer(minLength: 4)
+
+                lyricsMenu(hasLyrics: hasLyrics)
             }
+            .zIndex(10)
 
             // Live 1-line Synced Lyric Bar (when lyrics are available in Standard mode)
             let effectiveLyricsSec = max(0.0, displaySec + state.track.lyricsOffsetSeconds)
             if !state.track.isLyricsHidden,
-               let rawLyrics = state.track.syncedLyrics ?? state.track.lyrics,
+               let rawLyrics,
                !rawLyrics.isEmpty,
                let activeLine = LyricsDisplayView.activeLyricLine(in: rawLyrics, at: effectiveLyricsSec) {
                 HStack(spacing: 5) {
@@ -440,7 +488,7 @@ public struct MusicDrawerView: View {
                         .font(.system(size: 7.5, weight: .bold))
                         .foregroundColor(musicColor.opacity(0.85))
                     Text(activeLine)
-                            .font(tokens.bodyFont(size: 10.5, weight: .bold))
+                        .font(tokens.bodyFont(size: 10.5, weight: .bold))
                         .foregroundColor(musicColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -449,7 +497,7 @@ public struct MusicDrawerView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(musicColor.opacity(0.10))
-                                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 .transition(.opacity)
             }
 
@@ -459,12 +507,14 @@ public struct MusicDrawerView: View {
                     progress: displayProgress,
                     color: musicColor,
                     height: 14,
+                    isSeekable: state.track.durationSeconds > 0,
                     onScrubChange: { dragging, prog in
                         isScrubbing = dragging
                         scrubbedProgress = prog
                     },
                     onSeek: { newProg in
                         isScrubbing = false
+                        store.triggerControlHaptic(.alignment)
                         state.seek(to: newProg, store: store)
                     }
                 )
@@ -472,11 +522,10 @@ public struct MusicDrawerView: View {
                 HStack {
                     Text(timeString(for: displaySec))
                         .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
+                        .monospacedDigit()
                         .foregroundColor(tokens.hudSecondaryInk)
                     Spacer()
-                    Text(timeString(for: state.track.durationSeconds))
-                        .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
-                        .foregroundColor(tokens.hudSecondaryInk)
+                    trailingDurationLabel(displaySec: displaySec)
                 }
             }
             .padding(.horizontal, 2)
@@ -484,6 +533,7 @@ public struct MusicDrawerView: View {
             // Row 3: Standard Transport Controls
             HStack(spacing: 26) {
                 Button {
+                    store.triggerControlHaptic(.alignment)
                     state.previousTrack(store: store)
                 } label: {
                     Image(systemName: "backward.fill")
@@ -501,6 +551,7 @@ public struct MusicDrawerView: View {
                 .onHover { isBackwardHovered = $0 }
 
                 Button {
+                    store.triggerControlHaptic(.alignment)
                     state.togglePlayPause(store: store)
                 } label: {
                     ZStack {
@@ -512,6 +563,7 @@ public struct MusicDrawerView: View {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(musicColor)
+                            .contentTransition(.symbolEffect(.replace))
                     }
                     .frame(width: 32, height: 32)
                 }
@@ -520,6 +572,7 @@ public struct MusicDrawerView: View {
                 .accessibilityLabel("music.playPause".localized)
 
                 Button {
+                    store.triggerControlHaptic(.alignment)
                     state.nextTrack(store: store)
                 } label: {
                     Image(systemName: "forward.fill")
@@ -590,6 +643,7 @@ public struct MusicDrawerView: View {
                     .zIndex(10)
 
                     let lyricsText = state.track.syncedLyrics ?? state.track.lyrics ?? lyrics
+                    let lyricsAreSynced = state.track.syncedLyrics != nil || MusicLyricSeekMath.hasTimestamps(in: lyricsText)
                     LyricsDisplayView(
                         rawLyrics: lyricsText,
                         currentTime: effectiveLyricsSec,
@@ -598,7 +652,10 @@ public struct MusicDrawerView: View {
                         accentColor: musicColor,
                         palette: palette,
                         maxHeight: max(availableHeight - 135, 68),
+                        lyricsOffsetSeconds: state.track.lyricsOffsetSeconds,
+                        isSynced: lyricsAreSynced,
                         onSeek: { targetProg in
+                            store.triggerControlHaptic(.alignment)
                             state.seek(to: targetProg, store: store)
                         }
                     )
@@ -657,12 +714,14 @@ public struct MusicDrawerView: View {
                     progress: displayProgress,
                     color: musicColor,
                     height: 16,
+                    isSeekable: state.track.durationSeconds > 0,
                     onScrubChange: { dragging, prog in
                         isScrubbing = dragging
                         scrubbedProgress = prog
                     },
                     onSeek: { newProg in
                         isScrubbing = false
+                        store.triggerControlHaptic(.alignment)
                         state.seek(to: newProg, store: store)
                     }
                 )
@@ -670,11 +729,10 @@ public struct MusicDrawerView: View {
                 HStack {
                     Text(timeString(for: displaySec))
                         .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
+                        .monospacedDigit()
                         .foregroundColor(tokens.hudSecondaryInk)
                     Spacer()
-                    Text(timeString(for: state.track.durationSeconds))
-                        .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
-                        .foregroundColor(tokens.hudSecondaryInk)
+                    trailingDurationLabel(displaySec: displaySec)
                 }
             }
             .padding(.horizontal, 2)
@@ -682,6 +740,7 @@ public struct MusicDrawerView: View {
             // Prominent Transport Controls
             HStack(spacing: 32) {
                 Button {
+                    store.triggerControlHaptic(.alignment)
                     state.previousTrack(store: store)
                 } label: {
                     Image(systemName: "backward.fill")
@@ -694,6 +753,7 @@ public struct MusicDrawerView: View {
                 .accessibilityLabel("music.previous".localized)
 
                 Button {
+                    store.triggerControlHaptic(.alignment)
                     state.togglePlayPause(store: store)
                 } label: {
                     ZStack {
@@ -705,6 +765,7 @@ public struct MusicDrawerView: View {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(musicColor)
+                            .contentTransition(.symbolEffect(.replace))
                     }
                     .frame(width: 40, height: 40)
                 }
@@ -713,6 +774,7 @@ public struct MusicDrawerView: View {
                 .accessibilityLabel("music.playPause".localized)
 
                 Button {
+                    store.triggerControlHaptic(.alignment)
                     state.nextTrack(store: store)
                 } label: {
                     Image(systemName: "forward.fill")
@@ -733,6 +795,7 @@ public struct MusicDrawerView: View {
     // MARK: - In-Drawer Lyrics Control Menu
     @ViewBuilder
     private func lyricsMenu(hasLyrics: Bool) -> some View {
+        let helpText = UtilityPodCopy.text("music.lyrics.options", "Lyrics Options & Timing")
         PurahDropdown(
             entries: lyricsEntries(hasLyrics: hasLyrics),
             // Drawer menus expand into the drawer, never into a separate
@@ -742,8 +805,15 @@ public struct MusicDrawerView: View {
             panelMaxHeight: 300
         ) {
             HStack(spacing: 3) {
-                Image(systemName: hasLyrics && !state.track.isLyricsHidden ? "quote.bubble.fill" : "quote.bubble")
-                    .font(.system(size: 10, weight: .semibold))
+                if state.isReloadingLyrics {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.55)
+                        .frame(width: 10, height: 10)
+                } else {
+                    Image(systemName: hasLyrics && !state.track.isLyricsHidden ? "quote.bubble.fill" : "quote.bubble")
+                        .font(.system(size: 10, weight: .semibold))
+                }
                 if hasLyrics && !state.track.isLyricsHidden && abs(state.track.lyricsOffsetSeconds) >= 0.05 {
                     Text(String(format: "%+.1fs", state.track.lyricsOffsetSeconds))
                         .font(.system(size: 8, weight: .bold, design: .monospaced))
@@ -755,7 +825,8 @@ public struct MusicDrawerView: View {
             .background((hasLyrics && !state.track.isLyricsHidden ? musicColor : tokens.hudPrimaryInk).opacity(0.10))
             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
         }
-        .help("Lyrics Options & Timing")
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     private func lyricsEntries(hasLyrics: Bool) -> [PurahDropdownEntry] {
@@ -764,7 +835,7 @@ public struct MusicDrawerView: View {
         if hasLyrics && !state.track.lyricsCandidates.isEmpty {
             entries.append(.item(PurahDropdownItem(
                 id: "lyrics-versions",
-                title: "Switch Lyrics Version",
+                title: UtilityPodCopy.text("music.lyrics.switchVersion", "Switch Lyrics Version"),
                 children: state.track.lyricsCandidates.map { candidate in
                     .item(PurahDropdownItem(
                         id: "lyrics-\(candidate.id)",
@@ -780,18 +851,19 @@ public struct MusicDrawerView: View {
         if hasLyrics {
             entries.append(.item(PurahDropdownItem(
                 id: "lyrics-earlier",
-                title: "Timing: Earlier (-0.5s)",
+                title: UtilityPodCopy.text("music.lyrics.earlier", "Timing: Earlier (-0.5s)"),
                 action: { state.adjustLyricsOffset(by: -0.5, store: store) }
             )))
             entries.append(.item(PurahDropdownItem(
                 id: "lyrics-later",
-                title: "Timing: Later (+0.5s)",
+                title: UtilityPodCopy.text("music.lyrics.later", "Timing: Later (+0.5s)"),
                 action: { state.adjustLyricsOffset(by: 0.5, store: store) }
             )))
             if abs(state.track.lyricsOffsetSeconds) >= 0.05 {
+                let formattedOffset = String(format: "%+.1fs", state.track.lyricsOffsetSeconds)
                 entries.append(.item(PurahDropdownItem(
                     id: "lyrics-reset-timing",
-                    title: "Reset Timing (\(String(format: "%+.1fs", state.track.lyricsOffsetSeconds)))",
+                    title: UtilityPodCopy.format("music.lyrics.resetTiming", "Reset Timing (%@)", formattedOffset),
                     action: { state.resetLyricsOffset(store: store) }
                 )))
             }
@@ -801,29 +873,58 @@ public struct MusicDrawerView: View {
         if state.track.isLyricsHidden {
             entries.append(.item(PurahDropdownItem(
                 id: "lyrics-show",
-                title: "Show Lyrics",
+                title: UtilityPodCopy.text("music.lyrics.show", "Show Lyrics"),
                 action: { state.setLyricsHidden(false, store: store) }
             )))
         } else if hasLyrics {
             entries.append(.item(PurahDropdownItem(
                 id: "lyrics-hide",
-                title: "Hide Lyrics for This Track",
+                title: UtilityPodCopy.text("music.lyrics.hide", "Hide Lyrics for This Track"),
                 action: { state.setLyricsHidden(true, store: store) }
             )))
         }
         entries.append(.item(PurahDropdownItem(
             id: "lyrics-refetch",
-            title: "Re-fetch Lyrics",
+            title: UtilityPodCopy.text("music.lyrics.refetch", "Re-fetch Lyrics"),
+            isDisabled: state.isReloadingLyrics,
             action: { state.reloadLyrics(store: store) }
         )))
         return entries
+    }
+
+    @ViewBuilder
+    private func trailingDurationLabel(displaySec: Double) -> some View {
+        if state.track.durationSeconds > 0 {
+            Button {
+                showsRemainingTime.toggle()
+                store.triggerControlHaptic(.alignment)
+            } label: {
+                Text(
+                    MusicLyricSeekMath.formatTime(
+                        currentSeconds: showsRemainingTime ? displaySec : state.track.durationSeconds,
+                        totalDuration: state.track.durationSeconds,
+                        showRemaining: showsRemainingTime
+                    )
+                )
+                .purahCaption(size: 8.5, weight: .medium, design: .monospaced)
+                .monospacedDigit()
+                .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .buttonStyle(.plain)
+            .help(UtilityPodCopy.text("music.toggleRemainingTime", "Click to toggle remaining / total time"))
+            .accessibilityLabel(UtilityPodCopy.text("music.toggleRemainingTime", "Click to toggle remaining / total time"))
+        } else {
+            Text(UtilityPodCopy.text("music.liveStream", "LIVE"))
+                .purahBadge(size: 7.5, weight: .bold)
+                .foregroundColor(musicColor)
+        }
     }
 
     // MARK: - Reusable Artwork Thumbnail
     @ViewBuilder
     private func artworkThumbnail(size: CGFloat, cornerRadius: CGFloat) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            if let data = state.track.artworkData, let nsImg = NSImage(data: data) {
+            if let data = state.track.artworkData, let nsImg = MusicArtworkImageCache.image(for: data) {
                 Image(nsImage: nsImg)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -977,10 +1078,42 @@ public struct MusicDrawerView: View {
     }
 
     private func timeString(for seconds: Double) -> String {
-        let total = max(Int(seconds), 0)
-        let m = total / 60
-        let s = total % 60
-        return String(format: "%02d:%02d", m, s)
+        MusicLyricSeekMath.formatTime(currentSeconds: seconds, totalDuration: state.track.durationSeconds)
+    }
+}
+
+/// Bounded 2-entry decoded artwork cache so the 0.5 s playback TimelineView
+/// never re-decodes compressed JPEG/PNG album art on the main actor every tick.
+@MainActor
+enum MusicArtworkImageCache {
+    private struct Key: Equatable {
+        let count: Int
+        let prefix: Data
+        let suffix: Data
+    }
+
+    private static var entries: [(key: Key, image: NSImage)] = []
+
+    static func image(for data: Data) -> NSImage? {
+        guard !data.isEmpty else { return nil }
+        let key = Key(
+            count: data.count,
+            prefix: Data(data.prefix(32)),
+            suffix: Data(data.suffix(32))
+        )
+        if let hit = entries.first(where: { $0.key == key }) {
+            return hit.image
+        }
+        guard let decoded = NSImage(data: data) else { return nil }
+        entries.insert((key, decoded), at: 0)
+        if entries.count > 2 {
+            entries.removeLast(entries.count - 2)
+        }
+        return decoded
+    }
+
+    static func clear() {
+        entries.removeAll()
     }
 }
 
@@ -1015,6 +1148,7 @@ public struct NativeMediaProgressBar: View {
     public let progress: Double
     public let color: Color
     public var height: CGFloat = 16
+    public var isSeekable: Bool = true
     public let onScrubChange: (Bool, Double) -> Void
     public let onSeek: (Double) -> Void
 
@@ -1031,12 +1165,14 @@ public struct NativeMediaProgressBar: View {
         progress: Double,
         color: Color,
         height: CGFloat = 16,
+        isSeekable: Bool = true,
         onScrubChange: @escaping (Bool, Double) -> Void,
         onSeek: @escaping (Double) -> Void
     ) {
         self.progress = progress
         self.color = color
         self.height = height
+        self.isSeekable = isSeekable
         self.onScrubChange = onScrubChange
         self.onSeek = onSeek
     }
@@ -1044,10 +1180,10 @@ public struct NativeMediaProgressBar: View {
     public var body: some View {
         GeometryReader { geo in
             let totalW = geo.size.width
-            let activeProg = min(max(isScrubbing ? dragProgress : progress, 0.0), 1.0)
+            let activeProg = isSeekable ? min(max(isScrubbing ? dragProgress : progress, 0.0), 1.0) : 1.0
             let fillW = totalW * CGFloat(activeProg)
-            let trackHeight: CGFloat = (isHovered || isScrubbing) ? 5.5 : 3.5
-            let thumbDiameter: CGFloat = (isHovered || isScrubbing) ? 10.0 : 0.0
+            let trackHeight: CGFloat = (isSeekable && (isHovered || isScrubbing)) ? 5.5 : 3.5
+            let thumbDiameter: CGFloat = (isSeekable && (isHovered || isScrubbing)) ? 10.0 : 0.0
 
             ZStack(alignment: .leading) {
                 // Background Track
@@ -1057,11 +1193,11 @@ public struct NativeMediaProgressBar: View {
 
                 // Elapsed Progress Fill
                 Capsule()
-                    .fill(color)
+                    .fill(color.opacity(isSeekable ? 1.0 : 0.45))
                     .frame(width: max(fillW, 0.0), height: trackHeight)
 
                 // Playhead Thumb (Expands smoothly on hover/scrub)
-                if isHovered || isScrubbing {
+                if isSeekable && (isHovered || isScrubbing) {
                     Circle()
                         .fill(tokens.hudPrimaryInk)
                         .frame(width: thumbDiameter, height: thumbDiameter)
@@ -1073,19 +1209,22 @@ public struct NativeMediaProgressBar: View {
             .frame(width: totalW, height: geo.size.height, alignment: .center)
             .contentShape(Rectangle())
             .onHover { hovering in
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.75)) {
+                guard isSeekable else { return }
+                withAnimation(PurahMotionPolicy.hover) {
                     isHovered = hovering
                 }
             }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        guard isSeekable else { return }
                         isScrubbing = true
                         let p = min(max(value.location.x / max(totalW, 1.0), 0.0), 1.0)
                         dragProgress = p
                         onScrubChange(true, p)
                     }
                     .onEnded { value in
+                        guard isSeekable else { return }
                         let final = min(max(value.location.x / max(totalW, 1.0), 0.0), 1.0)
                         isScrubbing = false
                         onScrubChange(false, final)
@@ -1096,8 +1235,9 @@ public struct NativeMediaProgressBar: View {
             // adjustable action is the equivalent, in 2% steps.
             .accessibilityElement()
             .accessibilityLabel("music.progress".localized)
-            .accessibilityValue("\(Int(progress * 100))%")
+            .accessibilityValue(isSeekable ? "\(Int(progress * 100))%" : UtilityPodCopy.text("music.liveStream", "LIVE"))
             .accessibilityAdjustableAction { direction in
+                guard isSeekable else { return }
                 switch direction {
                 case .increment:
                     onSeek(min(progress + 0.02, 1.0))
@@ -1163,8 +1303,11 @@ public struct LyricsDisplayView: View {
     public let accentColor: Color
     public let palette: ThemePalette
     public let maxHeight: CGFloat
+    public var lyricsOffsetSeconds: Double = 0.0
+    public var isSynced: Bool = true
     public let onSeek: (Double) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
         PurahSurfaceTokens(colorScheme: colorScheme)
@@ -1195,6 +1338,8 @@ public struct LyricsDisplayView: View {
         accentColor: Color,
         palette: ThemePalette,
         maxHeight: CGFloat,
+        lyricsOffsetSeconds: Double = 0.0,
+        isSynced: Bool = true,
         onSeek: @escaping (Double) -> Void = { _ in }
     ) {
         self.rawLyrics = rawLyrics
@@ -1204,6 +1349,8 @@ public struct LyricsDisplayView: View {
         self.accentColor = accentColor
         self.palette = palette
         self.maxHeight = maxHeight
+        self.lyricsOffsetSeconds = lyricsOffsetSeconds
+        self.isSynced = isSynced
         self.onSeek = onSeek
     }
 
@@ -1217,17 +1364,22 @@ public struct LyricsDisplayView: View {
                     Spacer().frame(height: 12)
 
                     ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                        let isCurrent = (index == activeLineIndex)
+                        let isCurrent = isSynced && (index == activeLineIndex)
 
                         Button {
-                            if line.time > 0 && duration > 0 {
-                                onSeek(min(max(line.time / duration, 0.0), 1.0))
+                            if let targetProg = MusicLyricSeekMath.targetProgress(
+                                lineTime: line.time,
+                                lyricsOffsetSeconds: lyricsOffsetSeconds,
+                                durationSeconds: duration,
+                                isSynced: isSynced
+                            ) {
+                                onSeek(targetProg)
                             }
                         } label: {
                             Text(line.text)
                                 .font(tokens.displayFont(size: isCurrent ? 13.5 : 11.5, weight: isCurrent ? .bold : .medium))
                                 .tracking(tokens.titleTracking)
-                                .foregroundColor(isCurrent ? tokens.hudPrimaryInk : tokens.hudPrimaryInk.opacity(0.35))
+                                .foregroundColor(isCurrent ? tokens.hudPrimaryInk : tokens.hudPrimaryInk.opacity(isSynced ? 0.35 : 0.78))
                                 .lineSpacing(2)
                                 .scaleEffect(isCurrent ? 1.03 : 1.0, anchor: .leading)
                                 .shadow(color: isCurrent ? accentColor.opacity(0.55) : .clear, radius: 6)
@@ -1257,14 +1409,17 @@ public struct LyricsDisplayView: View {
                 )
             )
             .onChange(of: activeLineIndex) { _, newIndex in
-                if lines.indices.contains(newIndex) {
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.78)) {
+                guard isSynced, lines.indices.contains(newIndex) else { return }
+                if reduceMotion {
+                    proxy.scrollTo(lines[newIndex].id, anchor: .center)
+                } else {
+                    withAnimation(PurahMotionPolicy.surface) {
                         proxy.scrollTo(lines[newIndex].id, anchor: .center)
                     }
                 }
             }
             .onAppear {
-                if lines.indices.contains(activeLineIndex) {
+                if isSynced, lines.indices.contains(activeLineIndex) {
                     proxy.scrollTo(lines[activeLineIndex].id, anchor: .center)
                 }
             }
@@ -1302,7 +1457,7 @@ public struct AudioOutputDevicePickerView: View {
                 .separator("devices"),
                 .item(PurahDropdownItem(
                     id: "refresh",
-                    title: "Refresh Audio Devices",
+                    title: UtilityPodCopy.text("music.audio.refreshDevices", "Refresh Audio Devices"),
                     systemImage: "arrow.clockwise",
                     showsCheckmark: false,
                     action: { deviceManager.refreshDevices() }

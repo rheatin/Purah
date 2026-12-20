@@ -208,3 +208,37 @@ public enum CalendarOrdering {
         return (visible, overflow)
     }
 }
+
+/// Pure timing arithmetic for the in-drawer Calendar event composer so shifting
+/// start time preserves meeting duration and quick duration presets stay exact.
+public enum CalendarEventDraftTiming {
+    public static let quickDurationMinutes: [Int] = [15, 30, 60, 120]
+
+    public static func shiftedEnd(
+        oldStart: Date,
+        newStart: Date,
+        oldEnd: Date,
+        isAllDay: Bool
+    ) -> Date {
+        let existingDuration = oldEnd.timeIntervalSince(oldStart)
+        let fallbackDuration: TimeInterval = isAllDay ? 86_400 : 3_600
+        let preserved = existingDuration > 0 ? existingDuration : fallbackDuration
+        return newStart.addingTimeInterval(preserved)
+    }
+
+    public static func endDate(startingAt start: Date, durationMinutes: Int) -> Date {
+        let minutes = max(durationMinutes, 5)
+        return start.addingTimeInterval(TimeInterval(minutes * 60))
+    }
+
+    public static func durationMinutes(from start: Date, to end: Date) -> Int {
+        max(Int(round(end.timeIntervalSince(start) / 60.0)), 0)
+    }
+
+    public static func presetLabel(minutes: Int) -> String {
+        if minutes >= 60 && minutes % 60 == 0 {
+            return "\(minutes / 60)h"
+        }
+        return "\(minutes)m"
+    }
+}

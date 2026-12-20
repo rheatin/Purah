@@ -11,6 +11,8 @@ public struct TodoItemDrawerView: View {
     public let height: CGFloat
     public let store: PurahWorkspaceStore
     public let onTogglePin: () -> Void
+    @State private var draftTitle: String
+    @FocusState private var isTitleFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ThemePalette {
@@ -41,6 +43,7 @@ public struct TodoItemDrawerView: View {
         self.height = height
         self.store = store
         self.onTogglePin = onTogglePin
+        self._draftTitle = State(initialValue: todo.title)
     }
 
     public var body: some View {
@@ -76,7 +79,11 @@ public struct TodoItemDrawerView: View {
         HStack(spacing: 8) {
             Button {
                 Task {
-                    await SystemRemindersSyncService.shared.toggleCompletion(id: todo.id, into: store)
+                    if let plugin = PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin {
+                        await plugin.state.toggleCompletion(id: todo.id, store: store)
+                    } else {
+                        await SystemRemindersSyncService.shared.toggleCompletion(id: todo.id, into: store)
+                    }
                 }
             } label: {
                 ZStack {
@@ -97,20 +104,31 @@ public struct TodoItemDrawerView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    TextField("", text: Binding(
-                        get: { todo.title },
-                        set: { newTitle in
-                            if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
-                                store._todos[idx].title = newTitle
+                    TextField("", text: $draftTitle)
+                        .textFieldStyle(.plain)
+                        .focused($isTitleFocused)
+                        .strikethrough(isDone)
+                        .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
+                        .font(tokens.bodyFont(size: 11 * scale, weight: .semibold))
+                        .opticalTracking(size: 11 * scale)
+                        .lineLimit(cardH >= 96 ? 2 : 1)
+                        .onSubmit {
+                            commitSteppedTitleEdit()
+                        }
+                        .onExitCommand {
+                            draftTitle = todo.title
+                            isTitleFocused = false
+                        }
+                        .onChange(of: isTitleFocused) { _, focused in
+                            if !focused {
+                                commitSteppedTitleEdit()
                             }
                         }
-                    ))
-                    .textFieldStyle(.plain)
-                    .strikethrough(isDone)
-                    .foregroundColor(tokens.hudPrimaryInk.opacity(isDone ? 0.45 : 1.0))
-                    .font(tokens.bodyFont(size: 11 * scale, weight: .semibold))
-                    .opticalTracking(size: 11 * scale)
-                    .lineLimit(cardH >= 96 ? 2 : 1)
+                        .onChange(of: todo.title) { _, newTitle in
+                            if !isTitleFocused {
+                                draftTitle = newTitle
+                            }
+                        }
 
                     if !isDone, let status = statusPresentation() {
                         Text(status.text)
@@ -296,6 +314,33 @@ public struct TodoItemDrawerView: View {
             entries.append(sendTo)
         }
 
+        entries.append(.separator("todo-utility-group"))
+        entries.append(.item(PurahDropdownItem(
+            id: "todo-stepped-copy",
+            title: "ai.action.copy".localized,
+            systemImage: "doc.on.doc",
+            showsCheckmark: false,
+            action: {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(todo.title, forType: .string)
+                store.onToast?("handoff.copiedToClipboard".localized, "doc.on.doc")
+            }
+        )))
+        entries.append(.item(PurahDropdownItem(
+            id: "todo-stepped-delete",
+            title: "todo.delete".localized,
+            systemImage: "trash",
+            isDestructive: true,
+            showsCheckmark: false,
+            action: {
+                if let plugin = PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin {
+                    plugin.state.removeTodo(id: todo.id, store: store)
+                } else {
+                    store._todos.removeAll { $0.id == todo.id }
+                }
+            }
+        )))
+
         entries.append(.separator("todo-configure-group"))
         entries.append(.item(PurahDropdownItem(
             id: "todo-configure",
@@ -346,6 +391,21 @@ public struct TodoItemDrawerView: View {
     /// the store's mirror. Both are written because the drawer renders from the
     /// store while completion flows through the plugin state, and a rule
     /// visible in only one of them would silently do nothing.
+    private func commitSteppedTitleEdit() {
+        let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            draftTitle = todo.title
+            return
+        }
+        guard trimmed != todo.title else { return }
+        if let plugin = PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin {
+            plugin.state.updateTitle(id: todo.id, title: trimmed)
+        }
+        if let idx = store._todos.firstIndex(where: { $0.id == todo.id }) {
+            store._todos[idx].title = trimmed
+        }
+    }
+
     private func applyRecurrence(_ recurrence: TodoRecurrence?) {
         (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?
             .state.setRecurrence(id: todo.id, recurrence: recurrence, store: store)

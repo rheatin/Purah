@@ -17,6 +17,10 @@ public final class ScriptsPluginState: Sendable {
     public private(set) var runningActionIds: Set<String> = []
     public var lastExecutedActionId: String?
     public var highlightedActionId: String?
+    /// Ephemeral in-drawer filter state (never persisted to storage).
+    public var searchQuery: String = ""
+    public var isFilterExpanded: Bool = false
+    public var filterFocusTrigger: Int = 0
     public let storage: any PurahPluginStorage
     public let runwayService: ScriptRunwayService
 
@@ -43,6 +47,22 @@ public final class ScriptsPluginState: Sendable {
             return actions
         }
         return actions.filter { enabledActionIds.contains($0.id) }
+    }
+
+    public func filteredActions(query: String? = nil) -> [ScriptActionItem] {
+        let q = (query ?? searchQuery).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return actions }
+        return actions.filter { action in
+            action.name.localizedCaseInsensitiveContains(q)
+                || action.description.localizedCaseInsensitiveContains(q)
+                || action.scriptContent.localizedCaseInsensitiveContains(q)
+                || (action.workingDirectory?.localizedCaseInsensitiveContains(q) ?? false)
+        }
+    }
+
+    public func clearSearch() {
+        searchQuery = ""
+        isFilterExpanded = false
     }
 
     public var scriptsEnabledActionIds: [String] {

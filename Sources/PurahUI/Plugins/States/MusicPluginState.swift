@@ -13,6 +13,7 @@ public final class MusicPluginState: Sendable {
     public var dynamicSubStyle: DynamicWaveformSubStyle
     public var rhythmOffsetMs: Double
     public var isWaveformAnimationEnabled: Bool
+    public private(set) var isReloadingLyrics: Bool = false
     public let storage: any PurahPluginStorage
     public let syncService: SystemMusicSyncService
     public let audioMonitor: SystemAudioLiveMonitor
@@ -349,10 +350,13 @@ public final class MusicPluginState: Sendable {
         let currentArtist = track.artist
         let currentAlbum = track.album
         let currentDur = track.durationSeconds
-        guard !currentTitle.isEmpty else { return }
+        guard !currentTitle.isEmpty, !isReloadingLyrics else { return }
 
+        isReloadingLyrics = true
         Task { [weak self] in
             guard let self else { return }
+            defer { self.isReloadingLyrics = false }
+            let targetStore = store ?? self.boundStore
             if let lyrResult = await self.syncService.fetchOnlineLyrics(
                 title: currentTitle,
                 artist: currentArtist,
@@ -360,21 +364,21 @@ public final class MusicPluginState: Sendable {
                 durationSeconds: currentDur,
                 forceRefresh: true
             ) {
-                await MainActor.run {
-                    guard self.track.title == currentTitle,
-                          self.track.artist == currentArtist else { return }
-                    self.track.lyrics = lyrResult.plainLyrics
-                    self.track.syncedLyrics = lyrResult.syncedLyrics
-                    self.track.lyricsCandidates = lyrResult.candidates
-                    self.track.selectedLyricsCandidateId = lyrResult.selectedCandidateId
-                    self.track.isLyricsHidden = false
-                    let targetStore = store ?? self.boundStore
-                    targetStore?._musicTrack.lyrics = lyrResult.plainLyrics
-                    targetStore?._musicTrack.syncedLyrics = lyrResult.syncedLyrics
-                    targetStore?._musicTrack.lyricsCandidates = lyrResult.candidates
-                    targetStore?._musicTrack.selectedLyricsCandidateId = lyrResult.selectedCandidateId
-                    targetStore?._musicTrack.isLyricsHidden = false
-                }
+                guard self.track.title == currentTitle,
+                      self.track.artist == currentArtist else { return }
+                self.track.lyrics = lyrResult.plainLyrics
+                self.track.syncedLyrics = lyrResult.syncedLyrics
+                self.track.lyricsCandidates = lyrResult.candidates
+                self.track.selectedLyricsCandidateId = lyrResult.selectedCandidateId
+                self.track.isLyricsHidden = false
+                targetStore?._musicTrack.lyrics = lyrResult.plainLyrics
+                targetStore?._musicTrack.syncedLyrics = lyrResult.syncedLyrics
+                targetStore?._musicTrack.lyricsCandidates = lyrResult.candidates
+                targetStore?._musicTrack.selectedLyricsCandidateId = lyrResult.selectedCandidateId
+                targetStore?._musicTrack.isLyricsHidden = false
+                targetStore?.onToast?(UtilityPodCopy.text("music.lyrics.refetched", "Lyrics updated"), "quote.bubble.fill")
+            } else {
+                targetStore?.onToast?(UtilityPodCopy.text("music.lyrics.notFound", "No lyrics found for this track"), "quote.bubble")
             }
         }
     }

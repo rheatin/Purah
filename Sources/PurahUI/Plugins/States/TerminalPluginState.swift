@@ -56,7 +56,26 @@ public final class TerminalPluginState: Sendable {
     /// The size a fresh install starts at, and what the header's font menu
     /// resets to. Was written out twice; a reset button makes it three.
     public static let defaultFontSize: Double = 11.5
+    public static let fontSizeRange: ClosedRange<Double> = 9.0...22.0
     public static let scrollbackPresets: [Int] = [2_000, 5_000, 10_000, 20_000]
+
+    @discardableResult
+    public func adjustFontSize(by delta: Double) -> Double {
+        let stepped = ((fontSize + delta) * 2.0).rounded() / 2.0
+        let clamped = min(max(stepped, Self.fontSizeRange.lowerBound), Self.fontSizeRange.upperBound)
+        fontSize = clamped
+        boundStore?._terminalFontSize = clamped
+        save()
+        return clamped
+    }
+
+    @discardableResult
+    public func resetFontSize() -> Double {
+        fontSize = Self.defaultFontSize
+        boundStore?._terminalFontSize = Self.defaultFontSize
+        save()
+        return fontSize
+    }
 
     public init(storage: any PurahPluginStorage = ScopedPluginStorage(pluginId: "terminal")) {
         self.storage = storage

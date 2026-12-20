@@ -183,6 +183,10 @@ extension HardwareVitalsDrawerView {
                 .font(tokens.bodyFont(size: 10, weight: .regular))
                 .foregroundColor(tokens.hudPrimaryInk)
                 .focused($isProcessSearchFocused)
+                .onExitCommand {
+                    state.clearProcessSearch()
+                    isProcessSearchFocused = false
+                }
 
             if !state.processSearchText.isEmpty {
                 Button {
@@ -280,13 +284,27 @@ extension HardwareVitalsDrawerView {
     }
 
     func processEmptyState(tint: Color, isFiltered: Bool = false) -> some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 6) {
             Image(systemName: isFiltered ? "magnifyingglass" : "checkmark.circle")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(tint.opacity(0.7))
             Text((isFiltered ? "vitals.processes.noMatches" : "vitals.process.empty").localized)
                 .font(tokens.bodyFont(size: 9, weight: .medium))
                 .foregroundColor(tokens.hudSecondaryInk)
+            if isFiltered {
+                Button {
+                    state.processSearchText = ""
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Text("help.clearSearch".localized)
+                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                        .foregroundColor(tint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule(style: .continuous).fill(tint.opacity(0.14)))
+                }
+                .buttonStyle(.tactile)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -321,8 +339,11 @@ extension HardwareVitalsDrawerView {
             .onHover { hovering in
                 if hovering {
                     hoveredProcessID = proc.id
-                } else if hoveredProcessID == proc.id {
-                    hoveredProcessID = nil
+                } else {
+                    if hoveredProcessID == proc.id {
+                        hoveredProcessID = nil
+                    }
+                    state.disarmProcessKill(pid: proc.id)
                 }
             }
         }
@@ -432,6 +453,7 @@ extension HardwareVitalsDrawerView {
         return HStack(spacing: 6) {
             Text(String(format: "%02d", rank))
                 .font(.system(size: 7.5, weight: .medium, design: .monospaced))
+                .monospacedDigit()
                 .foregroundColor(tokens.hudSecondaryInk.opacity(0.65))
                 .frame(width: 16, alignment: .trailing)
 
@@ -446,9 +468,11 @@ extension HardwareVitalsDrawerView {
                         .lineLimit(1)
                     Text("pid \(proc.id)")
                         .font(.system(size: 7.5, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundColor(tokens.hudSecondaryInk)
                         .fixedSize(horizontal: true, vertical: false)
                 }
+                .help("\(proc.name) (PID \(proc.id)) · CPU \(String(format: "%.1f%%", proc.cpuPercent)) · RAM \(formatProcessMemory(proc.memoryMB))")
 
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
@@ -496,27 +520,42 @@ extension HardwareVitalsDrawerView {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(primaryProcessValue(for: proc, metric: metric))
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(tokens.hudPrimaryInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text(secondaryProcessValue(for: proc, metric: metric))
                     .font(.system(size: 7.5, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
 
             if proc.id != 1 {
+                let isArmed = state.armedKillProcessID == proc.id
+                let killHelp = isArmed
+                    ? UtilityPodCopy.text("vitals.processes.confirmKill", "Click again to terminate")
+                    : "vitals.kill".localized
                 Button {
-                    vitals.killProcess(pid: proc.id)
-                    if state.isProcessListPaused {
-                        state.removeFrozenProcess(pid: proc.id)
+                    if state.armOrConfirmProcessKill(pid: proc.id) {
+                        vitals.killProcess(pid: proc.id)
+                        if state.isProcessListPaused {
+                            state.removeFrozenProcess(pid: proc.id)
+                        }
+                        store.onToast?(
+                            UtilityPodCopy.format("vitals.processes.terminatedToast", "Terminated %@ (PID %d)", proc.name, proc.id),
+                            "stop.circle"
+                        )
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                    } else {
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                     }
                 } label: {
-                    Image(systemName: "xmark.circle")
+                    Image(systemName: isArmed ? "exclamationmark.circle.fill" : "xmark.circle")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(
-                            isHovered
+                            isArmed || isHovered
                                 ? palette.dangerAccent
                                 : tokens.hudSecondaryInk.opacity(0.45)
                         )
@@ -524,8 +563,8 @@ extension HardwareVitalsDrawerView {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.tactile)
-                .help("vitals.kill".localized)
-                .accessibilityLabel("vitals.kill".localized)
+                .help(killHelp)
+                .accessibilityLabel(killHelp)
             }
         }
         .padding(.horizontal, 5)
@@ -588,10 +627,15 @@ extension HardwareVitalsDrawerView {
                 systemImage: "stop.circle",
                 showsCheckmark: false,
                 action: {
+                    state.disarmProcessKill(pid: proc.id)
                     vitals.terminateProcess(pid: proc.id)
                     if state.isProcessListPaused {
                         state.removeFrozenProcess(pid: proc.id)
                     }
+                    store.onToast?(
+                        UtilityPodCopy.format("vitals.processes.terminatedToast", "Terminated %@ (PID %d)", proc.name, proc.id),
+                        "stop.circle"
+                    )
                 }
             )))
             entries.append(.item(PurahDropdownItem(
@@ -601,10 +645,15 @@ extension HardwareVitalsDrawerView {
                 isDestructive: true,
                 showsCheckmark: false,
                 action: {
+                    state.disarmProcessKill(pid: proc.id)
                     vitals.forceKillProcess(pid: proc.id)
                     if state.isProcessListPaused {
                         state.removeFrozenProcess(pid: proc.id)
                     }
+                    store.onToast?(
+                        UtilityPodCopy.format("vitals.processes.terminatedToast", "Terminated %@ (PID %d)", proc.name, proc.id),
+                        "xmark.octagon"
+                    )
                 }
             )))
         }
