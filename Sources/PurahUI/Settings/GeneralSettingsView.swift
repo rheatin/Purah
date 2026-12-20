@@ -16,6 +16,7 @@ enum GeneralUpdaterStatusSummary {
     struct Display: Equatable {
         let text: String
         let tone: Tone
+        let installRelease: AppReleaseInfo?
         let downloadURL: URL?
     }
 
@@ -24,6 +25,7 @@ enum GeneralUpdaterStatusSummary {
             return Display(
                 text: SettingsUXCopy.text("general.updater.checking", "Checking for updates…"),
                 tone: .neutral,
+                installRelease: nil,
                 downloadURL: nil
             )
         }
@@ -34,42 +36,49 @@ enum GeneralUpdaterStatusSummary {
             return Display(
                 text: SettingsUXCopy.text("general.updater.checking", "Checking for updates…"),
                 tone: .neutral,
+                installRelease: nil,
                 downloadURL: nil
             )
         case .upToDate(let version):
             return Display(
                 text: SettingsUXCopy.format("general.updater.upToDate", "Up to date (v%@)", version),
                 tone: .ok,
+                installRelease: nil,
                 downloadURL: nil
             )
         case .updateAvailable(let release):
             return Display(
                 text: SettingsUXCopy.format("general.updater.available", "Update available: v%@", release.version),
                 tone: .accent,
-                downloadURL: release.downloadURL
+                installRelease: release,
+                downloadURL: nil
             )
         case .manualUpdateRequired(let release, _):
             return Display(
                 text: SettingsUXCopy.format("general.updater.manualRequired", "v%@ available (manual install required)", release.version),
                 tone: .warning,
+                installRelease: nil,
                 downloadURL: release.downloadURL
             )
         case .downloading(let progress):
             return Display(
                 text: SettingsUXCopy.format("general.updater.downloading", "Downloading update (%d%%)…", Int((progress * 100).rounded())),
                 tone: .accent,
+                installRelease: nil,
                 downloadURL: nil
             )
         case .installing:
             return Display(
                 text: SettingsUXCopy.text("general.updater.installing", "Installing update…"),
                 tone: .accent,
+                installRelease: nil,
                 downloadURL: nil
             )
         case .failed(let error):
             return Display(
                 text: SettingsUXCopy.format("general.updater.failed", "Update check failed: %@", error),
                 tone: .warning,
+                installRelease: nil,
                 downloadURL: nil
             )
         }
@@ -388,7 +397,16 @@ public struct GeneralSettingsView: View {
 
                                     Spacer(minLength: 4)
 
-                                    if let downloadURL = status.downloadURL {
+                                    if let release = status.installRelease {
+                                        Button("updater.button.updateRestart".localized) {
+                                            Task { @MainActor in
+                                                await AppUpdaterManager.shared.downloadAndInstall(release: release)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(tokens.bodyFont(size: 10.5, weight: .semibold))
+                                        .foregroundColor(palette.primaryAccent)
+                                    } else if let downloadURL = status.downloadURL {
                                         Button(SettingsUXCopy.text("general.updater.openDownload", "Download…")) {
                                             NSWorkspace.shared.open(downloadURL)
                                         }

@@ -2104,5 +2104,7 @@ extension LocalizationTables {
         "todo.undo": "撤销",
         "vitals.processes.confirmKill": "再次点击以强制退出",
         "vitals.processes.terminatedToast": "已终止 %@",
+        "menu.updateAvailable": "更新至 v%@…",
+        "menu.updateAvailableTooltip": "Purah v%@ 已发布 — 点击立即更新",
     ]
 }

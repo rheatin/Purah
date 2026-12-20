@@ -545,13 +545,13 @@ struct AppUpdaterTests {
         #expect(CodeSigning.certificateFingerprint(ofBundleAt: Bundle.main.bundleURL) == nil)
     }
 
-    @Test("24-hour periodic scheduler respects live auto-check toggle and wake due window")
+    @Test("4-hour periodic scheduler respects live auto-check toggle, wake due window, and per-version prompt dedup")
     func testPeriodicSchedulerToggleAndDueWindow() async throws {
         let suite = TestDefaults.uniqueName("updater_periodic")
         let defaults = TestDefaults.make(suite)
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        #expect(AppUpdaterManager.periodicCheckInterval == 24 * 60 * 60)
+        #expect(AppUpdaterManager.periodicCheckInterval == 4 * 60 * 60)
 
         let digest = String(repeating: "a", count: 64)
         let releaseJSON = """
@@ -592,19 +592,71 @@ struct AppUpdaterTests {
         await updater.performScheduledCheck(force: true)
         #expect(provider.fetchCount == 1)
         #expect(promptCount == 1)
+        #expect(updater.pendingUpdateVersion == "9.9.9")
 
-        // Immediately after a check, a 24h periodic check is not due; after 24h it is due.
+        // A second scheduled check seeing the exact same version must not re-spam the modal.
+        await updater.performScheduledCheck(force: true)
+        #expect(provider.fetchCount == 2)
+        #expect(promptCount == 1)
+        #expect(updater.pendingUpdateVersion == "9.9.9")
+
+        // Immediately after a check, a 4h periodic check is not due; after 4h it is due.
         let now = Date()
         #expect(!updater.isPeriodicCheckDue(now: now, interval: AppUpdaterManager.periodicCheckInterval))
-        #expect(updater.isPeriodicCheckDue(now: now.addingTimeInterval(24 * 60 * 60 + 1), interval: AppUpdaterManager.periodicCheckInterval))
+        #expect(updater.isPeriodicCheckDue(now: now.addingTimeInterval(4 * 60 * 60 + 1), interval: AppUpdaterManager.periodicCheckInterval))
 
-        // Persisted lastCheckDate survives across manager reload.
-        let reloaded = AppUpdaterManager(currentVersion: "0.9.0", defaults: defaults)
+        // Persisted lastCheckDate and lastPromptedVersion survive across manager reload,
+        // and a newer version (9.9.10) prompts immediately.
+        let nextJSON = """
+        {
+            "version": "9.9.10",
+            "releaseDate": "2026-12-04T00:00:00Z",
+            "releaseNotes": "Next update",
+            "downloadURL": "https://example.com/Purah-v9.9.10-macOS.dmg",
+            "isMandatory": false,
+            "sha256": "\(digest)"
+        }
+        """
+        let reloaded = AppUpdaterManager(
+            currentVersion: "0.9.0",
+            manifestProvider: StubUpdateProvider(statusCode: 200, json: nextJSON),
+            defaults: defaults
+        )
+        defer { reloaded.stopPeriodicChecks() }
         #expect(reloaded.lastCheckDate != nil)
         #expect(!reloaded.isPeriodicCheckDue(now: now, interval: AppUpdaterManager.periodicCheckInterval))
+        var reloadedPromptCount = 0
+        reloaded.startPeriodicChecks(interval: 3600, initialDelay: -1) {
+            reloadedPromptCount += 1
+        }
+        await reloaded.performScheduledCheck(force: true)
+        #expect(reloadedPromptCount == 1)
+        #expect(reloaded.pendingUpdateVersion == "9.9.10")
 
         updater.stopPeriodicChecks()
         #expect(!updater.isPeriodicSchedulerRunning)
+    }
+
+    @Test("Failed update check does not stamp lastCheckDate so wake catch-up retries immediately")
+    func testFailedUpdateCheckDoesNotStampLastCheckDate() async {
+        let suite = TestDefaults.uniqueName("updater_fail_no_stamp")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let updater = AppUpdaterManager(
+            currentVersion: "0.11.0",
+            manifestProvider: StubUpdateProvider(statusCode: 503, json: "{}"),
+            defaults: defaults
+        )
+        await updater.checkForUpdates(force: true)
+
+        guard case .failed = updater.state else {
+            Issue.record("Expected failed state on HTTP 503, got \(updater.state)")
+            return
+        }
+        #expect(updater.lastCheckDate == nil)
+        #expect(updater.isPeriodicCheckDue())
+        #expect(updater.pendingUpdateVersion == nil)
     }
 
     @Test("Shared InteractiveMarkdownPreviewView parses bold, inline code, and markdown links for release notes")
@@ -830,13 +882,13 @@ struct AppUpdaterTests {
         )
         await updater.checkForUpdates(force: true)
 
-        guard case .manualUpdateRequired(let release, let reason) = updater.state else {
-            Issue.record("Expected manualUpdateRequired, got \(updater.state)")
+        guard case .updateAvailable(let release) = updater.state else {
+            Issue.record("Expected updateAvailable even when signing certificate differs, got \(updater.state)")
             return
         }
-        #expect(reason == .signingCertificateChanged)
         #expect(release.version == "9.9.9")
-        #expect(openedURLs.isEmpty, "The dialog must offer the download, not open a browser on its own")
+        #expect(updater.expectedInstallCertificateFingerprint(for: release) == Self.migratedCertificate)
+        #expect(openedURLs.isEmpty, "In-place update must not open a browser")
     }
 
     @Test("A legacy manifest with no certificate keeps installing automatically")
@@ -864,8 +916,8 @@ struct AppUpdaterTests {
         }
     }
 
-    @Test("An install request for a migrated release re-checks instead of downloading")
-    func testInstallRequestStopsOnCertificateMigration() async throws {
+    @Test("An install request for a different signing certificate targets the release certificate instead of falling back to manual download")
+    func testInstallRequestUsesReleaseCertificateWithoutManualFallback() async throws {
         let suite = TestDefaults.uniqueName("updater_cert_preflight")
         let defaults = TestDefaults.make(suite)
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -886,14 +938,8 @@ struct AppUpdaterTests {
             signingCertFingerprint: Self.migratedCertificate
         )
 
-        await updater.downloadAndInstall(release: release)
-
-        guard case .manualUpdateRequired(_, let reason) = updater.state else {
-            Issue.record("Expected manualUpdateRequired, got \(updater.state)")
-            return
-        }
-        #expect(reason == .signingCertificateChanged)
-        #expect(openedURLs.isEmpty, "A migration must not bounce the person to a browser mid-download")
+        #expect(updater.expectedInstallCertificateFingerprint(for: release) == Self.migratedCertificate)
+        #expect(openedURLs.isEmpty)
     }
 
     @Test("signingCertFingerprint decodes only when it is a usable digest")

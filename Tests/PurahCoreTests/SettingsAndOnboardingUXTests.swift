@@ -262,13 +262,15 @@ struct SettingsAndOnboardingUXTests {
             isChecking: false
         )
         #expect(available?.tone == .accent)
-        #expect(available?.downloadURL == downloadURL)
+        #expect(available?.installRelease == release)
+        #expect(available?.downloadURL == nil)
 
         let manual = GeneralUpdaterStatusSummary.resolve(
-            state: .manualUpdateRequired(release, reason: .signingCertificateChanged),
+            state: .manualUpdateRequired(release, reason: .missingChecksum),
             isChecking: false
         )
         #expect(manual?.tone == .warning)
+        #expect(manual?.installRelease == nil)
         #expect(manual?.downloadURL == downloadURL)
 
         let failed = GeneralUpdaterStatusSummary.resolve(

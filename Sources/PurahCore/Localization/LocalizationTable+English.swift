@@ -2104,5 +2104,7 @@ extension LocalizationTables {
         "todo.undo": "Undo",
         "vitals.processes.confirmKill": "Tap again to confirm Force Quit",
         "vitals.processes.terminatedToast": "Terminated %@",
+        "menu.updateAvailable": "Update to v%@…",
+        "menu.updateAvailableTooltip": "Purah v%@ is available — click to update",
     ]
 }

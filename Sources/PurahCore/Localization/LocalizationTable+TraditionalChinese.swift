@@ -2062,5 +2062,7 @@ extension LocalizationTables {
         "todo.undo": "復原",
         "vitals.processes.confirmKill": "再次按一下以強制結束",
         "vitals.processes.terminatedToast": "已終止 %@",
+        "menu.updateAvailable": "更新至 v%@…",
+        "menu.updateAvailableTooltip": "Purah v%@ 已發佈 — 點擊立即更新",
     ]
 }

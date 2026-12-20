@@ -209,16 +209,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             installTerminationSignalHandler()
         }
 
-        // Silent auto-check at launch (+8s), every 24 hours, and on wake from
-        // sleep when 24h have elapsed. Only opens the dialog when a newer
-        // installable release actually exists; turning the switch off cancels
-        // all timers and observers immediately.
+        // Silent auto-check at launch (+8s, with a 90s retry if boot Wi-Fi wasn't
+        // ready), every 4 hours, and on wake from sleep whenever 4h have elapsed.
+        // Refreshes the menu bar update badge and surfaces the dialog on the
+        // active Space once per newly discovered version.
         if !PurahWorkspaceStore.isTestingEnvironment {
             AppUpdaterManager.shared.startPeriodicChecks(
                 interval: AppUpdaterManager.periodicCheckInterval,
                 initialDelay: 8
             ) { [weak self] in
-                guard let self, self.updaterWindow?.isVisible != true else { return }
+                guard let self else { return }
+                self.rebuildMenu()
+                guard self.updaterWindow?.isVisible != true else { return }
                 self.presentUpdaterWindow()
             }
         }
@@ -419,12 +421,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         updateStatusItemForFreeze()
     }
 
+    private static let updateBadgeIdentifier = NSUserInterfaceItemIdentifier("purah.status.updateBadge")
+
     public func rebuildMenu() {
         let frozen = store.isRailsFrozen
+        let pendingVersion = AppUpdaterManager.shared.pendingUpdateVersion
         if let button = statusItem?.button {
             let iconName = frozen ? "eye.slash.fill" : "circle.grid.2x1.fill"
             button.image = NSImage(systemSymbolName: iconName, accessibilityDescription: "Purah Pad")
             button.image?.isTemplate = true
+            button.toolTip = pendingVersion.map {
+                String(format: "menu.updateAvailableTooltip".localized, $0)
+            }
+            updateStatusItemBadge(on: button, visible: pendingVersion != nil)
         }
 
         // Reuse the menu instead of replacing it: a swap beneath an open menu
@@ -502,9 +511,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             menu.addItem(themeParent)
         }
 
-        // Check for updates
-        let updateItem = NSMenuItem(title: "menu.checkUpdates".localized, action: #selector(openUpdater), keyEquivalent: "u")
+        // Check for updates (prominently highlights available version when pending)
+        let updateTitle: String
+        if let pendingVersion {
+            updateTitle = String(format: "menu.updateAvailable".localized, pendingVersion)
+        } else {
+            updateTitle = "menu.checkUpdates".localized
+        }
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(openUpdater), keyEquivalent: "u")
         updateItem.target = self
+        if pendingVersion != nil {
+            updateItem.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: updateTitle)
+        }
         menu.addItem(updateItem)
 
         menu.addItem(NSMenuItem.separator())
@@ -604,11 +622,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             window.center()
             window.contentView = NSHostingView(rootView: updateView)
             window.isReleasedWhenClosed = false
+            window.level = .floating
+            window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.delegate = self
             updaterWindow = window
         }
+        updaterWindow?.orderFrontRegardless()
         updaterWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func updateStatusItemBadge(on button: NSStatusBarButton, visible: Bool) {
+        let existing = button.subviews.first { $0.identifier == Self.updateBadgeIdentifier }
+        guard visible else {
+            existing?.removeFromSuperview()
+            return
+        }
+        let dot: NSView
+        if let existing {
+            dot = existing
+        } else {
+            let badge = NSView(frame: NSRect(x: 0, y: 0, width: 5.5, height: 5.5))
+            badge.identifier = Self.updateBadgeIdentifier
+            badge.wantsLayer = true
+            badge.layer?.cornerRadius = 2.75
+            badge.layer?.backgroundColor = NSColor.systemOrange.cgColor
+            badge.autoresizingMask = [.minXMargin, .minYMargin]
+            button.addSubview(badge)
+            dot = badge
+        }
+        let bounds = button.bounds
+        let x = max(bounds.width - 7.5, 14)
+        let y = max(bounds.height - 8.5, 11)
+        dot.frame = NSRect(x: x, y: y, width: 5.5, height: 5.5)
     }
 
     private func scheduleRailWindowRebuild() {

@@ -378,12 +378,22 @@ public final class AppUpdaterManager {
     /// timer and system-wake observer.
     public static let autoCheckDefaultsKey = "purah.updater.autoCheck"
 
-    /// Standard 24-hour background check cadence (matching Sparkle's default).
-    public static let periodicCheckInterval: TimeInterval = 24 * 60 * 60
+    /// Background check cadence: every 4 hours with generous power-coalescing
+    /// tolerance so fast-moving releases reach long-running Macs promptly.
+    public static let periodicCheckInterval: TimeInterval = 4 * 60 * 60
 
-    /// Persisted timestamp of the last check so wake-from-sleep catch-up and
-    /// restarts know whether a 24-hour window has elapsed.
+    /// Persisted timestamp of the last successful check so wake-from-sleep
+    /// catch-up and restarts know whether a check window has elapsed.
     public static let lastCheckDateDefaultsKey = "purah.updater.lastCheckDate"
+
+    /// Version string for which the proactive update dialog was already shown,
+    /// preventing repeated popups for the same release on subsequent 4h ticks
+    /// while prompting immediately whenever a newer release ships.
+    public static let lastPromptedVersionDefaultsKey = "purah.updater.lastPromptedVersion"
+
+    /// One-shot retry delay when the initial launch check fails (e.g. Wi-Fi or
+    /// proxy still warming up right after macOS login).
+    public static let failedLaunchRetryDelay: TimeInterval = 90
 
     /// How often a check that was not explicitly requested may ask again.
     /// Opening the update dialog repeatedly is not asking a new question.
@@ -419,10 +429,24 @@ public final class AppUpdaterManager {
 
     @ObservationIgnored private var periodicTimer: Timer?
     @ObservationIgnored private var initialCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var launchRetryTask: Task<Void, Never>?
     @ObservationIgnored private var wakeCheckTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var scheduledInterval: TimeInterval = AppUpdaterManager.periodicCheckInterval
     @ObservationIgnored private var onAutomaticUpdateAvailable: (@MainActor () -> Void)?
+    @ObservationIgnored private var lastPromptedVersion: String?
+
+    /// Version string of an available update ready to install (or download),
+    /// used by the menu bar badge and menu item to keep updates discoverable
+    /// even if the user dismissed the proactive dialog.
+    public var pendingUpdateVersion: String? {
+        switch state {
+        case .updateAvailable(let release), .manualUpdateRequired(let release, _):
+            return release.version
+        default:
+            return nil
+        }
+    }
 
     /// Exposed for tests to verify that disabling auto-check tears down timers.
     public var isPeriodicSchedulerRunning: Bool {
@@ -546,9 +570,11 @@ public final class AppUpdaterManager {
         self._isAutoCheckEnabled = defaults.object(forKey: Self.autoCheckDefaultsKey) as? Bool ?? true
 
         let shouldPersistHistory = (defaults !== UserDefaults.standard) || !PurahWorkspaceStore.isTestingEnvironment
-        if shouldPersistHistory,
-           let savedCheckDate = defaults.object(forKey: Self.lastCheckDateDefaultsKey) as? Date {
-            self.lastCheckDate = savedCheckDate
+        if shouldPersistHistory {
+            if let savedCheckDate = defaults.object(forKey: Self.lastCheckDateDefaultsKey) as? Date {
+                self.lastCheckDate = savedCheckDate
+            }
+            self.lastPromptedVersion = defaults.string(forKey: Self.lastPromptedVersionDefaultsKey)
         }
 
         // Never inherit another test's or the person's answer in a test run.
@@ -599,10 +625,23 @@ public final class AppUpdaterManager {
                 }
                 guard let self, !Task.isCancelled, self.isAutoCheckEnabled else { return }
                 await self.performScheduledCheck(force: false)
+                guard !Task.isCancelled, self.isAutoCheckEnabled else { return }
+                if case .failed = self.state {
+                    self.scheduleFailedLaunchRetry()
+                }
             }
         }
 
         armRepeatingTimerAndWakeObserver()
+    }
+
+    private func scheduleFailedLaunchRetry() {
+        launchRetryTask?.cancel()
+        launchRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.failedLaunchRetryDelay))
+            guard let self, !Task.isCancelled, self.isAutoCheckEnabled else { return }
+            await self.performScheduledCheck(force: true)
+        }
     }
 
     /// Stops all periodic update timers, pending launch/wake tasks, and
@@ -613,14 +652,18 @@ public final class AppUpdaterManager {
     }
 
     /// Executes a single automatic check and notifies `onAutomaticUpdateAvailable`
-    /// only when auto-checking is enabled and an installable update is found.
+    /// once per newly discovered release version when auto-checking is enabled.
     public func performScheduledCheck(force: Bool = false) async {
         guard isAutoCheckEnabled else { return }
         await checkForUpdates(force: force)
         guard isAutoCheckEnabled else { return }
-        if case .updateAvailable = state {
-            onAutomaticUpdateAvailable?()
+        guard let version = pendingUpdateVersion else { return }
+        guard lastPromptedVersion != version else { return }
+        lastPromptedVersion = version
+        if (defaults !== UserDefaults.standard) || !PurahWorkspaceStore.isTestingEnvironment {
+            defaults.set(version, forKey: Self.lastPromptedVersionDefaultsKey)
         }
+        onAutomaticUpdateAvailable?()
     }
 
     private func syncPeriodicSchedulerToPreference() {
@@ -672,6 +715,8 @@ public final class AppUpdaterManager {
     private func teardownSchedulerResources() {
         initialCheckTask?.cancel()
         initialCheckTask = nil
+        launchRetryTask?.cancel()
+        launchRetryTask = nil
         wakeCheckTask?.cancel()
         wakeCheckTask = nil
         periodicTimer?.invalidate()
@@ -679,6 +724,13 @@ public final class AppUpdaterManager {
         if let observer = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             wakeObserver = nil
+        }
+    }
+
+    private func recordSuccessfulCheckDate(_ date: Date = Date()) {
+        lastCheckDate = date
+        if (defaults !== UserDefaults.standard) || !PurahWorkspaceStore.isTestingEnvironment {
+            defaults.set(date, forKey: Self.lastCheckDateDefaultsKey)
         }
     }
 
@@ -713,10 +765,6 @@ public final class AppUpdaterManager {
         if case .idle = state { state = .checking }
         isChecking = true
         let started = Date()
-        lastCheckDate = started
-        if (defaults !== UserDefaults.standard) || !PurahWorkspaceStore.isTestingEnvironment {
-            defaults.set(started, forKey: Self.lastCheckDateDefaultsKey)
-        }
 
         // The watchdog is what gives `.checking` an exit. It fires after the
         // request deadline; if this check has been replaced by then, the
@@ -765,6 +813,7 @@ public final class AppUpdaterManager {
             // state is computed, not after.
             await resolvePublisherVerificationIfNeeded(for: release)
             guard generation == checkGeneration else { return }
+            recordSuccessfulCheckDate(started)
             state = availability(of: release)
             return
         }
@@ -783,6 +832,7 @@ public final class AppUpdaterManager {
                 if statusCode == 404 {
                     // Nothing published yet — or a release older than the
                     // manifest. Either way there is nothing to install.
+                    recordSuccessfulCheckDate(started)
                     state = .upToDate(currentVersion: currentVersion)
                     return
                 }
@@ -815,6 +865,7 @@ public final class AppUpdaterManager {
             }
 
             defaults.set(data, forKey: Self.lastManifestDefaultsKey)
+            recordSuccessfulCheckDate(started)
 
             // `codesign` runs off-main, once per newer release, and before the
             // state is decided: a certificate migration has to be caught here
@@ -856,24 +907,16 @@ public final class AppUpdaterManager {
         guard release.normalizedSHA256 != nil else {
             return .manualUpdateRequired(release, reason: .missingChecksum)
         }
-        if signingCertificateDiffers(for: release) {
-            return .manualUpdateRequired(release, reason: .signingCertificateChanged)
-        }
         return .updateAvailable(release)
     }
 
-    /// Whether this build and the release are signed by different certificates.
-    ///
-    /// Only answerable when both published a usable digest. An unresolved
-    /// local certificate (the bundle has not been inspected yet) and a manifest
-    /// from before this field existed both mean "cannot tell", and `false` is
-    /// the honest answer: the release is offered the way it always was.
-    private func signingCertificateDiffers(for release: AppReleaseInfo) -> Bool {
-        guard let local = resolvedCertificateFingerprint?.lowercased(),
-              let remote = release.normalizedSigningCertFingerprint else {
-            return false
-        }
-        return local != remote
+    /// Certificate digest the install script verifies on the downloaded bundle.
+    /// Uses the release manifest's published leaf certificate (never the old
+    /// local bundle's certificate) so switching from a local/dev cert to the
+    /// official release still installs in-place automatically instead of
+    /// falling back to a manual DMG download.
+    internal func expectedInstallCertificateFingerprint(for release: AppReleaseInfo) -> String {
+        release.normalizedSigningCertFingerprint ?? ""
     }
 
     /// Resolve the publisher proof away from the view's render path. Signing is
@@ -939,15 +982,6 @@ public final class AppUpdaterManager {
         // SHA-256 below before anything is handed to the installer, which is
         // the check that actually protects the user. The missing publisher
         // proof is reported by `hasVerifiedPublisher`, not used as a veto.
-
-        // Last line of defence for the quit-and-rollback loop: a `.updateAvailable`
-        // restored from the cached manifest may predate the certificate check.
-        // The resolved digest is already in memory here, so re-checking costs
-        // nothing and cannot spawn `codesign`.
-        if signingCertificateDiffers(for: release) {
-            state = .manualUpdateRequired(release, reason: .signingCertificateChanged)
-            return
-        }
 
         // A release that publishes no digest cannot be verified, and that is
         // knowable before spending a download on it. Checked here rather than
@@ -1056,7 +1090,10 @@ public final class AppUpdaterManager {
             state = .installing
 
             // Perform in-place atomic replacement and seamless relaunch
-            performInPlaceReplacementAndRelaunch(archiveURL: targetArchiveURL)
+            performInPlaceReplacementAndRelaunch(
+                archiveURL: targetArchiveURL,
+                expectedCertificateFingerprint: expectedInstallCertificateFingerprint(for: release)
+            )
             return
         }
 
@@ -1068,11 +1105,14 @@ public final class AppUpdaterManager {
         )
     }
 
-    private func performInPlaceReplacementAndRelaunch(archiveURL: URL) {
+    private func performInPlaceReplacementAndRelaunch(
+        archiveURL: URL,
+        expectedCertificateFingerprint: String
+    ) {
         // Empty for an ad-hoc build, which the script reads as "no publisher to
         // compare against" rather than "no verification".
         let teamID = expectedTeamIdentifier ?? ""
-        let certificateFingerprint = CodeSigning.certificateFingerprint(ofBundleAt: bundleURL) ?? ""
+        let certificateFingerprint = expectedCertificateFingerprint
         let currentBundleURL = bundleURL
         let currentPID = ProcessInfo.processInfo.processIdentifier
 
