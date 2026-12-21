@@ -337,6 +337,7 @@ extension LocalizationTables {
         "ai.composer.sendRefinement": "發送追問 ↵",
         "ai.composer.refineHint": "↩ 發送 · ⇧↩ 換行",
         "ai.composer.enterToSend": "↩ 發送 · ⇧↩ 換行",
+        "ai.composer.collapseHelp": "收起輸入框（Esc）",
         "ai.source.editSource": "編輯原文",
         "ai.stage1.availableRoles": "可用指令角色：",
         "ai.settings.appleOnDevice": "Apple Intelligence（裝置端）",

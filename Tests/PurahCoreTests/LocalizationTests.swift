@@ -220,7 +220,8 @@ struct LocalizationTests {
             // -2: Removed legacy split-drop localization keys (ai.drop.newSessionZone, ai.drop.followUpZone).
             // +18: Phase 10.4 personal assistant live streaming statuses, zero-config welcome CTA, destructive permission badge, and 3-tier execution policy labels.
             // +22: Phase 10.5 Muse/Dots personal assistant polish, localized Apple Intelligence & perception errors, advanced settings disclosure, live subagent follow-up, and action draft closure.
-            .traditionalChinese: 2017
+            // +1: Expanded AI composer collapse button tooltip (ai.composer.collapseHelp).
+            .traditionalChinese: 2018
         ]
 
         for (language, expected) in pinnedCoverage {

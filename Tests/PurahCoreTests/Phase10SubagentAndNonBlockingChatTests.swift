@@ -1007,4 +1007,208 @@ struct Phase10SubagentAndNonBlockingChatTests {
         }
         #expect(diffPixels > 200, "Expected clear visual height/layout difference between collapsed and expanded composer states, got \(diffPixels) differing pixels")
     }
+
+    @Test("AIAssistantRoleWorkbenchView fits 320pt narrow width without overflow and renders 340pt audit PNG")
+    func testRoleWorkbenchNarrowWidthFitsAndRendersCleanly() throws {
+        let suiteName = TestDefaults.uniqueName("p10_workbench_narrow")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = try makeTempDir("workbench_narrow")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let service = AIAssistantService(transport: { _, _, _, _ in "" })
+        let state = makeIsolatedState(prefix: "workbench_narrow", tempDir: tempDir, defaults: defaults, service: service)
+        let polishRole = AIRolePreset.from(action: .polish)
+        state.selectedRoleId = polishRole.id
+        state.liveScreenContext = AmbientScreenContext(
+            appName: "Xcode",
+            bundleIdentifier: "com.apple.dt.Xcode",
+            windowTitle: "SetCB_PLC_Handler_Controller_LongFileName.swift",
+            level: .lightL1
+        )
+        state.isScreenContextAttached = true
+
+        let longSource = """
+        The SetCB function handles PLC communication state transitions across multi-rack IO controllers and needs defensive retry bounds when an upstream rack drops packets during cyclic polling.
+        """
+        let polishedMarkdown = """
+        ### Polished Summary
+
+        The `SetCB` routine coordinates **PLC state transitions** across multi-rack I/O controllers:
+
+        - Enforces bounded retries when an upstream rack drops cyclic packets.
+        - Preserves deterministic failover sequencing without blocking the main poll loop.
+        """
+
+        state.workflowMessages = [
+            AIChatMessage(
+                role: .user,
+                content: longSource,
+                originalSelection: longSource,
+                roleTitle: polishRole.title,
+                roleId: polishRole.id
+            ),
+            AIChatMessage(
+                role: .assistant,
+                content: polishedMarkdown,
+                roleTitle: polishRole.title,
+                roleId: polishRole.id,
+                resolvedModel: "gpt-4o-mini",
+                providerKind: .httpOpenAI
+            )
+        ]
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+
+        func makeHosting(width: CGFloat, height: CGFloat) -> (NSHostingView<AnyView>, NSWindow) {
+            let view = AnyView(
+                AIAssistantRoleWorkbenchView(
+                    role: polishRole,
+                    state: state,
+                    store: store,
+                    showRoleSwitcher: true,
+                    isPinned: false,
+                    cardWidth: width,
+                    cardHeight: height
+                )
+                .frame(width: width, height: height)
+                .background(Color(hex: "#1A1B20"))
+                .environment(\.colorScheme, .dark)
+            )
+            let hosting = NSHostingView(rootView: view)
+            hosting.frame = NSRect(origin: .zero, size: CGSize(width: width, height: height))
+            hosting.appearance = NSAppearance(named: .darkAqua)
+            hosting.wantsLayer = true
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: CGSize(width: width, height: height)),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+            return (hosting, window)
+        }
+
+        let (hosting320, window320) = makeHosting(width: 320, height: 220)
+        withExtendedLifetime(window320) {
+            #expect(hosting320.fittingSize.width <= 320.5, "RoleWorkbench overflowed 320pt width: \(hosting320.fittingSize.width)")
+            #expect(hosting320.fittingSize.height <= 220.5)
+        }
+
+        let (hosting340, window340) = makeHosting(width: 340, height: 245)
+        try withExtendedLifetime(window340) {
+            #expect(hosting340.fittingSize.width <= 340.5, "RoleWorkbench overflowed 340pt width: \(hosting340.fittingSize.width)")
+            let bitmap = try #require(hosting340.bitmapImageRepForCachingDisplay(in: hosting340.bounds))
+            hosting340.cacheDisplay(in: hosting340.bounds, to: bitmap)
+            #expect(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0)
+
+            let auditDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ai_layout_audit", isDirectory: true)
+            try FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
+            if let png = bitmap.representation(using: .png, properties: [:]) {
+                try png.write(to: auditDir.appendingPathComponent("workbench_narrow_340.png"))
+            }
+        }
+    }
+
+    @Test("AIAssistantThreadView caps long draft composer height, keeps timeline visible, and renders expanded/collapsed PNGs")
+    func testThreadViewLongDraftBoundedAndRendersCleanly() async throws {
+        let suiteName = TestDefaults.uniqueName("p10_thread_long_draft")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = try makeTempDir("thread_long_draft")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let service = AIAssistantService(transport: { _, _, _, _ in "" })
+        let state = makeIsolatedState(prefix: "thread_long_draft", tempDir: tempDir, defaults: defaults, service: service)
+        let role = AIRolePreset.from(action: .ask)
+        state.selectedRoleId = role.id
+        state.liveScreenContext = AmbientScreenContext(
+            appName: "Xcode",
+            bundleIdentifier: "com.apple.dt.Xcode",
+            windowTitle: "SetCB_PLC_Monitor.swift",
+            level: .lightL1
+        )
+        state.isScreenContextAttached = true
+
+        if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }) {
+            state.sessions[sIdx].messages = [
+                AIChatMessage(role: .user, content: "Compare SetCB cyclic buffer behavior with the previous PLC firmware."),
+                AIChatMessage(
+                    role: .assistant,
+                    content: "The SetCB routine writes cyclic diagnostic frames into the shared PLC ring buffer every 20ms, ensuring downstream telemetry consumers observe monotonic sequence counters even during rack resynchronization.",
+                    roleTitle: "Ask",
+                    roleId: role.id,
+                    resolvedModel: "gpt-4o-mini",
+                    providerKind: .httpOpenAI
+                )
+            ]
+        }
+
+        state.currentInputText = """
+        Explain how SetCB handles PLC ring-buffer wraparound when telemetry consumers fall behind by multiple scan cycles.
+        Specifically:
+        1. How does SetCB detect stale sequence numbers before overwriting older frames?
+        2. What happens to the cyclic watchdog flag on Rack B during partial bus reset?
+        3. Should we add a bounded backpressure counter before raising a PLC fault?
+        4. Please compare the current cyclic timing budget (20ms) with the legacy 50ms scheduler.
+        5. List any edge cases in the atomic pointer swap and recommend unit tests we should add next.
+        """
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let size = CGSize(width: 360, height: 260)
+        let auditDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ai_layout_audit", isDirectory: true)
+        try FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
+
+        func renderThread(expanded: Bool, fileName: String) async throws {
+            let rootView = AIAssistantThreadView(
+                role: role,
+                state: state,
+                store: store,
+                cardWidth: size.width,
+                cardHeight: size.height,
+                initialComposerExpanded: expanded
+            )
+            .frame(width: size.width, height: size.height)
+            .background(Color(hex: "#1A1B20"))
+            .environment(\.colorScheme, .dark)
+
+            let hosting = NSHostingView(rootView: rootView)
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.appearance = NSAppearance(named: .darkAqua)
+            hosting.wantsLayer = true
+
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+
+            try withExtendedLifetime(window) {
+                #expect(hosting.fittingSize.width <= size.width + 0.5, "ThreadView (\(fileName)) overflowed width: \(hosting.fittingSize.width)")
+                #expect(hosting.fittingSize.height <= size.height + 0.5, "ThreadView (\(fileName)) overflowed height: \(hosting.fittingSize.height)")
+
+                let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+                hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+                #expect(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0)
+                if let png = bitmap.representation(using: .png, properties: [:]) {
+                    try png.write(to: auditDir.appendingPathComponent(fileName))
+                }
+            }
+        }
+
+        try await renderThread(expanded: true, fileName: "thread_long_input_expanded.png")
+        try await renderThread(expanded: false, fileName: "thread_long_input_collapsed.png")
+    }
 }

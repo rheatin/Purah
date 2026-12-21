@@ -7,14 +7,16 @@ public struct AIAssistantThreadView: View {
     public let role: AIRolePreset
     @Bindable public var state: AIAssistantPluginState
     public let store: PurahWorkspaceStore
+    public let cardWidth: CGFloat
     public let cardHeight: CGFloat
+    private let hasExplicitInitialComposerState: Bool
 
     @State private var composerFocusRequest: Int = 0
     @State private var composerBlurRequest: Int = 0
     @State private var isComposerExpanded: Bool = false
     @State private var isComposerFocused: Bool = false
     @State private var composerBarHeight: CGFloat = 36
-    @State private var measuredComposerHeight: CGFloat = 38
+    @State private var measuredComposerHeight: CGFloat = 34
     @State private var suppressTimelineCollapseUntil: TimeInterval = 0
 
     @State private var isDropTargeted: Bool = false
@@ -43,14 +45,17 @@ public struct AIAssistantThreadView: View {
         role: AIRolePreset,
         state: AIAssistantPluginState,
         store: PurahWorkspaceStore,
+        cardWidth: CGFloat = 394.0,
         cardHeight: CGFloat = 320.0,
-        initialComposerExpanded: Bool = false
+        initialComposerExpanded: Bool? = nil
     ) {
         self.role = role
         self.state = state
         self.store = store
+        self.cardWidth = cardWidth
         self.cardHeight = cardHeight
-        self._isComposerExpanded = State(initialValue: initialComposerExpanded)
+        self.hasExplicitInitialComposerState = (initialComposerExpanded != nil)
+        self._isComposerExpanded = State(initialValue: initialComposerExpanded ?? false)
     }
 
     private var tokens: PurahSurfaceTokens {
@@ -104,20 +109,27 @@ public struct AIAssistantThreadView: View {
             }
 
             timelineArea
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: isUltraCompact ? 42 : min(76, cardHeight * 0.32),
+                    maxHeight: .infinity
+                )
                 .background {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture {
                             guard isComposerExpanded else { return }
-                            let hasDraft = !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || state.activeSkill != nil
-                                || !state.stagedAttachments.isEmpty
-                            guard !hasDraft else { return }
                             guard ProcessInfo.processInfo.systemUptime >= suppressTimelineCollapseUntil else { return }
                             collapseComposer()
                         }
                 }
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        guard isComposerExpanded else { return }
+                        guard ProcessInfo.processInfo.systemUptime >= suppressTimelineCollapseUntil else { return }
+                        collapseComposer()
+                    }
+                )
                 .zIndex(1)
 
             if let req = state.pendingPermissionRequest {
@@ -133,7 +145,7 @@ public struct AIAssistantThreadView: View {
             dockedComposerArea
                 .zIndex(state.isSlashMenuVisible ? 200 : 10)
         }
-        .frame(height: cardHeight)
+        .frame(width: cardWidth, height: cardHeight)
         .overlay {
             if isDropTargeted {
                 dropTargetOverlay
@@ -158,9 +170,10 @@ public struct AIAssistantThreadView: View {
                 state.currentInputText = staged
                 state.stagedDropText = nil
             }
-            if !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !hasExplicitInitialComposerState,
+               (!state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || state.activeSkill != nil
-                || !state.stagedAttachments.isEmpty {
+                || !state.stagedAttachments.isEmpty) {
                 isComposerExpanded = true
             }
         }
@@ -191,6 +204,8 @@ public struct AIAssistantThreadView: View {
                 state.stopStreaming()
             } else if state.isSlashMenuVisible {
                 state.dismissSlashMenu()
+            } else if isComposerExpanded {
+                collapseComposer()
             }
         }
     }
@@ -392,12 +407,14 @@ public struct AIAssistantThreadView: View {
                                 if let preferredCLI = detectedCLIs.first(where: { $0 != .custom }) {
                                     Button {
                                         state.quickEnableCLI(preferredCLI)
-                                    } label: {
+                                    }                                     label: {
                                         HStack(spacing: 4) {
                                             Image(systemName: "terminal.fill")
                                                 .font(.system(size: 8.5, weight: .semibold))
                                             Text(String(format: "ai.welcome.useCLI".localized, preferredCLI.displayName))
                                                 .font(tokens.bodyFont(size: 9.5, weight: .bold))
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
                                         }
                                         .foregroundColor(roleColor.contrastingSolidInk)
                                         .padding(.horizontal, 9)
@@ -416,6 +433,8 @@ public struct AIAssistantThreadView: View {
                                             .font(.system(size: 8.5, weight: .semibold))
                                         Text("ai.welcome.openSettings".localized)
                                             .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
                                     }
                                     .foregroundColor(ink)
                                     .padding(.horizontal, 9)
@@ -597,11 +616,16 @@ public struct AIAssistantThreadView: View {
 
             VStack(alignment: .trailing, spacing: 4) {
                 if !message.attachments.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(message.attachments) { attachment in
-                            userAttachmentPill(attachment, radius: controlRadius)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(message.attachments) { attachment in
+                                userAttachmentPill(attachment, radius: controlRadius)
+                            }
                         }
                     }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .focusable(false)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
 
                 if !message.content.isEmpty {
@@ -1333,6 +1357,7 @@ public struct AIAssistantThreadView: View {
     }
 
     private func expandComposer(focus: Bool = true) {
+        suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
         withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
             isComposerExpanded = true
         }
@@ -1430,11 +1455,12 @@ public struct AIAssistantThreadView: View {
             if isComposerExpanded,
                state.isSlashMenuVisible,
                state.slashTarget == .composer,
-               !state.filteredSlashCommands.isEmpty {
+               !state.filteredSlashCommands.isEmpty,
+               cardHeight - composerBarHeight >= 52 {
                 AISlashSuggestionsPopupView(
                     state: state,
                     palette: palette,
-                    maxListHeight: max(76, min(160, cardHeight - composerBarHeight - 36)),
+                    maxListHeight: min(150, max(48, cardHeight - composerBarHeight - 16)),
                     onSelect: { item in
                         withAnimation(PurahMotionPolicy.menuCommit) {
                             state.selectSlashCommand(item)
@@ -1577,12 +1603,19 @@ public struct AIAssistantThreadView: View {
     private func expandedComposerContent(controlRadius: CGFloat, canSend: Bool) -> some View {
         let hasActiveNonDefaultRole = role.id != AIQuickActionType.ask.id
         let suggestedRoles = contextualSuggestedRoles
+        let showsAmbientContextBar = rolePolicy.attachesLightScreenContext && !isUltraCompact
+        let maxEditorHeight: CGFloat = isUltraCompact
+            ? 28
+            : min(68, max(34, floor(cardHeight * 0.26)))
+        let effectiveEditorHeight: CGFloat = isUltraCompact
+            ? 28
+            : min(max(measuredComposerHeight, 34), maxEditorHeight)
 
-        if rolePolicy.attachesLightScreenContext && !isUltraCompact {
+        if showsAmbientContextBar {
             ambientContextBar
         }
 
-        if !suggestedRoles.isEmpty {
+        if !suggestedRoles.isEmpty && cardHeight >= 210 {
             contextualRoleSuggestionRow(roles: suggestedRoles, radius: controlRadius)
         }
 
@@ -1654,7 +1687,7 @@ public struct AIAssistantThreadView: View {
                     },
                     onSubmit: submitComposerTurn
                 )
-                .frame(height: isUltraCompact ? 28 : min(max(measuredComposerHeight, 36), 108))
+                .frame(height: effectiveEditorHeight)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 3)
 
@@ -1734,7 +1767,34 @@ public struct AIAssistantThreadView: View {
                 .help("ai.thread.sendHelp".localized)
                 .accessibilityLabel("ai.thread.sendHelp".localized)
             }
+
+            if !showsAmbientContextBar {
+                composerCollapseButton(size: 20, iconSize: 9)
+            }
         }
+    }
+
+    private func composerCollapseButton(size: CGFloat = 20, iconSize: CGFloat = 9) -> some View {
+        Button {
+            collapseComposer()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(tokens.controlFill)
+                Circle()
+                    .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: iconSize, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+        }
+        .buttonStyle(TactileButtonStyle())
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(1)
+        .help("ai.composer.collapseHelp".localized)
+        .accessibilityLabel("ai.composer.collapseHelp".localized)
     }
 
     @ViewBuilder
@@ -2032,11 +2092,14 @@ public struct AIAssistantThreadView: View {
                     .opacity(isAttached ? 1.0 : 0.60)
                 }
                 .buttonStyle(.plain)
+                .frame(maxWidth: 124)
+                .layoutPriority(0.5)
                 .help(ambientContextTooltip(context: context, isAttached: isAttached))
                 .accessibilityLabel(ambientContextTooltip(context: context, isAttached: isAttached))
 
                 let suggestedSkills = recommendedContextSkills
-                if !suggestedSkills.isEmpty {
+                let showsWorkspacePills = rolePolicy.attachesWorkspaceContext
+                if !suggestedSkills.isEmpty || showsWorkspacePills {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 3.5) {
                             ForEach(suggestedSkills) { skill in
@@ -2080,11 +2143,25 @@ public struct AIAssistantThreadView: View {
                                 .help(helpText)
                                 .accessibilityLabel(helpText)
                             }
+
+                            if !suggestedSkills.isEmpty && showsWorkspacePills {
+                                Rectangle()
+                                    .fill(tokens.cardBorder)
+                                    .frame(width: 1, height: 10)
+                                    .padding(.horizontal, 1)
+                            }
+
+                            if showsWorkspacePills {
+                                liveWorkspaceContextPills(controlRadius: controlRadius)
+                            }
                         }
                     }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .focusable(false)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                } else {
+                    Spacer(minLength: 2)
                 }
-
-                Spacer(minLength: 2)
 
                 if isVisualAttached, let imagePath = context?.capturedImagePath {
                     HStack(spacing: 4) {
@@ -2100,6 +2177,7 @@ public struct AIAssistantThreadView: View {
                         Text((isVision ? "ai.perception.badge.vision" : "ai.perception.badge.ocr").localized)
                             .font(tokens.monoFont(size: 8, weight: .bold))
                             .foregroundColor(isVision ? tokens.successAccent : tokens.primaryAccent)
+                            .lineLimit(1)
 
                         Button {
                             withAnimation(PurahMotionPolicy.microLight) {
@@ -2126,6 +2204,8 @@ public struct AIAssistantThreadView: View {
                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                             .stroke(tokens.successAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
                     )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                 } else if rolePolicy.allowsVisualCapture {
                     Button {
                         Task {
@@ -2160,17 +2240,16 @@ public struct AIAssistantThreadView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                     .disabled(state.isCapturingWindowVisual)
                     .help("ai.perception.captureWindowHelp".localized)
                     .accessibilityLabel("ai.perception.captureWindow".localized)
                 }
+
+                composerCollapseButton(size: 20, iconSize: 9)
             }
             .frame(height: 20)
-
-            // Live Workspace Context Strip (quick per-turn Pod toggles + Apple Intelligence lean notice)
-            if rolePolicy.attachesWorkspaceContext && !isUltraCompact {
-                liveWorkspaceContextStrip(controlRadius: controlRadius)
-            }
 
             if state.selectedProvider == .appleIntelligence && !state.stagedAttachments.isEmpty {
                 HStack(spacing: 4) {
@@ -2429,6 +2508,8 @@ public struct AIAssistantThreadView: View {
                 } label: {
                     Text("ai.permission.allow".localized)
                         .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(tokens.successAccent.contrastingSolidInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -2443,18 +2524,23 @@ public struct AIAssistantThreadView: View {
                     Text("ai.permission.allowFolder".localized)
                         .font(tokens.bodyFont(size: 9, weight: .semibold))
                         .foregroundColor(ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
                         .background(tokens.controlFill)
                         .cornerRadius(controlRadius)
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(-1)
 
                 Button {
                     state.denyPendingPermission()
                 } label: {
                     Text("ai.permission.deny".localized)
                         .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(tokens.hudSecondaryInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -2498,6 +2584,7 @@ public struct AIAssistantThreadView: View {
                     .tracking(tokens.titleTracking)
                     .foregroundColor(ink)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if let source = req.sourceLabel, !source.isEmpty {
                     Text(source)
                         .font(tokens.monoFont(size: 7.5, weight: .semibold))
@@ -2507,12 +2594,15 @@ public struct AIAssistantThreadView: View {
                         .foregroundColor(roleColor)
                         .cornerRadius(controlRadius)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                Spacer()
+                Spacer(minLength: 2)
                 TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
                     let remaining = max(0, Int(ceil(req.expiresAt.timeIntervalSince(timeline.date))))
                     Text("\(remaining)s")
                         .font(tokens.monoFont(size: 7.5, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(remaining <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
@@ -2521,6 +2611,8 @@ public struct AIAssistantThreadView: View {
                 }
                 Text(req.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
                     .font(tokens.monoFont(size: 7.5, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(accent.opacity(0.18))
@@ -2533,6 +2625,7 @@ public struct AIAssistantThreadView: View {
                     .font(tokens.bodyFont(size: 8.5, weight: .medium))
                     .foregroundColor(accent)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
             Text(req.commandPreview)
@@ -2546,6 +2639,8 @@ public struct AIAssistantThreadView: View {
                 } label: {
                     Text("ai.permission.allow".localized)
                         .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(tokens.successAccent.contrastingSolidInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -2562,21 +2657,25 @@ public struct AIAssistantThreadView: View {
                             .font(tokens.bodyFont(size: 9, weight: .semibold))
                             .foregroundColor(ink)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2.5)
                             .background(tokens.controlFill)
                             .cornerRadius(controlRadius)
                     }
                     .buttonStyle(.plain)
+                    .layoutPriority(-1)
                 }
 
-                Spacer()
+                Spacer(minLength: 2)
 
                 Button {
                     state.resolveToolPermission(.deny)
                 } label: {
                     Text("ai.permission.deny".localized)
                         .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(tokens.hudSecondaryInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -2635,6 +2734,7 @@ public struct AIAssistantThreadView: View {
         if state.pendingPermissionRequest == nil {
             state.currentInputText = ""
             state.stagedDropText = nil
+            measuredComposerHeight = 32
             collapseComposer()
         }
     }
@@ -2789,46 +2889,41 @@ public struct AIAssistantThreadView: View {
     }
 
     @ViewBuilder
-    private func liveWorkspaceContextStrip(controlRadius: CGFloat) -> some View {
+    private func liveWorkspaceContextPills(controlRadius: CGFloat) -> some View {
         let sources: [AIContextSnapshot.Source] = [.calendar, .reminders, .notes, .clipboard]
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 3.5) {
-                ForEach(sources) { source in
-                    let isOn = state.contextPreferences.isEnabled(source)
-                    let label = source.displayName
-                    Button {
-                        withAnimation(PurahMotionPolicy.microLight) {
-                            var prefs = state.contextPreferences
-                            prefs.setEnabled(!isOn, for: source)
-                            state.contextPreferences = prefs
-                        }
-                    } label: {
-                        HStack(spacing: 2.5) {
-                            Image(systemName: source.systemIcon)
-                                .font(.system(size: 7.5, weight: .semibold))
-                            Text(label)
-                                .font(tokens.bodyFont(size: 8, weight: isOn ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundColor(isOn ? roleColor : tokens.hudSecondaryInk.opacity(0.75))
-                        .padding(.horizontal, 5.5)
-                        .frame(height: 17)
-                        .background(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .fill(isOn ? roleColor.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill.opacity(0.65))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                .stroke(isOn ? roleColor.opacity(0.42) : tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help(label)
-                    .accessibilityLabel(label)
+        ForEach(sources) { source in
+            let isOn = state.contextPreferences.isEnabled(source)
+            let label = source.displayName
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    var prefs = state.contextPreferences
+                    prefs.setEnabled(!isOn, for: source)
+                    state.contextPreferences = prefs
                 }
+            } label: {
+                HStack(spacing: 2.5) {
+                    Image(systemName: source.systemIcon)
+                        .font(.system(size: 7.5, weight: .semibold))
+                    Text(label)
+                        .font(tokens.bodyFont(size: 8, weight: isOn ? .semibold : .medium))
+                        .lineLimit(1)
+                }
+                .foregroundColor(isOn ? roleColor : tokens.hudSecondaryInk.opacity(0.75))
+                .padding(.horizontal, 5.5)
+                .frame(height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(isOn ? roleColor.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill.opacity(0.65))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(isOn ? roleColor.opacity(0.42) : tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
+                )
             }
+            .buttonStyle(.plain)
+            .help(label)
+            .accessibilityLabel(label)
         }
-        .frame(height: 18)
     }
 
     @ViewBuilder

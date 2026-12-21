@@ -687,6 +687,7 @@ extension LocalizationTables {
         "ai.composer.sendRefinement": "发送追问 ↵",
         "ai.composer.refineHint": "↩ 发送 · ⇧↩ 换行",
         "ai.composer.enterToSend": "↩ 发送 · ⇧↩ 换行",
+        "ai.composer.collapseHelp": "收起输入框 (Esc)",
         "ai.source.editSource": "编辑原文",
         "ai.stage1.availableRoles": "可用指令角色：",
         "ai.permission.requestTitle": "请求读取本地文件：",

@@ -687,6 +687,7 @@ extension LocalizationTables {
         "ai.composer.sendRefinement": "Send Follow-up ↵",
         "ai.composer.refineHint": "↩ to send · ⇧↩ new line",
         "ai.composer.enterToSend": "↩ Send · ⇧↩ New line",
+        "ai.composer.collapseHelp": "Collapse Composer (Esc)",
         "ai.source.editSource": "Edit Source",
         "ai.stage1.availableRoles": "Available Roles:",
         "ai.permission.requestTitle": "Request to read local file:",

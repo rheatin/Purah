@@ -25,8 +25,18 @@ public final class PurahAIComposerTextView: NSTextView {
     public var onFocusChange: ((Bool) -> Void)?
     /// Returns true when the pasteboard held an attachment; the paste then never reaches the text.
     public var onPasteAttachments: (() -> Bool)?
+    public var onWidthChanged: (() -> Void)?
 
     private var hasAutoFocused = false
+    private var lastLayoutWidth: CGFloat = 0
+
+    public override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if newSize.width > 16, abs(newSize.width - lastLayoutWidth) >= 1.0 {
+            lastLayoutWidth = newSize.width
+            onWidthChanged?()
+        }
+    }
 
     public override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -272,6 +282,10 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         textView.onEscape = onEscape
         textView.onFocusChange = onFocusChange
         textView.onPasteAttachments = onPasteAttachments
+        textView.onWidthChanged = { [weak coordinator = context.coordinator, weak textView] in
+            guard let textView else { return }
+            coordinator?.reportContentHeightIfNeeded(for: textView)
+        }
         textView.unregisterDraggedTypes()
 
         scrollView.documentView = textView
@@ -291,6 +305,10 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         textView.onEscape = onEscape
         textView.onFocusChange = onFocusChange
         textView.onPasteAttachments = onPasteAttachments
+        textView.onWidthChanged = { [weak coordinator = context.coordinator, weak textView] in
+            guard let textView else { return }
+            coordinator?.reportContentHeightIfNeeded(for: textView)
+        }
 
         if textView.font?.pointSize != fontSize {
             textView.font = .systemFont(ofSize: fontSize)
@@ -348,6 +366,7 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         guard let textView = nsView.documentView as? PurahAIComposerTextView else { return }
         let onFocusChange = textView.onFocusChange
         textView.onFocusChange = nil
+        textView.onWidthChanged = nil
         if let window = textView.window ?? nsView.window, window.firstResponder === textView {
             window.makeFirstResponder(nil)
         }
@@ -376,7 +395,19 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         }
 
         func reportContentHeightIfNeeded(for textView: NSTextView) {
-            guard let callback = parent.onMeasuredHeightChange,
+            guard let callback = parent.onMeasuredHeightChange else {
+                return
+            }
+            if textView.string.isEmpty {
+                if abs(22 - lastReportedHeight) >= 1.0 {
+                    lastReportedHeight = 22
+                    DispatchQueue.main.async {
+                        callback(22)
+                    }
+                }
+                return
+            }
+            guard textView.bounds.width > 16,
                   let layoutManager = textView.layoutManager,
                   let textContainer = textView.textContainer else {
                 return
