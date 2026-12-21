@@ -20,24 +20,29 @@ struct AIChoiceButtonsView: View {
 
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(choices, id: \.self) { choice in
-                Button {
-                    onChoose(choice)
-                } label: {
-                    Text(choice)
-                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(accentColor.opacity(0.14)))
-                        .overlay(Capsule().stroke(accentColor.opacity(0.35), lineWidth: 1))
-                        .foregroundColor(accentColor)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(choices, id: \.self) { choice in
+                    Button {
+                        onChoose(choice)
+                    } label: {
+                        Text(choice)
+                            .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 220)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(accentColor.opacity(0.14)))
+                            .overlay(Capsule().stroke(accentColor.opacity(0.35), lineWidth: 1))
+                            .foregroundColor(accentColor)
+                    }
+                    .buttonStyle(TactileButtonStyle())
                 }
-                .buttonStyle(TactileButtonStyle())
             }
         }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .focusable(false)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

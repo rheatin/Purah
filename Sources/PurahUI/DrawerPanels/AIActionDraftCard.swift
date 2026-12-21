@@ -75,6 +75,7 @@ struct AIActionDraftCard: View {
                         .tracking(tokens.titleTracking)
                         .foregroundColor(ink.opacity(0.92))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 Spacer(minLength: 4)
                 if !isSaved {
@@ -114,6 +115,8 @@ struct AIActionDraftCard: View {
                         .font(.system(size: 8.5, design: .monospaced))
                         .foregroundColor(ink.opacity(0.60))
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(-1)
                     if !isSaved {
                         destinationControl
                     } else if let target {
@@ -121,6 +124,8 @@ struct AIActionDraftCard: View {
                             .font(.system(size: 8.5, design: .monospaced))
                             .foregroundColor(ink.opacity(0.45))
                             .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 120, alignment: .leading)
                     }
                 }
             }
@@ -176,33 +181,37 @@ struct AIActionDraftCard: View {
 
     @ViewBuilder
     private var trailingControl: some View {
-        if isSaved {
-            HStack(spacing: 3) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 9))
-                Text(savedLabelKey.localized)
-                    .font(tokens.displayFont(size: 9, weight: .semibold))
-                    .tracking(tokens.titleTracking)
+        Group {
+            if isSaved {
+                HStack(spacing: 3) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 9))
+                    Text(savedLabelKey.localized)
+                        .font(tokens.displayFont(size: 9, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                }
+                .foregroundColor(tokens.successAccent)
+            } else {
+                Button {
+                    isEditingInline = false
+                    errorText = onSave(effectiveDraft, target)
+                } label: {
+                    Text(actionLabelKey.localized)
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule().fill(accentColor.opacity(0.22))
+                        )
+                        .foregroundColor(accentColor)
+                }
+                .buttonStyle(.plain)
+                .disabled(isRunning)
+                .opacity(isRunning ? 0.5 : 1.0)
             }
-            .foregroundColor(tokens.successAccent)
-        } else {
-            Button {
-                isEditingInline = false
-                errorText = onSave(effectiveDraft, target)
-            } label: {
-                Text(actionLabelKey.localized)
-                    .font(tokens.bodyFont(size: 9, weight: .bold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule().fill(accentColor.opacity(0.22))
-                    )
-                    .foregroundColor(accentColor)
-            }
-            .buttonStyle(.plain)
-            .disabled(isRunning)
-            .opacity(isRunning ? 0.5 : 1.0)
         }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var actionLabelKey: String {
@@ -245,6 +254,7 @@ struct AIActionDraftCard: View {
                     Text(target ?? "")
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .frame(maxWidth: 120, alignment: .leading)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 6, weight: .bold))
                 }
@@ -256,6 +266,8 @@ struct AIActionDraftCard: View {
                 .font(.system(size: 8.5, design: .monospaced))
                 .foregroundColor(ink.opacity(0.60))
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 120, alignment: .leading)
         }
     }
 

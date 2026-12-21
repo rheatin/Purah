@@ -16,6 +16,7 @@ public struct AIAssistantRoleWorkbenchView: View {
     public let store: PurahWorkspaceStore
     public let showRoleSwitcher: Bool
     public let isPinned: Bool
+    public let cardWidth: CGFloat
     public let cardHeight: CGFloat
     public let onTogglePin: () -> Void
 
@@ -52,6 +53,7 @@ public struct AIAssistantRoleWorkbenchView: View {
         store: PurahWorkspaceStore,
         showRoleSwitcher: Bool = false,
         isPinned: Bool = false,
+        cardWidth: CGFloat = 394.0,
         cardHeight: CGFloat = 245.0,
         onTogglePin: @escaping () -> Void = {}
     ) {
@@ -60,6 +62,7 @@ public struct AIAssistantRoleWorkbenchView: View {
         self.store = store
         self.showRoleSwitcher = showRoleSwitcher
         self.isPinned = isPinned
+        self.cardWidth = cardWidth
         self.cardHeight = cardHeight
         self.onTogglePin = onTogglePin
     }
@@ -186,7 +189,7 @@ public struct AIAssistantRoleWorkbenchView: View {
             }
         }
         .padding(showRoleSwitcher ? 0 : 8)
-        .frame(height: showRoleSwitcher ? cardHeight : max(cardHeight, 245.0))
+        .frame(width: cardWidth, height: cardHeight)
         .background(
             Group {
                 if !showRoleSwitcher {
@@ -299,6 +302,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                 } label: {
                     Text("ai.permission.allow".localized)
                         .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(tokens.successAccent.contrastingSolidInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -313,18 +318,23 @@ public struct AIAssistantRoleWorkbenchView: View {
                     Text("ai.permission.allowFolder".localized)
                         .font(tokens.bodyFont(size: 9, weight: .semibold))
                         .foregroundColor(ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(ink.opacity(0.12))
                         .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(-1)
 
                 Button {
                     state.denyPendingPermission()
                 } label: {
                     Text("ai.permission.deny".localized)
                         .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(ink.opacity(0.65))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -394,6 +404,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                 } label: {
                     Text("ai.permission.allow".localized)
                         .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(tokens.successAccent.contrastingSolidInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -410,21 +422,25 @@ public struct AIAssistantRoleWorkbenchView: View {
                             .font(tokens.bodyFont(size: 9, weight: .semibold))
                             .foregroundColor(ink)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(ink.opacity(0.12))
                             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                     }
                     .buttonStyle(.plain)
+                    .layoutPriority(-1)
                 }
 
-                Spacer()
+                Spacer(minLength: 2)
 
                 Button {
                     state.resolveToolPermission(.deny)
                 } label: {
                     Text("ai.permission.deny".localized)
                         .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(ink.opacity(0.65))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -477,9 +493,13 @@ public struct AIAssistantRoleWorkbenchView: View {
             Text(skill.name)
                 .font(tokens.monoFont(size: 10, weight: .semibold))
                 .foregroundColor(ink.opacity(0.95))
+                .lineLimit(1)
+                .truncationMode(.tail)
             Text("/\(skill.trigger)")
                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                 .foregroundColor(tokens.successAccent.opacity(0.85))
+                .lineLimit(1)
+                .truncationMode(.tail)
 
             Button {
                 withAnimation(.spring(response: 0.20, dampingFraction: 0.85)) {
@@ -554,6 +574,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .opacity(isAttached ? 1.0 : 0.58)
                 }
                 .buttonStyle(.plain)
+                .frame(maxWidth: 180, alignment: .leading)
+                .layoutPriority(-1)
                 .help(ambientContextPillTooltip(context: context, isAttached: isAttached))
                 .accessibilityLabel(ambientContextPillTooltip(context: context, isAttached: isAttached))
 
@@ -577,6 +599,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                         Text((isVision ? "ai.perception.badge.vision" : "ai.perception.badge.ocr").localized)
                             .font(tokens.monoFont(size: 8, weight: .bold))
                             .foregroundColor(isVision ? tokens.successAccent : tokens.primaryAccent)
+                            .lineLimit(1)
 
                         Button {
                             withAnimation(PurahMotionPolicy.microLight) {
@@ -604,6 +627,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                             .stroke(tokens.successAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
                     )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                 } else if rolePolicy.allowsVisualCapture {
                     Button {
                         Task {
@@ -638,6 +663,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                     .disabled(state.isCapturingWindowVisual)
                     .help("ai.perception.captureWindowHelp".localized)
                     .accessibilityLabel("ai.perception.captureWindow".localized)
@@ -744,6 +771,9 @@ public struct AIAssistantRoleWorkbenchView: View {
                         }
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .focusable(false)
+                .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: 20)
             }
         }
@@ -791,6 +821,7 @@ public struct AIAssistantRoleWorkbenchView: View {
 
     private var backToAssistantButton: some View {
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let isCompactWidth = cardWidth < 360
         return Button {
             withAnimation(PurahMotionPolicy.tabSwitch) {
                 state.returnToAssistantTimeline()
@@ -800,12 +831,15 @@ public struct AIAssistantRoleWorkbenchView: View {
             HStack(spacing: 3) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 8, weight: .bold))
-                Text("ai.mode.assistant".localized)
-                    .font(tokens.displayFont(size: 9, weight: .semibold))
-                    .tracking(tokens.titleTracking)
-                    .lineLimit(1)
+                if !isCompactWidth {
+                    Text("ai.mode.assistant".localized)
+                        .font(tokens.displayFont(size: 9, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
-            .padding(.horizontal, 6.5)
+            .padding(.horizontal, isCompactWidth ? 6 : 6.5)
             .frame(height: 22)
             .background(
                 RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
@@ -851,10 +885,13 @@ public struct AIAssistantRoleWorkbenchView: View {
                     Text(currentLang.badgeLabel(sourceText: sourceText, roleId: role.id))
                         .font(tokens.displayFont(size: 9, weight: .semibold))
                         .tracking(tokens.titleTracking)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: cardWidth < 360 ? 74 : 94)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 6, weight: .bold))
                 }
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 4.5)
                 .frame(height: 22)
                 .background(
                     RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
@@ -886,10 +923,13 @@ public struct AIAssistantRoleWorkbenchView: View {
                     Text(state.selectedPolishTone.title)
                         .font(tokens.displayFont(size: 9, weight: .semibold))
                         .tracking(tokens.titleTracking)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: cardWidth < 360 ? 58 : 74)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 6, weight: .bold))
                 }
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 4.5)
                 .frame(height: 22)
                 .background(
                     RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
@@ -913,6 +953,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                         .font(tokens.displayFont(size: 9, weight: .bold))
                         .tracking(tokens.titleTracking)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .padding(.horizontal, 6.5)
                 .frame(height: 22)
@@ -1006,6 +1047,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                     Text("ai.composer.enterToSend".localized)
                         .font(.system(size: 8.5))
                         .foregroundColor(ink.opacity(0.45))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Spacer()
 
                     if !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.activeSkill != nil {
@@ -1051,6 +1094,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     AISlashSuggestionsPopupView(
                         state: state,
                         palette: palette,
+                        maxListHeight: max(56, min(140, cardHeight - 72)),
                         onSelect: { item in
                             withAnimation(PurahMotionPolicy.menuCommit) {
                                 state.selectSlashCommand(item)
@@ -1129,7 +1173,7 @@ public struct AIAssistantRoleWorkbenchView: View {
 
             // 3. One-row confirmations for every action the answer proposed
             if !pendingDrafts.isEmpty, let messageId = lastAssistantMsg?.id {
-                VStack(spacing: 4) {
+                let draftsList = VStack(spacing: 4) {
                     ForEach(Array(pendingDrafts.enumerated()), id: \.offset) { index, draft in
                         let draftKey = AIAssistantPluginState.actionDraftKey(messageId: messageId, index: index)
                         AIActionDraftCard(
@@ -1152,6 +1196,14 @@ public struct AIAssistantRoleWorkbenchView: View {
                             )
                         }
                     }
+                }
+                if pendingDrafts.count > 1 {
+                    PurahScrollableBody(indicators: .automatic) {
+                        draftsList
+                    }
+                    .frame(maxHeight: max(48, cardHeight * 0.35))
+                } else {
+                    draftsList
                 }
             }
 
@@ -1271,7 +1323,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     onPasteAttachments: { state.ingestPasteboardAttachments() },
                     onSubmit: sendSourcePromptFromEditCard
                 )
-                .frame(height: 58)
+                .frame(height: min(58, max(32, cardHeight * 0.24)))
                 .padding(4)
                 .purahRecessedWell(
                     cornerRadius: CGFloat(tokens.geometry.controlRadius),
@@ -1285,6 +1337,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                         AISlashSuggestionsPopupView(
                             state: state,
                             palette: palette,
+                            maxListHeight: max(56, min(140, cardHeight - 110)),
                             onSelect: { item in
                                 withAnimation(PurahMotionPolicy.menuCommit) {
                                     state.selectSlashCommand(item)
@@ -1332,27 +1385,39 @@ public struct AIAssistantRoleWorkbenchView: View {
                         }
                         sourceFocusRequest += 1
                     } label: {
-                        HStack(spacing: 3.5) {
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
-                                .fill(roleColor.opacity(0.85))
-                                .frame(width: 2, height: 10)
-                            Text(sourceText.replacingOccurrences(of: "\n", with: " "))
-                                .font(.system(size: 8.5))
-                                .foregroundColor(ink.opacity(0.70))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                        if cardWidth < 360 {
                             Image(systemName: "pencil")
-                                .font(.system(size: 7.5))
-                                .foregroundColor(ink.opacity(0.55))
+                                .font(.system(size: 9))
+                                .foregroundColor(ink.opacity(0.75))
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .fill(ink.opacity(0.06))
+                                )
+                        } else {
+                            HStack(spacing: 3.5) {
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius))
+                                    .fill(roleColor.opacity(0.85))
+                                    .frame(width: 2, height: 10)
+                                Text(sourceText.replacingOccurrences(of: "\n", with: " "))
+                                    .font(.system(size: 8.5))
+                                    .foregroundColor(ink.opacity(0.70))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 7.5))
+                                    .foregroundColor(ink.opacity(0.55))
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 26, maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    .fill(ink.opacity(0.06))
+                            )
                         }
-                        .padding(.horizontal, 6)
-                        .frame(height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(ink.opacity(0.06))
-                        )
                     }
                     .buttonStyle(.plain)
+                    .layoutPriority(-1)
                     .help("ai.source.editSource".localized)
                     .accessibilityLabel("ai.source.editSource".localized)
                 }
@@ -1366,6 +1431,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                         } label: {
                             Text("ai.diff.toggleDiff".localized)
                                 .font(.system(size: 8.5, weight: isDiffMode ? .bold : .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(isDiffMode ? roleColor.opacity(0.25) : Color.clear)
@@ -1379,6 +1446,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                         } label: {
                             Text("ai.diff.toggleMarkdown".localized)
                                 .font(.system(size: 8.5, weight: !isDiffMode ? .bold : .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(!isDiffMode ? roleColor.opacity(0.25) : Color.clear)
@@ -2020,12 +2089,14 @@ public struct AIAssistantRoleWorkbenchView: View {
                         },
                         onSubmit: submitRefinement
                     )
-                    .frame(height: 58)
+                    .frame(height: min(58, max(32, cardHeight * 0.24)))
 
                     if state.refineInputText.isEmpty {
                         Text("ai.composer.refinePlaceholder".localized)
                             .font(.system(size: 10.5))
                             .foregroundColor(ink.opacity(0.40))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .padding(.top, 4)
                             .padding(.leading, 4)
                             .allowsHitTesting(false)
@@ -2043,8 +2114,10 @@ public struct AIAssistantRoleWorkbenchView: View {
                     Text("ai.composer.refineHint".localized)
                         .font(.system(size: 8.5))
                         .foregroundColor(ink.opacity(0.45))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     // Visible fold control. Esc does the same, but a keyboard
                     // shortcut nobody can see is not a control; the expandable
@@ -2077,6 +2150,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                             Text("ai.composer.sendRefinement".localized)
                                 .font(tokens.displayFont(size: 9, weight: .bold))
                                 .tracking(tokens.titleTracking)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         .foregroundColor(roleColor.contrastingSolidInk)
                         .padding(.horizontal, 7)
@@ -2126,7 +2201,7 @@ public struct AIAssistantRoleWorkbenchView: View {
                     AISlashSuggestionsPopupView(
                         state: state,
                         palette: palette,
-                        maxListHeight: 84,
+                        maxListHeight: max(56, min(140, cardHeight - refineBarHeight - 36)),
                         onSelect: { item in
                             withAnimation(PurahMotionPolicy.menuCommit) {
                                 state.selectSlashCommand(item)
@@ -2151,7 +2226,7 @@ public struct AIAssistantRoleWorkbenchView: View {
             .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottom)))
         } else {
             // Collapsed Single 24pt Row
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 if isRoleStreaming {
                     Button {
                         state.stopStreaming()
@@ -2162,11 +2237,11 @@ public struct AIAssistantRoleWorkbenchView: View {
                             Text("ai.action.stop".localized)
                                 .font(tokens.displayFont(size: 9.5, weight: .bold))
                                 .tracking(tokens.titleTracking)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(tokens.dangerAccent)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 6.5)
                         .frame(height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
@@ -2196,10 +2271,10 @@ public struct AIAssistantRoleWorkbenchView: View {
                             Text(state.capturedSelection != nil ? "ai.action.replaceSelection".localized : "ai.action.copyResult".localized)
                                 .font(tokens.displayFont(size: 9.5, weight: .bold))
                                 .tracking(tokens.titleTracking)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 6.5)
                         .frame(height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
@@ -2228,26 +2303,41 @@ public struct AIAssistantRoleWorkbenchView: View {
                         }
                         SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                     } label: {
-                        HStack(spacing: 3) {
+                        if cardWidth < 365 {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text("ai.workflow.continueInAssistant".localized)
-                                .font(tokens.displayFont(size: 9, weight: .semibold))
-                                .tracking(tokens.titleTracking)
+                                .font(.system(size: 9, weight: .semibold))
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .fill(tokens.primaryAccent.opacity(isDark ? 0.20 : 0.14))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                        .stroke(tokens.primaryAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+                                )
+                                .foregroundColor(tokens.primaryAccent)
+                        } else {
+                            HStack(spacing: 3) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text("ai.workflow.continueInAssistant".localized)
+                                    .font(tokens.displayFont(size: 9, weight: .semibold))
+                                    .tracking(tokens.titleTracking)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .padding(.horizontal, 6.5)
+                            .frame(height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    .fill(tokens.primaryAccent.opacity(isDark ? 0.20 : 0.14))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                    .stroke(tokens.primaryAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+                            )
+                            .foregroundColor(tokens.primaryAccent)
                         }
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 7)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .fill(tokens.primaryAccent.opacity(isDark ? 0.20 : 0.14))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                                .stroke(tokens.primaryAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
-                        )
-                        .foregroundColor(tokens.primaryAccent)
                     }
                     .buttonStyle(.plain)
                     .help("ai.workflow.continueInAssistantHelp".localized)
@@ -2273,12 +2363,12 @@ public struct AIAssistantRoleWorkbenchView: View {
                         Text("ai.action.chainNext".localized)
                             .font(tokens.displayFont(size: 9, weight: .semibold))
                             .tracking(tokens.titleTracking)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Image(systemName: "chevron.up")
                             .font(.system(size: 6, weight: .bold))
                     }
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 6)
                     .frame(height: 24)
                     .background(
                         RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
@@ -2323,6 +2413,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                 .help("ai.action.retry".localized)
                 .accessibilityLabel("ai.action.retry".localized)
 
+                Spacer(minLength: 0)
+
                 Button {
                     withAnimation(PurahMotionPolicy.surface) {
                         state.isRefiningOutput = true
@@ -2330,28 +2422,23 @@ public struct AIAssistantRoleWorkbenchView: View {
                     }
                     refineFocusRequest += 1
                 } label: {
-                    HStack(spacing: 4) {
-                        Text("ai.composer.refineTrigger".localized)
-                            .font(.system(size: 9.5, weight: .regular))
-                            .foregroundColor(ink.opacity(isDark ? 0.38 : 0.48))
-                            .lineLimit(1)
-                        Spacer(minLength: 2)
-                        Image(systemName: "return")
-                            .font(.system(size: 8, weight: .medium))
-                            .foregroundColor(ink.opacity(isDark ? 0.28 : 0.38))
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .fill(tokens.recessedWellFill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                            .strokeBorder(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-                    )
+                    Image(systemName: "text.bubble")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(ink.opacity(0.80))
+                        .frame(width: 24, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
                 }
                 .buttonStyle(.plain)
+                .frame(width: 24, height: 24)
+                .help("ai.composer.refinePlaceholder".localized)
+                .accessibilityLabel("ai.composer.refinePlaceholder".localized)
             }
             .frame(height: 24)
             .simultaneousGesture(

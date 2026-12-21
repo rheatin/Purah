@@ -62,6 +62,7 @@ public struct AIAssistantDrawerView: View {
                         store: store,
                         showRoleSwitcher: true,
                         isPinned: isPinned,
+                        cardWidth: geo.size.width,
                         cardHeight: geo.size.height,
                         onTogglePin: {
                             withAnimation(PurahMotionPolicy.pin) {
@@ -69,17 +70,21 @@ public struct AIAssistantDrawerView: View {
                             }
                         }
                     )
+                    .frame(width: geo.size.width, height: geo.size.height)
                 } else {
                     AIAssistantThreadView(
                         role: role,
                         state: state,
                         store: store,
+                        cardWidth: geo.size.width,
                         cardHeight: geo.size.height
                     )
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
 
                 if state.isShowingHistoryPanel {
                     AISearchAndSavedOverlayView(state: state, store: store)
+                        .frame(width: geo.size.width, height: geo.size.height)
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         .zIndex(20)
                 }
@@ -253,20 +258,25 @@ public struct AIAssistantSteppedDrawerView: View {
                                             .font(tokens.displayFont(size: 9, weight: .bold))
                                             .foregroundColor(ink)
                                             .lineLimit(1)
+                                            .truncationMode(.tail)
                                         if let src = toolReq.sourceLabel, !src.isEmpty {
                                             Text(src)
                                                 .font(tokens.monoFont(size: 7.5, weight: .semibold))
                                                 .foregroundColor(accent)
                                                 .lineLimit(1)
+                                                .truncationMode(.tail)
                                         }
                                         TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
                                             let rem = max(0, Int(ceil(toolReq.expiresAt.timeIntervalSince(timeline.date))))
                                             Text("\(rem)s")
                                                 .font(tokens.monoFont(size: 7.5, weight: .bold))
                                                 .foregroundColor(rem <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                                                .fixedSize(horizontal: true, vertical: false)
                                         }
                                         Text(toolReq.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
                                             .font(tokens.monoFont(size: 7, weight: .bold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 3.5)
                                             .padding(.vertical, 0.5)
                                             .background(accent.opacity(0.18))
@@ -277,13 +287,17 @@ public struct AIAssistantSteppedDrawerView: View {
                                         .font(tokens.monoFont(size: 8, weight: .regular))
                                         .foregroundColor(ink.opacity(0.78))
                                         .lineLimit(1)
+                                        .truncationMode(.tail)
                                 }
+                                .frame(minWidth: 64, maxWidth: .infinity, alignment: .leading)
                                 Spacer(minLength: 2)
                                 Button {
                                     state.resolveToolPermission(.allow)
                                 } label: {
                                     Text("ai.permission.allow".localized)
                                         .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .foregroundColor(tokens.successAccent.contrastingSolidInk)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
@@ -299,18 +313,23 @@ public struct AIAssistantSteppedDrawerView: View {
                                             .font(tokens.bodyFont(size: 8, weight: .semibold))
                                             .foregroundColor(ink)
                                             .lineLimit(1)
+                                            .truncationMode(.tail)
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 2)
                                             .background(tokens.controlFill)
                                             .cornerRadius(CGFloat(tokens.geometry.controlRadius))
                                     }
                                     .buttonStyle(.plain)
+                                    .frame(maxWidth: 92)
+                                    .layoutPriority(-1)
                                 }
                                 Button {
                                     state.resolveToolPermission(.deny)
                                 } label: {
                                     Text("ai.permission.deny".localized)
                                         .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .foregroundColor(tokens.hudSecondaryInk)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
@@ -799,10 +818,14 @@ public struct AISlashSuggestionsPopupView: View {
                         Text(item.title)
                             .font(tokens.monoFont(size: 11, weight: .bold))
                             .foregroundColor(isSelected ? ink : ink.opacity(0.90))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
 
                         Text("/\(item.trigger)")
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                             .foregroundColor(itemColor.opacity(isSelected ? 1.0 : 0.85))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
 
                         Spacer(minLength: 4)
 
@@ -811,6 +834,8 @@ public struct AISlashSuggestionsPopupView: View {
                         case .role:
                             Text("ROLE")
                                 .font(.system(size: 7.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundColor(itemColor.opacity(0.90))
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1.5)
@@ -820,6 +845,8 @@ public struct AISlashSuggestionsPopupView: View {
                         case .skill(let skill):
                             Text(skill.source.displayName.uppercased())
                                 .font(.system(size: 7.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundColor(tokens.successAccent.opacity(0.90))
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1.5)
@@ -955,6 +982,8 @@ public struct AISearchAndSavedOverlayView: View {
                 } label: {
                     Text("ai.history.done".localized)
                         .font(tokens.bodyFont(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(palette.primaryAccent)
                         .padding(.horizontal, 7)
                         .frame(height: 24)
@@ -968,6 +997,7 @@ public struct AISearchAndSavedOverlayView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
                 .help("ai.history.done".localized)
                 .accessibilityLabel("ai.history.done".localized)
             }
@@ -1010,6 +1040,7 @@ public struct AISearchAndSavedOverlayView: View {
                     }
                     .padding(.horizontal, 2)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(8)
@@ -1071,10 +1102,13 @@ public struct AISearchAndSavedOverlayView: View {
                             .tracking(tokens.titleTracking)
                             .foregroundColor(ink.opacity(0.90))
                             .lineLimit(1)
+                            .truncationMode(.tail)
 
                         Text(relativeTimeString(from: message.timestamp))
                             .font(tokens.monoFont(size: 8, weight: .medium))
                             .foregroundColor(tokens.hudSecondaryInk)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
 
                         Spacer(minLength: 0)
                     }

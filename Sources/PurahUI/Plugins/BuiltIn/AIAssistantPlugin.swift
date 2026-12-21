@@ -853,10 +853,13 @@ public struct AIAssistantPluginSettingsView: View {
                     Text(title)
                         .font(tokens.bodyFont(size: 10.5, weight: .semibold))
                         .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Text(subtitle)
                         .font(tokens.bodyFont(size: 9))
                         .foregroundColor(tokens.hudSecondaryInk)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 Spacer(minLength: 6)
@@ -866,6 +869,8 @@ public struct AIAssistantPluginSettingsView: View {
                         .font(tokens.monoFont(size: 9, weight: .semibold))
                         .foregroundColor(palette.primaryAccent)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 180, alignment: .trailing)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(
@@ -886,6 +891,8 @@ public struct AIAssistantPluginSettingsView: View {
                             Text(slotSelectionLabel(selection))
                                 .font(tokens.bodyFont(size: 9.5, weight: .medium))
                                 .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: 160, alignment: .leading)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 7, weight: .semibold))
                         }
@@ -1044,6 +1051,8 @@ public struct AIAssistantPluginSettingsView: View {
                     HStack(spacing: 6) {
                         Text("ai.settings.appleOnDevice".localized)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
 
                         if status.isAvailable {
                             HStack(spacing: 3) {
@@ -1053,6 +1062,8 @@ public struct AIAssistantPluginSettingsView: View {
                                 Text("ai.settings.available".localized)
                                     .font(.system(size: 9, weight: .bold))
                                     .foregroundColor(tokens.successAccent)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -1067,6 +1078,8 @@ public struct AIAssistantPluginSettingsView: View {
                                 Text("ai.settings.unavailableOnThisMac".localized)
                                     .font(.system(size: 9, weight: .bold))
                                     .foregroundColor(tokens.warningAccent)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -1609,30 +1622,33 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                 }
 
-                HStack(spacing: 5) {
-                    httpPresetAddButton(title: "ai.settings.preset.localOllama".localized) {
-                        state.addHTTPProfile(.localOllamaPreset())
-                        state.selectedProvider = .httpOpenAI
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        httpPresetAddButton(title: "ai.settings.preset.localOllama".localized) {
+                            state.addHTTPProfile(.localOllamaPreset())
+                            state.selectedProvider = .httpOpenAI
+                        }
+                        httpPresetAddButton(title: "+ OpenRouter") {
+                            state.addHTTPProfile(.openRouterPreset())
+                            state.selectedProvider = .httpOpenAI
+                        }
+                        httpPresetAddButton(title: "+ DeepSeek") {
+                            state.addHTTPProfile(.deepSeekPreset())
+                            state.selectedProvider = .httpOpenAI
+                        }
+                        httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
+                            state.addHTTPProfile(AIHTTPProviderProfile(
+                                name: "Custom OpenAI",
+                                protocolKind: .openAICompatible,
+                                baseURL: "https://api.openai.com/v1",
+                                model: "gpt-4o-mini"
+                            ))
+                            state.selectedProvider = .httpOpenAI
+                        }
                     }
-                    httpPresetAddButton(title: "+ OpenRouter") {
-                        state.addHTTPProfile(.openRouterPreset())
-                        state.selectedProvider = .httpOpenAI
-                    }
-                    httpPresetAddButton(title: "+ DeepSeek") {
-                        state.addHTTPProfile(.deepSeekPreset())
-                        state.selectedProvider = .httpOpenAI
-                    }
-                    httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
-                        state.addHTTPProfile(AIHTTPProviderProfile(
-                            name: "Custom OpenAI",
-                            protocolKind: .openAICompatible,
-                            baseURL: "https://api.openai.com/v1",
-                            model: "gpt-4o-mini"
-                        ))
-                        state.selectedProvider = .httpOpenAI
-                    }
-                    Spacer()
                 }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .focusable(false)
                 .padding(.leading, 98)
             }
 
@@ -1716,6 +1732,8 @@ public struct AIAssistantPluginSettingsView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(palette.primaryAccent.opacity(0.10))
@@ -2084,9 +2102,13 @@ public struct AIAssistantPluginSettingsView: View {
 
                 Text(role.title)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
                 Text(role.isBuiltIn ? "BUILT-IN" : "CUSTOM")
                     .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(tokens.hudSecondaryInk.opacity(0.12))
@@ -2096,6 +2118,8 @@ public struct AIAssistantPluginSettingsView: View {
                 if role.isTransform {
                     Text("ai.settings.transform".localized)
                         .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background(palette.secondaryAccent.opacity(0.18))
@@ -2103,7 +2127,7 @@ public struct AIAssistantPluginSettingsView: View {
                         .cornerRadius(3)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
@@ -2117,6 +2141,8 @@ public struct AIAssistantPluginSettingsView: View {
                     HStack(spacing: 3) {
                         Text(expandedRoleId == role.id ? "Hide ▴" : "Prompt ▾")
                             .font(.system(size: 9.5, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
@@ -2512,9 +2538,13 @@ public struct AIAssistantPluginSettingsView: View {
                         Text(server.name)
                             .font(tokens.bodyFont(size: 10.5, weight: .semibold))
                             .foregroundColor(tokens.hudPrimaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
 
                         Text(isHTTP ? "HTTP" : "STDIO")
                             .font(tokens.monoFont(size: 7.5, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
                             .background(tokens.primaryAccent.opacity(0.14))
@@ -2523,6 +2553,8 @@ public struct AIAssistantPluginSettingsView: View {
 
                         Text(server.isEnabled ? "ACTIVE" : "DISABLED")
                             .font(tokens.monoFont(size: 7.5, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
                             .background((server.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk).opacity(0.15))
@@ -2532,6 +2564,8 @@ public struct AIAssistantPluginSettingsView: View {
                         if let discoveredCount {
                             Text(String(format: "ai.settings.mcpToolsCount".localized, discoveredCount))
                                 .font(tokens.monoFont(size: 7.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 4.5)
                                 .padding(.vertical, 1)
                                 .background(tokens.successAccent.opacity(0.15))
@@ -3098,9 +3132,13 @@ public struct AIAssistantPluginSettingsView: View {
                     Text(skill.name)
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundColor(tokens.hudPrimaryInk)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
                     Text("/\(skill.trigger)")
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
                         .background(tokens.hudPrimaryInk.opacity(0.07))
@@ -3109,10 +3147,12 @@ public struct AIAssistantPluginSettingsView: View {
 
                     skillSourceTagBadge(source: skill.source)
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     Text(skill.isEnabled ? "ai.skills.local.activeBadge".localized : "ai.skills.local.disabledBadge".localized)
                         .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background((skill.isEnabled ? tokens.successAccent : tokens.hudSecondaryInk).opacity(0.15))
@@ -3155,6 +3195,8 @@ public struct AIAssistantPluginSettingsView: View {
         }()
         Text(source.displayName)
             .font(.system(size: 7.5, weight: .bold, design: .rounded))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 4.5)
             .padding(.vertical, 1.2)
             .background(bg)
