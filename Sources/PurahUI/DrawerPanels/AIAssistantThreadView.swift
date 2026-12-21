@@ -2054,114 +2054,127 @@ public struct AIAssistantThreadView: View {
         let isVisualAttached = context?.level == .visualL2 && context?.capturedImagePath != nil
         let capabilities = state.currentProviderCapabilities
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let rawWindowLabel = context?.compactDisplayLabel.isEmpty == false
+            ? (context?.compactDisplayLabel ?? "")
+            : "ai.perception.noActiveWindow".localized
+        let windowLabel = rawWindowLabel.count > 22
+            ? String(rawWindowLabel.prefix(22)) + "…"
+            : rawWindowLabel
+        let suggestedSkills = recommendedContextSkills
+        let showsWorkspacePills = rolePolicy.attachesWorkspaceContext
 
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Button {
-                    withAnimation(PurahMotionPolicy.microLight) {
-                        state.isScreenContextAttached.toggle()
-                    }
-                    if state.isScreenContextAttached && state.liveScreenContext == nil {
-                        state.refreshLightScreenContext(for: role)
-                    }
-                } label: {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: isAttached ? (hasWindow ? "macwindow" : "macwindow.badge.plus") : "eye.slash")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(isAttached && hasWindow ? tokens.primaryAccent : ink.opacity(0.45))
+            HStack(alignment: .center, spacing: 5) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .center, spacing: 4) {
+                        Button {
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                state.isScreenContextAttached.toggle()
+                            }
+                            if state.isScreenContextAttached && state.liveScreenContext == nil {
+                                state.refreshLightScreenContext(for: role)
+                            }
+                        } label: {
+                            HStack(alignment: .center, spacing: 3.5) {
+                                Image(systemName: isAttached ? (hasWindow ? "macwindow" : "macwindow.badge.plus") : "eye.slash")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(isAttached && hasWindow ? tokens.primaryAccent : ink.opacity(0.45))
 
-                        Text(context?.compactDisplayLabel.isEmpty == false ? (context?.compactDisplayLabel ?? "") : "ai.perception.noActiveWindow".localized)
-                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                            .foregroundColor(isAttached && hasWindow ? ink.opacity(0.88) : ink.opacity(0.48))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(isAttached && hasWindow ? tokens.primaryAccent.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .stroke(
-                                isAttached && hasWindow ? tokens.primaryAccent.opacity(0.35) : tokens.cardBorder,
-                                lineWidth: tokens.geometry.borderWidth
+                                Text(windowLabel)
+                                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                                    .foregroundColor(isAttached && hasWindow ? ink.opacity(0.88) : ink.opacity(0.48))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(isAttached && hasWindow ? tokens.primaryAccent.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill)
                             )
-                    )
-                    .opacity(isAttached ? 1.0 : 0.60)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: 124)
-                .layoutPriority(0.5)
-                .help(ambientContextTooltip(context: context, isAttached: isAttached))
-                .accessibilityLabel(ambientContextTooltip(context: context, isAttached: isAttached))
-
-                let suggestedSkills = recommendedContextSkills
-                let showsWorkspacePills = rolePolicy.attachesWorkspaceContext
-                if !suggestedSkills.isEmpty || showsWorkspacePills {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 3.5) {
-                            ForEach(suggestedSkills) { skill in
-                                let isHovered = hoveredSuggestedSkillId == skill.id
-                                let helpText = String(format: "ai.skills.suggested.help".localized, skill.trigger)
-                                Button {
-                                    withAnimation(PurahMotionPolicy.menuCommit) {
-                                        state.activeSkill = skill
-                                    }
-                                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                                } label: {
-                                    HStack(spacing: 2.5) {
-                                        Image(systemName: "bolt.fill")
-                                            .font(.system(size: 7.5, weight: .bold))
-                                            .foregroundColor(tokens.successAccent)
-                                        Text("/\(skill.trigger)")
-                                            .font(tokens.monoFont(size: 8, weight: .semibold))
-                                            .foregroundColor(ink)
-                                            .lineLimit(1)
-                                    }
-                                    .padding(.horizontal, 5.5)
-                                    .frame(height: 20)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                            .fill(isHovered ? tokens.successAccent.opacity(isDark ? 0.22 : 0.16) : tokens.controlFill)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(
+                                        isAttached && hasWindow ? tokens.primaryAccent.opacity(0.35) : tokens.cardBorder,
+                                        lineWidth: tokens.geometry.borderWidth
                                     )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                            .stroke(
-                                                isHovered ? tokens.successAccent.opacity(0.55) : tokens.cardBorder,
-                                                lineWidth: tokens.geometry.borderWidth
-                                            )
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { hovering in
-                                    withAnimation(PurahMotionPolicy.hoverSoft) {
-                                        hoveredSuggestedSkillId = hovering ? skill.id : nil
-                                    }
-                                }
-                                .help(helpText)
-                                .accessibilityLabel(helpText)
-                            }
+                            )
+                            .opacity(isAttached ? 1.0 : 0.60)
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(ambientContextTooltip(context: context, isAttached: isAttached))
+                        .accessibilityLabel(ambientContextTooltip(context: context, isAttached: isAttached))
 
-                            if !suggestedSkills.isEmpty && showsWorkspacePills {
-                                Rectangle()
-                                    .fill(tokens.cardBorder)
-                                    .frame(width: 1, height: 10)
-                                    .padding(.horizontal, 1)
+                        ForEach(suggestedSkills) { skill in
+                            let isHovered = hoveredSuggestedSkillId == skill.id
+                            let helpText = String(format: "ai.skills.suggested.help".localized, skill.trigger)
+                            Button {
+                                withAnimation(PurahMotionPolicy.menuCommit) {
+                                    state.activeSkill = skill
+                                }
+                                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                            } label: {
+                                HStack(alignment: .center, spacing: 2.5) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                        .foregroundColor(tokens.successAccent)
+                                    Text("/\(skill.trigger)")
+                                        .font(tokens.monoFont(size: 8, weight: .semibold))
+                                        .foregroundColor(ink)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 5.5)
+                                .frame(height: 20)
+                                .background(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .fill(isHovered ? tokens.successAccent.opacity(isDark ? 0.22 : 0.16) : tokens.controlFill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .stroke(
+                                            isHovered ? tokens.successAccent.opacity(0.55) : tokens.cardBorder,
+                                            lineWidth: tokens.geometry.borderWidth
+                                        )
+                                )
                             }
+                            .buttonStyle(.plain)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .onHover { hovering in
+                                withAnimation(PurahMotionPolicy.hoverSoft) {
+                                    hoveredSuggestedSkillId = hovering ? skill.id : nil
+                                }
+                            }
+                            .help(helpText)
+                            .accessibilityLabel(helpText)
+                        }
 
-                            if showsWorkspacePills {
-                                liveWorkspaceContextPills(controlRadius: controlRadius)
-                            }
+                        if !suggestedSkills.isEmpty && showsWorkspacePills {
+                            Rectangle()
+                                .fill(tokens.cardBorder)
+                                .frame(width: 1, height: 10)
+                                .padding(.horizontal, 1)
+                        }
+
+                        if showsWorkspacePills {
+                            liveWorkspaceContextPills(controlRadius: controlRadius)
                         }
                     }
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                    .focusable(false)
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                } else {
-                    Spacer(minLength: 2)
+                    .padding(.trailing, 10)
                 }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .focusable(false)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 14)
+                    }
+                )
 
                 if isVisualAttached, let imagePath = context?.capturedImagePath {
                     HStack(spacing: 4) {
@@ -2901,7 +2914,7 @@ public struct AIAssistantThreadView: View {
                     state.contextPreferences = prefs
                 }
             } label: {
-                HStack(spacing: 2.5) {
+                HStack(alignment: .center, spacing: 2.5) {
                     Image(systemName: source.systemIcon)
                         .font(.system(size: 7.5, weight: .semibold))
                     Text(label)
@@ -2921,6 +2934,7 @@ public struct AIAssistantThreadView: View {
                 )
             }
             .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
             .help(label)
             .accessibilityLabel(label)
         }

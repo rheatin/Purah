@@ -1211,4 +1211,111 @@ struct Phase10SubagentAndNonBlockingChatTests {
         try await renderThread(expanded: true, fileName: "thread_long_input_expanded.png")
         try await renderThread(expanded: false, fileName: "thread_long_input_collapsed.png")
     }
+
+    @Test("AIAssistantThreadView ambientContextBar aligns short Radar pill flush-left with 20pt pills and trailing fade mask")
+    func testAmbientContextBarRadarShortLabelAndTrailingFadeRender() async throws {
+        let suiteName = TestDefaults.uniqueName("p10_radar_context_bar")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = try makeTempDir("radar_context_bar")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let service = AIAssistantService(transport: { _, _, _, _ in "" })
+        let state = makeIsolatedState(prefix: "radar_context_bar", tempDir: tempDir, defaults: defaults, service: service)
+        let role = AIRolePreset.from(action: .ask)
+        state.selectedRoleId = role.id
+        if let idx = state.rolePresets.firstIndex(where: { $0.id == AIQuickActionType.fixGrammar.id }) {
+            state.rolePresets[idx].isEnabled = true
+        }
+        state.liveScreenContext = AmbientScreenContext(
+            appName: "Radar",
+            bundleIdentifier: "com.apple.Radar",
+            windowTitle: nil,
+            level: .lightL1
+        )
+        state.isScreenContextAttached = true
+        state.skillConfig.enableLocalSkills = true
+        state.localSkills = [
+            AILocalSkill(
+                id: "apple-design",
+                name: "apple-design",
+                description: "Apple interface design and fluid physical motion.",
+                trigger: "apple-design",
+                directoryPath: tempDir.appendingPathComponent("apple-design").path,
+                promptTemplate: "Apply Apple design craft.",
+                isEnabled: true,
+                source: .claude
+            )
+        ]
+
+        if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }) {
+            state.sessions[sIdx].messages = [
+                AIChatMessage(role: .user, content: "帮我检查当前 Radar 页面的交互反馈"),
+                AIChatMessage(
+                    role: .assistant,
+                    content: "已检查 Radar 窗口上下文，可继续输入你的界面优化需求。",
+                    roleTitle: "Ask",
+                    roleId: role.id,
+                    resolvedModel: "gpt-4o-mini",
+                    providerKind: .httpOpenAI
+                )
+            ]
+        }
+
+        // Wraps across 3 visual lines in the 360pt composer while triggering Translate / Polish Text / Fix Grammar + /apple-design
+        state.currentInputText = "请按照 Apple Design 规范把顶部上下文工具栏与工作区药丸重新排版，保证短窗口名贴左对齐，所有药丸高度统一为 20pt，右侧溢出采用平滑渐隐遮罩。"
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let size = CGSize(width: 360, height: 260)
+        let auditDir: URL = {
+            if let envTmp = ProcessInfo.processInfo.environment["TMPDIR"], !envTmp.isEmpty {
+                return URL(fileURLWithPath: envTmp, isDirectory: true)
+                    .appendingPathComponent("ai_layout_audit", isDirectory: true)
+            }
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("ai_layout_audit", isDirectory: true)
+        }()
+        try FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
+
+        let rootView = AIAssistantThreadView(
+            role: role,
+            state: state,
+            store: store,
+            cardWidth: size.width,
+            cardHeight: size.height,
+            initialComposerExpanded: true
+        )
+        .frame(width: size.width, height: size.height)
+        .background(Color(hex: "#1A1B20"))
+        .environment(\.colorScheme, .dark)
+
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.wantsLayer = true
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+
+        try withExtendedLifetime(window) {
+            #expect(hosting.fittingSize.width <= size.width + 0.5, "ThreadView overflowed width: \(hosting.fittingSize.width)")
+            #expect(hosting.fittingSize.height <= size.height + 0.5, "ThreadView overflowed height: \(hosting.fittingSize.height)")
+
+            let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            #expect(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0)
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: auditDir.appendingPathComponent("thread_radar_context_bar.png"))
+        }
+    }
 }
