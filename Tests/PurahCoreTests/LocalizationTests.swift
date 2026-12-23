@@ -221,7 +221,8 @@ struct LocalizationTests {
             // +18: Phase 10.4 personal assistant live streaming statuses, zero-config welcome CTA, destructive permission badge, and 3-tier execution policy labels.
             // +22: Phase 10.5 Muse/Dots personal assistant polish, localized Apple Intelligence & perception errors, advanced settings disclosure, live subagent follow-up, and action draft closure.
             // +1: Expanded AI composer collapse button tooltip (ai.composer.collapseHelp).
-            .traditionalChinese: 2018
+            // +1: Session-scoped HTTP AI reachability failure status (ai.status.unreachable).
+            .traditionalChinese: 2019
         ]
 
         for (language, expected) in pinnedCoverage {

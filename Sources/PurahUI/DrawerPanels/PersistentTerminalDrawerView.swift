@@ -146,11 +146,7 @@ public struct PersistentTerminalDrawerView: View {
             }
             .padding(.horizontal, 2)
         }
-        .task {
-            if aiAvailability != nil {
-                try? await Task.sleep(for: .milliseconds(160))
-                guard !Task.isCancelled else { return }
-            }
+        .task(id: AIHTTPReachabilityTracker.shared.revision) {
             aiAvailability = .current()
         }
     }
@@ -211,6 +207,7 @@ public struct PersistentTerminalDrawerView: View {
         switch availability.state {
         case .ready: stateText = "ai.settings.available".localized
         case .configuredUnverified: stateText = "ai.status.configured".localized
+        case .unreachable: stateText = "ai.status.unreachable".localized
         case .unavailable: stateText = "ai.settings.unavailableOnThisMac".localized
         }
         var text = "\(availability.provider.displayName) · \(stateText)"
@@ -223,29 +220,35 @@ public struct PersistentTerminalDrawerView: View {
     private func aiIconColor(_ availability: AIAssistantAvailability) -> Color {
         switch availability.state {
         case .ready:
-            return availability.provider == .appleIntelligence ? palette.secondaryAccent : terminalColor.opacity(0.9)
+            return availability.provider == .appleIntelligence
+                ? palette.secondaryAccent
+                : terminalColor.opacity(0.9)
         case .configuredUnverified:
             return terminalColor.opacity(0.7)
+        case .unreachable:
+            return tokens.dangerAccent.adaptiveInk(for: colorScheme)
         case .unavailable:
-            return tokens.warningAccent
+            return tokens.warningAccent.adaptiveInk(for: colorScheme)
         }
     }
 
-    /// Filled green when verified, hollow when only configured, orange when
-    /// known to be unusable — the same three levels the settings page shows.
+    /// Filled green when verified, hollow when only configured, red when the
+    /// last request failed, orange when known to be unusable.
     @ViewBuilder
     private func aiStateDot(_ state: AIAssistantAvailabilityState) -> some View {
         Group {
             switch state {
             case .ready:
-                Circle().fill(tokens.successAccent)
+                Circle().fill(tokens.successAccent.adaptiveInk(for: colorScheme))
             case .configuredUnverified:
-                Circle().stroke(tokens.hudSecondaryInk.opacity(0.8), lineWidth: 0.8)
+                Circle().stroke(tokens.hudSecondaryInk.opacity(0.8), lineWidth: 0.9)
+            case .unreachable:
+                Circle().fill(tokens.dangerAccent.adaptiveInk(for: colorScheme))
             case .unavailable:
-                Circle().fill(tokens.warningAccent)
+                Circle().fill(tokens.warningAccent.adaptiveInk(for: colorScheme))
             }
         }
-        .frame(width: 4.5, height: 4.5)
+        .frame(width: 5, height: 5)
     }
 }
 

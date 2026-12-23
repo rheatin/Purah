@@ -374,6 +374,7 @@ public struct AIAssistantThreadView: View {
             ("calendar", "ai.thread.prompt2".localized),
             ("chevron.left.forwardslash.chevron.right", "ai.thread.prompt3".localized)
         ]
+        _ = AIHTTPReachabilityTracker.shared.revision
         let availability = state.cachedAvailability ?? AIAssistantAvailability.current(
             storage: state.storage,
             secretStore: state.secretStore
@@ -514,6 +515,9 @@ public struct AIAssistantThreadView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
+        }
+        .onChange(of: AIHTTPReachabilityTracker.shared.revision) { _, _ in
+            state.refreshAvailability()
         }
     }
 

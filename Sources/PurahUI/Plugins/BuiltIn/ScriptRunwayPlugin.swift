@@ -509,10 +509,7 @@ public struct ScriptsPluginSettingsView: View {
                 .padding(.horizontal, 2)
             }
         }
-        .task {
-            // Read once, when the form opens: the question is "can this Mac
-            // draft at all", and the settings page that changes it is one
-            // click away.
+        .task(id: AIHTTPReachabilityTracker.shared.revision) {
             aiAvailability = AIAssistantAvailability.current()
         }
     }

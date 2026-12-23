@@ -231,6 +231,11 @@ public final class AIAssistantPluginState: Sendable {
         )
     }
 
+    private func invalidateAvailability() {
+        cachedAvailability = nil
+        AIHTTPReachabilityTracker.shared.notifySettingsChanged()
+    }
+
     public func removeQueuedPrompt(id: UUID) {
         queuedUserPrompts.removeAll { $0.id == id }
     }
@@ -266,7 +271,7 @@ public final class AIAssistantPluginState: Sendable {
             storage.set(selectedProvider.rawValue, forKey: "selectedProvider")
             if oldValue != selectedProvider {
                 AIPermissionBridge.shared.clearSessionApprovals()
-                cachedAvailability = nil
+                invalidateAvailability()
                 if isStreaming {
                     midStreamSwitchedFromProviderName = oldValue.displayName
                 }
@@ -279,7 +284,7 @@ public final class AIAssistantPluginState: Sendable {
             storage.set(selectedCLI.rawValue, forKey: "selectedCLI")
             if oldValue != selectedCLI {
                 AIPermissionBridge.shared.clearSessionApprovals()
-                cachedAvailability = nil
+                invalidateAvailability()
                 if isStreaming && selectedProvider == .localCLI {
                     midStreamSwitchedFromProviderName = oldValue.displayName
                 }
@@ -308,6 +313,9 @@ public final class AIAssistantPluginState: Sendable {
     public var cliHarnesses: [String: CLIHarnessSettings] {
         didSet {
             CLIHarnessStore.save(cliHarnesses, to: storage)
+            if oldValue != cliHarnesses {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -393,7 +401,6 @@ public final class AIAssistantPluginState: Sendable {
         } else {
             all[cli.rawValue] = current
         }
-        cliHarnesses = all
 
         // Keep the legacy Custom keys in sync for readers and backups written
         // before per-CLI storage existed.
@@ -405,6 +412,7 @@ public final class AIAssistantPluginState: Sendable {
                 forKey: "customCLIArgumentsSource"
             )
         }
+        cliHarnesses = all
     }
 
     public var retentionPeriod: PurahRetentionPeriod {
@@ -419,6 +427,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(openAIBaseURL, forKey: "openAIBaseURL")
             syncLegacyFieldToActiveProfile(protocolKind: .openAICompatible) { $0.baseURL = openAIBaseURL }
+            if !isSyncingProfileFields, oldValue != openAIBaseURL {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -430,6 +441,9 @@ public final class AIAssistantPluginState: Sendable {
             if secretKey == "ai.openAIAPIKey" {
                 secretStore.setSecret(openAIAPIKey, forKey: "ai.openAIAPIKey")
             }
+            if !isSyncingProfileFields {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -437,6 +451,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(openAIModel, forKey: "openAIModel")
             syncLegacyFieldToActiveProfile(protocolKind: .openAICompatible) { $0.model = openAIModel }
+            if !isSyncingProfileFields, oldValue != openAIModel {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -444,6 +461,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(anthropicBaseURL, forKey: "anthropicBaseURL")
             syncLegacyFieldToActiveProfile(protocolKind: .anthropic) { $0.baseURL = anthropicBaseURL }
+            if !isSyncingProfileFields, oldValue != anthropicBaseURL {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -454,6 +474,9 @@ public final class AIAssistantPluginState: Sendable {
             if activeHTTPProfile(for: .anthropic).secretKey == "ai.anthropicAPIKey" {
                 secretStore.setSecret(anthropicAPIKey, forKey: "ai.anthropicAPIKey")
             }
+            if !isSyncingProfileFields {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -461,18 +484,27 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(anthropicModel, forKey: "anthropicModel")
             syncLegacyFieldToActiveProfile(protocolKind: .anthropic) { $0.model = anthropicModel }
+            if !isSyncingProfileFields, oldValue != anthropicModel {
+                invalidateAvailability()
+            }
         }
     }
 
     public var ollamaBaseURL: String {
         didSet {
             storage.set(ollamaBaseURL, forKey: "ollamaBaseURL")
+            if oldValue != ollamaBaseURL {
+                invalidateAvailability()
+            }
         }
     }
 
     public var ollamaModel: String {
         didSet {
             storage.set(ollamaModel, forKey: "ollamaModel")
+            if oldValue != ollamaModel {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -493,6 +525,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             AIHTTPProviderProfileStore.setActiveProfileId(activeOpenAIProfileId, for: .openAICompatible, in: storage)
             mirrorActiveProfileToLegacyFields(for: .openAICompatible)
+            if oldValue != activeOpenAIProfileId {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -500,6 +535,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             AIHTTPProviderProfileStore.setActiveProfileId(activeAnthropicProfileId, for: .anthropic, in: storage)
             mirrorActiveProfileToLegacyFields(for: .anthropic)
+            if oldValue != activeAnthropicProfileId {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -555,12 +593,14 @@ public final class AIAssistantPluginState: Sendable {
         guard let idx = httpProviderProfiles.firstIndex(where: { $0.id == profile.id }) else { return }
         var normalized = profile
         normalized.maxTokens = normalized.maxTokens.map { max(256, $0) }
+        guard httpProviderProfiles[idx] != normalized else { return }
         httpProviderProfiles[idx] = normalized
         if normalized.protocolKind == .openAICompatible, activeOpenAIProfileId == normalized.id {
             mirrorActiveProfileToLegacyFields(for: .openAICompatible)
         } else if normalized.protocolKind == .anthropic, activeAnthropicProfileId == normalized.id {
             mirrorActiveProfileToLegacyFields(for: .anthropic)
         }
+        invalidateAvailability()
     }
 
     public func deleteHTTPProfile(id: String) {
@@ -572,12 +612,18 @@ public final class AIAssistantPluginState: Sendable {
         if removed.secretKey != "ai.openAIAPIKey" && removed.secretKey != "ai.anthropicAPIKey" {
             secretStore.setSecret(nil, forKey: removed.secretKey)
         }
+        var didChangeActiveProfile = false
         if let fallback = profiles(for: removed.protocolKind).first {
             if removed.protocolKind == .openAICompatible && activeOpenAIProfileId == id {
                 activeOpenAIProfileId = fallback.id
+                didChangeActiveProfile = true
             } else if removed.protocolKind == .anthropic && activeAnthropicProfileId == id {
                 activeAnthropicProfileId = fallback.id
+                didChangeActiveProfile = true
             }
+        }
+        if !didChangeActiveProfile {
+            invalidateAvailability()
         }
     }
 
@@ -586,6 +632,7 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func setAPIKey(_ key: String, for profile: AIHTTPProviderProfile) {
+        let previous = secretStore.secret(forKey: profile.secretKey) ?? ""
         secretStore.setSecret(key, forKey: profile.secretKey)
         if profile.protocolKind == .openAICompatible, activeOpenAIProfileId == profile.id {
             isSyncingProfileFields = true
@@ -595,6 +642,9 @@ public final class AIAssistantPluginState: Sendable {
             isSyncingProfileFields = true
             anthropicAPIKey = key
             isSyncingProfileFields = false
+        }
+        if previous != key {
+            invalidateAvailability()
         }
     }
 
@@ -1981,6 +2031,9 @@ public final class AIAssistantPluginState: Sendable {
             effectiveProvider = initialProvider
         }
         self.selectedProvider = effectiveProvider
+        if storedProviderRaw == nil && !PurahPluginFileStorage.isRunningTests {
+            storage.set(effectiveProvider.rawValue, forKey: "selectedProvider")
+        }
 
         let resolvedOpenAIProfile = AIHTTPProviderProfileStore.activeProfile(
             for: .openAICompatible,

@@ -343,6 +343,7 @@ extension LocalizationTables {
         "ai.settings.appleOnDevice": "Apple Intelligence（裝置端）",
         "ai.settings.available": "可用",
         "ai.status.configured": "已配置（未驗證連通）",
+        "ai.status.unreachable": "連線失敗",
         "ai.settings.unavailableOnThisMac": "此 Mac 無法使用",
         "ai.settings.appleBlurb": "原生 Apple Foundation Models，零延遲、離線執行、完整隱私。",
         "ai.settings.openSystemSettings": "開啟系統設定",

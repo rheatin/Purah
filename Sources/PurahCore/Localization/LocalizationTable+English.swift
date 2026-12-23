@@ -708,6 +708,7 @@ extension LocalizationTables {
         "ai.settings.appleOnDevice": "Apple Intelligence (On-Device)",
         "ai.settings.available": "Available",
         "ai.status.configured": "Configured (unverified)",
+        "ai.status.unreachable": "Connection failed",
         "ai.settings.unavailableOnThisMac": "Unavailable on this Mac",
         "ai.settings.appleBlurb": "Native Apple Foundation Models with zero latency, offline execution, and complete privacy.",
         "ai.settings.openSystemSettings": "Open System Settings",
