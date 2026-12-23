@@ -1470,7 +1470,7 @@ struct QuickNotesTests {
         let narrowTable = QuickNotesMarkdownHelper.parseBlocks(in: narrowMd, selectedRange: nil).tables[0]
         let narrowWidths = QuickNotesMarkdownHelper.naturalColumnWidths(for: narrowTable, typography: .system)
         #expect(narrowWidths.count == 2)
-        #expect(narrowWidths.allSatisfy { $0 >= 76 && $0 <= 260 })
+        #expect(narrowWidths.allSatisfy { $0 >= 60 && $0 <= 220 })
 
         let viewport = NSRect(x: 10, y: 20, width: 320, height: 80)
         let narrowGeo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
@@ -1493,7 +1493,7 @@ struct QuickNotesTests {
         let wideTable = QuickNotesMarkdownHelper.parseBlocks(in: wideMd, selectedRange: nil).tables[0]
         let wideWidths = QuickNotesMarkdownHelper.naturalColumnWidths(for: wideTable, typography: .system)
         #expect(wideWidths.count == 8)
-        #expect(wideWidths.allSatisfy { $0 >= 76 && $0 <= 260 })
+        #expect(wideWidths.allSatisfy { $0 >= 60 && $0 <= 220 })
         let expectedTotal = wideWidths.reduce(0, +)
         #expect(expectedTotal > viewport.width)
 
@@ -1729,6 +1729,253 @@ struct QuickNotesTests {
         #expect(textView.activeCellSession?.colIndex == 1)
         if let rep2 = textView.bitmapImageRepForCachingDisplay(in: textView.bounds) {
             textView.cacheDisplay(in: textView.bounds, to: rep2)
+        }
+        textView.commitActiveCellIfNeeded(closeEditor: true, restoreFocus: false)
+        #expect(textView.activeCellSession == nil)
+    }
+
+    @Test("Wrap-first solver fits 3-column long-text table inside 360pt viewport with compact short column and multi-line wrappedRowHeight")
+    @MainActor
+    func testWrapFirstThreeColumnLongTextTable() {
+        let md = """
+        | 类别 | 工具 / 平台 | 代表性功能 |
+        | --- | --- | --- |
+        | 代码编辑 | Cursor / Windsurf / GitHub Copilot | 实时行内补全、多文件上下文重构、自然语言生成单元测试与自动修复诊断 |
+        | 终端工具 | Warp / Claude Code / Codex CLI | 命令行智能建议、自动化脚本执行、跨仓库任务编排与代码库深度检索 |
+        """
+        let table = QuickNotesMarkdownHelper.parseBlocks(in: md, selectedRange: nil).tables[0]
+        let natural = QuickNotesMarkdownHelper.naturalColumnWidths(for: table, typography: .default)
+        #expect(natural.count == 3)
+        #expect(natural.allSatisfy { $0 >= 60 && $0 <= 220 })
+
+        let viewport = NSRect(x: 0, y: 0, width: 360, height: 200)
+        let geo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
+            naturalWidths: natural,
+            viewportRect: viewport,
+            scrollOffset: 0,
+            allowWrapToFit: true
+        )
+
+        #expect(geo.maxScrollOffset == 0)
+        #expect(geo.clampedScrollOffset == 0)
+        #expect(abs(geo.totalContentWidth - 360.0) < 0.01)
+        #expect(abs(geo.colWidths.reduce(0, +) - 360.0) < 0.01)
+
+        // Short first column stays compact while long columns share remaining width
+        #expect(geo.colWidths[0] < geo.colWidths[1])
+        #expect(geo.colWidths[0] < geo.colWidths[2])
+
+        let resolvedWidths = QuickNotesMarkdownHelper.resolvedTableColumnWidths(
+            for: table,
+            tableIndex: 0,
+            viewportWidth: 360,
+            typography: .default
+        )
+        #expect(resolvedWidths.count == 3)
+        for i in 0..<3 {
+            #expect(abs(resolvedWidths[i] - geo.colWidths[i]) < 0.01)
+        }
+
+        let dataRowHeight = QuickNotesMarkdownHelper.wrappedRowHeight(
+            for: table.rowsCells[2],
+            isHeader: false,
+            alignments: table.columnAlignments,
+            colWidths: resolvedWidths,
+            accentColor: .systemTeal,
+            typography: .default,
+            ink: .system
+        )
+        #expect(dataRowHeight > 24.0)
+    }
+
+    @Test("NSLayoutManager reserves dynamic wrappedRowHeight on strictly 1 line fragment per inactive table row")
+    @MainActor
+    func testDynamicWrappedRowHeightLayoutManagerInvariant() {
+        let md = """
+        | 类别 | 工具 / 平台 | 代表性功能 |
+        | --- | --- | --- |
+        | 代码编辑 | Cursor / Windsurf / GitHub Copilot | 实时行内补全、多文件上下文重构、自然语言生成单元测试与自动修复诊断 |
+        | 终端工具 | Warp / Claude Code / Codex CLI | 命令行智能建议、自动化脚本执行、跨仓库任务编排与代码库深度检索 |
+        """
+        let storage = NSTextStorage(string: md)
+        let accent = NSColor.systemTeal
+        let viewportWidth: CGFloat = 360.0
+        QuickNotesMarkdownHelper.styleAttributedString(
+            storage,
+            accentColor: accent,
+            selectedRange: nil,
+            typography: .default,
+            ink: .system,
+            isDark: true,
+            tableViewportWidth: viewportWidth
+        )
+
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(containerSize: NSSize(width: viewportWidth, height: 2000))
+        layoutManager.addTextContainer(textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+
+        let table = QuickNotesMarkdownHelper.parseBlocks(in: md, selectedRange: nil).tables[0]
+        let colWidths = QuickNotesMarkdownHelper.resolvedTableColumnWidths(
+            for: table,
+            tableIndex: 0,
+            viewportWidth: viewportWidth,
+            typography: .default
+        )
+        let firstSep = table.separatorRowIndices.min()
+
+        for (rIdx, rowRange) in table.rowRanges.enumerated() where !table.separatorRowIndices.contains(rIdx) {
+            let isHeader = (firstSep != nil && rIdx < firstSep!) || (firstSep == nil && rIdx == 0 && table.rowRanges.count > 1)
+            let expectedHeight = QuickNotesMarkdownHelper.wrappedRowHeight(
+                for: table.rowsCells[rIdx],
+                isHeader: isHeader,
+                alignments: table.columnAlignments,
+                colWidths: colWidths,
+                accentColor: accent,
+                typography: .default,
+                ink: .system
+            )
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: rowRange, actualCharacterRange: nil)
+            var fragmentCount = 0
+            var totalUsedHeight: CGFloat = 0
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, usedRect, _, _, _ in
+                fragmentCount += 1
+                totalUsedHeight += usedRect.height
+            }
+            #expect(fragmentCount == 1, "Inactive row \(rIdx) must remain on 1 line fragment")
+            #expect(abs(totalUsedHeight - expectedHeight) < 1.5, "Row \(rIdx) usedRect.height \(totalUsedHeight) should match wrappedRowHeight \(expectedHeight)")
+            if !isHeader {
+                #expect(totalUsedHeight > 24.0)
+            }
+        }
+    }
+
+    @Test("Many-column long-cell table activates bounded horizontal scroll (<= 220pt per column) with multi-line wrappedRowHeight")
+    @MainActor
+    func testManyColumnLongCellTableBoundedScrollAndWrap() {
+        let md = """
+        | Service Name | Deployment Architecture | Primary Region | Latency Target | Error Budget Policy | Escalation Runbook |
+        | --- | --- | --- | --- | --- | --- |
+        | edge-api-gateway-production-cluster | Multi-AZ containerized Envoy proxy mesh with automated canary rollouts and circuit breakers | us-west-2 (Oregon) | P99 under 45ms across all edge PoPs | 99.95% monthly availability SLO with automated freeze | Page on-call SRE and trigger traffic drain to secondary region |
+        """
+        let table = QuickNotesMarkdownHelper.parseBlocks(in: md, selectedRange: nil).tables[0]
+        let natural = QuickNotesMarkdownHelper.naturalColumnWidths(for: table, typography: .default)
+        #expect(natural.count == 6)
+        #expect(natural.allSatisfy { $0 >= 60.0 && $0 <= 220.0 })
+
+        let viewport = NSRect(x: 0, y: 0, width: 320, height: 200)
+        let geo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
+            naturalWidths: natural,
+            viewportRect: viewport,
+            scrollOffset: 0,
+            allowWrapToFit: true
+        )
+        #expect(geo.maxScrollOffset > 0)
+        #expect(geo.colWidths.allSatisfy { $0 <= 220.0 })
+
+        let rowHeight = QuickNotesMarkdownHelper.wrappedRowHeight(
+            for: table.rowsCells[2],
+            isHeader: false,
+            alignments: table.columnAlignments,
+            colWidths: geo.colWidths,
+            accentColor: .systemBlue,
+            typography: .default,
+            ink: .system
+        )
+        #expect(rowHeight > 24.0)
+    }
+
+    @Test("Custom dragged column widths preserve exact widths and reflow wrappedRowHeight proportionally when narrowed")
+    @MainActor
+    func testCustomDraggedColumnWidthReflow() {
+        let md = """
+        | Item | Notes |
+        | --- | --- |
+        | Alpha | Detailed architectural specification explaining zero-truncation multi-line table cell wrapping across narrow columns |
+        """
+        let table = QuickNotesMarkdownHelper.parseBlocks(in: md, selectedRange: nil).tables[0]
+
+        let wideCustomWidths: [Int: [CGFloat]] = [0: [80, 260]]
+        let narrowCustomWidths: [Int: [CGFloat]] = [0: [160, 110]]
+
+        // Viewport 260pt: both custom layouts exceed viewportWidth, so !allowWrapToFit preserves exact widths
+        let wideResolved = QuickNotesMarkdownHelper.resolvedTableColumnWidths(
+            for: table,
+            tableIndex: 0,
+            viewportWidth: 260,
+            typography: .default,
+            customTableColumnWidths: wideCustomWidths
+        )
+        let narrowResolved = QuickNotesMarkdownHelper.resolvedTableColumnWidths(
+            for: table,
+            tableIndex: 0,
+            viewportWidth: 260,
+            typography: .default,
+            customTableColumnWidths: narrowCustomWidths
+        )
+        #expect(abs(wideResolved[1] - 260.0) < 0.01)
+        #expect(abs(narrowResolved[1] - 110.0) < 0.01)
+
+        let wideHeight = QuickNotesMarkdownHelper.wrappedRowHeight(
+            for: table.rowsCells[2],
+            isHeader: false,
+            alignments: table.columnAlignments,
+            colWidths: wideResolved,
+            accentColor: .systemBlue,
+            typography: .default,
+            ink: .system
+        )
+        let narrowHeight = QuickNotesMarkdownHelper.wrappedRowHeight(
+            for: table.rowsCells[2],
+            isHeader: false,
+            alignments: table.columnAlignments,
+            colWidths: narrowResolved,
+            accentColor: .systemBlue,
+            typography: .default,
+            ink: .system
+        )
+        #expect(narrowHeight > wideHeight)
+        #expect(narrowHeight > 24.0)
+    }
+
+    @Test("PurahNotesNSTextView renders wrapped multi-line table and opens multi-line inline cell editor cleanly")
+    @MainActor
+    func testPurahNotesNSTextViewWrappedMultiLineTableAndCellEditor() {
+        let md = """
+        | 类别 | 工具 / 平台 | 代表性功能 |
+        | --- | --- | --- |
+        | 代码编辑 | Cursor / Windsurf / GitHub Copilot | 实时行内补全、多文件上下文重构、自然语言生成单元测试与自动修复诊断 |
+        """
+        let textStorage = NSTextStorage(string: md)
+        let layoutManager = NSLayoutManager()
+        textStorage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 360, height: 1000))
+        textContainer.widthTracksTextView = true
+        layoutManager.addTextContainer(textContainer)
+
+        let textView = PurahNotesNSTextView(frame: NSRect(x: 0, y: 0, width: 380, height: 400), textContainer: textContainer)
+        textView.accentColor = .systemTeal
+        textView.restyleMarkdown(selectedRange: nil)
+        layoutManager.ensureLayout(for: textContainer)
+
+        let rep = textView.bitmapImageRepForCachingDisplay(in: textView.bounds)
+        #expect(rep != nil)
+        if let rep {
+            textView.cacheDisplay(in: textView.bounds, to: rep)
+        }
+
+        // Resizing frame triggers viewport-width-aware reflow
+        textView.setFrameSize(NSSize(width: 300, height: 400))
+        layoutManager.ensureLayout(for: textContainer)
+
+        // Opening cell editor on a tall wrapped cell configures multi-line wrapping
+        textView.beginEditingCell(tableIndex: 0, rowIndex: 2, colIndex: 2)
+        #expect(textView.activeCellSession?.colIndex == 2)
+        if let field = textView.subviews.compactMap({ $0 as? NSTextField }).first {
+            #expect(field.frame.height > 26.0)
+            #expect(field.usesSingleLineMode == false)
+            #expect(field.cell?.wraps == true)
         }
         textView.commitActiveCellIfNeeded(closeEditor: true, restoreFocus: false)
         #expect(textView.activeCellSession == nil)

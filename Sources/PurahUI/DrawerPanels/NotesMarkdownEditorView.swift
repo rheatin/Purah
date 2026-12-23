@@ -80,6 +80,8 @@ public final class PurahNotesNSTextView: NSTextView {
     private var dividerTrackingArea: NSTrackingArea?
     private var cellEditorField: NSTextField? = nil
     private var isTransitioningCellEditor = false
+    private var lastStyledTableViewportWidth: CGFloat = 0
+    private var isRestylingForLayout = false
 
     public override init(frame frameRect: NSRect, textContainer: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: textContainer)
@@ -159,6 +161,54 @@ public final class PurahNotesNSTextView: NSTextView {
         if window == nil {
             PurahContextMenuController.shared.dismiss(ifOwnedBy: self)
         }
+    }
+
+    internal var currentTableViewportWidth: CGFloat {
+        max(120, bounds.width - (textContainerOrigin.x * 2) - 4)
+    }
+
+    internal func restyleMarkdown(selectedRange: NSRange?) {
+        guard let textStorage = self.textStorage else { return }
+        let viewportWidth = currentTableViewportWidth
+        lastStyledTableViewportWidth = viewportWidth
+        QuickNotesMarkdownHelper.styleAttributedString(
+            textStorage,
+            accentColor: accentColor,
+            selectedRange: selectedRange,
+            typography: editorTypography,
+            ink: editorInk,
+            isDark: isDarkSurface,
+            tableViewportWidth: viewportWidth,
+            customTableColumnWidths: customTableColumnWidths,
+            customTableColumnRatios: customTableColumnRatios
+        )
+    }
+
+    public override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard !isRestylingForLayout,
+              !hasMarkedText(),
+              bounds.width > 0 else {
+            return
+        }
+        let viewportWidth = currentTableViewportWidth
+        guard abs(viewportWidth - lastStyledTableViewportWidth) > 0.5 else {
+            return
+        }
+        guard string.contains("|"),
+              !QuickNotesMarkdownHelper.parseBlocks(in: string, selectedRange: effectiveMarkdownSelectedRange).tables.isEmpty else {
+            lastStyledTableViewportWidth = viewportWidth
+            return
+        }
+        isRestylingForLayout = true
+        let savedRanges = selectedRanges
+        restyleMarkdown(selectedRange: effectiveMarkdownSelectedRange)
+        if selectedRanges != savedRanges {
+            selectedRanges = savedRanges
+        }
+        isRestylingForLayout = false
+        repositionActiveCellEditorIfNeeded()
+        needsDisplay = true
     }
 
     internal var effectiveMarkdownSelectedRange: NSRange? {
@@ -241,12 +291,17 @@ public final class PurahNotesNSTextView: NSTextView {
             let rowsHeight = max(24, maxY - minY)
             let rowsClipRect = NSRect(x: x, y: minY, width: viewportWidth, height: rowsHeight)
 
+            let colCount = max(1, table.columnCount)
+            let hasCustomWidths = (customTableColumnWidths[tIdx]?.count == colCount)
+            let hasCustomRatios = (customTableColumnRatios[tIdx]?.count == colCount)
+            let allowWrapToFit = !hasCustomWidths && !hasCustomRatios
             let widths = effectiveColumnWidths(for: tIdx, table: table, viewportWidth: viewportWidth)
             let currentOffset = tableScrollOffsets[tIdx] ?? 0
             let geo = QuickNotesMarkdownHelper.resolveScrollableTableGeometry(
                 naturalWidths: widths,
                 viewportRect: rowsClipRect,
-                scrollOffset: currentOffset
+                scrollOffset: currentOffset,
+                allowWrapToFit: allowWrapToFit
             )
             if geo.maxScrollOffset == 0 {
                 tableScrollOffsets.removeValue(forKey: tIdx)
@@ -623,6 +678,11 @@ public final class PurahNotesNSTextView: NSTextView {
             if event.clickCount == 2 {
                 customTableColumnWidths.removeValue(forKey: tIdx)
                 customTableColumnRatios.removeValue(forKey: tIdx)
+                let savedRanges = selectedRanges
+                restyleMarkdown(selectedRange: effectiveMarkdownSelectedRange)
+                if selectedRanges != savedRanges {
+                    selectedRanges = savedRanges
+                }
                 repositionActiveCellEditorIfNeeded()
                 SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                 needsDisplay = true
@@ -684,9 +744,7 @@ public final class PurahNotesNSTextView: NSTextView {
                     let newTotal = (string as NSString).length
                     setSelectedRange(NSRange(location: newTotal, length: 0))
                     self.window?.makeFirstResponder(self)
-                    if let textStorage = self.textStorage {
-                        QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange(), typography: editorTypography, ink: editorInk, isDark: isDarkSurface)
-                    }
+                    restyleMarkdown(selectedRange: selectedRange())
                     needsDisplay = true
                     return
                 }
@@ -726,6 +784,11 @@ public final class PurahNotesNSTextView: NSTextView {
                 updated[leftIdx] = max(52.0, drag.initialWidths[leftIdx] + deltaX)
                 customTableColumnWidths[drag.tableIndex] = updated
                 customTableColumnRatios.removeValue(forKey: drag.tableIndex)
+                let savedRanges = selectedRanges
+                restyleMarkdown(selectedRange: effectiveMarkdownSelectedRange)
+                if selectedRanges != savedRanges {
+                    selectedRanges = savedRanges
+                }
                 repositionActiveCellEditorIfNeeded()
             }
             NSCursor.resizeLeftRight.set()
@@ -864,16 +927,7 @@ public final class PurahNotesNSTextView: NSTextView {
             replaceCharacters(in: range, with: replacement)
             didChangeText()
         }
-        if let textStorage = self.textStorage {
-            QuickNotesMarkdownHelper.styleAttributedString(
-                textStorage,
-                accentColor: accentColor,
-                selectedRange: effectiveMarkdownSelectedRange,
-                typography: editorTypography,
-                ink: editorInk,
-                isDark: isDarkSurface
-            )
-        }
+        restyleMarkdown(selectedRange: effectiveMarkdownSelectedRange)
         needsDisplay = true
     }
 
@@ -932,16 +986,7 @@ public final class PurahNotesNSTextView: NSTextView {
             initialValue: cellValue
         )
 
-        if let textStorage = self.textStorage {
-            QuickNotesMarkdownHelper.styleAttributedString(
-                textStorage,
-                accentColor: accentColor,
-                selectedRange: nil,
-                typography: editorTypography,
-                ink: editorInk,
-                isDark: isDarkSurface
-            )
-        }
+        restyleMarkdown(selectedRange: nil)
         if let layoutManager = self.layoutManager, let textContainer = self.textContainer {
             layoutManager.ensureLayout(for: textContainer)
         }
@@ -963,9 +1008,10 @@ public final class PurahNotesNSTextView: NSTextView {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.cell?.wraps = false
+        let isMultiLine = fieldRect.height > 26.0
+        field.usesSingleLineMode = !isMultiLine
+        field.cell?.wraps = isMultiLine
+        field.cell?.isScrollable = !isMultiLine
         field.font = editorTypography.tableCellFont(isHeader: isHeader)
         field.textColor = isHeader ? accentColor : editorInk.primary
         switch alignment {
@@ -1030,10 +1076,10 @@ public final class PurahNotesNSTextView: NSTextView {
         )
         let clipped = rawCellRect.intersection(snap.rowsClipRect)
         guard !clipped.isNull, clipped.width > 8, clipped.height > 8 else { return nil }
-        let fieldH = min(max(15.0, clipped.height - 4.0), 18.0)
+        let fieldH = max(16.0, clipped.height - 6.0)
         return NSRect(
             x: clipped.minX + 5.0,
-            y: clipped.minY + max(1.0, (clipped.height - fieldH) / 2.0),
+            y: clipped.minY + max(2.0, (clipped.height - fieldH) / 2.0),
             width: max(12.0, clipped.width - 10.0),
             height: fieldH
         )
@@ -1043,6 +1089,10 @@ public final class PurahNotesNSTextView: NSTextView {
         guard let session = activeCellSession, let field = cellEditorField else { return }
         if let frame = cellEditorFrame(tableIndex: session.tableIndex, rowIndex: session.rowIndex, colIndex: session.colIndex) {
             field.frame = frame
+            let isMultiLine = frame.height > 26.0
+            field.usesSingleLineMode = !isMultiLine
+            field.cell?.wraps = isMultiLine
+            field.cell?.isScrollable = !isMultiLine
             field.isHidden = false
         } else {
             field.isHidden = true
@@ -1080,16 +1130,7 @@ public final class PurahNotesNSTextView: NSTextView {
                     moveSelectionOutsideTable(parsed.tables[session.tableIndex])
                 }
                 window?.makeFirstResponder(self)
-                if let textStorage = self.textStorage {
-                    QuickNotesMarkdownHelper.styleAttributedString(
-                        textStorage,
-                        accentColor: accentColor,
-                        selectedRange: effectiveMarkdownSelectedRange,
-                        typography: editorTypography,
-                        ink: editorInk,
-                        isDark: isDarkSurface
-                    )
-                }
+                restyleMarkdown(selectedRange: effectiveMarkdownSelectedRange)
             }
             isTransitioningCellEditor = false
             needsDisplay = true
@@ -1394,9 +1435,7 @@ public final class PurahNotesNSTextView: NSTextView {
             if let lastRowRange = table.rowRanges.last, NSIntersectionRange(lastRowRange, lineRange).length > 0 {
                 if newlineLen > 0 {
                     setSelectedRange(NSRange(location: lineRange.location + lineRange.length, length: 0))
-                    if let textStorage = self.textStorage {
-                        QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: selectedRange(), typography: editorTypography, ink: editorInk, isDark: isDarkSurface)
-                    }
+                    restyleMarkdown(selectedRange: selectedRange())
                     needsDisplay = true
                     return
                 } else {
@@ -1907,15 +1946,20 @@ public final class PurahNotesNSTextView: NSTextView {
                                 ink: editorInk
                             )
 
-                            let textSize = attrCell.size()
-                            let textY = rowY + max(0, (rowH - textSize.height) / 2.0)
+                            let availableW = max(1, colW - 12)
+                            let measured = attrCell.boundingRect(
+                                with: NSSize(width: availableW, height: .greatestFiniteMagnitude),
+                                options: [.usesLineFragmentOrigin, .usesFontLeading]
+                            )
+                            let textHeight = min(max(0, rowH - 4), ceil(measured.height))
+                            let textY = rowY + max(2.0, (rowH - textHeight) / 2.0)
                             let cellRect = NSRect(
                                 x: colX + 6,
                                 y: textY,
-                                width: max(0, colW - 12),
-                                height: textSize.height
+                                width: availableW,
+                                height: max(textHeight, rowH - (textY - rowY) - 2.0)
                             )
-                            attrCell.draw(with: cellRect, options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin])
+                            attrCell.draw(with: cellRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
                         }
                     }
                 }
@@ -2359,8 +2403,8 @@ public final class PurahNotesNSTextView: NSTextView {
 
     public override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
-        if result, let textStorage = self.textStorage {
-            QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: nil, typography: editorTypography, ink: editorInk, isDark: isDarkSurface)
+        if result {
+            restyleMarkdown(selectedRange: nil)
             needsDisplay = true
         }
         return result
@@ -2368,8 +2412,8 @@ public final class PurahNotesNSTextView: NSTextView {
 
     public override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
-        if result, let textStorage = self.textStorage {
-            QuickNotesMarkdownHelper.styleAttributedString(textStorage, accentColor: accentColor, selectedRange: effectiveMarkdownSelectedRange, typography: editorTypography, ink: editorInk, isDark: isDarkSurface)
+        if result {
+            restyleMarkdown(selectedRange: effectiveMarkdownSelectedRange)
             needsDisplay = true
         }
         return result
@@ -2517,16 +2561,7 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                 textView.accentColor = nsAccentColor
                 textView.editorTypography = editorTypography
                 textView.insertionPointColor = nsAccentColor
-                if let ts = textView.textStorage {
-                    QuickNotesMarkdownHelper.styleAttributedString(
-                        ts,
-                        accentColor: nsAccentColor,
-                        selectedRange: nil,
-                        typography: editorTypography,
-                        ink: textView.editorInk,
-                        isDark: textView.isDarkSurface
-                    )
-                }
+                textView.restyleMarkdown(selectedRange: nil)
                 textView.typingAttributes = [
                     .font: editorTypography.bodyFont(),
                     .foregroundColor: textView.resolvedPrimaryTextColor
@@ -2567,14 +2602,7 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
         textView.accentColor = nsAccentColor
         textView.editorTypography = editorTypography
         textView.insertionPointColor = nsAccentColor
-        QuickNotesMarkdownHelper.styleAttributedString(
-            textView.textStorage ?? textStorage,
-            accentColor: nsAccentColor,
-            selectedRange: nil,
-            typography: editorTypography,
-            ink: textView.editorInk,
-            isDark: textView.isDarkSurface
-        )
+        textView.restyleMarkdown(selectedRange: nil)
         textView.typingAttributes = [
             .font: editorTypography.bodyFont(),
             .foregroundColor: textView.resolvedPrimaryTextColor
@@ -2625,17 +2653,10 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
                 .foregroundColor: textView.resolvedPrimaryTextColor
             ]
 
-            if !textView.hasMarkedText(), let textStorage = textView.textStorage {
+            if !textView.hasMarkedText() {
                 let savedRanges = textView.selectedRanges
                 context.coordinator.setIsStyling(true)
-                QuickNotesMarkdownHelper.styleAttributedString(
-                    textStorage,
-                    accentColor: nsAccentColor,
-                    selectedRange: textView.effectiveMarkdownSelectedRange,
-                    typography: editorTypography,
-                    ink: textView.editorInk,
-                    isDark: textView.isDarkSurface
-                )
+                textView.restyleMarkdown(selectedRange: textView.effectiveMarkdownSelectedRange)
                 textView.selectedRanges = savedRanges
                 context.coordinator.setIsStyling(false)
             }
@@ -2646,16 +2667,7 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             textView.cancelAndCloseCellEditorIfExternalChange()
             let savedRanges = textView.selectedRanges
             textView.string = text
-            if let textStorage = textView.textStorage {
-                QuickNotesMarkdownHelper.styleAttributedString(
-                    textStorage,
-                    accentColor: nsAccentColor,
-                    selectedRange: textView.effectiveMarkdownSelectedRange,
-                    typography: editorTypography,
-                    ink: textView.editorInk,
-                    isDark: textView.isDarkSurface
-                )
-            }
+            textView.restyleMarkdown(selectedRange: textView.effectiveMarkdownSelectedRange)
             let maxLen = (text as NSString).length
             let clampedRanges = savedRanges.compactMap { val -> NSValue? in
                 let r = val.rangeValue
@@ -2698,22 +2710,21 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             defer { isStyling = false }
 
             let savedRanges = textView.selectedRanges
-            let activeRange: NSRange?
+            let nsAccentColor = NSColor(parent.accentColor)
             if let purahTV = textView as? PurahNotesNSTextView {
-                activeRange = purahTV.effectiveMarkdownSelectedRange
+                purahTV.restyleMarkdown(selectedRange: purahTV.effectiveMarkdownSelectedRange)
             } else {
                 let isFocused = (textView.window != nil) ? (textView.window?.firstResponder === textView) : true
-                activeRange = isFocused ? textView.selectedRange() : nil
+                let activeRange = isFocused ? textView.selectedRange() : nil
+                QuickNotesMarkdownHelper.styleAttributedString(
+                    textStorage,
+                    accentColor: nsAccentColor,
+                    selectedRange: activeRange,
+                    typography: parent.editorTypography,
+                    ink: .system,
+                    isDark: true
+                )
             }
-            let nsAccentColor = NSColor(parent.accentColor)
-            QuickNotesMarkdownHelper.styleAttributedString(
-                textStorage,
-                accentColor: nsAccentColor,
-                selectedRange: activeRange,
-                typography: parent.editorTypography,
-                ink: (textView as? PurahNotesNSTextView)?.editorInk ?? .system,
-                isDark: (textView as? PurahNotesNSTextView)?.isDarkSurface ?? true
-            )
             let primaryInk = (textView as? PurahNotesNSTextView)?.resolvedPrimaryTextColor ?? NSColor.labelColor
             textView.selectedRanges = savedRanges
             textView.typingAttributes = [
@@ -2737,21 +2748,20 @@ public struct NotesMarkdownEditorView: NSViewRepresentable {
             if let textStorage = textView.textStorage {
                 let savedRanges = textView.selectedRanges
                 let nsAccentColor = NSColor(parent.accentColor)
-                let activeRange: NSRange?
                 if let purahTV = textView as? PurahNotesNSTextView {
-                    activeRange = purahTV.effectiveMarkdownSelectedRange
+                    purahTV.restyleMarkdown(selectedRange: purahTV.effectiveMarkdownSelectedRange)
                 } else {
                     let isFocused = (textView.window != nil) ? (textView.window?.firstResponder === textView) : true
-                    activeRange = isFocused ? textView.selectedRange() : nil
+                    let activeRange = isFocused ? textView.selectedRange() : nil
+                    QuickNotesMarkdownHelper.styleAttributedString(
+                        textStorage,
+                        accentColor: nsAccentColor,
+                        selectedRange: activeRange,
+                        typography: parent.editorTypography,
+                        ink: .system,
+                        isDark: true
+                    )
                 }
-                QuickNotesMarkdownHelper.styleAttributedString(
-                    textStorage,
-                    accentColor: nsAccentColor,
-                    selectedRange: activeRange,
-                    typography: parent.editorTypography,
-                    ink: (textView as? PurahNotesNSTextView)?.editorInk ?? .system,
-                    isDark: (textView as? PurahNotesNSTextView)?.isDarkSurface ?? true
-                )
                 let primaryInk = (textView as? PurahNotesNSTextView)?.resolvedPrimaryTextColor ?? NSColor.labelColor
                 textView.selectedRanges = savedRanges
                 textView.typingAttributes = [

@@ -455,6 +455,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
         case .right:
             pStyle.alignment = .right
         }
+        pStyle.lineBreakMode = .byWordWrapping
+        pStyle.lineSpacing = 2.0
 
         let baseFont = typography.tableCellFont(isHeader: isHeader)
         let baseColor = isHeader ? accentColor : ink.primary
@@ -1195,8 +1197,8 @@ public struct QuickNotesMarkdownHelper: Sendable {
     public static func naturalColumnWidths(
         for table: TableBlock,
         typography: NotesEditorTypography = .system,
-        minColumnWidth: CGFloat = 76,
-        maxColumnWidth: CGFloat = 260
+        minColumnWidth: CGFloat = 60,
+        maxColumnWidth: CGFloat = 220
     ) -> [CGFloat] {
         let colCount = max(1, table.columnCount)
         let floorWidth = max(24, minColumnWidth)
@@ -1229,13 +1231,20 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
     /// Resolves column origins, widths, and clamped horizontal scroll metrics for a Markdown table.
     ///
-    /// Narrow tables (`sum(naturalWidths) <= viewportRect.width`) stretch proportionally to fill
-    /// `viewportRect.width` with zero horizontal scroll; wide tables preserve `naturalWidths` and
-    /// translate column origins by `-clampedScrollOffset`.
+    /// - Case 1 (`rawTotal <= viewportWidth`): Stretches columns proportionally to fill `viewportWidth`
+    ///   with zero horizontal scroll.
+    /// - Case 2 (`rawTotal > viewportWidth && allowWrapToFit`): Wrap-first solver. Uses per-column
+    ///   comfortable floors `min(natural[i], comfortableMinColumnWidth)`. When `sum(floors) <= viewportWidth`,
+    ///   fits inside `viewportWidth` with zero horizontal scroll by distributing extra space proportionally
+    ///   to each column's excess demand. Otherwise activates bounded horizontal scroll.
+    /// - Case 3 (`rawTotal > viewportWidth && !allowWrapToFit`): Preserves exact `naturalWidths` and
+    ///   scrolls horizontally.
     public static func resolveScrollableTableGeometry(
         naturalWidths: [CGFloat],
         viewportRect: NSRect,
-        scrollOffset: CGFloat
+        scrollOffset: CGFloat,
+        allowWrapToFit: Bool = true,
+        comfortableMinColumnWidth: CGFloat = 96
     ) -> (colXOrigins: [CGFloat], colWidths: [CGFloat], totalContentWidth: CGFloat, maxScrollOffset: CGFloat, clampedScrollOffset: CGFloat) {
         let viewportWidth = max(0, viewportRect.width)
         guard !naturalWidths.isEmpty else {
@@ -1261,17 +1270,128 @@ public struct QuickNotesMarkdownHelper: Sendable {
                 currentX += w
             }
             return (colXOrigins, colWidths, viewportWidth, 0, 0)
-        } else {
-            let maxScrollOffset = max(0, rawTotal - viewportWidth)
-            let clampedScrollOffset = min(max(scrollOffset, 0), maxScrollOffset)
-            var colXOrigins: [CGFloat] = []
-            var currentX = viewportRect.minX - clampedScrollOffset
-            for w in sanitized {
-                colXOrigins.append(currentX)
-                currentX += w
-            }
-            return (colXOrigins, sanitized, rawTotal, maxScrollOffset, clampedScrollOffset)
         }
+
+        if allowWrapToFit {
+            let minColFloor = max(1, comfortableMinColumnWidth)
+            let floors = sanitized.map { min($0, minColFloor) }
+            let floorSum = floors.reduce(0, +)
+
+            if floorSum <= viewportWidth {
+                let extra = max(0, viewportWidth - floorSum)
+                let excesses = zip(sanitized, floors).map { max(0, $0 - $1) }
+                let totalExcess = excesses.reduce(0, +)
+
+                var colXOrigins: [CGFloat] = []
+                var colWidths: [CGFloat] = []
+                var currentX = viewportRect.minX
+                for i in 0..<sanitized.count {
+                    colXOrigins.append(currentX)
+                    let w: CGFloat
+                    if i == sanitized.count - 1 {
+                        w = max(0, viewportRect.maxX - currentX)
+                    } else if totalExcess > 0 {
+                        w = floors[i] + extra * (excesses[i] / totalExcess)
+                    } else {
+                        w = floors[i] + extra / CGFloat(sanitized.count)
+                    }
+                    colWidths.append(w)
+                    currentX += w
+                }
+                return (colXOrigins, colWidths, viewportWidth, 0, 0)
+            }
+        }
+
+        let maxScrollOffset = max(0, rawTotal - viewportWidth)
+        let clampedScrollOffset = min(max(scrollOffset, 0), maxScrollOffset)
+        var colXOrigins: [CGFloat] = []
+        var currentX = viewportRect.minX - clampedScrollOffset
+        for w in sanitized {
+            colXOrigins.append(currentX)
+            currentX += w
+        }
+        return (colXOrigins, sanitized, rawTotal, maxScrollOffset, clampedScrollOffset)
+    }
+
+    /// Measures the dynamic wrapped row height across all non-empty cells in a table row given `colWidths`.
+    @MainActor
+    public static func wrappedRowHeight(
+        for cells: [String],
+        isHeader: Bool,
+        alignments: [TableColumnAlignment],
+        colWidths: [CGFloat],
+        accentColor: NSColor,
+        typography: NotesEditorTypography = .default,
+        ink: NotesEditorInk = .system,
+        minimumRowHeight: CGFloat = 24.0,
+        horizontalCellPadding: CGFloat = 6.0,
+        verticalCellPadding: CGFloat = 5.0
+    ) -> CGFloat {
+        var maxTextHeight: CGFloat = 0
+        let count = min(cells.count, colWidths.count)
+        for cIdx in 0..<count {
+            let cellText = cells[cIdx]
+            guard !cellText.isEmpty else { continue }
+            let alignment = cIdx < alignments.count ? alignments[cIdx] : .left
+            let attr = attributedTableCell(
+                cellText,
+                isHeader: isHeader,
+                alignment: alignment,
+                accentColor: accentColor,
+                typography: typography,
+                ink: ink
+            )
+            let colW = colWidths[cIdx]
+            let availableWidth = max(16.0, colW - horizontalCellPadding * 2)
+            let measured = attr.boundingRect(
+                with: NSSize(width: availableWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading]
+            )
+            if measured.height > maxTextHeight {
+                maxTextHeight = measured.height
+            }
+        }
+        return max(minimumRowHeight, ceil(maxTextHeight) + verticalCellPadding * 2)
+    }
+
+    /// Shared column-width resolver used by both `styleAttributedString` and `PurahNotesNSTextView`
+    /// so row-height layout calculation and grid drawing never drift.
+    @MainActor
+    public static func resolvedTableColumnWidths(
+        for table: TableBlock,
+        tableIndex: Int,
+        viewportWidth: CGFloat?,
+        typography: NotesEditorTypography = .default,
+        customTableColumnWidths: [Int: [CGFloat]] = [:],
+        customTableColumnRatios: [Int: [CGFloat]] = [:]
+    ) -> [CGFloat] {
+        let colCount = max(1, table.columnCount)
+        let baseWidths: [CGFloat]
+        let allowWrapToFit: Bool
+
+        if let customWidths = customTableColumnWidths[tableIndex], customWidths.count == colCount {
+            baseWidths = customWidths
+            allowWrapToFit = false
+        } else if let customRatios = customTableColumnRatios[tableIndex],
+                  customRatios.count == colCount,
+                  let viewportWidth, viewportWidth > 0 {
+            let sum = max(customRatios.reduce(0, +), 0.001)
+            baseWidths = customRatios.map { max(52.0, (viewportWidth * $0) / sum) }
+            allowWrapToFit = false
+        } else {
+            baseWidths = naturalColumnWidths(for: table, typography: typography)
+            allowWrapToFit = true
+        }
+
+        if let viewportWidth, viewportWidth > 0 {
+            return resolveScrollableTableGeometry(
+                naturalWidths: baseWidths,
+                viewportRect: NSRect(x: 0, y: 0, width: viewportWidth, height: 100),
+                scrollOffset: 0,
+                allowWrapToFit: allowWrapToFit
+            ).colWidths
+        }
+        return baseWidths
     }
 
     private enum NormalizedTableRowRef {
@@ -2049,7 +2169,10 @@ public struct QuickNotesMarkdownHelper: Sendable {
         selectedRange: NSRange? = nil,
         typography: NotesEditorTypography = .default,
         ink: NotesEditorInk = .system,
-        isDark: Bool = true
+        isDark: Bool = true,
+        tableViewportWidth: CGFloat? = nil,
+        customTableColumnWidths: [Int: [CGFloat]] = [:],
+        customTableColumnRatios: [Int: [CGFloat]] = [:]
     ) {
         let string = textStorage.string
         let fullRange = NSRange(location: 0, length: (string as NSString).length)
@@ -2187,14 +2310,22 @@ public struct QuickNotesMarkdownHelper: Sendable {
 
         // 3. Style Table Blocks (Issue 2)
         var tableBlockRanges: [NSRange] = []
-        for table in parsedBlocks.tables {
+        for (tIdx, table) in parsedBlocks.tables.enumerated() {
             tableBlockRanges.append(table.fullRange)
+            let firstSep = table.separatorRowIndices.min()
+            let colWidths = resolvedTableColumnWidths(
+                for: table,
+                tableIndex: tIdx,
+                viewportWidth: tableViewportWidth,
+                typography: typography,
+                customTableColumnWidths: customTableColumnWidths,
+                customTableColumnRatios: customTableColumnRatios
+            )
             for (rIdx, rowRange) in table.rowRanges.enumerated() {
                 if table.activeRowIndices.contains(rIdx) {
                     // Active row: reveal raw Markdown in monospaced font
                     let rowString = nsString.substring(with: rowRange)
                     let isSep = table.separatorRowIndices.contains(rIdx)
-                    let firstSep = table.separatorRowIndices.min()
                     let isHeader = (firstSep != nil && rIdx < firstSep!) || (firstSep == nil && rIdx == 0 && table.rowRanges.count > 1)
 
                     if isSep {
@@ -2325,11 +2456,23 @@ public struct QuickNotesMarkdownHelper: Sendable {
                         ], range: fullRowLineRange)
                     } else {
                         // Inactive data or header row: keep 11.5pt .clear font while forcing single-line
-                        // truncation so wide Markdown rows never wrap invisible pipe syntax across lines.
+                        // truncation so wide Markdown rows never wrap invisible pipe syntax across lines,
+                        // and size line height dynamically to accommodate wrapped cell content.
+                        let isHeader = (firstSep != nil && rIdx < firstSep!) || (firstSep == nil && rIdx == 0 && table.rowRanges.count > 1)
+                        let cells = rIdx < table.rowsCells.count ? table.rowsCells[rIdx] : []
+                        let rowH = wrappedRowHeight(
+                            for: cells,
+                            isHeader: isHeader,
+                            alignments: table.columnAlignments,
+                            colWidths: colWidths,
+                            accentColor: accentColor,
+                            typography: typography,
+                            ink: ink
+                        )
                         let inactiveRowStyle = NSMutableParagraphStyle()
                         inactiveRowStyle.lineBreakMode = .byTruncatingTail
-                        inactiveRowStyle.minimumLineHeight = 24.0
-                        inactiveRowStyle.maximumLineHeight = 24.0
+                        inactiveRowStyle.minimumLineHeight = rowH
+                        inactiveRowStyle.maximumLineHeight = rowH
                         inactiveRowStyle.lineSpacing = 0.0
                         if rIdx == table.rowRanges.count - 1 {
                             inactiveRowStyle.paragraphSpacing = 12.0
