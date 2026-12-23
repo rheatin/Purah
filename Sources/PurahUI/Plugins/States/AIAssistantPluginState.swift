@@ -1019,7 +1019,28 @@ public final class AIAssistantPluginState: Sendable {
     public var isEditingSource: Bool = false
     public var refineInputText: String = ""
     public var focusRequestCounter: Int = 0
-    public var isShowingHistoryPanel: Bool = false
+    public var isShowingHistoryPanel: Bool = false {
+        didSet {
+            if isShowingHistoryPanel && isShowingMemoryBook {
+                isShowingMemoryBook = false
+            }
+        }
+    }
+    public var isShowingMemoryBook: Bool = false {
+        didSet {
+            if isShowingMemoryBook && isShowingHistoryPanel {
+                isShowingHistoryPanel = false
+                historySearchFocusNonce = 0
+            }
+        }
+    }
+    public private(set) var activeResonanceMatches: [PersonalResonanceMatch] = []
+    public var attachedResonanceMatches: [PersonalResonanceMatch] = []
+    public var isResonancePreviewExpanded: Bool = false
+    @ObservationIgnored private var dismissedResonanceQuery: String?
+    @ObservationIgnored private var resonanceProbeTask: Task<Void, Never>?
+    @ObservationIgnored private var lastEpisodicDistillationTask: Task<Void, Never>?
+    @ObservationIgnored public var resonanceExternalCandidateProvider: (@MainActor () -> [PersonalResonanceCandidate])? = nil
     public var historySearchFocusNonce: Int = 0
     public var viewingStepIndex: Int? = nil
     public var scrollToMessageId: UUID? = nil
@@ -1232,6 +1253,11 @@ public final class AIAssistantPluginState: Sendable {
             ) {
                 memoryStore.saveEpisodicDigest(digest)
                 refreshMemorySnapshot()
+                scheduleAsyncEpisodicDigestDistillation(
+                    session: sessionSnapshot,
+                    messages: finishedChapter,
+                    digestId: digestId
+                )
             }
 
             if shouldUseCLIBatchMemoryConsolidation {
@@ -2139,8 +2165,11 @@ public final class AIAssistantPluginState: Sendable {
         self.isAutoScreenPerceptionEnabled = autoPerceptionEnabled
         self.isScreenContextAttached = autoPerceptionEnabled
 
-        // Personal memory runs autonomously in the background without user-facing toggle controls.
-        self.isLongTermMemoryEnabled = true
+        if storage.string(forKey: "isLongTermMemoryEnabled") != nil {
+            self.isLongTermMemoryEnabled = storage.bool(forKey: "isLongTermMemoryEnabled")
+        } else {
+            self.isLongTermMemoryEnabled = true
+        }
         self.personalMemories = resolvedMemoryStore.activeItems()
         self.episodicDigests = resolvedMemoryStore.episodicDigests()
 
@@ -2860,6 +2889,39 @@ public final class AIAssistantPluginState: Sendable {
             return
         }
         memoryStore.saveEpisodicDigest(digest)
+        scheduleAsyncEpisodicDigestDistillation(
+            session: session,
+            messages: resolvedMessages,
+            digestId: digest.id
+        )
+    }
+
+    private func scheduleAsyncEpisodicDigestDistillation(
+        session: AIChatSession,
+        messages: [AIChatMessage],
+        digestId: String
+    ) {
+        guard isLongTermMemoryEnabled else { return }
+        guard !PurahPluginFileStorage.isRunningTests || aiService.hasHTTPDataTransport else { return }
+        guard let routed = resolvedSettingsSnapshot(for: .backgroundMemory),
+              routed.provider != .localCLI else {
+            return
+        }
+        let service = aiService
+        let storeRef = memoryStore
+        lastEpisodicDistillationTask = Task { @MainActor [weak self] in
+            guard let distilled = await MemoryConsolidator.distillEpisodicDigest(
+                session: session,
+                messages: messages,
+                digestId: digestId,
+                settings: routed,
+                assistant: service
+            ) else {
+                return
+            }
+            storeRef.saveEpisodicDigest(distilled)
+            self?.refreshMemorySnapshot()
+        }
     }
 
     /// A session nobody has written to yet. It is a placeholder for "the next
@@ -3264,6 +3326,7 @@ public final class AIAssistantPluginState: Sendable {
     public func waitForPendingMemoryConsolidation() async {
         await lastMemoryConsolidationTask?.value
         await activeCLIBatchConsolidationTask?.value
+        await lastEpisodicDistillationTask?.value
     }
 
     public func undoMemoryReceipt(for messageId: UUID) {
@@ -3347,6 +3410,216 @@ public final class AIAssistantPluginState: Sendable {
 
     public func exportMemoriesMarkdown() -> String {
         memoryStore.exportMarkdown()
+    }
+
+    // MARK: - Personal Resonance ("Connecting the Dots")
+    public func scheduleResonanceProbe(for query: String) {
+        resonanceProbeTask?.cancel()
+        resonanceProbeTask = nil
+
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else {
+            activeResonanceMatches = []
+            if attachedResonanceMatches.isEmpty {
+                isResonancePreviewExpanded = false
+            }
+            return
+        }
+        if let dismissed = dismissedResonanceQuery, trimmed == dismissed {
+            activeResonanceMatches = []
+            return
+        }
+
+        resonanceProbeTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.refreshResonanceMatches(for: trimmed)
+        }
+    }
+
+    public func refreshResonanceMatches(
+        for query: String,
+        extraCandidates: [PersonalResonanceCandidate] = [],
+        now: Date = Date()
+    ) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else {
+            activeResonanceMatches = []
+            if attachedResonanceMatches.isEmpty {
+                isResonancePreviewExpanded = false
+            }
+            return
+        }
+        if let dismissed = dismissedResonanceQuery, trimmed == dismissed {
+            activeResonanceMatches = []
+            return
+        }
+
+        var candidates = gatherResonanceCandidates()
+        if !extraCandidates.isEmpty {
+            candidates.append(contentsOf: extraCandidates)
+        }
+        activeResonanceMatches = PersonalResonanceEngine.findMatches(
+            query: trimmed,
+            candidates: candidates,
+            limit: 3,
+            minimumScore: 0.34,
+            now: now
+        )
+    }
+
+    public func toggleAttachResonance(_ match: PersonalResonanceMatch) {
+        if attachedResonanceMatches.contains(where: { $0.id == match.id }) {
+            attachedResonanceMatches.removeAll { $0.id == match.id }
+        } else {
+            attachedResonanceMatches.append(match)
+        }
+    }
+
+    public func attachAllActiveResonance() {
+        for match in activeResonanceMatches {
+            if !attachedResonanceMatches.contains(where: { $0.id == match.id }) {
+                attachedResonanceMatches.append(match)
+            }
+        }
+    }
+
+    public func detachAllResonance() {
+        attachedResonanceMatches.removeAll()
+    }
+
+    public func dismissActiveResonance() {
+        dismissedResonanceQuery = currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        resonanceProbeTask?.cancel()
+        resonanceProbeTask = nil
+        activeResonanceMatches = []
+        attachedResonanceMatches = []
+        isResonancePreviewExpanded = false
+    }
+
+    private func gatherResonanceCandidates() -> [PersonalResonanceCandidate] {
+        var candidates: [PersonalResonanceCandidate] = []
+
+        if isLongTermMemoryEnabled {
+            for item in personalMemories where item.status == .active {
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "mem:\(item.id)",
+                        source: .memory,
+                        title: item.category.displayName,
+                        snippet: item.content,
+                        timestamp: item.updatedAt,
+                        isPinned: item.isPinned,
+                        subtitle: item.namespace == PersonalMemoryNamespace.global ? nil : item.namespace
+                    )
+                )
+            }
+
+            for digest in episodicDigests {
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "ep:\(digest.id)",
+                        source: .episodicDigest,
+                        title: digest.title,
+                        snippet: digest.summary,
+                        timestamp: digest.updatedAt,
+                        isPinned: false,
+                        subtitle: "\(digest.turnCount)"
+                    )
+                )
+            }
+        }
+
+        if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+            for doc in notesPlugin.state.documents {
+                let trimmedContent = doc.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedContent.isEmpty || !trimmedTitle.isEmpty else { continue }
+                let snippet = trimmedContent.isEmpty
+                    ? trimmedTitle
+                    : String(trimmedContent.prefix(320))
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "note:\(doc.id)",
+                        source: .note,
+                        title: trimmedTitle.isEmpty ? "Untitled Note" : trimmedTitle,
+                        snippet: snippet,
+                        timestamp: doc.timestamp,
+                        isPinned: doc.isFavorite,
+                        subtitle: doc.tag.isEmpty ? nil : doc.tag
+                    )
+                )
+            }
+        }
+
+        if let clipboardPlugin = PluginRegistry.shared.plugin(for: "clipboard") as? ClipboardPlugin {
+            let textItems = clipboardPlugin.state.items.filter { item in
+                if case .text(let s) = item.type {
+                    return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+                return false
+            }
+            let favorites = textItems.filter(\.isFavorite)
+            let recentNonFav = textItems.filter { !$0.isFavorite }.prefix(25)
+            var seenClipIds = Set<String>()
+            for item in favorites + Array(recentNonFav) where seenClipIds.insert(item.id).inserted {
+                guard case .text(let rawText) = item.type else { continue }
+                let bounded = String(rawText.purahSafeUTF8Prefix(maxBytes: 1024))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !bounded.isEmpty else { continue }
+                let titleLine = bounded
+                    .components(separatedBy: .newlines)
+                    .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? bounded
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "clip:\(item.id)",
+                        source: .clipboard,
+                        title: String(titleLine.prefix(64)),
+                        snippet: String(bounded.prefix(320)),
+                        timestamp: item.timestamp,
+                        isPinned: item.isFavorite,
+                        subtitle: nil
+                    )
+                )
+            }
+        }
+
+        if let shelfPlugin = PluginRegistry.shared.plugin(for: "shelf") as? DropShelfPlugin {
+            for file in shelfPlugin.state.files {
+                let originPath = file.originPath ?? file.filePath
+                let folderName = originPath.map {
+                    URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent
+                }
+                let cleanFolder = folderName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let snippet: String
+                if let cleanFolder, !cleanFolder.isEmpty {
+                    snippet = "\(file.name) (\(cleanFolder))"
+                } else {
+                    snippet = file.name
+                }
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "shelf:\(file.id)",
+                        source: .shelf,
+                        title: file.name,
+                        snippet: snippet,
+                        timestamp: file.timestamp,
+                        isPinned: file.isFavorite,
+                        subtitle: cleanFolder?.isEmpty == false ? cleanFolder : nil
+                    )
+                )
+            }
+        }
+
+        if let provider = resonanceExternalCandidateProvider {
+            candidates.append(contentsOf: provider())
+        }
+
+        return candidates
     }
 
     // MARK: - Custom Role Presets Management
@@ -3966,9 +4239,21 @@ public final class AIAssistantPluginState: Sendable {
                 }
             }
 
+            var offloadPrompt = classification.normalizedPrompt
+            if !attachedResonanceMatches.isEmpty {
+                let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
+                if !resonanceBlock.isEmpty {
+                    offloadPrompt = resonanceBlock + "\n\n" + offloadPrompt
+                }
+                attachedResonanceMatches.removeAll()
+                activeResonanceMatches.removeAll()
+                isResonancePreviewExpanded = false
+                dismissedResonanceQuery = nil
+            }
+
             let job = subagentManager.enqueue(
                 title: classification.title,
-                prompt: classification.normalizedPrompt,
+                prompt: offloadPrompt,
                 attachments: userMsg.attachments,
                 workingDirectory: nil,
                 originSessionId: sessions[sessionIdx].id,
@@ -4044,6 +4329,17 @@ public final class AIAssistantPluginState: Sendable {
             if !dynamicMemoryBlock.isEmpty {
                 dynamicContextParts.append(dynamicMemoryBlock)
             }
+        }
+
+        if !attachedResonanceMatches.isEmpty {
+            let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
+            if !resonanceBlock.isEmpty {
+                dynamicContextParts.append(resonanceBlock)
+            }
+            attachedResonanceMatches.removeAll()
+            activeResonanceMatches.removeAll()
+            isResonancePreviewExpanded = false
+            dismissedResonanceQuery = nil
         }
 
         if rolePolicy.attachesWorkspaceContext {

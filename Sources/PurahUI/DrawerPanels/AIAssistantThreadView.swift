@@ -199,6 +199,9 @@ public struct AIAssistantThreadView: View {
                 isSubagentStripExpanded = false
             }
         }
+        .onChange(of: state.currentInputText) { _, newValue in
+            state.scheduleResonanceProbe(for: newValue)
+        }
         .onExitCommand {
             if state.isStreaming {
                 state.stopStreaming()
@@ -849,6 +852,9 @@ public struct AIAssistantThreadView: View {
 
                 if !isStreamingThisTurn && !cleanContent.isEmpty {
                     assistantTurnFooter(message: message, cleanContent: cleanContent)
+                    if let receipt = message.memoryReceipt {
+                        memoryReceiptChip(receipt: receipt, messageId: message.id)
+                    }
                 }
 
                 if isLatestTurn && !state.isStreaming && !message.choices.isEmpty {
@@ -1006,6 +1012,10 @@ public struct AIAssistantThreadView: View {
                 .help(disclosureTitle)
                 .accessibilityLabel(disclosureTitle)
             }
+
+            if let receipt = message.memoryReceipt {
+                memoryReceiptChip(receipt: receipt, messageId: message.id)
+            }
         }
         .padding(8)
         .background(
@@ -1142,6 +1152,248 @@ public struct AIAssistantThreadView: View {
             }
 
             Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Turn Memory Receipt Chip
+    private func memoryReceiptChip(receipt: MemoryTurnReceipt, messageId: UUID) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return HStack(spacing: 5) {
+            Button {
+                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                    state.isShowingMemoryBook = true
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundColor(receipt.isReverted ? tokens.hudSecondaryInk : palette.primaryAccent)
+
+                    Text(receipt.summaryLabel)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(receipt.isReverted ? tokens.hudSecondaryInk : ink.opacity(0.84))
+                        .strikethrough(receipt.isReverted, color: tokens.hudSecondaryInk.opacity(0.6))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("ai.memory.receipt.openHelp".localized)
+            .accessibilityLabel("\(receipt.summaryLabel) — \("ai.memory.receipt.openHelp".localized)")
+
+            if receipt.isReverted {
+                Text("ai.memory.receipt.reverted".localized)
+                    .font(tokens.monoFont(size: 8, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+            } else {
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.undoMemoryReceipt(for: messageId)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Text("ai.memory.receipt.undo".localized)
+                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.primaryAccent.opacity(isDark ? 0.16 : 0.11))
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.memory.receipt.undoHelp".localized)
+                .accessibilityLabel("ai.memory.receipt.undoHelp".localized)
+            }
+        }
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 3.5)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill.opacity(0.8))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    // MARK: - Personal Resonance Echo Pill
+    @ViewBuilder
+    private func resonanceEchoPill(radius: CGFloat) -> some View {
+        let displayMatches: [PersonalResonanceMatch] = state.activeResonanceMatches.isEmpty
+            ? Array(state.attachedResonanceMatches.prefix(3))
+            : Array(state.activeResonanceMatches.prefix(3))
+
+        if let topMatch = displayMatches.first {
+            let allAttached = displayMatches.allSatisfy { match in
+                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+            }
+            let anyAttached = displayMatches.contains { match in
+                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+            }
+
+            let headerTitle: String = state.isResonancePreviewExpanded
+                ? String(format: "ai.resonance.headerExpanded".localized, displayMatches.count)
+                : topMatch.candidate.title
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.isResonancePreviewExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "link")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(anyAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : tokens.hudSecondaryInk)
+
+                            Text(headerTitle)
+                                .font(tokens.bodyFont(size: 9, weight: .medium))
+                                .foregroundColor(anyAttached ? ink : ink.opacity(0.84))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+
+                            if !state.isResonancePreviewExpanded && displayMatches.count > 1 {
+                                Text("+\(displayMatches.count - 1)")
+                                    .font(tokens.monoFont(size: 8, weight: .semibold))
+                                    .foregroundColor(palette.primaryAccent.adaptiveInk(for: colorScheme))
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule()
+                                            .fill(palette.primaryAccent.opacity(isDark ? 0.16 : 0.11))
+                                    )
+                                    .fixedSize()
+                            }
+
+                            Image(systemName: state.isResonancePreviewExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.resonance.previewHelp".localized)
+                    .accessibilityLabel("\(headerTitle) — \("ai.resonance.previewHelp".localized)")
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            if allAttached {
+                                state.detachAllResonance()
+                            } else {
+                                state.attachAllActiveResonance()
+                            }
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        Text(allAttached ? "ai.resonance.linked".localized : "ai.resonance.link".localized)
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                            .foregroundColor(allAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : ink.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(allAttached ? palette.primaryAccent.opacity(isDark ? 0.20 : 0.14) : tokens.controlElevatedFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .stroke(allAttached ? palette.primaryAccent.opacity(0.36) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.resonance.linkHelp".localized)
+                    .accessibilityLabel("ai.resonance.linkHelp".localized)
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.dismissActiveResonance()
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("ai.resonance.dismissHelp".localized)
+                    .accessibilityLabel("ai.resonance.dismissHelp".localized)
+                }
+
+                if state.isResonancePreviewExpanded {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(displayMatches) { match in
+                            let isAttached = state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+                            HStack(spacing: 5) {
+                                Image(systemName: match.candidate.source.systemIcon)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                    .frame(width: 12)
+
+                                VStack(alignment: .leading, spacing: 0.5) {
+                                    Text(match.candidate.title)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                                        .foregroundColor(ink.opacity(0.92))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+
+                                    Text(match.candidate.snippet)
+                                        .font(tokens.bodyFont(size: 8, weight: .regular))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Button {
+                                    withAnimation(PurahMotionPolicy.microLight) {
+                                        state.toggleAttachResonance(match)
+                                    }
+                                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                                } label: {
+                                    Image(systemName: isAttached ? "checkmark.circle.fill" : "plus.circle")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                }
+                                .buttonStyle(.plain)
+                                .fixedSize()
+                                .help("ai.resonance.itemToggleHelp".localized)
+                                .accessibilityLabel("ai.resonance.itemToggleHelp".localized)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(isAttached ? palette.primaryAccent.opacity(isDark ? 0.12 : 0.08) : tokens.controlElevatedFill.opacity(0.7))
+                            )
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(anyAttached ? palette.primaryAccent.opacity(0.32) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+            )
         }
     }
 
@@ -1617,6 +1869,10 @@ public struct AIAssistantThreadView: View {
 
         if showsAmbientContextBar {
             ambientContextBar
+        }
+
+        if !state.activeResonanceMatches.isEmpty || !state.attachedResonanceMatches.isEmpty {
+            resonanceEchoPill(radius: controlRadius)
         }
 
         if !suggestedRoles.isEmpty && cardHeight >= 210 {

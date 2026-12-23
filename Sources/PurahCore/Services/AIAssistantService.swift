@@ -90,6 +90,14 @@ public final class AIAssistantService {
     private let httpDataTransport: HTTPDataTransport?
     private let reachabilityTracker: AIHTTPReachabilityTracker
 
+    public var hasMockTransport: Bool {
+        transport != nil || httpDataTransport != nil
+    }
+
+    public var hasHTTPDataTransport: Bool {
+        httpDataTransport != nil
+    }
+
     public init(
         transport: StreamTransport? = nil,
         httpDataTransport: HTTPDataTransport? = nil,

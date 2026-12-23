@@ -442,6 +442,113 @@ public final class MemoryConsolidator: Sendable {
         }
     }
 
+    public static let episodicDigestSystemPrompt = """
+    You distill a completed conversation chapter into a compact episodic digest.
+    Output ONLY valid raw JSON with no prose or markdown fences:
+    {"title": "short 3-6 word topic title", "summary": "1-2 concise sentences capturing the user's goal, decision or outcome, and any follow-ups.", "keywords": ["k1", "k2", "k3"]}
+    """
+
+    public static func distillEpisodicDigest(
+        session: AIChatSession,
+        messages: [AIChatMessage],
+        digestId: String? = nil,
+        settings: AISettingsSnapshot,
+        assistant: AIAssistantService
+    ) async -> AISessionEpisodicDigest? {
+        guard settings.provider != .localCLI else { return nil }
+        let substantive = messages.filter {
+            !$0.isError
+                && !$0.isChapterBoundary
+                && $0.role != .system
+                && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard substantive.count >= 2 else { return nil }
+
+        let turnsBlock = substantive.suffix(12).map { msg -> String in
+            let speaker = msg.role == .user ? "User" : "Assistant"
+            let body = msg.content
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .prefix(500)
+            return "\(speaker): \(body)"
+        }.joined(separator: "\n")
+
+        let titleHint = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userPrompt = """
+        Session Title: \(titleHint.isEmpty ? "(untitled)" : titleHint)
+        Messages:
+        \(turnsBlock)
+        """
+
+        let request = AIExecutionRequest(
+            messages: [AIChatMessage(role: .user, content: userPrompt)],
+            settings: settings,
+            systemPromptOverride: episodicDigestSystemPrompt
+        )
+
+        do {
+            let rawOutput = try await assistant.streamChat(request)
+            let strippedThink = AIThinkAndChoicesParser.parse(raw: rawOutput).cleanText
+            return parseEpisodicDigest(
+                from: strippedThink,
+                session: session,
+                substantive: substantive,
+                digestId: digestId
+            )
+        } catch {
+            DiagnosticLogger.shared.warn("Memory", "Episodic digest distillation skipped: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    public static func parseEpisodicDigest(
+        from rawOutput: String,
+        session: AIChatSession,
+        substantive: [AIChatMessage],
+        digestId: String? = nil,
+        updatedAt: Date? = nil
+    ) -> AISessionEpisodicDigest? {
+        let cleaned = extractJSONObjectString(from: rawOutput)
+        guard let data = cleaned.data(using: .utf8) else { return nil }
+
+        struct DigestPayload: Decodable {
+            let title: String?
+            let summary: String?
+            let keywords: [String]?
+        }
+
+        guard let payload = try? JSONDecoder().decode(DigestPayload.self, from: data) else {
+            return nil
+        }
+        let summary = (payload.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !summary.isEmpty else { return nil }
+
+        let rawTitle = (payload.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackTitle = PersonalMemoryStore.makeEpisodicDigest(
+            from: session,
+            messages: substantive,
+            digestId: digestId
+        )?.title ?? session.title
+        let resolvedTitle = rawTitle.isEmpty ? fallbackTitle : String(rawTitle.prefix(80))
+
+        let cleanedKeywords = (payload.keywords ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let keywords = cleanedKeywords.isEmpty
+            ? PersonalMemoryStore.extractKeywords(from: "\(resolvedTitle) \(summary)")
+            : Array(cleanedKeywords.prefix(12))
+
+        return AISessionEpisodicDigest(
+            id: digestId ?? session.id,
+            title: resolvedTitle,
+            summary: String(summary.prefix(700)),
+            keywords: keywords,
+            relatedAppBundleId: nil,
+            turnCount: substantive.count,
+            createdAt: substantive.first?.timestamp ?? session.createdAt,
+            updatedAt: updatedAt ?? substantive.last?.timestamp ?? session.updatedAt
+        )
+    }
+
     private static func filterActionsForWritePolicy(
         _ actions: [MemoryConsolidationAction],
         writePolicy: AIMemoryWritePolicy,

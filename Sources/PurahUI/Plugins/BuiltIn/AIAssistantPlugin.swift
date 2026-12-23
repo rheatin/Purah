@@ -246,6 +246,22 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                 }
 
                 PurahHeaderButton(
+                    systemImage: "brain.head.profile",
+                    help: "ai.header.memoryBook".localized,
+                    tint: context.accentColor,
+                    isActive: state.isShowingMemoryBook
+                ) {
+                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                        let willShow = !state.isShowingMemoryBook
+                        state.isShowingMemoryBook = willShow
+                        if willShow {
+                            state.isShowingHistoryPanel = false
+                            state.historySearchFocusNonce = 0
+                        }
+                    }
+                }
+
+                PurahHeaderButton(
                     systemImage: "text.magnifyingglass",
                     help: "ai.header.searchAndSaved".localized,
                     tint: context.accentColor,
@@ -255,6 +271,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
                         let willShow = !state.isShowingHistoryPanel
                         state.isShowingHistoryPanel = willShow
                         if willShow {
+                            state.isShowingMemoryBook = false
                             state.historySearchFocusNonce &+= 1
                         } else {
                             state.historySearchFocusNonce = 0
@@ -557,10 +574,12 @@ public struct AIAssistantPluginSettingsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Core Essentials: Backend + Workspace Context + Retention
+            // Core Essentials: Backend + Workspace Context + Memory + Retention
             providerConfigurationCard
 
             workspaceContextCard
+
+            personalMemorySettingsCard
 
             sessionRetentionCard
 
@@ -829,6 +848,12 @@ public struct AIAssistantPluginSettingsView: View {
                     title: "ai.settings.routing.slot.fast".localized,
                     subtitle: "ai.settings.routing.slot.fastDesc".localized
                 )
+
+                routingSlotRow(
+                    slot: .backgroundMemory,
+                    title: "ai.settings.routing.slot.memory".localized,
+                    subtitle: "ai.settings.routing.slot.memoryDesc".localized
+                )
             }
         }
     }
@@ -888,7 +913,7 @@ public struct AIAssistantPluginSettingsView: View {
                         panelWidth: 250
                     ) {
                         HStack(spacing: 4) {
-                            Text(slotSelectionLabel(selection))
+                            Text(slotSelectionLabel(selection, for: slot))
                                 .font(tokens.bodyFont(size: 9.5, weight: .medium))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -962,10 +987,14 @@ public struct AIAssistantPluginSettingsView: View {
         return snap.provider.shortTitle
     }
 
-    private func slotSelectionLabel(_ selection: AISlotRouteSelection) -> String {
+    private func slotSelectionLabel(_ selection: AISlotRouteSelection, for slot: AIExecutionSlot) -> String {
         switch selection {
-        case .followMain, .disabled:
+        case .followMain:
             return "ai.settings.routing.followMain".localized
+        case .disabled:
+            return slot == .backgroundMemory
+                ? "ai.settings.routing.disabled".localized
+                : "ai.settings.routing.followMain".localized
         case .httpProfile(let profileId, let override):
             let name = state.httpProviderProfiles.first(where: { $0.id == profileId })?.name ?? profileId
             if let override, !override.isEmpty {
@@ -1035,6 +1064,15 @@ public struct AIAssistantPluginSettingsView: View {
             isSelected: current == .appleIntelligence,
             action: { state.setRouteSelection(.appleIntelligence, for: slot) }
         )))
+        if slot == .backgroundMemory {
+            entries.append(.item(PurahDropdownItem(
+                id: "slot-disabled",
+                title: "ai.settings.routing.disabled".localized,
+                systemImage: "nosign",
+                isSelected: current == .disabled,
+                action: { state.setRouteSelection(.disabled, for: slot) }
+            )))
+        }
         return entries
     }
 
@@ -3371,6 +3409,93 @@ public struct AIAssistantPluginSettingsView: View {
                     .font(.system(size: 9.5))
                     .foregroundColor(tokens.hudSecondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: - Card 3.5: Personal Memory
+    @ViewBuilder
+    private var personalMemorySettingsCard: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        settingsSectionCard(
+            title: "ai.settings.memory.title".localized,
+            subtitle: "ai.settings.memory.subtitle".localized,
+            icon: "brain.head.profile",
+            iconColor: palette.primaryAccent
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent)
+                        .frame(width: 16)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("ai.settings.memory.enableTitle".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                        Text("ai.settings.memory.enableSubtitle".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer()
+
+                    PurahThemedToggle(
+                        isOn: $state.isLongTermMemoryEnabled,
+                        accentColor: palette.primaryAccent,
+                        accessibilityLabel: PurahA11y.rowLabel(
+                            "ai.settings.memory.enableTitle".localized,
+                            detail: "ai.settings.memory.enableSubtitle".localized
+                        ),
+                        helpText: "ai.settings.memory.enableSubtitle".localized
+                    )
+                }
+
+                Divider().opacity(0.3)
+
+                HStack(spacing: 8) {
+                    Text(String(
+                        format: "ai.settings.memory.countSummary".localized,
+                        state.personalMemories.count,
+                        state.episodicDigests.count
+                    ))
+                    .font(tokens.bodyFont(size: 10, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(tokens.hudPrimaryInk.opacity(0.04))
+                    .cornerRadius(controlRadius)
+
+                    Spacer()
+
+                    Button {
+                        state.isShowingMemoryBook = true
+                        store.activateDrawer(podId: "ai")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "book.pages")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("ai.settings.memory.openBook".localized)
+                                .font(tokens.bodyFont(size: 10, weight: .semibold))
+                        }
+                        .foregroundColor(palette.primaryAccent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.primaryAccent.opacity(0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(palette.primaryAccent.opacity(0.32), lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.settings.memory.openBook".localized)
+                    .accessibilityLabel("ai.settings.memory.openBook".localized)
+                }
             }
         }
     }

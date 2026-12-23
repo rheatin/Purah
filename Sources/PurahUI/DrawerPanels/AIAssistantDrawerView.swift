@@ -88,6 +88,13 @@ public struct AIAssistantDrawerView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         .zIndex(20)
                 }
+
+                if state.isShowingMemoryBook {
+                    AIMemoryBookOverlayView(state: state, store: store)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .zIndex(21)
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onChange(of: store.activeDrawerPodId) { _, newPodId in

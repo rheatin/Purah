@@ -222,7 +222,8 @@ struct LocalizationTests {
             // +22: Phase 10.5 Muse/Dots personal assistant polish, localized Apple Intelligence & perception errors, advanced settings disclosure, live subagent follow-up, and action draft closure.
             // +1: Expanded AI composer collapse button tooltip (ai.composer.collapseHelp).
             // +1: Session-scoped HTTP AI reachability failure status (ai.status.unreachable).
-            .traditionalChinese: 2019
+            // +48: Wave 1 Living Memory Book, Turn Memory Receipt, .backgroundMemory Settings Slot, and Personal Resonance Echo Pill (incl. ai.resonance.headerExpanded).
+            .traditionalChinese: 2067
         ]
 
         for (language, expected) in pinnedCoverage {
