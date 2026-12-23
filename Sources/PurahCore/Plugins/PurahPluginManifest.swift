@@ -607,6 +607,7 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
             category: .systemService,
             permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording],
             tags: ["ai", "assistant", "chat", "translate", "rewrite"],
+            pollingInterval: 60.0,
             supportsAlerts: true,
             alertStyle: .subtleGlow
         )

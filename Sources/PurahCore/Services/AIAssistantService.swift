@@ -612,6 +612,13 @@ public final class AIAssistantService {
         )
     }
 
+    public nonisolated func recognizeTextFromFile(
+        atPath path: String,
+        maxChars: Int = AmbientPerceptionService.maxOCRChars
+    ) -> String? {
+        AmbientPerceptionService.recognizeTextFromFile(atPath: path, maxChars: maxChars)
+    }
+
     /// Reads a text-like file, falling back through the encodings files on disk
     /// actually use when UTF-8 fails: UTF-16 with a BOM, GB18030 (Chinese
     /// Windows exports), Shift-JIS (Japanese exports), UTF-16 without a BOM,

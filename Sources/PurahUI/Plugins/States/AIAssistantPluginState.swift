@@ -1078,6 +1078,21 @@ public final class AIAssistantPluginState: Sendable {
             storage.set(isLongTermMemoryEnabled, forKey: "isLongTermMemoryEnabled")
         }
     }
+    public var isCalmRitualsEnabled: Bool {
+        didSet {
+            storage.set(isCalmRitualsEnabled, forKey: "isCalmRitualsEnabled")
+            if !isCalmRitualsEnabled {
+                activeRitualBrief = nil
+            }
+        }
+    }
+    public var activeRitualBrief: AIRitualBrief? = nil
+    @ObservationIgnored private var dismissedRitualIdOrder: [String] = []
+    @ObservationIgnored private weak var lastRitualStore: PurahWorkspaceStore?
+    public var dismissedRitualIds: Set<String> {
+        Set(dismissedRitualIdOrder)
+    }
+
     public var personalMemories: [PersonalMemoryItem] = []
     public var episodicDigests: [AISessionEpisodicDigest] = []
 
@@ -1214,7 +1229,14 @@ public final class AIAssistantPluginState: Sendable {
     public var discoveringMCPServerIds: Set<String> = []
     public var capturedSelection: String? = nil
     public var capturedSourceApp: String? = nil
-    public var stagedAttachments: [AIAttachmentItem] = []
+    public var stagedAttachments: [AIAttachmentItem] = [] {
+        didSet {
+            refreshDropTriage(runOCR: !PurahPluginFileStorage.isRunningTests)
+        }
+    }
+    public private(set) var triageSuggestions: [AIDropTriageSuggestion] = []
+    @ObservationIgnored private var attachmentOCRCache: [UUID: String] = [:]
+    @ObservationIgnored private var triageOCRTask: Task<Void, Never>?
     public var activeQuickAction: AIQuickActionType? = nil
     public var activeRole: AIRolePreset? = nil
 
@@ -2257,6 +2279,16 @@ public final class AIAssistantPluginState: Sendable {
         } else {
             self.isLongTermMemoryEnabled = true
         }
+        if storage.string(forKey: "isCalmRitualsEnabled") != nil {
+            self.isCalmRitualsEnabled = storage.bool(forKey: "isCalmRitualsEnabled")
+        } else {
+            self.isCalmRitualsEnabled = true
+        }
+        if let storedDismissedRituals = storage.codable(forKey: "dismissedRitualIds", as: [String].self) {
+            self.dismissedRitualIdOrder = Array(storedDismissedRituals.suffix(60))
+        } else {
+            self.dismissedRitualIdOrder = []
+        }
         self.personalMemories = resolvedMemoryStore.activeItems()
         self.episodicDigests = resolvedMemoryStore.episodicDigests()
 
@@ -2708,6 +2740,7 @@ public final class AIAssistantPluginState: Sendable {
         refreshCapturedSelection()
         refreshAvailability()
         bindPermissionBridge()
+        evaluateRituals(store: store, triggerRailGlowIfClosed: false)
 
         if selectedProvider == .httpOpenAI {
             Task { [weak self] in
@@ -2775,6 +2808,8 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func unmount(store: PurahWorkspaceStore) {
+        triageOCRTask?.cancel()
+        triageOCRTask = nil
         subagentManager.cancelAll()
         for (_, task) in steppedRunTasks { task.cancel() }
         steppedRunTasks.removeAll()
@@ -2837,6 +2872,8 @@ public final class AIAssistantPluginState: Sendable {
         storage.set(includeBreadcrumbTrailInPrompt, forKey: "includeBreadcrumbTrailInPrompt")
         storage.set(isBreadcrumbCaptureEnabled, forKey: "isBreadcrumbCaptureEnabled")
         storage.set(isLongTermMemoryEnabled, forKey: "isLongTermMemoryEnabled")
+        storage.set(isCalmRitualsEnabled, forKey: "isCalmRitualsEnabled")
+        storage.setCodable(Array(dismissedRitualIdOrder.suffix(60)), forKey: "dismissedRitualIds")
         storage.setCodable(rolePresets, forKey: "rolePresets")
         storage.setCodable(enabledActions, forKey: "enabledActions")
         var rawModels: [String: [String]] = [:]
@@ -3601,7 +3638,7 @@ public final class AIAssistantPluginState: Sendable {
         isResonancePreviewExpanded = false
     }
 
-    private func gatherResonanceCandidates() -> [PersonalResonanceCandidate] {
+    public func gatherResonanceCandidates() -> [PersonalResonanceCandidate] {
         var candidates: [PersonalResonanceCandidate] = []
 
         if isLongTermMemoryEnabled {
@@ -3634,7 +3671,7 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+        if let notesPlugin = resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self) {
             for doc in notesPlugin.state.documents {
                 let trimmedContent = doc.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 let trimmedTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3656,7 +3693,7 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        if let clipboardPlugin = PluginRegistry.shared.plugin(for: "clipboard") as? ClipboardPlugin {
+        if let clipboardPlugin = resolveBuiltInPlugin("clipboard", as: ClipboardPlugin.self) {
             let textItems = clipboardPlugin.state.items.filter { item in
                 if case .text(let s) = item.type {
                     return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -3688,7 +3725,7 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        if let shelfPlugin = PluginRegistry.shared.plugin(for: "shelf") as? DropShelfPlugin {
+        if let shelfPlugin = resolveBuiltInPlugin("shelf", as: DropShelfPlugin.self) {
             for file in shelfPlugin.state.files {
                 let originPath = file.originPath ?? file.filePath
                 let folderName = originPath.map {
@@ -6300,5 +6337,266 @@ public final class AIAssistantPluginState: Sendable {
         }
 
         return md
+    }
+
+    // MARK: - Calm Edge Rituals (Wave 3)
+
+    public func evaluateRituals(
+        store: PurahWorkspaceStore?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        triggerRailGlowIfClosed: Bool = false
+    ) {
+        guard isCalmRitualsEnabled else {
+            activeRitualBrief = nil
+            return
+        }
+
+        let resolvedStore = store ?? boundStore
+        if let resolvedStore {
+            lastRitualStore = resolvedStore
+        }
+        let events: [CalendarEventItem] = resolvedStore?._calendarEvents
+            ?? (PluginRegistry.shared.plugin(for: "calendar") as? CalendarPlugin)?.state.events
+            ?? []
+        let todos: [TodoItem] = resolvedStore?._todos
+            ?? (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.todos
+            ?? []
+
+        let todayTurns = countUserTurns(onSameDayAs: now, calendar: calendar)
+        let candidates = gatherResonanceCandidates()
+        let previousId = activeRitualBrief?.id
+
+        let brief = AIRitualBriefService.evaluate(
+            now: now,
+            calendar: calendar,
+            events: events,
+            todos: todos,
+            memories: personalMemories,
+            resonanceCandidates: candidates,
+            todayTurnCount: todayTurns,
+            dismissedIds: Set(dismissedRitualIdOrder)
+        )
+        activeRitualBrief = brief
+
+        if let brief,
+           brief.id != previousId,
+           triggerRailGlowIfClosed,
+           let targetStore = resolvedStore,
+           !targetStore.isQuietNow(at: now),
+           targetStore.activeDrawerPodId != "ai",
+           !targetStore.isItemPinned(id: "ai") {
+            targetStore.triggerAlert(id: "ai")
+        }
+    }
+
+    public func dismissActiveRitual(store: PurahWorkspaceStore? = nil) {
+        guard let brief = activeRitualBrief else { return }
+        dismissedRitualIdOrder.removeAll { $0 == brief.id }
+        dismissedRitualIdOrder.append(brief.id)
+        if dismissedRitualIdOrder.count > 60 {
+            dismissedRitualIdOrder.removeFirst(dismissedRitualIdOrder.count - 60)
+        }
+        storage.setCodable(dismissedRitualIdOrder, forKey: "dismissedRitualIds")
+        activeRitualBrief = nil
+        (store ?? boundStore ?? lastRitualStore)?.clearPluginAlert(id: "ai")
+    }
+
+    public func openActiveRitualInThread(store: PurahWorkspaceStore?) {
+        guard let brief = activeRitualBrief else { return }
+        let prompt = brief.synthesisPrompt
+        dismissActiveRitual()
+        if selectedRole.isTransform {
+            if rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+                selectedRoleId = AIQuickActionType.ask.id
+            } else if let firstAssistant = rolePresets.first(where: { !$0.isTransform }) {
+                selectedRoleId = firstAssistant.id
+            }
+        }
+        sendPrompt(prompt, role: selectedRole, includeHistory: true)
+        if let resolvedStore = store ?? boundStore, resolvedStore.activeDrawerPodId != "ai" {
+            resolvedStore.activateDrawer(podId: "ai")
+        }
+    }
+
+    public func saveActiveRitualToNotes(store: PurahWorkspaceStore?) {
+        guard let brief = activeRitualBrief else { return }
+        if let notesPlugin = resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self) {
+            _ = notesPlugin.state.createNote(
+                title: "\(brief.title) · \(brief.subtitle)",
+                content: brief.markdownNoteBody
+            )
+        }
+        let resolvedStore = store ?? boundStore
+        let toastText = "ai.ritual.savedToNotesToast".localized
+        if let onToast = resolvedStore?.onToast {
+            onToast(toastText, "note.text")
+        } else {
+            resolvedStore?.onCapacityWarningToast?(toastText)
+        }
+        dismissActiveRitual()
+    }
+
+    private func countUserTurns(onSameDayAs now: Date, calendar: Calendar) -> Int {
+        var count = 0
+        for session in sessions {
+            let messages: [AIChatMessage]
+            if !session.messages.isEmpty {
+                messages = session.messages
+            } else if calendar.isDate(session.updatedAt, inSameDayAs: now) {
+                messages = transcriptStore.loadMessages(sessionId: session.id) ?? []
+            } else {
+                continue
+            }
+            for msg in messages where !msg.isChapterBoundary && msg.role == .user {
+                if calendar.isDate(msg.timestamp, inSameDayAs: now) {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
+    // MARK: - Zero-Prompt Drop & Paste Triage (Wave 3)
+
+    public var hasOnlyAutoAttachmentPlaceholdersInInput: Bool {
+        var remaining = currentInputText
+        for attachment in stagedAttachments {
+            let lastComponent = (attachment.name as NSString).lastPathComponent
+            let tokensToStrip = [
+                "[\(lastComponent)]",
+                "[\(attachment.name)]",
+                attachment.filePath ?? "",
+                attachment.name
+            ]
+            for token in tokensToStrip where !token.isEmpty {
+                remaining = remaining.replacingOccurrences(of: token, with: "")
+            }
+        }
+        return remaining.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public func removeAttachment(id: UUID) {
+        stagedAttachments.removeAll { $0.id == id }
+    }
+
+    public func clearAttachments() {
+        discardStagedAttachmentFiles(stagedAttachments)
+        stagedAttachments.removeAll()
+    }
+
+    public func seedAttachmentOCR(_ text: String, for attachmentId: UUID, now: Date = Date()) {
+        attachmentOCRCache[attachmentId] = text
+        refreshDropTriage(runOCR: false, now: now)
+    }
+
+    public func refreshDropTriage(
+        runOCR: Bool = !PurahPluginFileStorage.isRunningTests,
+        now: Date = Date()
+    ) {
+        let activeIds = Set(stagedAttachments.map(\.id))
+        attachmentOCRCache = attachmentOCRCache.filter { activeIds.contains($0.key) }
+
+        guard !stagedAttachments.isEmpty else {
+            triageOCRTask?.cancel()
+            triageOCRTask = nil
+            triageSuggestions = []
+            return
+        }
+
+        let initial = AIDropTriageClassifier.classify(
+            attachments: stagedAttachments,
+            ocrSnippets: attachmentOCRCache,
+            now: now
+        )
+        triageSuggestions = initial.suggestions
+
+        guard runOCR else { return }
+
+        let pendingImages: [(id: UUID, path: String)] = stagedAttachments.compactMap { att in
+            guard att.kind == .image,
+                  let path = att.filePath,
+                  !path.isEmpty,
+                  attachmentOCRCache[att.id] == nil else {
+                return nil
+            }
+            return (att.id, path)
+        }
+        guard !pendingImages.isEmpty else { return }
+
+        triageOCRTask?.cancel()
+        let service = aiService
+        triageOCRTask = Task { @MainActor [weak self] in
+            var extracted: [UUID: String] = [:]
+            for target in pendingImages {
+                if Task.isCancelled { return }
+                let ocrText = await Task.detached(priority: .utility) {
+                    service.recognizeTextFromFile(atPath: target.path, maxChars: 2_000)
+                }.value
+                if Task.isCancelled { return }
+                if let ocrText, !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    extracted[target.id] = ocrText
+                }
+            }
+            guard let self, !Task.isCancelled, !extracted.isEmpty else { return }
+            let currentIds = Set(self.stagedAttachments.map(\.id))
+            var updatedAny = false
+            for (id, text) in extracted where currentIds.contains(id) {
+                self.attachmentOCRCache[id] = text
+                updatedAny = true
+            }
+            guard updatedAny else { return }
+            let upgraded = AIDropTriageClassifier.classify(
+                attachments: self.stagedAttachments,
+                ocrSnippets: self.attachmentOCRCache,
+                now: now
+            )
+            self.triageSuggestions = upgraded.suggestions
+        }
+    }
+
+    public func executeTriageSuggestion(
+        _ suggestion: AIDropTriageSuggestion,
+        store: PurahWorkspaceStore? = nil
+    ) {
+        let resolvedStore = store ?? boundStore
+        switch suggestion.effect {
+        case .stashToShelf:
+            guard !stagedAttachments.isEmpty else { return }
+            let count = stagedAttachments.count
+            let urls = stagedAttachments.compactMap { att -> URL? in
+                guard let path = att.filePath, !path.isEmpty else { return nil }
+                return URL(fileURLWithPath: path)
+            }
+            if let shelfPlugin = resolveBuiltInPlugin("shelf", as: DropShelfPlugin.self), !urls.isEmpty {
+                _ = shelfPlugin.state.ingest(urls: urls, mode: .link)
+                resolvedStore?._shelfFiles = shelfPlugin.state.files
+            }
+            if hasOnlyAutoAttachmentPlaceholdersInInput {
+                currentInputText = ""
+                stagedDropText = nil
+            }
+            stagedAttachments.removeAll()
+            let toastMsg = String(format: "ai.triage.stashedToast".localized, count)
+            if let onToast = resolvedStore?.onToast {
+                onToast(toastMsg, "tray.and.arrow.down.fill")
+            } else {
+                resolvedStore?.onCapacityWarningToast?(toastMsg)
+            }
+
+        case .sendPrompt(let prompt):
+            if hasOnlyAutoAttachmentPlaceholdersInInput {
+                currentInputText = ""
+                stagedDropText = nil
+            }
+            if selectedRole.isTransform {
+                if rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+                    selectedRoleId = AIQuickActionType.ask.id
+                } else if let firstAssistant = rolePresets.first(where: { !$0.isTransform }) {
+                    selectedRoleId = firstAssistant.id
+                }
+            }
+            sendPrompt(prompt, role: selectedRole, includeHistory: true)
+        }
     }
 }

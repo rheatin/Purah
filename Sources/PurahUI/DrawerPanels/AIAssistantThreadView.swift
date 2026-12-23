@@ -30,6 +30,7 @@ public struct AIAssistantThreadView: View {
     @State private var hoveredToolTraceMessageId: UUID? = nil
     @State private var isSubagentStripExpanded: Bool = false
     @State private var expandedSubagentMessageIds: Set<UUID> = []
+    @State private var isRitualBannerCollapsed: Bool = false
 
     @State private var followsTail: Bool = true
     @State private var isScrolledUp: Bool = false
@@ -108,6 +109,40 @@ public struct AIAssistantThreadView: View {
                     .zIndex(12)
             }
 
+            if let brief = state.activeRitualBrief {
+                AIRitualBriefBannerView(
+                    brief: brief,
+                    accentColor: roleColor,
+                    isCollapsed: isRitualBannerCollapsed || isUltraCompact,
+                    canCollapse: !isUltraCompact,
+                    onToggleCollapse: {
+                        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                            isRitualBannerCollapsed.toggle()
+                        }
+                    },
+                    onSynthesize: {
+                        followsTail = true
+                        isScrolledUp = false
+                        withAnimation(PurahMotionPolicy.surfaceSoft) {
+                            state.openActiveRitualInThread(store: store)
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    },
+                    onSaveToNotes: {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.saveActiveRitualToNotes(store: store)
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                    },
+                    onDismiss: {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.dismissActiveRitual()
+                        }
+                    }
+                )
+                .zIndex(11)
+            }
+
             timelineArea
                 .frame(
                     maxWidth: .infinity,
@@ -184,11 +219,20 @@ public struct AIAssistantThreadView: View {
         }
         .onChange(of: store.activeDrawerPodId) { _, newPodId in
             if newPodId == "ai" {
+                state.evaluateRituals(store: store, triggerRailGlowIfClosed: false)
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(160))
                     guard store.activeDrawerPodId == "ai" else { return }
                     state.refreshLightScreenContext(for: role)
                 }
+            }
+        }
+        .onChange(of: state.activeRitualBrief?.id) { _, _ in
+            isRitualBannerCollapsed = false
+        }
+        .onChange(of: state.stagedAttachments.count) { oldCount, newCount in
+            if newCount > oldCount && !isComposerExpanded {
+                expandComposer(focus: true)
             }
         }
         .onChange(of: state.focusRequestCounter) { _, _ in
@@ -1879,6 +1923,12 @@ public struct AIAssistantThreadView: View {
             contextualRoleSuggestionRow(roles: suggestedRoles, radius: controlRadius)
         }
 
+        if !state.stagedAttachments.isEmpty
+            && state.hasOnlyAutoAttachmentPlaceholdersInInput
+            && !state.triageSuggestions.isEmpty {
+            zeroPromptTriageStrip(suggestions: state.triageSuggestions, radius: controlRadius)
+        }
+
         if hasActiveNonDefaultRole || state.activeSkill != nil || !state.stagedAttachments.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
@@ -1941,7 +1991,13 @@ public struct AIAssistantThreadView: View {
                     onFocusChange: { focused in
                         isComposerFocused = focused
                     },
-                    onPasteAttachments: { state.ingestPasteboardAttachments() },
+                    onPasteAttachments: {
+                        let handled = state.ingestPasteboardAttachments()
+                        if handled {
+                            expandComposer(focus: true)
+                        }
+                        return handled
+                    },
                     onMeasuredHeightChange: { newHeight in
                         measuredComposerHeight = newHeight
                     },
@@ -2601,7 +2657,8 @@ public struct AIAssistantThreadView: View {
     private var contextualSuggestedRoles: [AIRolePreset] {
         guard state.activeSkill == nil,
               role.id == AIQuickActionType.ask.id,
-              !state.isSlashMenuVisible else {
+              !state.isSlashMenuVisible,
+              state.stagedAttachments.isEmpty || !state.hasOnlyAutoAttachmentPlaceholdersInInput else {
             return []
         }
         return RoleIntentSuggester.suggestedRoles(
@@ -2738,7 +2795,7 @@ public struct AIAssistantThreadView: View {
                 .frame(maxWidth: 110)
             Button {
                 withAnimation(PurahMotionPolicy.microLight) {
-                    state.stagedAttachments.removeAll { $0.id == attachment.id }
+                    state.removeAttachment(id: attachment.id)
                 }
             } label: {
                 Image(systemName: "xmark")
@@ -2759,6 +2816,69 @@ public struct AIAssistantThreadView: View {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
+    }
+
+    @ViewBuilder
+    private func zeroPromptTriageStrip(suggestions: [AIDropTriageSuggestion], radius: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(roleColor)
+                    .padding(.leading, 2)
+                    .accessibilityHidden(true)
+
+                ForEach(suggestions) { suggestion in
+                    Button {
+                        suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
+                        let isSend: Bool
+                        if case .sendPrompt = suggestion.effect {
+                            isSend = true
+                            followsTail = true
+                            isScrolledUp = false
+                        } else {
+                            isSend = false
+                        }
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.executeTriageSuggestion(suggestion, store: store)
+                        }
+                        if isSend && state.pendingPermissionRequest == nil {
+                            measuredComposerHeight = 32
+                            collapseComposer()
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: suggestion.icon)
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(roleColor)
+                            Text(suggestion.label)
+                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                .foregroundColor(ink.opacity(0.92))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(roleColor.opacity(isDark ? 0.15 : 0.10))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .stroke(roleColor.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help(suggestion.label)
+                    .accessibilityLabel(suggestion.label)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .focusable(false)
+        .frame(height: 22)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 
     private func filePermissionBanner(req: PendingFilePermissionRequest) -> some View {
@@ -3308,5 +3428,184 @@ private struct StreamingCursorPulseView: View {
                 .fill(accentColor.opacity(opacity))
                 .frame(width: 6, height: 11)
         }
+    }
+}
+
+public struct AIRitualBriefBannerView: View {
+    public let brief: AIRitualBrief
+    public let accentColor: Color
+    public let isCollapsed: Bool
+    public let canCollapse: Bool
+    public let onToggleCollapse: () -> Void
+    public let onSynthesize: () -> Void
+    public let onSaveToNotes: () -> Void
+    public let onDismiss: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    public init(
+        brief: AIRitualBrief,
+        accentColor: Color,
+        isCollapsed: Bool = false,
+        canCollapse: Bool = true,
+        onToggleCollapse: @escaping () -> Void = {},
+        onSynthesize: @escaping () -> Void = {},
+        onSaveToNotes: @escaping () -> Void = {},
+        onDismiss: @escaping () -> Void = {}
+    ) {
+        self.brief = brief
+        self.accentColor = accentColor
+        self.isCollapsed = isCollapsed
+        self.canCollapse = canCollapse
+        self.onToggleCollapse = onToggleCollapse
+        self.onSynthesize = onSynthesize
+        self.onSaveToNotes = onSaveToNotes
+        self.onDismiss = onDismiss
+    }
+
+    public var body: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let isDark = tokens.isDark
+        let ink = tokens.hudPrimaryInk
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: brief.kind.systemIcon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(accentColor)
+                    .frame(width: 14)
+
+                Text(brief.title)
+                    .font(tokens.displayFont(size: 10, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink.opacity(0.94))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(brief.subtitle)
+                    .font(tokens.monoFont(size: 8.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+
+                Spacer(minLength: 4)
+
+                if canCollapse {
+                    Button(action: onToggleCollapse) {
+                        Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(tokens.controlFill))
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("ai.ritual.action.collapseHelp".localized)
+                    .accessibilityLabel("ai.ritual.action.collapseHelp".localized)
+                }
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(tokens.controlFill))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("ai.ritual.action.dismissHelp".localized)
+                .accessibilityLabel("ai.ritual.action.dismissHelp".localized)
+            }
+
+            if !isCollapsed {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(brief.highlights.prefix(3).enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .center, spacing: 4) {
+                            Circle()
+                                .fill(accentColor.opacity(0.75))
+                                .frame(width: 3.5, height: 3.5)
+                            Text(line)
+                                .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                                .foregroundColor(ink.opacity(0.86))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                }
+
+                HStack(spacing: 5) {
+                    Button(action: onSynthesize) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("ai.ritual.action.synthesize".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(accentColor.contrastingSolidInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(accentColor)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.ritual.action.synthesizeHelp".localized)
+                    .accessibilityLabel("ai.ritual.action.synthesizeHelp".localized)
+
+                    Button(action: onSaveToNotes) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "note.text.badge.plus")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("ai.ritual.action.saveToNotes".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(ink.opacity(0.88))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.ritual.action.saveToNotesHelp".localized)
+                    .accessibilityLabel("ai.ritual.action.saveToNotesHelp".localized)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 1)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(tokens.controlFill)
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(accentColor.opacity(isDark ? 0.12 : 0.08))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(accentColor.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+        )
     }
 }

@@ -26,6 +26,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
             category: .systemService,
             permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording],
             tags: ["ai", "assistant", "chat", "translate", "rewrite"],
+            pollingInterval: 60.0,
             supportsAlerts: true,
             alertStyle: .subtleGlow
         )
@@ -299,6 +300,12 @@ public struct AIAssistantPlugin: PurahPodPlugin {
 
     public func onUnmount(store: PurahWorkspaceStore) {
         state.unmount(store: store)
+    }
+
+    public var preferredPollingInterval: TimeInterval? { 60.0 }
+
+    public func onPollingTick(store: PurahWorkspaceStore) async {
+        state.evaluateRituals(store: store, triggerRailGlowIfClosed: true)
     }
 
     // MARK: - Capability Provider & Layout
@@ -3383,6 +3390,37 @@ public struct AIAssistantPluginSettingsView: View {
                             detail: "ai.settings.perception.trail.subtitle".localized
                         ),
                         helpText: "ai.settings.perception.trail.subtitle".localized
+                    )
+                }
+
+                Divider().opacity(0.3)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "sun.horizon.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(tokens.primaryAccent)
+                        .frame(width: 16)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("ai.settings.rituals.title".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                        Text("ai.settings.rituals.subtitle".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer()
+
+                    PurahThemedToggle(
+                        isOn: $state.isCalmRitualsEnabled,
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: PurahA11y.rowLabel(
+                            "ai.settings.rituals.title".localized,
+                            detail: "ai.settings.rituals.subtitle".localized
+                        ),
+                        helpText: "ai.settings.rituals.subtitle".localized
                     )
                 }
 

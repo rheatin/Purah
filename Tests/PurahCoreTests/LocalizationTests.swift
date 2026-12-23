@@ -225,7 +225,8 @@ struct LocalizationTests {
             // +48: Wave 1 Living Memory Book, Turn Memory Receipt, .backgroundMemory Settings Slot, and Personal Resonance Echo Pill (incl. ai.resonance.headerExpanded).
             // +16: Wave 1.5 Warp-style Terminal ??? multi-turn diagnostic session card (terminal.diag.*).
             // +11: Wave 2 10-pod AI context mesh sources (shelf, scripts, terminal, music) and 30-min ambient breadcrumb trail controls.
-            .traditionalChinese: 2094
+            // +41: Wave 3 Calm Edge Rituals (morning pulse, pre-meeting brief, evening wrap-up) and Zero-Prompt Drop & Paste Triage pills.
+            .traditionalChinese: 2135
         ]
 
         for (language, expected) in pinnedCoverage {
