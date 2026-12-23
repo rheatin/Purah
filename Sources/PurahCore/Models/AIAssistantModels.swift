@@ -755,6 +755,8 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
     public var messageCount: Int
     public var cachedAnsweredModels: [String]
     public var cachedAssetPaths: [String]
+    /// Quick Notes document ID bound as the co-edited Living Note for this session.
+    public var pinnedNoteId: String?
 
     public static let defaultChapterIdleInterval: TimeInterval = 2 * 3600
 
@@ -851,7 +853,8 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         lastConsolidatedMessageCount: Int = 0,
         messageCount: Int? = nil,
         cachedAnsweredModels: [String] = [],
-        cachedAssetPaths: [String] = []
+        cachedAssetPaths: [String] = [],
+        pinnedNoteId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -868,13 +871,14 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         self.messageCount = messageCount ?? messages.count
         self.cachedAnsweredModels = cachedAnsweredModels
         self.cachedAssetPaths = cachedAssetPaths
+        self.pinnedNoteId = pinnedNoteId
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, messages, createdAt, updatedAt, isFavorite, providerKind
         case estimatedByteSize, cliSessionId, cliSessionExecutableId
         case rollingSummary, lastConsolidatedMessageCount, messageCount
-        case cachedAnsweredModels, cachedAssetPaths
+        case cachedAnsweredModels, cachedAssetPaths, pinnedNoteId
     }
 
     public init(from decoder: Decoder) throws {
@@ -898,6 +902,7 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         self.messageCount = try container.decodeIfPresent(Int.self, forKey: .messageCount) ?? decodedMessages.count
         self.cachedAnsweredModels = try container.decodeIfPresent([String].self, forKey: .cachedAnsweredModels) ?? []
         self.cachedAssetPaths = try container.decodeIfPresent([String].self, forKey: .cachedAssetPaths) ?? []
+        self.pinnedNoteId = try container.decodeIfPresent(String.self, forKey: .pinnedNoteId)
     }
 }
 

@@ -4848,6 +4848,17 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
+        if !isWorkflowTransform, let livingNote = currentPinnedLivingNote() {
+            let escapedId = livingNote.id.replacingOccurrences(of: "\"", with: "&quot;")
+            let escapedTitle = livingNote.title.replacingOccurrences(of: "\"", with: "&quot;")
+            let livingNoteBlock = """
+            <pinned_living_note id="\(escapedId)" title="\(escapedTitle)">
+            \(livingNote.content.prefix(3_000))
+            </pinned_living_note>
+            """
+            dynamicContextParts.append(livingNoteBlock)
+        }
+
         if rolePolicy.attachesLightScreenContext && includeBreadcrumbTrailInPrompt {
             let trailBlock = perceptionService.breadcrumbStore.promptBlock(now: now)
             if !trailBlock.isEmpty {
@@ -6597,6 +6608,389 @@ public final class AIAssistantPluginState: Sendable {
                 }
             }
             sendPrompt(prompt, role: selectedRole, includeHistory: true)
+        }
+    }
+
+    // MARK: - Living Artifacts & Co-Edited Notes (Wave 4)
+
+    public func resolveNotesPlugin() -> QuickNotesPlugin? {
+        resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self)
+    }
+
+    public func currentPinnedLivingNote() -> NoteDocument? {
+        guard let noteId = activeSession?.pinnedNoteId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !noteId.isEmpty,
+              let notesPlugin = resolveNotesPlugin() else {
+            return nil
+        }
+        return notesPlugin.state.documents.first(where: { $0.id == noteId })
+    }
+
+    public func bindSessionToLivingNote(noteId: String?) {
+        let normalized = noteId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedId = (normalized?.isEmpty == false) ? normalized : nil
+        guard let idx = sessions.firstIndex(where: { $0.id == activeSessionId }) ?? (sessions.isEmpty ? nil : 0) else {
+            return
+        }
+        sessions[idx].pinnedNoteId = resolvedId
+        sessions[idx].updatedAt = Date()
+        persistSession(sessions[idx])
+    }
+
+    @discardableResult
+    public func pinTurnAsLivingNote(
+        content: String,
+        suggestedTitle: String? = nil,
+        store: PurahWorkspaceStore? = nil
+    ) -> NoteDocument? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let notesPlugin = resolveNotesPlugin() else {
+            return nil
+        }
+        let resolvedStore = store ?? boundStore
+        let sessionIdx = sessions.firstIndex(where: { $0.id == activeSessionId }) ?? (sessions.isEmpty ? nil : 0)
+
+        if let existing = currentPinnedLivingNote() {
+            notesPlugin.state.updateNoteContent(id: existing.id, content: trimmed)
+            notesPlugin.state.selectedNoteId = existing.id
+            notesPlugin.state.save()
+            let updated = notesPlugin.state.documents.first(where: { $0.id == existing.id }) ?? existing
+            let toastMsg = "ai.livingNote.updatedToast".localized
+            if let onToast = resolvedStore?.onToast {
+                onToast(toastMsg, "pin.fill")
+            } else {
+                resolvedStore?.onCapacityWarningToast?(toastMsg)
+            }
+            return updated
+        }
+
+        let created = notesPlugin.state.createNote(title: suggestedTitle, content: trimmed)
+        if let sessionIdx {
+            sessions[sessionIdx].pinnedNoteId = created.id
+            sessions[sessionIdx].updatedAt = Date()
+            persistSession(sessions[sessionIdx])
+        }
+        let toastMsg = "ai.livingNote.pinnedToast".localized
+        if let onToast = resolvedStore?.onToast {
+            onToast(toastMsg, "pin.fill")
+        } else {
+            resolvedStore?.onCapacityWarningToast?(toastMsg)
+        }
+        return created
+    }
+
+    public func originalNoteContent(for draft: AIActionDraft) -> String? {
+        guard draft.kind == .noteUpdate, let notesPlugin = resolveNotesPlugin() else {
+            return nil
+        }
+        if let targetId = draft.targetId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !targetId.isEmpty,
+           let doc = notesPlugin.state.documents.first(where: { $0.id == targetId }) {
+            return doc.content
+        }
+        if let pinned = currentPinnedLivingNote() {
+            return pinned.content
+        }
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty,
+           let doc = notesPlugin.state.documents.first(where: {
+               $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+           }) ?? notesPlugin.state.documents.first(where: {
+               $0.title.localizedCaseInsensitiveContains(title)
+           }) {
+            return doc.content
+        }
+        return nil
+    }
+
+    // MARK: - Composite Action Plans & Batch Execution (Wave 4)
+
+    /// Safety invariant for batch `"Run All"`: `.shell` drafts and any `.pluginAction`
+    /// flagged destructive by `AIDestructiveActionPolicy` are always excluded from
+    /// batch execution so they require deliberate individual confirmation.
+    public func isSafeForBatchExecution(_ draft: AIActionDraft) -> Bool {
+        switch draft.kind {
+        case .shell:
+            return false
+        case .pluginAction:
+            let podId = (draft.podId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let actionId = (draft.actionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let toolName = "\(podId).\(actionId)"
+            let commandParam = draft.parameters["command"] ?? draft.parameters["cmd"]
+            let pathParam = draft.parameters["path"] ?? draft.parameters["filePath"] ?? draft.parameters["targetPath"]
+
+            if let commandParam, !commandParam.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let shellEval = AIDestructiveActionPolicy.evaluate(toolName: "bash", command: commandParam, path: pathParam)
+                if shellEval.isDestructive {
+                    return false
+                }
+            }
+            let eval = AIDestructiveActionPolicy.evaluate(toolName: toolName, command: commandParam, path: pathParam)
+            if eval.isDestructive {
+                return false
+            }
+            if let policyEval = AIDestructiveActionPolicy.requiresApproval(
+                toolName: toolName,
+                command: commandParam,
+                path: pathParam,
+                mode: executionPermissionMode
+            ), policyEval.isDestructive {
+                return false
+            }
+            return true
+        case .event, .task, .note, .noteUpdate, .clipboard:
+            return true
+        }
+    }
+
+    public struct ActionDraftOutcome: Sendable, Equatable {
+        public let error: String?
+        public let toastMessage: String?
+        public let toastIcon: String?
+        public let isDeferredAsync: Bool
+
+        public init(
+            error: String? = nil,
+            toastMessage: String? = nil,
+            toastIcon: String? = nil,
+            isDeferredAsync: Bool = false
+        ) {
+            self.error = error
+            self.toastMessage = toastMessage
+            self.toastIcon = toastIcon
+            self.isDeferredAsync = isDeferredAsync
+        }
+    }
+
+    public struct ActionPlanBatchResult: Sendable, Equatable {
+        public let executedCount: Int
+        public let skippedIndices: [Int]
+        public let errors: [Int: String]
+    }
+
+    public func executeActionDraft(
+        _ draft: AIActionDraft,
+        container: String?,
+        messageID: UUID,
+        draftIndex: Int = 0,
+        totalCount: Int = 1,
+        store: PurahWorkspaceStore? = nil,
+        calendarService: SystemCalendarSyncService = .shared,
+        remindersService: SystemRemindersSyncService = .shared,
+        pasteboard: NSPasteboard = .general
+    ) -> ActionDraftOutcome {
+        let resolvedStore = store ?? boundStore
+        var successToast = "ai.draft.saved".localized
+        var successIcon = "checkmark.circle.fill"
+
+        do {
+            switch draft.kind {
+            case .event:
+                guard let start = draft.start else {
+                    return ActionDraftOutcome(error: AIActionWriteError.noWritableContainer(nil).localizedDescription)
+                }
+                try calendarService.createEvent(
+                    title: draft.title,
+                    start: start,
+                    end: draft.resolvedEnd,
+                    allDay: draft.allDay,
+                    notes: draft.notes,
+                    calendarTitle: container
+                )
+            case .task:
+                try remindersService.createReminder(
+                    title: draft.title,
+                    dueDate: draft.start,
+                    notes: draft.notes,
+                    listTitle: container
+                )
+            case .note:
+                guard let notesPlugin = resolveNotesPlugin() else {
+                    return ActionDraftOutcome(error: "ai.draft.error.notesUnavailable".localized)
+                }
+                _ = notesPlugin.state.createNote(
+                    title: draft.title,
+                    content: draft.notes ?? ""
+                )
+            case .noteUpdate:
+                guard let notesPlugin = resolveNotesPlugin() else {
+                    return ActionDraftOutcome(error: "ai.draft.error.notesUnavailable".localized)
+                }
+                let newBody = draft.notes ?? ""
+                let docs = notesPlugin.state.documents
+                let targetDoc: NoteDocument? = {
+                    if let targetId = draft.targetId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !targetId.isEmpty,
+                       let byId = docs.first(where: { $0.id == targetId }) {
+                        return byId
+                    }
+                    if let pinned = currentPinnedLivingNote() {
+                        return pinned
+                    }
+                    let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty {
+                        return docs.first(where: {
+                            $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+                        }) ?? docs.first(where: {
+                            $0.title.localizedCaseInsensitiveContains(title)
+                        })
+                    }
+                    return nil
+                }()
+                guard let doc = targetDoc else {
+                    return ActionDraftOutcome(error: "ai.draft.error.noteNotFound".localized)
+                }
+                notesPlugin.state.updateNoteContent(id: doc.id, content: newBody)
+                notesPlugin.state.save()
+                successToast = "ai.draft.updatedToast".localized
+                successIcon = "pin.fill"
+            case .clipboard:
+                let payload = (draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? draft.notes!
+                    : draft.title
+                pasteboard.clearContents()
+                pasteboard.setString(payload, forType: .string)
+                successToast = "ai.toast.copied".localized
+            case .shell:
+                let cmd = (draft.command ?? draft.notes ?? draft.title).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cmd.isEmpty else {
+                    return ActionDraftOutcome(error: "ai.draft.error.pluginActionFailed".localized)
+                }
+                let draftKey = Self.actionDraftKey(messageId: messageID, index: draftIndex)
+                guard !runningActionDraftKeys.contains(draftKey) else {
+                    return ActionDraftOutcome(isDeferredAsync: true)
+                }
+                runningActionDraftKeys.insert(draftKey)
+                let capturedDraft = draft
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer { self.runningActionDraftKeys.remove(draftKey) }
+                    let evaluation = AIDestructiveActionPolicy.requiresApproval(
+                        toolName: "bash",
+                        command: cmd,
+                        mode: self.executionPermissionMode
+                    )
+                    if let eval = evaluation {
+                        let decision = await AIPermissionBridge.shared.requestInProcessApproval(
+                            toolName: "shell_draft",
+                            commandPreview: cmd,
+                            context: eval.reason,
+                            isDestructive: eval.isDestructive,
+                            sessionApprovalKey: eval.approvalKey,
+                            sourceLabel: capturedDraft.title
+                        )
+                        if decision == .deny {
+                            self.emitToast("ai.permission.denied".localized, icon: "xmark.shield", store: resolvedStore)
+                            return
+                        }
+                        if decision == .alwaysAllow {
+                            AIPermissionBridge.shared.approveForSession(eval.approvalKey)
+                        }
+                    }
+                    let outcome = await AIToolOrchestrator.executeShellDraft(command: cmd)
+                    let summary = outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if outcome.succeeded {
+                        self.emitToast(
+                            summary.isEmpty ? "ai.draft.done".localized : String(summary.prefix(80)),
+                            icon: "terminal",
+                            store: resolvedStore
+                        )
+                        self.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
+                    } else {
+                        self.emitToast(
+                            summary.isEmpty ? "ai.draft.error.pluginActionFailed".localized : String(summary.prefix(80)),
+                            icon: "exclamationmark.triangle.fill",
+                            store: resolvedStore
+                        )
+                    }
+                }
+                return ActionDraftOutcome(isDeferredAsync: true)
+            case .pluginAction:
+                guard let podId = draft.podId, let actionId = draft.actionId,
+                      let effectiveStore = resolvedStore else {
+                    return ActionDraftOutcome(error: AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription)
+                }
+                let result = pluginAIBridge.executeAction(
+                    podId: podId,
+                    actionId: actionId,
+                    parameters: draft.parameters,
+                    store: effectiveStore
+                )
+                guard result.succeeded else {
+                    return ActionDraftOutcome(
+                        error: result.message.isEmpty ? "ai.draft.error.pluginActionFailed".localized : result.message
+                    )
+                }
+                successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
+            }
+        } catch {
+            return ActionDraftOutcome(error: error.localizedDescription)
+        }
+
+        markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
+        return ActionDraftOutcome(error: nil, toastMessage: successToast, toastIcon: successIcon)
+    }
+
+    @discardableResult
+    public func executeActionPlan(
+        drafts: [AIActionDraft],
+        messageID: UUID,
+        store: PurahWorkspaceStore? = nil,
+        calendarService: SystemCalendarSyncService = .shared,
+        remindersService: SystemRemindersSyncService = .shared,
+        pasteboard: NSPasteboard = .general
+    ) -> ActionPlanBatchResult {
+        let resolvedStore = store ?? boundStore
+        var executedCount = 0
+        var skippedIndices: [Int] = []
+        var errors: [Int: String] = [:]
+
+        for (index, draft) in drafts.enumerated() {
+            if isActionDraftSaved(messageId: messageID, index: index, totalCount: drafts.count) {
+                continue
+            }
+            guard isSafeForBatchExecution(draft) else {
+                skippedIndices.append(index)
+                continue
+            }
+            let outcome = executeActionDraft(
+                draft,
+                container: draft.container,
+                messageID: messageID,
+                draftIndex: index,
+                totalCount: drafts.count,
+                store: resolvedStore,
+                calendarService: calendarService,
+                remindersService: remindersService,
+                pasteboard: pasteboard
+            )
+            if let error = outcome.error {
+                errors[index] = error
+            } else if !outcome.isDeferredAsync {
+                executedCount += 1
+            }
+        }
+
+        if executedCount > 0 {
+            let summaryToast = String(format: "ai.plan.completedToast".localized, executedCount)
+            emitToast(summaryToast, icon: "checkmark.circle.fill", store: resolvedStore)
+        } else if let firstError = errors.values.first {
+            emitToast(firstError, icon: "exclamationmark.triangle.fill", store: resolvedStore)
+        }
+
+        return ActionPlanBatchResult(
+            executedCount: executedCount,
+            skippedIndices: skippedIndices,
+            errors: errors
+        )
+    }
+
+    private func emitToast(_ message: String, icon: String?, store: PurahWorkspaceStore?) {
+        let target = store ?? boundStore
+        if let onToast = target?.onToast {
+            onToast(message, icon)
+        } else {
+            target?.onCapacityWarningToast?(message)
         }
     }
 }

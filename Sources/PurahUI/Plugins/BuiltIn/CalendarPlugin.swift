@@ -298,6 +298,20 @@ public struct CalendarPlugin: PurahPodPlugin {
                 ],
                 parametersHint: "title (required), start (ISO-8601 required), end (optional), allDay (optional), notes (optional), calendar (optional)",
                 requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "reschedule_event",
+                podId: manifest.id,
+                title: "Reschedule Event",
+                description: "Move an existing calendar event to a new start/end time",
+                parameters: [
+                    PurahAIActionParameter(name: "event_id", type: "string", description: "Optional event identifier", required: false),
+                    PurahAIActionParameter(name: "title", type: "string", description: "Event title to match", required: false),
+                    PurahAIActionParameter(name: "start", type: "string", description: "New ISO-8601 start timestamp", required: true),
+                    PurahAIActionParameter(name: "end", type: "string", description: "Optional new ISO-8601 end timestamp", required: false)
+                ],
+                parametersHint: "event_id or title, start (ISO-8601 required), end (ISO-8601 optional)",
+                requiresApproval: true
             )
         ]
     }
@@ -307,54 +321,147 @@ public struct CalendarPlugin: PurahPodPlugin {
         parameters: [String: String],
         store: PurahWorkspaceStore
     ) -> PurahAIActionExecutionResult {
-        guard actionId == "create_event" else {
+        switch actionId {
+        case "create_event":
+            let title = parameters["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty else {
+                return .failure("Calendar event requires a title.")
+            }
+            guard let startRaw = parameters["start"],
+                  let start = try? AIActionDraftParser.parseDate(startRaw) else {
+                return .failure("Calendar event requires a valid ISO-8601 start time.")
+            }
+            let allDay = (parameters["allDay"]?.lowercased() == "true") || (parameters["allDay"] == "1")
+            let end: Date
+            if let endRaw = parameters["end"], !endRaw.isEmpty,
+               let parsedEnd = try? AIActionDraftParser.parseDate(endRaw) {
+                end = parsedEnd
+            } else {
+                end = start.addingTimeInterval(allDay ? 86_400 : 3600)
+            }
+            let notes = parameters["notes"]
+            let calendarTitle = parameters["calendar"] ?? parameters["container"]
+
+            if PurahWorkspaceStore.isTestingEnvironment && !state.calendarService.isAuthorized {
+                let localEvent = CalendarEventItem(
+                    id: "local-ai-\(UUID().uuidString)",
+                    title: title,
+                    calendarTitle: calendarTitle ?? "Calendar",
+                    notes: notes,
+                    startTime: start,
+                    endTime: end,
+                    isAllDay: allDay
+                )
+                state.events.append(localEvent)
+                return .success("Scheduled \"\(title)\".")
+            }
+
+            do {
+                try state.calendarService.createEvent(
+                    title: title,
+                    start: start,
+                    end: end,
+                    allDay: allDay,
+                    notes: notes,
+                    calendarTitle: calendarTitle
+                )
+                return .success("Scheduled \"\(title)\".")
+            } catch {
+                return .failure(error.localizedDescription)
+            }
+
+        case "reschedule_event":
+            guard let startRaw = parameters["start"],
+                  let newStart = try? AIActionDraftParser.parseDate(startRaw) else {
+                return .failure("Reschedule requires a valid ISO-8601 start time.")
+            }
+            let explicitEnd: Date?
+            if let endRaw = parameters["end"], !endRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard let parsedEnd = try? AIActionDraftParser.parseDate(endRaw) else {
+                    return .failure("Invalid ISO-8601 end time.")
+                }
+                explicitEnd = parsedEnd
+            } else {
+                explicitEnd = nil
+            }
+
+            let requestedId = (parameters["event_id"] ?? parameters["eventId"] ?? parameters["id"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let requestedTitle = (parameters["title"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !requestedId.isEmpty || !requestedTitle.isEmpty else {
+                return .failure("Specify an event_id or title to reschedule.")
+            }
+
+            if effectiveEvents(store: store).isEmpty && state.calendarService.isAuthorized {
+                state.calendarService.syncEvents(into: store, scope: .thisMonth)
+            }
+            let candidates = effectiveEvents(store: store)
+            let matched: CalendarEventItem? = {
+                if !requestedId.isEmpty {
+                    let requestedBase = SystemCalendarSyncService.baseIdentifier(from: requestedId)
+                    if let byId = candidates.first(where: {
+                        $0.id == requestedId
+                            || $0.eventIdentifier == requestedId
+                            || SystemCalendarSyncService.baseIdentifier(from: $0.id) == requestedBase
+                    }) {
+                        return byId
+                    }
+                }
+                if !requestedTitle.isEmpty {
+                    return candidates.first(where: {
+                        $0.title.localizedCaseInsensitiveCompare(requestedTitle) == .orderedSame
+                    }) ?? candidates.first(where: {
+                        $0.title.localizedCaseInsensitiveContains(requestedTitle)
+                    })
+                }
+                return nil
+            }()
+
+            guard let event = matched else {
+                let label = requestedTitle.isEmpty ? requestedId : requestedTitle
+                return .failure("No calendar event matching \"\(label)\".")
+            }
+
+            let duration = max(900, event.endTime.timeIntervalSince(event.startTime))
+            let newEnd = explicitEnd ?? newStart.addingTimeInterval(event.isAllDay ? 86_400 : duration)
+
+            if state.calendarService.isAuthorized {
+                do {
+                    try state.updateEvent(
+                        event,
+                        title: event.title,
+                        start: newStart,
+                        end: newEnd,
+                        allDay: event.isAllDay,
+                        location: event.location == "Apple Calendar" ? nil : event.location,
+                        notes: event.notes,
+                        calendarIdentifier: event.calendarIdentifier,
+                        calendarTitle: event.calendarTitle.isEmpty ? nil : event.calendarTitle,
+                        store: store
+                    )
+                    return .success("Rescheduled \"\(event.title)\".")
+                } catch {
+                    return .failure(error.localizedDescription)
+                }
+            }
+
+            if PurahWorkspaceStore.isTestingEnvironment {
+                if let idx = state.events.firstIndex(where: { $0.id == event.id }) {
+                    state.events[idx].startTime = newStart
+                    state.events[idx].endTime = newEnd
+                }
+                if let idx = store._calendarEvents.firstIndex(where: { $0.id == event.id }) {
+                    store._calendarEvents[idx].startTime = newStart
+                    store._calendarEvents[idx].endTime = newEnd
+                }
+                return .success("Rescheduled \"\(event.title)\".")
+            }
+
+            return .failure(AIActionWriteError.accessDenied.localizedDescription)
+
+        default:
             return .failure("Unknown Calendar action '\(actionId)'.")
-        }
-        let title = parameters["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !title.isEmpty else {
-            return .failure("Calendar event requires a title.")
-        }
-        guard let startRaw = parameters["start"],
-              let start = try? AIActionDraftParser.parseDate(startRaw) else {
-            return .failure("Calendar event requires a valid ISO-8601 start time.")
-        }
-        let allDay = (parameters["allDay"]?.lowercased() == "true") || (parameters["allDay"] == "1")
-        let end: Date
-        if let endRaw = parameters["end"], !endRaw.isEmpty,
-           let parsedEnd = try? AIActionDraftParser.parseDate(endRaw) {
-            end = parsedEnd
-        } else {
-            end = start.addingTimeInterval(allDay ? 86_400 : 3600)
-        }
-        let notes = parameters["notes"]
-        let calendarTitle = parameters["calendar"] ?? parameters["container"]
-
-        if PurahWorkspaceStore.isTestingEnvironment {
-            let localEvent = CalendarEventItem(
-                id: "local-ai-\(UUID().uuidString)",
-                title: title,
-                calendarTitle: calendarTitle ?? "Calendar",
-                notes: notes,
-                startTime: start,
-                endTime: end,
-                isAllDay: allDay
-            )
-            state.events.append(localEvent)
-            return .success("Scheduled \"\(title)\".")
-        }
-
-        do {
-            try SystemCalendarSyncService.shared.createEvent(
-                title: title,
-                start: start,
-                end: end,
-                allDay: allDay,
-                notes: notes,
-                calendarTitle: calendarTitle
-            )
-            return .success("Scheduled \"\(title)\".")
-        } catch {
-            return .failure(error.localizedDescription)
         }
     }
 

@@ -19,6 +19,7 @@ struct AIActionDraftCard: View {
     let accentColor: Color
     let isSaved: Bool
     var isRunning: Bool = false
+    var originalNoteContent: String? = nil
     /// `nil` means the write succeeded; otherwise the message to show.
     let onSave: (AIActionDraft, String?) -> String?
 
@@ -31,6 +32,7 @@ struct AIActionDraftCard: View {
     @State private var isEditingInline: Bool = false
     @State private var editedTitle: String = ""
     @State private var editedCommand: String = ""
+    @State private var isDiffExpanded: Bool = true
 
     private var isDark: Bool { colorScheme == .dark }
     private var ink: Color { tokens.hudPrimaryInk }
@@ -137,6 +139,12 @@ struct AIActionDraftCard: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            if draft.kind == .noteUpdate,
+               !isEditingInline,
+               let original = originalNoteContent {
+                noteUpdateDiffSection(original: original, modified: draft.notes ?? "")
+            }
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
@@ -156,7 +164,7 @@ struct AIActionDraftCard: View {
                 containers = SystemCalendarSyncService.shared.writableContainerTitles()
             case .task:
                 containers = SystemRemindersSyncService.shared.writableContainerTitles()
-            case .note, .pluginAction, .clipboard, .shell:
+            case .note, .noteUpdate, .pluginAction, .clipboard, .shell:
                 containers = []
             }
         }
@@ -167,6 +175,7 @@ struct AIActionDraftCard: View {
         case .event: return "calendar"
         case .task: return "checklist"
         case .note: return "note.text"
+        case .noteUpdate: return "square.and.pencil"
         case .clipboard: return "doc.on.clipboard"
         case .shell: return "terminal"
         case .pluginAction:
@@ -218,6 +227,7 @@ struct AIActionDraftCard: View {
         switch draft.kind {
         case .pluginAction, .shell: return "ai.draft.run"
         case .clipboard: return "ai.action.copy"
+        case .noteUpdate: return "ai.draft.applyUpdate"
         case .event, .task, .note: return "ai.draft.save"
         }
     }
@@ -226,6 +236,7 @@ struct AIActionDraftCard: View {
         switch draft.kind {
         case .pluginAction, .shell: return "ai.draft.done"
         case .clipboard: return "ai.toast.copied"
+        case .noteUpdate: return "ai.draft.updated"
         case .event, .task, .note: return "ai.draft.saved"
         }
     }
@@ -283,6 +294,15 @@ struct AIActionDraftCard: View {
         case .note:
             let body = draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
+        case .noteUpdate:
+            if let original = originalNoteContent {
+                let diffTokens = AITextDiffEngine.diffWords(original: original, modified: draft.notes ?? "")
+                let addedCount = diffTokens.filter { $0.kind == .added && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                let removedCount = diffTokens.filter { $0.kind == .removed && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                return "\("ai.livingNote.badge".localized) · +\(addedCount) -\(removedCount)"
+            }
+            let body = draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
         case .clipboard:
             let body = (effectiveDraft.notes ?? effectiveDraft.title).trimmingCharacters(in: .whitespacesAndNewlines)
             return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
@@ -307,5 +327,231 @@ struct AIActionDraftCard: View {
 
     private var allDayOrShortened: Date.FormatStyle.TimeStyle {
         draft.allDay ? .omitted : .shortened
+    }
+
+    @ViewBuilder
+    private func noteUpdateDiffSection(original: String, modified: String) -> some View {
+        let diffTokens = AITextDiffEngine.diffWords(original: original, modified: modified)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        VStack(alignment: .leading, spacing: 3) {
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    isDiffExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isDiffExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 7, weight: .bold))
+                    Text("ai.draft.diffPreview".localized)
+                        .font(tokens.displayFont(size: 8.5, weight: .semibold))
+                        .tracking(tokens.titleTracking)
+                    Spacer(minLength: 0)
+                }
+                .foregroundColor(tokens.hudSecondaryInk)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("ai.draft.diffPreviewHelp".localized)
+            .accessibilityLabel("ai.draft.diffPreviewHelp".localized)
+
+            if isDiffExpanded {
+                PurahScrollableBody(indicators: .automatic) {
+                    Text(buildDiffAttributedString(tokens: diffTokens))
+                        .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(6)
+                }
+                .frame(maxHeight: 110)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(tokens.recessedWellFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                )
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func buildDiffAttributedString(tokens diffTokens: [AITextDiffEngine.DiffToken]) -> AttributedString {
+        var result = AttributedString()
+        let addedInk = tokens.successAccent.adaptiveInk(for: colorScheme)
+        let removedInk = tokens.dangerAccent.adaptiveInk(for: colorScheme)
+        for (idx, token) in diffTokens.enumerated() {
+            if idx > 0 {
+                let prev = diffTokens[idx - 1]
+                let prevEndsWS = prev.text.last?.isWhitespace ?? true
+                let currStartsWS = token.text.first?.isWhitespace ?? true
+                if !prevEndsWS && !currStartsWS && prev.kind == .removed && token.kind == .added {
+                    result.append(AttributedString(" "))
+                }
+            }
+            var part = AttributedString(token.text)
+            switch token.kind {
+            case .equal:
+                part.foregroundColor = NSColor(tokens.hudPrimaryInk.opacity(0.78))
+            case .added:
+                part.foregroundColor = NSColor(addedInk)
+                part.backgroundColor = NSColor(tokens.successAccent.opacity(0.16))
+                part.inlinePresentationIntent = .stronglyEmphasized
+            case .removed:
+                part.foregroundColor = NSColor(removedInk)
+                part.backgroundColor = NSColor(tokens.dangerAccent.opacity(0.12))
+                part.strikethroughStyle = .single
+                part.strikethroughColor = NSColor(removedInk)
+            }
+            result.append(part)
+        }
+        return result
+    }
+}
+
+/// Groups 2+ action drafts proposed in a single assistant turn into a collapsible
+/// composite Action Plan card with a safety-gated `"Run All"` batch execution control.
+struct AIActionPlanGroupView: View {
+    let messageId: UUID
+    let drafts: [AIActionDraft]
+    let accentColor: Color
+    let state: AIAssistantPluginState
+    let onSaveSingle: (Int, AIActionDraft, String?) -> String?
+    let onRunAll: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isExpanded: Bool = true
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var completedCount: Int {
+        drafts.indices.filter { index in
+            state.isActionDraftSaved(messageId: messageId, index: index, totalCount: drafts.count)
+        }.count
+    }
+
+    private var runnableRemainingCount: Int {
+        drafts.enumerated().filter { index, draft in
+            !state.isActionDraftSaved(messageId: messageId, index: index, totalCount: drafts.count)
+                && state.isSafeForBatchExecution(draft)
+        }.count
+    }
+
+    private var hasPendingShellStep: Bool {
+        drafts.enumerated().contains { index, draft in
+            !state.isActionDraftSaved(messageId: messageId, index: index, totalCount: drafts.count)
+                && !state.isSafeForBatchExecution(draft)
+        }
+    }
+
+    var body: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(accentColor)
+
+                Text(String(format: "ai.plan.header".localized, completedCount, drafts.count))
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.hudPrimaryInk.opacity(0.92))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                if runnableRemainingCount > 0 {
+                    Button {
+                        onRunAll()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 7, weight: .bold))
+                            Text("ai.plan.runAll".localized)
+                                .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                        }
+                        .foregroundColor(accentColor.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(accentColor))
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.plan.runAllHelp".localized)
+                    .accessibilityLabel("ai.plan.runAllHelp".localized)
+                }
+
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 18, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("ai.plan.toggleHelp".localized)
+                .accessibilityLabel("ai.plan.toggleHelp".localized)
+            }
+
+            if isExpanded {
+                VStack(spacing: 4) {
+                    ForEach(Array(drafts.enumerated()), id: \.offset) { index, draft in
+                        let draftKey = AIAssistantPluginState.actionDraftKey(messageId: messageId, index: index)
+                        AIActionDraftCard(
+                            stableId: draftKey,
+                            draft: draft,
+                            accentColor: accentColor,
+                            isSaved: state.isActionDraftSaved(
+                                messageId: messageId,
+                                index: index,
+                                totalCount: drafts.count
+                            ),
+                            isRunning: state.runningActionDraftKeys.contains(draftKey),
+                            originalNoteContent: state.originalNoteContent(for: draft)
+                        ) { editedDraft, container in
+                            onSaveSingle(index, editedDraft, container)
+                        }
+                    }
+                }
+
+                if hasPendingShellStep {
+                    HStack(spacing: 4) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundColor(tokens.warningAccent)
+                        Text("ai.plan.shellSkippedHint".localized)
+                            .font(tokens.bodyFont(size: 8, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 2)
+                }
+            }
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(tokens.controlFill.opacity(0.65))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(accentColor.opacity(0.26), lineWidth: tokens.geometry.borderWidth)
+        )
     }
 }

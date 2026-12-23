@@ -143,6 +143,11 @@ public struct AIAssistantThreadView: View {
                 .zIndex(11)
             }
 
+            if let livingNote = state.currentPinnedLivingNote() {
+                pinnedLivingNoteStrip(note: livingNote)
+                    .zIndex(10)
+            }
+
             timelineArea
                 .frame(
                     maxWidth: .infinity,
@@ -868,20 +873,13 @@ public struct AIAssistantThreadView: View {
                 }
 
                 if !pendingDrafts.isEmpty {
-                    VStack(spacing: 4) {
-                        ForEach(Array(pendingDrafts.enumerated()), id: \.offset) { index, draft in
-                            let draftKey = AIAssistantPluginState.actionDraftKey(messageId: message.id, index: index)
-                            AIActionDraftCard(
-                                stableId: draftKey,
-                                draft: draft,
-                                accentColor: roleColor,
-                                isSaved: state.isActionDraftSaved(
-                                    messageId: message.id,
-                                    index: index,
-                                    totalCount: pendingDrafts.count
-                                ),
-                                isRunning: state.runningActionDraftKeys.contains(draftKey)
-                            ) { editedDraft, container in
+                    if pendingDrafts.count >= 2 {
+                        AIActionPlanGroupView(
+                            messageId: message.id,
+                            drafts: pendingDrafts,
+                            accentColor: roleColor,
+                            state: state,
+                            onSaveSingle: { index, editedDraft, container in
                                 saveDraft(
                                     editedDraft,
                                     container: container,
@@ -889,7 +887,37 @@ public struct AIAssistantThreadView: View {
                                     draftIndex: index,
                                     totalCount: pendingDrafts.count
                                 )
+                            },
+                            onRunAll: {
+                                _ = state.executeActionPlan(
+                                    drafts: pendingDrafts,
+                                    messageID: message.id,
+                                    store: store
+                                )
+                                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
                             }
+                        )
+                    } else if let draft = pendingDrafts.first {
+                        let draftKey = AIAssistantPluginState.actionDraftKey(messageId: message.id, index: 0)
+                        AIActionDraftCard(
+                            stableId: draftKey,
+                            draft: draft,
+                            accentColor: roleColor,
+                            isSaved: state.isActionDraftSaved(
+                                messageId: message.id,
+                                index: 0,
+                                totalCount: 1
+                            ),
+                            isRunning: state.runningActionDraftKeys.contains(draftKey),
+                            originalNoteContent: state.originalNoteContent(for: draft)
+                        ) { editedDraft, container in
+                            saveDraft(
+                                editedDraft,
+                                container: container,
+                                messageID: message.id,
+                                draftIndex: 0,
+                                totalCount: 1
+                            )
                         }
                     }
                 }
@@ -1118,6 +1146,17 @@ public struct AIAssistantThreadView: View {
 
     private func assistantTurnFooter(message: AIChatMessage, cleanContent: String) -> some View {
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let targetAppName = AmbientPerceptionService.shared.lastExternalAppName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let insertHelpText: String = {
+            if let targetAppName, !targetAppName.isEmpty {
+                return String(format: "ai.action.insertIntoAppHelp".localized, targetAppName)
+            }
+            return "ai.action.insertIntoActiveAppHelp".localized
+        }()
+        let hasPinnedLivingNote = state.currentPinnedLivingNote() != nil
+        let livingNoteHelpKey = hasPinnedLivingNote ? "ai.livingNote.updateActionHelp" : "ai.livingNote.pinActionHelp"
+
         return HStack(spacing: 4) {
             Button {
                 copyMessageText(cleanContent)
@@ -1134,6 +1173,22 @@ public struct AIAssistantThreadView: View {
             .buttonStyle(.plain)
             .help("ai.action.copy".localized)
             .accessibilityLabel("ai.action.copy".localized)
+
+            Button {
+                insertIntoActiveApp(cleanContent)
+            } label: {
+                Image(systemName: "arrow.uturn.backward.square")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(insertHelpText)
+            .accessibilityLabel(insertHelpText)
 
             Button {
                 state.toggleStarMessage(id: message.id)
@@ -1167,6 +1222,44 @@ public struct AIAssistantThreadView: View {
             .buttonStyle(.plain)
             .help("ai.action.saveToNotes".localized)
             .accessibilityLabel("ai.action.saveToNotes".localized)
+            .purahContextMenu(store: store) {
+                [
+                    .item(PurahDropdownItem(
+                        id: "ai-turn-save-note-\(message.id.uuidString)",
+                        title: "ai.action.saveToNotes".localized,
+                        systemImage: "note.text.badge.plus",
+                        showsCheckmark: false
+                    ) {
+                        saveToQuickNotes(cleanContent)
+                    }),
+                    .item(PurahDropdownItem(
+                        id: "ai-turn-pin-living-\(message.id.uuidString)",
+                        title: "ai.livingNote.pinAction".localized,
+                        systemImage: "pin",
+                        showsCheckmark: false
+                    ) {
+                        _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                    })
+                ]
+            }
+
+            Button {
+                _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+            } label: {
+                Image(systemName: hasPinnedLivingNote ? "pin.fill" : "pin")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(hasPinnedLivingNote ? roleColor : tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(hasPinnedLivingNote ? roleColor.opacity(0.14) : tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(livingNoteHelpKey.localized)
+            .accessibilityLabel(livingNoteHelpKey.localized)
 
             Button {
                 state.retryAssistantMessage(message)
@@ -1197,6 +1290,72 @@ public struct AIAssistantThreadView: View {
 
             Spacer(minLength: 0)
         }
+    }
+
+    @ViewBuilder
+    private func pinnedLivingNoteStrip(note: NoteDocument) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        HStack(spacing: 5) {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(roleColor)
+
+            Text(note.title)
+                .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                .tracking(tokens.titleTracking)
+                .foregroundColor(ink.opacity(0.90))
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Button {
+                if let notesPlugin = state.resolveNotesPlugin() {
+                    notesPlugin.state.selectedNoteId = note.id
+                }
+                store.activateDrawer(podId: "notes")
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                Text("ai.livingNote.view".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(roleColor.opacity(isDark ? 0.18 : 0.12))
+                    )
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("ai.livingNote.viewHelp".localized)
+            .accessibilityLabel("ai.livingNote.viewHelp".localized)
+
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.bindSessionToLivingNote(noteId: nil)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("ai.livingNote.unbindHelp".localized)
+            .accessibilityLabel("ai.livingNote.unbindHelp".localized)
+        }
+        .padding(.horizontal, 7)
+        .frame(height: 24)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(roleColor.opacity(0.30), lineWidth: tokens.geometry.borderWidth)
+        )
     }
 
     // MARK: - Turn Memory Receipt Chip
@@ -3143,10 +3302,24 @@ public struct AIAssistantThreadView: View {
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
     }
 
+    private func insertIntoActiveApp(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        AIAssistantService.shared.replaceSelectionInTargetApp(with: trimmed)
+        let targetApp = AmbientPerceptionService.shared.lastExternalAppName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let targetApp, !targetApp.isEmpty {
+            showToast(String(format: "ai.toast.insertedIntoApp".localized, targetApp), icon: "arrow.uturn.backward.square")
+        } else {
+            showToast("ai.toast.inserted".localized, icon: "arrow.uturn.backward.square")
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+    }
+
     private func saveToQuickNotes(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
+        if let notesPlugin = state.resolveNotesPlugin() {
             _ = notesPlugin.state.createNote(content: trimmed)
             showToast("ai.toast.savedToNotes".localized, icon: "note.text")
             SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
@@ -3168,118 +3341,21 @@ public struct AIAssistantThreadView: View {
         draftIndex: Int = 0,
         totalCount: Int = 1
     ) -> String? {
-        var successToast = "ai.draft.saved".localized
-        do {
-            switch draft.kind {
-            case .event:
-                guard let start = draft.start else {
-                    return AIActionWriteError.noWritableContainer(nil).localizedDescription
-                }
-                try SystemCalendarSyncService.shared.createEvent(
-                    title: draft.title,
-                    start: start,
-                    end: draft.resolvedEnd,
-                    allDay: draft.allDay,
-                    notes: draft.notes,
-                    calendarTitle: container
-                )
-            case .task:
-                try SystemRemindersSyncService.shared.createReminder(
-                    title: draft.title,
-                    dueDate: draft.start,
-                    notes: draft.notes,
-                    listTitle: container
-                )
-            case .note:
-                guard let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
-                    return "ai.draft.error.notesUnavailable".localized
-                }
-                _ = notesPlugin.state.createNote(
-                    title: draft.title,
-                    content: draft.notes ?? ""
-                )
-            case .clipboard:
-                let payload = (draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                    ? draft.notes!
-                    : draft.title
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(payload, forType: .string)
-                successToast = "ai.toast.copied".localized
-            case .shell:
-                let cmd = (draft.command ?? draft.notes ?? draft.title).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cmd.isEmpty else {
-                    return "ai.draft.error.pluginActionFailed".localized
-                }
-                let draftKey = AIAssistantPluginState.actionDraftKey(messageId: messageID, index: draftIndex)
-                guard !state.runningActionDraftKeys.contains(draftKey) else {
-                    return nil
-                }
-                state.runningActionDraftKeys.insert(draftKey)
-                let capturedState = state
-                let capturedDraft = draft
-                Task { @MainActor in
-                    defer { capturedState.runningActionDraftKeys.remove(draftKey) }
-                    let evaluation = AIDestructiveActionPolicy.requiresApproval(
-                        toolName: "bash",
-                        command: cmd,
-                        mode: capturedState.executionPermissionMode
-                    )
-                    if let eval = evaluation {
-                        let decision = await AIPermissionBridge.shared.requestInProcessApproval(
-                            toolName: "shell_draft",
-                            commandPreview: cmd,
-                            context: eval.reason,
-                            isDestructive: eval.isDestructive,
-                            sessionApprovalKey: eval.approvalKey,
-                            sourceLabel: capturedDraft.title
-                        )
-                        if decision == .deny {
-                            showToast("ai.permission.denied".localized, icon: "xmark.shield")
-                            return
-                        }
-                        if decision == .alwaysAllow {
-                            AIPermissionBridge.shared.approveForSession(eval.approvalKey)
-                        }
-                    }
-                    let outcome = await AIToolOrchestrator.executeShellDraft(command: cmd)
-                    let summary = outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if outcome.succeeded {
-                        showToast(
-                            summary.isEmpty ? "ai.draft.done".localized : String(summary.prefix(80)),
-                            icon: "terminal"
-                        )
-                        capturedState.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
-                    } else {
-                        showToast(
-                            summary.isEmpty ? "ai.draft.error.pluginActionFailed".localized : String(summary.prefix(80)),
-                            icon: "exclamationmark.triangle.fill"
-                        )
-                    }
-                }
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-                return nil
-            case .pluginAction:
-                guard let podId = draft.podId, let actionId = draft.actionId else {
-                    return AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription
-                }
-                let result = state.pluginAIBridge.executeAction(
-                    podId: podId,
-                    actionId: actionId,
-                    parameters: draft.parameters,
-                    store: store
-                )
-                guard result.succeeded else {
-                    return result.message.isEmpty ? "ai.draft.error.pluginActionFailed".localized : result.message
-                }
-                successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
-            }
-        } catch {
-            return error.localizedDescription
+        let outcome = state.executeActionDraft(
+            draft,
+            container: container,
+            messageID: messageID,
+            draftIndex: draftIndex,
+            totalCount: totalCount,
+            store: store
+        )
+        if let error = outcome.error {
+            return error
         }
-
-        state.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-        showToast(successToast, icon: "checkmark.circle.fill")
+        if let toast = outcome.toastMessage {
+            showToast(toast, icon: outcome.toastIcon)
+        }
         return nil
     }
 

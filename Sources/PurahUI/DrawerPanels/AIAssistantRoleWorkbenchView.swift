@@ -1185,7 +1185,8 @@ public struct AIAssistantRoleWorkbenchView: View {
                                 index: index,
                                 totalCount: pendingDrafts.count
                             ),
-                            isRunning: state.runningActionDraftKeys.contains(draftKey)
+                            isRunning: state.runningActionDraftKeys.contains(draftKey),
+                            originalNoteContent: state.originalNoteContent(for: draft)
                         ) { editedDraft, container in
                             saveDraft(
                                 editedDraft,
@@ -2511,118 +2512,21 @@ public struct AIAssistantRoleWorkbenchView: View {
         draftIndex: Int = 0,
         totalCount: Int = 1
     ) -> String? {
-        var successToast = "ai.draft.saved".localized
-        do {
-            switch draft.kind {
-            case .event:
-                guard let start = draft.start else {
-                    return AIActionWriteError.noWritableContainer(nil).localizedDescription
-                }
-                try SystemCalendarSyncService.shared.createEvent(
-                    title: draft.title,
-                    start: start,
-                    end: draft.resolvedEnd,
-                    allDay: draft.allDay,
-                    notes: draft.notes,
-                    calendarTitle: container
-                )
-            case .task:
-                try SystemRemindersSyncService.shared.createReminder(
-                    title: draft.title,
-                    dueDate: draft.start,
-                    notes: draft.notes,
-                    listTitle: container
-                )
-            case .note:
-                guard let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
-                    return "ai.draft.error.notesUnavailable".localized
-                }
-                _ = notesPlugin.state.createNote(
-                    title: draft.title,
-                    content: draft.notes ?? ""
-                )
-            case .clipboard:
-                let payload = (draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                    ? draft.notes!
-                    : draft.title
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(payload, forType: .string)
-                successToast = "ai.toast.copied".localized
-            case .shell:
-                let cmd = (draft.command ?? draft.notes ?? draft.title).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cmd.isEmpty else {
-                    return "ai.draft.error.pluginActionFailed".localized
-                }
-                let draftKey = AIAssistantPluginState.actionDraftKey(messageId: messageID, index: draftIndex)
-                guard !state.runningActionDraftKeys.contains(draftKey) else {
-                    return nil
-                }
-                state.runningActionDraftKeys.insert(draftKey)
-                let capturedState = state
-                let capturedDraft = draft
-                Task { @MainActor in
-                    defer { capturedState.runningActionDraftKeys.remove(draftKey) }
-                    let evaluation = AIDestructiveActionPolicy.requiresApproval(
-                        toolName: "bash",
-                        command: cmd,
-                        mode: capturedState.executionPermissionMode
-                    )
-                    if let eval = evaluation {
-                        let decision = await AIPermissionBridge.shared.requestInProcessApproval(
-                            toolName: "shell_draft",
-                            commandPreview: cmd,
-                            context: eval.reason,
-                            isDestructive: eval.isDestructive,
-                            sessionApprovalKey: eval.approvalKey,
-                            sourceLabel: capturedDraft.title
-                        )
-                        if decision == .deny {
-                            showToast("ai.permission.denied".localized, icon: "xmark.shield")
-                            return
-                        }
-                        if decision == .alwaysAllow {
-                            AIPermissionBridge.shared.approveForSession(eval.approvalKey)
-                        }
-                    }
-                    let outcome = await AIToolOrchestrator.executeShellDraft(command: cmd)
-                    let summary = outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if outcome.succeeded {
-                        showToast(
-                            summary.isEmpty ? "ai.draft.done".localized : String(summary.prefix(80)),
-                            icon: "terminal"
-                        )
-                        capturedState.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
-                    } else {
-                        showToast(
-                            summary.isEmpty ? "ai.draft.error.pluginActionFailed".localized : String(summary.prefix(80)),
-                            icon: "exclamationmark.triangle.fill"
-                        )
-                    }
-                }
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-                return nil
-            case .pluginAction:
-                guard let podId = draft.podId, let actionId = draft.actionId else {
-                    return AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription
-                }
-                let result = state.pluginAIBridge.executeAction(
-                    podId: podId,
-                    actionId: actionId,
-                    parameters: draft.parameters,
-                    store: store
-                )
-                guard result.succeeded else {
-                    return result.message.isEmpty ? "ai.draft.error.pluginActionFailed".localized : result.message
-                }
-                successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
-            }
-        } catch {
-            return error.localizedDescription
+        let outcome = state.executeActionDraft(
+            draft,
+            container: container,
+            messageID: messageID,
+            draftIndex: draftIndex,
+            totalCount: totalCount,
+            store: store
+        )
+        if let error = outcome.error {
+            return error
         }
-
-        state.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-        showToast(successToast, icon: "checkmark.circle.fill")
+        if let toast = outcome.toastMessage {
+            showToast(toast, icon: outcome.toastIcon)
+        }
         return nil
     }
 
