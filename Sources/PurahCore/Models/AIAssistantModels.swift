@@ -1274,17 +1274,197 @@ public struct AILocalSkill: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Personal Playbooks
+public struct AIPersonalPlaybook: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var subtitle: String
+    public var systemIcon: String
+    public var promptTemplate: String
+    public var contextSources: Set<AIContextSnapshot.Source>
+    public var includeActivityTrail: Bool
+    public var preferredSlot: AIExecutionSlot
+    public var pinToRail: Bool
+    public var isBuiltIn: Bool
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String = "",
+        systemIcon: String = "bolt.heart.fill",
+        promptTemplate: String,
+        contextSources: Set<AIContextSnapshot.Source> = [],
+        includeActivityTrail: Bool = false,
+        preferredSlot: AIExecutionSlot = .mainAssistant,
+        pinToRail: Bool = false,
+        isBuiltIn: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.systemIcon = systemIcon
+        self.promptTemplate = promptTemplate
+        self.contextSources = contextSources
+        self.includeActivityTrail = includeActivityTrail
+        self.preferredSlot = preferredSlot
+        self.pinToRail = pinToRail
+        self.isBuiltIn = isBuiltIn
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, systemIcon, promptTemplate
+        case contextSources, includeActivityTrail, preferredSlot, pinToRail, isBuiltIn
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? self.id
+        self.subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        self.systemIcon = try container.decodeIfPresent(String.self, forKey: .systemIcon) ?? "bolt.heart.fill"
+        self.promptTemplate = try container.decodeIfPresent(String.self, forKey: .promptTemplate) ?? ""
+        self.contextSources = try container.decodeIfPresent(Set<AIContextSnapshot.Source>.self, forKey: .contextSources) ?? []
+        self.includeActivityTrail = try container.decodeIfPresent(Bool.self, forKey: .includeActivityTrail) ?? false
+        self.preferredSlot = try container.decodeIfPresent(AIExecutionSlot.self, forKey: .preferredSlot) ?? .mainAssistant
+        self.pinToRail = try container.decodeIfPresent(Bool.self, forKey: .pinToRail) ?? false
+        self.isBuiltIn = try container.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
+    }
+
+    /// URL/slash-safe trigger slug for `/` autocomplete (letters, digits, `-`, `_`).
+    public var slashTrigger: String {
+        let lower = id.lowercased()
+        var out = ""
+        for scalar in lower.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_" {
+                out.append(Character(scalar))
+            } else if !out.hasSuffix("-") {
+                out.append("-")
+            }
+        }
+        let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+        return trimmed.isEmpty ? "playbook" : trimmed
+    }
+
+    @MainActor
+    public var resolvedTitle: String {
+        if isBuiltIn,
+           let defaultEnglish = Self.builtInEnglishDefaults[id]?.title,
+           title == defaultEnglish {
+            let key = "ai.playbook.builtin.\(id).title"
+            let localized = key.localized
+            if localized != key { return localized }
+        }
+        return title
+    }
+
+    @MainActor
+    public var resolvedSubtitle: String {
+        if isBuiltIn,
+           let defaultEnglish = Self.builtInEnglishDefaults[id]?.subtitle,
+           subtitle == defaultEnglish {
+            let key = "ai.playbook.builtin.\(id).subtitle"
+            let localized = key.localized
+            if localized != key { return localized }
+        }
+        return subtitle
+    }
+
+    private static let builtInEnglishDefaults: [String: (title: String, subtitle: String)] = [
+        "daily-timeblock": (
+            "Daily Timeblock",
+            "Conflict-aware schedule + actionable task & event drafts"
+        ),
+        "clipboard-digest": (
+            "Clipboard Digest",
+            "Cluster recent copied snippets & links into a clean Quick Note"
+        ),
+        "distill-active-page": (
+            "Distill Active Page",
+            "Deep reading synthesis linked with Personal Memory & Notes"
+        ),
+        "daily-worklog": (
+            "Daily Worklog",
+            "End-of-day accomplishment & next-steps summary across pods"
+        )
+    ]
+
+    public static func defaultBuiltInPlaybooks() -> [AIPersonalPlaybook] {
+        [
+            AIPersonalPlaybook(
+                id: "daily-timeblock",
+                title: "Daily Timeblock",
+                subtitle: "Conflict-aware schedule + actionable task & event drafts",
+                systemIcon: "calendar.day.timeline.left",
+                promptTemplate: """
+                Review today's calendar events and open tasks. Spot any schedule conflicts or overloaded blocks, then propose a realistic, focused timeblock plan for the rest of today. Include structured `purah-action` drafts for any high-priority focus blocks or rescheduled tasks worth saving. {input}
+                """,
+                contextSources: [.calendar, .reminders],
+                includeActivityTrail: false,
+                preferredSlot: .mainAssistant,
+                pinToRail: false,
+                isBuiltIn: true
+            ),
+            AIPersonalPlaybook(
+                id: "clipboard-digest",
+                title: "Clipboard Digest",
+                subtitle: "Cluster recent copied snippets & links into a clean Quick Note",
+                systemIcon: "doc.on.clipboard",
+                promptTemplate: """
+                Inspect my recent clipboard items and related notes. Deduplicate, clean, and cluster the copied snippets, links, and ideas by theme into a concise Markdown digest, and propose a `purah-action` `note` (or `note_update` if an obvious target note exists) to save it cleanly. {input}
+                """,
+                contextSources: [.clipboard, .notes],
+                includeActivityTrail: false,
+                preferredSlot: .fastWorkflow,
+                pinToRail: false,
+                isBuiltIn: true
+            ),
+            AIPersonalPlaybook(
+                id: "distill-active-page",
+                title: "Distill Active Page",
+                subtitle: "Deep reading synthesis linked with Personal Memory & Notes",
+                systemIcon: "safari",
+                promptTemplate: """
+                Synthesize the active window, page, or selected excerpt into key insights, open questions, and connections to my existing notes and personal memory. Propose a concise `purah-action` `note` draft capturing the distilled takeaways.
+                {selection}
+                {input}
+                """,
+                contextSources: [.notes],
+                includeActivityTrail: false,
+                preferredSlot: .mainAssistant,
+                pinToRail: false,
+                isBuiltIn: true
+            ),
+            AIPersonalPlaybook(
+                id: "daily-worklog",
+                title: "Daily Worklog",
+                subtitle: "End-of-day accomplishment & next-steps summary across pods",
+                systemIcon: "list.bullet.clipboard",
+                promptTemplate: """
+                Synthesize a crisp, honest daily worklog using my calendar, completed and open tasks, recent notes, terminal context, and 30-minute activity trail. Organize it into: 1) Shipped / Accomplished, 2) In Progress, and 3) Next Steps for tomorrow, plus a `purah-action` `note` draft if helpful. {input}
+                """,
+                contextSources: [.calendar, .reminders, .notes, .terminal],
+                includeActivityTrail: true,
+                preferredSlot: .mainAssistant,
+                pinToRail: false,
+                isBuiltIn: true
+            )
+        ]
+    }
+}
+
 // MARK: - Slash Command Item
 public struct AISlashCommandItem: Identifiable, Equatable, Sendable {
     public enum Kind: Sendable, Equatable {
         case role(AIRolePreset)
         case skill(AILocalSkill)
+        case playbook(AIPersonalPlaybook)
     }
 
     public var id: String {
         switch kind {
         case .role(let role): return "role_\(role.id)"
         case .skill(let skill): return "skill_\(skill.id)"
+        case .playbook(let playbook): return "playbook_\(playbook.id)"
         }
     }
 

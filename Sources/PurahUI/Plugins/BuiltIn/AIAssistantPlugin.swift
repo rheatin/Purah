@@ -24,7 +24,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
             defaultColorHex: "#A855F7",
             defaultDrawerWidth: 420.0,
             category: .systemService,
-            permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording],
+            permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording, .microphone],
             tags: ["ai", "assistant", "chat", "translate", "rewrite"],
             pollingInterval: 60.0,
             supportsAlerts: true,
@@ -54,6 +54,18 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     }
 
     public func makeSteppedDrawerView(subItemId: String, context: PurahPluginContext) -> AnyView? {
+        if subItemId.hasPrefix("ai-playbook-") {
+            let playbookId = String(subItemId.dropFirst("ai-playbook-".count))
+            guard let playbook = state.playbooks.first(where: { $0.id == playbookId }) else {
+                return nil
+            }
+            return AnyView(AIPlaybookSteppedDrawerView(
+                playbook: playbook,
+                state: state,
+                context: context,
+                minChipHeight: decomposedPolicy(store: context.store).minChipHeight
+            ))
+        }
         let roleId = subItemId.replacingOccurrences(of: "ai-", with: "")
         guard let role = state.rolePresets.first(where: { $0.id == roleId }) ??
             AIQuickActionType(rawValue: roleId).map({ AIRolePreset.from(action: $0) }) else {
@@ -363,9 +375,36 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         return accepted
     }
 
+    private enum RailSubItem {
+        case role(AIRolePreset)
+        case playbook(AIPersonalPlaybook)
+
+        var id: String {
+            switch self {
+            case .role(let r): return "ai-\(r.id)"
+            case .playbook(let p): return "ai-playbook-\(p.id)"
+            }
+        }
+
+        @MainActor
+        var title: String {
+            switch self {
+            case .role(let r): return r.title
+            case .playbook(let p): return p.resolvedTitle
+            }
+        }
+    }
+
+    private var visibleRailSubItems: [RailSubItem] {
+        let maxRoles = max(state.maxRailRoles, 1)
+        let roles = Array(state.enabledRoles.prefix(maxRoles)).map { RailSubItem.role($0) }
+        let pinnedPlaybooks = state.railPinnedPlaybooks.map { RailSubItem.playbook($0) }
+        return roles + pinnedPlaybooks
+    }
+
     public var decomposedPolicy: PurahDecomposedPolicy {
         return PurahDecomposedPolicy(
-            maxRailItems: max(state.maxRailRoles, 1),
+            maxRailItems: max(max(state.maxRailRoles, 1) + state.railPinnedPlaybooks.count, 1),
             minChipHeight: 52.0,
             maxChipHeight: 210.0,
             spacing: 2.5,
@@ -375,7 +414,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
 
     public func decomposedPolicy(store: PurahWorkspaceStore) -> PurahDecomposedPolicy {
         return PurahDecomposedPolicy(
-            maxRailItems: max(state.maxRailRoles, 1),
+            maxRailItems: max(max(state.maxRailRoles, 1) + state.railPinnedPlaybooks.count, 1),
             minChipHeight: 52.0,
             maxChipHeight: 210.0,
             spacing: 2.5,
@@ -387,7 +426,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         if !isDecomposed(store: store) {
             return 260.0
         }
-        let activeCount = min(state.enabledRoles.count, max(state.maxRailRoles, 1))
+        let activeCount = visibleRailSubItems.count
         return decomposedPolicy(store: store).calculateMinimumHeight(activeCount: activeCount)
     }
 
@@ -423,55 +462,73 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     }
 
     public var subItemCount: Int {
-        state.isDecomposed ? min(state.enabledRoles.count, max(state.maxRailRoles, 1)) : 0
+        state.isDecomposed ? visibleRailSubItems.count : 0
     }
 
     public var subItemTitles: [String] {
-        let maxCount = max(state.maxRailRoles, 1)
-        return state.isDecomposed ? Array(state.enabledRoles.prefix(maxCount)).map(\.title) : []
+        state.isDecomposed ? visibleRailSubItems.map(\.title) : []
     }
 
     public func subItemCount(store: PurahWorkspaceStore) -> Int {
         guard isDecomposed(store: store) else { return 0 }
-        return min(state.enabledRoles.count, max(state.maxRailRoles, 1))
+        return visibleRailSubItems.count
     }
 
     public func subItemId(at index: Int, store: PurahWorkspaceStore) -> String? {
         let isDecomp = state.isDecomposed && store._isAIDecomposed
-        let maxCount = min(state.enabledRoles.count, max(state.maxRailRoles, 1))
-        guard isDecomp, index >= 0, index < maxCount else { return nil }
-        return "ai-\(state.enabledRoles[index].id)"
+        let items = visibleRailSubItems
+        guard isDecomp, index >= 0, index < items.count else { return nil }
+        return items[index].id
     }
 
     public func subItemTitle(at index: Int, store: PurahWorkspaceStore) -> String? {
         let isDecomp = state.isDecomposed && store._isAIDecomposed
-        let maxCount = min(state.enabledRoles.count, max(state.maxRailRoles, 1))
-        guard isDecomp, index >= 0, index < maxCount else { return nil }
-        return state.enabledRoles[index].title
+        let items = visibleRailSubItems
+        guard isDecomp, index >= 0, index < items.count else { return nil }
+        return items[index].title
     }
 
     public func steppedItems(context: PurahPluginContext) -> [PurahPluginSubItem] {
-        let maxCount = max(state.maxRailRoles, 1)
-        let visibleRoles = Array(state.enabledRoles.prefix(maxCount))
-        return visibleRoles.map { role in
-            let isRunning = state.isStreaming && (state.activeRole?.id == role.id || state.activeQuickAction?.id == role.id || state.selectedRoleId == role.id)
-            return PurahPluginSubItem(
-                id: "ai-\(role.id)",
-                title: role.title,
-                subtitle: role.isTransform ? "Transform" : "Prompt",
-                systemIcon: role.systemIcon,
-                badge: role.isTransform ? "TRANSFORM" : "PROMPT",
-                state: isRunning ? .running : .normal,
-                gaugeRatio: nil,
-                gaugeStyle: .none,
-                tintColorHex: role.colorHex,
-                isPinned: context.isItemPinned("ai-\(role.id)")
-            )
+        visibleRailSubItems.map { item in
+            switch item {
+            case .role(let role):
+                let isRunning = state.isStreaming && (state.activeRole?.id == role.id || state.activeQuickAction?.id == role.id || state.selectedRoleId == role.id)
+                return PurahPluginSubItem(
+                    id: "ai-\(role.id)",
+                    title: role.title,
+                    subtitle: role.isTransform ? "Transform" : "Prompt",
+                    systemIcon: role.systemIcon,
+                    badge: role.isTransform ? "TRANSFORM" : "PROMPT",
+                    state: isRunning ? .running : .normal,
+                    gaugeRatio: nil,
+                    gaugeStyle: .none,
+                    tintColorHex: role.colorHex,
+                    isPinned: context.isItemPinned("ai-\(role.id)")
+                )
+            case .playbook(let playbook):
+                let steppedKey = "playbook-\(playbook.id)"
+                let isRunning = state.steppedRunningRoleIds.contains(steppedKey)
+                return PurahPluginSubItem(
+                    id: "ai-playbook-\(playbook.id)",
+                    title: playbook.resolvedTitle,
+                    subtitle: playbook.resolvedSubtitle,
+                    systemIcon: playbook.systemIcon,
+                    badge: "PLAYBOOK",
+                    state: isRunning ? .running : .normal,
+                    gaugeRatio: nil,
+                    gaugeStyle: .none,
+                    tintColorHex: "#A855F7",
+                    isPinned: context.isItemPinned("ai-playbook-\(playbook.id)")
+                )
+            }
         }
     }
 
     public func hasPinnedChild(store: PurahWorkspaceStore) -> Bool {
-        state.enabledRoles.contains { store.isItemPinned(id: "ai-\($0.id)") }
+        if state.enabledRoles.contains(where: { store.isItemPinned(id: "ai-\($0.id)") }) {
+            return true
+        }
+        return state.railPinnedPlaybooks.contains { store.isItemPinned(id: "ai-playbook-\($0.id)") }
     }
 
     public func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool {
@@ -479,6 +536,15 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     }
 
     public func onRailBarTap(subItemId: String?, context: PurahPluginContext) {
+        if let subItemId, subItemId.hasPrefix("ai-playbook-") {
+            let playbookId = String(subItemId.dropFirst("ai-playbook-".count))
+            if let playbook = state.playbooks.first(where: { $0.id == playbookId }) {
+                context.performHaptic(.levelChange)
+                state.runPlaybook(playbook, store: context.store, fromSteppedChip: true)
+                context.requestExpand()
+                return
+            }
+        }
         if let subId = subItemId?.replacingOccurrences(of: "ai-", with: ""),
            let role = state.rolePresets.first(where: { $0.id == subId }) ?? AIQuickActionType(rawValue: subId).map({ AIRolePreset.from(action: $0) }) {
             context.performHaptic(.levelChange)
@@ -534,6 +600,15 @@ public struct AIAssistantPluginSettingsView: View {
     @State private var skillDisplayLimit: Int = 15
     @FocusState private var isLocalSkillSearchFocused: Bool
 
+    @State private var expandedPlaybookId: String? = nil
+    @State private var isAddingPlaybook: Bool = false
+    @State private var newPlaybookTitle: String = ""
+    @State private var newPlaybookIcon: String = "bolt.heart.fill"
+    @State private var newPlaybookPrompt: String = ""
+    @State private var newPlaybookSources: Set<AIContextSnapshot.Source> = [.calendar, .reminders]
+    @State private var newPlaybookIncludeTrail: Bool = false
+    @State private var newPlaybookSlot: AIExecutionSlot = .mainAssistant
+
     private var palette: ThemePalette {
         ThemeManager.shared.palette
     }
@@ -581,8 +656,12 @@ public struct AIAssistantPluginSettingsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Core Essentials: Backend + Workspace Context + Memory + Retention
+            // Core Essentials: Backend + Quick-Ask + Playbooks + Workspace Context + Memory + Retention
             providerConfigurationCard
+
+            quickAskHotKeyCard
+
+            personalPlaybooksCard
 
             workspaceContextCard
 
@@ -635,6 +714,492 @@ public struct AIAssistantPluginSettingsView: View {
             }
         }
         .padding(10)
+    }
+
+    // MARK: - Quick-Ask Hotkey Card
+    @ViewBuilder
+    private var quickAskHotKeyCard: some View {
+        settingsSectionCard(
+            title: "ai.settings.quickAskHotKey.cardTitle".localized,
+            subtitle: "ai.settings.quickAskHotKey.cardSubtitle".localized,
+            icon: "keyboard.badge.ellipsis",
+            iconColor: palette.primaryAccent
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bolt.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent)
+                        .frame(width: 16)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("ai.settings.quickAskHotKey.enableTitle".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                        Text("ai.settings.quickAskHotKey.enableSubtitle".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer()
+
+                    PurahThemedToggle(
+                        isOn: Binding(
+                            get: { store.isAIQuickAskHotKeyEnabled },
+                            set: { enabled in
+                                store.isAIQuickAskHotKeyEnabled = enabled
+                                store.savePersistentState()
+                                if enabled {
+                                    GlobalHotKeyManager.shared.registerQuickAsk(shortcut: store.aiQuickAskHotKeyShortcut)
+                                } else {
+                                    GlobalHotKeyManager.shared.unregisterQuickAsk()
+                                }
+                                store.onAIQuickAskHotKeySettingsChanged?()
+                            }
+                        ),
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: PurahA11y.rowLabel(
+                            "ai.settings.quickAskHotKey.enableTitle".localized,
+                            detail: "ai.settings.quickAskHotKey.enableSubtitle".localized
+                        ),
+                        helpText: "ai.settings.quickAskHotKey.enableSubtitle".localized
+                    )
+                }
+
+                if store.isAIQuickAskHotKeyEnabled {
+                    Divider().opacity(0.3)
+                    KeyboardShortcutRecorderView(store: store, target: .aiQuickAsk)
+                }
+            }
+        }
+    }
+
+    // MARK: - Personal Playbooks Card
+    @ViewBuilder
+    private var personalPlaybooksCard: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        settingsSectionCard(
+            title: "ai.settings.playbooks.title".localized,
+            subtitle: "ai.settings.playbooks.subtitle".localized,
+            icon: "bolt.heart.fill",
+            iconColor: palette.primaryAccent,
+            trailing: Button {
+                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                    isAddingPlaybook.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isAddingPlaybook ? "minus" : "plus")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text((isAddingPlaybook ? "ai.settings.playbooks.cancel" : "ai.settings.playbooks.new").localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(palette.primaryAccent.opacity(0.14))
+                .foregroundColor(palette.primaryAccent)
+                .cornerRadius(controlRadius)
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(palette.primaryAccent.opacity(0.30), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.tactile)
+            .help((isAddingPlaybook ? "ai.settings.playbooks.cancel" : "ai.settings.playbooks.new").localized)
+            .accessibilityLabel((isAddingPlaybook ? "ai.settings.playbooks.cancel" : "ai.settings.playbooks.new").localized)
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                if isAddingPlaybook {
+                    newPlaybookCard
+                }
+
+                ForEach(state.playbooks) { playbook in
+                    playbookRowView(playbook: playbook)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var newPlaybookCard: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ai.settings.playbooks.createTitle".localized)
+                .font(tokens.displayFont(size: 10.5, weight: .bold))
+                .foregroundColor(tokens.hudPrimaryInk)
+
+            HStack(spacing: 8) {
+                customInputCapsule {
+                    TextField("ai.settings.playbooks.titlePlaceholder".localized, text: $newPlaybookTitle)
+                        .textFieldStyle(.plain)
+                        .font(tokens.bodyFont(size: 10.5))
+                }
+
+                customInputCapsule {
+                    TextField("ai.settings.playbooks.iconPlaceholder".localized, text: $newPlaybookIcon)
+                        .textFieldStyle(.plain)
+                        .font(tokens.monoFont(size: 10))
+                }
+                .frame(width: 112)
+            }
+
+            playbookSourcesSelector(
+                selectedSources: $newPlaybookSources,
+                includeTrail: $newPlaybookIncludeTrail,
+                preferredSlot: $newPlaybookSlot
+            )
+
+            Text("ai.settings.playbooks.promptLabel".localized)
+                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                .foregroundColor(tokens.hudSecondaryInk)
+
+            TextEditor(text: $newPlaybookPrompt)
+                .font(tokens.monoFont(size: 9.5))
+                .frame(minHeight: 62, maxHeight: 110)
+                .padding(6)
+                .background(tokens.hudPrimaryInk.opacity(0.04))
+                .cornerRadius(controlRadius)
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.8)
+                )
+
+            HStack {
+                Spacer()
+
+                Button("ai.settings.playbooks.cancel".localized) {
+                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                        isAddingPlaybook = false
+                        newPlaybookTitle = ""
+                        newPlaybookPrompt = ""
+                        newPlaybookIcon = "bolt.heart.fill"
+                        newPlaybookSources = [.calendar, .reminders]
+                        newPlaybookIncludeTrail = false
+                        newPlaybookSlot = .mainAssistant
+                    }
+                }
+                .buttonStyle(.tactile)
+                .font(tokens.bodyFont(size: 10, weight: .medium))
+
+                Button("ai.settings.playbooks.save".localized) {
+                    let cleanTitle = newPlaybookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleanPrompt = newPlaybookPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleanTitle.isEmpty, !cleanPrompt.isEmpty else { return }
+                    let slugBase = cleanTitle.lowercased()
+                        .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+                    let id = (slugBase.isEmpty ? "playbook" : slugBase) + "-\(UUID().uuidString.prefix(4).lowercased())"
+                    let created = AIPersonalPlaybook(
+                        id: id,
+                        title: cleanTitle,
+                        subtitle: "",
+                        systemIcon: newPlaybookIcon.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "bolt.heart.fill" : newPlaybookIcon,
+                        promptTemplate: cleanPrompt,
+                        contextSources: newPlaybookSources,
+                        includeActivityTrail: newPlaybookIncludeTrail,
+                        preferredSlot: newPlaybookSlot,
+                        pinToRail: false,
+                        isBuiltIn: false
+                    )
+                    state.addPlaybook(created)
+                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                        isAddingPlaybook = false
+                        newPlaybookTitle = ""
+                        newPlaybookPrompt = ""
+                        newPlaybookIcon = "bolt.heart.fill"
+                        newPlaybookSources = [.calendar, .reminders]
+                        newPlaybookIncludeTrail = false
+                        newPlaybookSlot = .mainAssistant
+                    }
+                }
+                .buttonStyle(.tactile)
+                .font(tokens.bodyFont(size: 10, weight: .semibold))
+                .disabled(
+                    newPlaybookTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || newPlaybookPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+        }
+        .padding(10)
+        .background(palette.primaryAccent.opacity(0.06))
+        .cornerRadius(cardRadius)
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(palette.primaryAccent.opacity(0.25), lineWidth: 0.8)
+        )
+    }
+
+    @ViewBuilder
+    private func playbookRowView(playbook: AIPersonalPlaybook) -> some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let isExpanded = expandedPlaybookId == playbook.id
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Image(systemName: playbook.systemIcon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(palette.primaryAccent)
+                    .frame(width: 16)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 5) {
+                        Text(playbook.resolvedTitle)
+                            .font(tokens.displayFont(size: 10.5, weight: .semibold))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Text((playbook.isBuiltIn ? "ai.settings.playbooks.builtInBadge" : "ai.settings.playbooks.customBadge").localized)
+                            .font(tokens.monoFont(size: 7.5, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(tokens.hudSecondaryInk.opacity(0.12))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .cornerRadius(3)
+                    }
+
+                    HStack(spacing: 4) {
+                        ForEach(Array(playbook.contextSources).sorted(by: { $0.rawValue < $1.rawValue })) { src in
+                            Text(src.displayName)
+                                .font(tokens.bodyFont(size: 8, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .lineLimit(1)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(tokens.controlFill)
+                                .cornerRadius(3)
+                        }
+                        if playbook.includeActivityTrail {
+                            Text("ai.settings.playbooks.trailBadge".localized)
+                                .font(tokens.bodyFont(size: 8, weight: .medium))
+                                .foregroundColor(palette.primaryAccent)
+                                .lineLimit(1)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(palette.primaryAccent.opacity(0.12))
+                                .cornerRadius(3)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 4) {
+                    Text("ai.settings.playbooks.pinToRail".localized)
+                        .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+
+                    PurahThemedToggle(
+                        isOn: Binding(
+                            get: { playbook.pinToRail },
+                            set: { _ in
+                                state.togglePlaybookPinToRail(id: playbook.id)
+                            }
+                        ),
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: PurahA11y.rowLabel(
+                            playbook.resolvedTitle,
+                            detail: "ai.settings.playbooks.pinToRailHelp".localized
+                        ),
+                        helpText: "ai.settings.playbooks.pinToRailHelp".localized
+                    )
+                }
+
+                Button {
+                    withAnimation(PurahMotionPolicy.surfaceSoft) {
+                        expandedPlaybookId = isExpanded ? nil : playbook.id
+                    }
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.up" : "pencil")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 20)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.tactile)
+                .help("ai.settings.playbooks.editHelp".localized)
+                .accessibilityLabel("ai.settings.playbooks.editHelp".localized)
+
+                if !playbook.isBuiltIn {
+                    Button {
+                        state.deletePlaybook(id: playbook.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(tokens.dangerAccent)
+                            .frame(width: 20, height: 20)
+                            .background(tokens.dangerAccent.opacity(0.08))
+                            .cornerRadius(controlRadius)
+                    }
+                    .buttonStyle(.tactile)
+                    .help("ai.settings.playbooks.deleteHelp".localized)
+                    .accessibilityLabel("ai.settings.playbooks.deleteHelp".localized)
+                }
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        customInputCapsule {
+                            TextField("ai.settings.playbooks.titlePlaceholder".localized, text: Binding(
+                                get: { playbook.title },
+                                set: { var u = playbook; u.title = $0; state.updatePlaybook(u) }
+                            ))
+                            .textFieldStyle(.plain)
+                            .font(tokens.bodyFont(size: 10))
+                        }
+
+                        customInputCapsule {
+                            TextField("ai.settings.playbooks.iconPlaceholder".localized, text: Binding(
+                                get: { playbook.systemIcon },
+                                set: { var u = playbook; u.systemIcon = $0; state.updatePlaybook(u) }
+                            ))
+                            .textFieldStyle(.plain)
+                            .font(tokens.monoFont(size: 10))
+                        }
+                        .frame(width: 100)
+                    }
+
+                    playbookSourcesSelector(
+                        selectedSources: Binding(
+                            get: { playbook.contextSources },
+                            set: { var u = playbook; u.contextSources = $0; state.updatePlaybook(u) }
+                        ),
+                        includeTrail: Binding(
+                            get: { playbook.includeActivityTrail },
+                            set: { var u = playbook; u.includeActivityTrail = $0; state.updatePlaybook(u) }
+                        ),
+                        preferredSlot: Binding(
+                            get: { playbook.preferredSlot },
+                            set: { var u = playbook; u.preferredSlot = $0; state.updatePlaybook(u) }
+                        )
+                    )
+
+                    TextEditor(text: Binding(
+                        get: { playbook.promptTemplate },
+                        set: { var u = playbook; u.promptTemplate = $0; state.updatePlaybook(u) }
+                    ))
+                    .font(tokens.monoFont(size: 9.5))
+                    .frame(minHeight: 68, maxHeight: 120)
+                    .padding(6)
+                    .background(tokens.hudPrimaryInk.opacity(0.04))
+                    .cornerRadius(controlRadius)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .stroke(palette.borderColor.opacity(0.25), lineWidth: 0.8)
+                    )
+                }
+                .padding(8)
+                .background(tokens.hudPrimaryInk.opacity(0.025))
+                .cornerRadius(controlRadius)
+            }
+        }
+        .padding(8)
+        .background(tokens.hudPrimaryInk.opacity(0.03))
+        .cornerRadius(cardRadius)
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(palette.borderColor.opacity(0.20), lineWidth: 0.8)
+        )
+    }
+
+    @ViewBuilder
+    private func playbookSourcesSelector(
+        selectedSources: Binding<Set<AIContextSnapshot.Source>>,
+        includeTrail: Binding<Bool>,
+        preferredSlot: Binding<AIExecutionSlot>
+    ) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        VStack(alignment: .leading, spacing: 5) {
+            Text("ai.settings.playbooks.sourcesLabel".localized)
+                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                .foregroundColor(tokens.hudSecondaryInk)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(AIContextSnapshot.Source.allCases) { source in
+                        let isSelected = selectedSources.wrappedValue.contains(source)
+                        Button {
+                            var copy = selectedSources.wrappedValue
+                            if isSelected {
+                                copy.remove(source)
+                            } else {
+                                copy.insert(source)
+                            }
+                            selectedSources.wrappedValue = copy
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: source.systemIcon)
+                                    .font(.system(size: 8, weight: .semibold))
+                                Text(source.displayName)
+                                    .font(tokens.bodyFont(size: 8.5, weight: isSelected ? .bold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(isSelected ? palette.primaryAccent.opacity(0.16) : tokens.controlFill)
+                            .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
+                            .cornerRadius(controlRadius)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(isSelected ? palette.primaryAccent.opacity(0.45) : tokens.cardBorder, lineWidth: 0.7)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(source.displayName)
+                        .accessibilityLabel(source.displayName)
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Text("ai.settings.playbooks.includeTrail".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    PurahThemedToggle(
+                        isOn: includeTrail,
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: "ai.settings.playbooks.includeTrail".localized,
+                        helpText: "ai.settings.playbooks.includeTrail".localized
+                    )
+                }
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Text("ai.settings.playbooks.slotLabel".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                    ForEach([AIExecutionSlot.mainAssistant, .fastWorkflow]) { slot in
+                        let isSelected = preferredSlot.wrappedValue == slot
+                        let label = slot == .mainAssistant
+                            ? "ai.settings.routing.slot.main".localized
+                            : "ai.settings.routing.slot.fast".localized
+                        Button {
+                            preferredSlot.wrappedValue = slot
+                        } label: {
+                            Text(label)
+                                .font(tokens.bodyFont(size: 8.5, weight: isSelected ? .bold : .medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(isSelected ? palette.secondaryAccent.opacity(0.16) : tokens.controlFill)
+                                .foregroundColor(isSelected ? palette.secondaryAccent : tokens.hudSecondaryInk)
+                                .cornerRadius(controlRadius)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Section Card Container Helper

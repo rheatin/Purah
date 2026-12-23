@@ -638,6 +638,342 @@ public struct AIAssistantSteppedDrawerView: View {
     }
 }
 
+// MARK: - Stepped Playbook Mini-Drawer View (Decomposed Mode)
+public struct AIPlaybookSteppedDrawerView: View {
+    public let playbook: AIPersonalPlaybook
+    @Bindable public var state: AIAssistantPluginState
+    public let context: PurahPluginContext
+    public let minChipHeight: CGFloat
+
+    @State private var isContentHovered: Bool = false
+    @State private var measuredContentWidth: CGFloat? = nil
+    @State private var measuredContentHeight: CGFloat? = nil
+    @FocusState private var isSteppedInputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        playbook: AIPersonalPlaybook,
+        state: AIAssistantPluginState,
+        context: PurahPluginContext,
+        minChipHeight: CGFloat
+    ) {
+        self.playbook = playbook
+        self.state = state
+        self.context = context
+        self.minChipHeight = minChipHeight
+    }
+
+    private var steppedKey: String { "playbook-\(playbook.id)" }
+    private var subItemId: String { "ai-playbook-\(playbook.id)" }
+    private var palette: ThemePalette { ThemeManager.shared.palette }
+    private var tokens: PurahSurfaceTokens { PurahSurfaceTokens(colorScheme: colorScheme) }
+    private var ink: Color { tokens.hudPrimaryInk }
+
+    private var inputBinding: Binding<String> {
+        Binding(
+            get: { state.steppedInputs[steppedKey] ?? "" },
+            set: { state.steppedInputs[steppedKey] = $0 }
+        )
+    }
+
+    private var outputText: String {
+        state.steppedOutputs[steppedKey] ?? ""
+    }
+
+    private var isRunning: Bool {
+        state.steppedRunningRoleIds.contains(steppedKey)
+    }
+
+    public var body: some View {
+        let isPinned = context.isItemPinned(subItemId)
+        let isExpanded = context.isExpanded || isPinned
+        let barW = CGFloat(context.store.railBarWidth)
+        let slotH = context.slotHeight
+        let cardH = PurahSteppedCardMetrics.cardHeight(slotHeight: slotH, minChipHeight: minChipHeight)
+        let drawerW = context.drawerWidth
+        let edge = context.edge
+        let accentColor = tokens.primaryAccent
+        let scale = PurahSteppedCardMetrics.rowScale(cardHeight: cardH)
+        let iconSize = 26 * scale
+        let font = 10 * scale
+        let previewFont = NSFont.systemFont(ofSize: font)
+        let availableHeight = max(measuredContentHeight ?? (cardH - 4), 0)
+        let lineH = AIChipTextOverflow.lineHeight(font: previewFont, lineSpacing: 2)
+        let maxLines = max(1, Int(floor(availableHeight / lineH)))
+        let isPreviewPinned = ClipboardHoverPreviewController.shared.isPinned(id: subItemId)
+        let showsInlineTools = isRunning || !outputText.isEmpty || isPreviewPinned
+        let headerToolsWidth = 2 * PurahHeaderMetrics.hitSize + PurahHeaderMetrics.groupSpacing + 4
+        let inlineToolsWidth = showsInlineTools ? 32 + 12 * scale : 0
+        let contentW = max(drawerW - 30 - iconSize - 12 * scale - headerToolsWidth - inlineToolsWidth, 1)
+        let previewItem = ClipboardItem(id: subItemId, type: .text(outputText))
+        let chipPreview = QuickNotesMarkdownHelper.inlinePreviewAttributedString(
+            from: outputText,
+            fontSize: font,
+            ink: ink,
+            accentColor: accentColor.adaptiveInk(for: colorScheme)
+        )
+        let isPreviewAvailable: Bool = {
+            guard !isRunning, !outputText.isEmpty else { return false }
+            return AIChipTextOverflow.isTruncated(
+                text: chipPreview.plainText.isEmpty ? outputText : chipPreview.plainText,
+                width: measuredContentWidth ?? contentW,
+                font: previewFont,
+                lineSpacing: 2,
+                maxLines: maxLines
+            )
+        }()
+
+        let refreshPreview: (Bool) -> Void = { hovering in
+            if hovering && isPreviewAvailable {
+                ClipboardHoverPreviewController.shared.show(
+                    item: previewItem,
+                    edge: edge,
+                    palette: palette,
+                    drawerWidth: drawerW,
+                    dwell: 0.4,
+                    prefersMarkdown: true,
+                    customTitle: playbook.resolvedTitle
+                )
+            } else {
+                ClipboardHoverPreviewController.shared.hide(forItemId: subItemId)
+            }
+        }
+
+        let activeBarH = isExpanded ? cardH : slotH
+        ZStack(alignment: edge == .right ? .topTrailing : .topLeading) {
+            ZStack(alignment: .top) {
+                Color.clear
+                    .frame(width: barW, height: activeBarH)
+
+                if isRunning {
+                    PurahActivitySweepView(isAnimated: !reduceMotion)
+                        .frame(width: barW, height: activeBarH)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: barW, height: activeBarH)
+
+            if isExpanded {
+                HStack(alignment: .center, spacing: 6 * scale) {
+                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius) * scale, style: .continuous)
+                        .fill(accentColor.opacity(0.18))
+                        .frame(width: iconSize, height: iconSize)
+                        .overlay(
+                            Image(systemName: playbook.systemIcon)
+                                .font(.system(size: 14 * scale, weight: .semibold))
+                                .foregroundColor(accentColor)
+                        )
+
+                    ZStack(alignment: .leading) {
+                        if outputText.isEmpty && !isRunning {
+                            HStack(spacing: 4) {
+                                TextField(playbook.resolvedTitle, text: inputBinding)
+                                    .textFieldStyle(.plain)
+                                    .font(tokens.bodyFont(size: 11 * scale, weight: .regular))
+                                    .foregroundColor(ink)
+                                    .focused($isSteppedInputFocused)
+                                    .onSubmit {
+                                        runSteppedPlaybook()
+                                    }
+
+                                Button {
+                                    runSteppedPlaybook()
+                                } label: {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(accentColor)
+                                        .frame(width: 20, height: 20)
+                                }
+                                .buttonStyle(.plain)
+                                .help("ai.playbook.steppedRunHelp".localized)
+                                .accessibilityLabel("ai.playbook.steppedRunHelp".localized)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .purahRecessedWell(
+                                cornerRadius: CGFloat(tokens.geometry.controlRadius),
+                                isFocused: isSteppedInputFocused,
+                                accentColor: accentColor
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if isRunning && outputText.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AIShimmerSingleLineView(roleColor: accentColor, widthFraction: 1.0)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                HStack(spacing: 8) {
+                                    AIShimmerSingleLineView(roleColor: accentColor, widthFraction: 1.0)
+                                    Text("ai.stepped.tapToStop".localized)
+                                        .font(tokens.bodyFont(size: 8, weight: .medium))
+                                        .foregroundColor(ink.opacity(0.55))
+                                        .fixedSize()
+                                        .layoutPriority(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                state.stopStreaming()
+                            }
+                        } else if !outputText.isEmpty {
+                            Text(chipPreview.attributed)
+                                .lineSpacing(2)
+                                .lineLimit(maxLines, reservesSpace: true)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if isRunning {
+                                        state.stopStreaming()
+                                    } else {
+                                        copyOutput()
+                                    }
+                                }
+                                .purahContextMenu(store: context.store) {
+                                    var entries: [PurahDropdownEntry] = [
+                                        .item(PurahDropdownItem(
+                                            id: "ai-playbook-copy-\(playbook.id)",
+                                            title: "ai.action.copy".localized,
+                                            systemImage: "doc.on.doc",
+                                            showsCheckmark: false
+                                        ) {
+                                            copyOutput()
+                                        })
+                                    ]
+                                    if let payload = AIAssistantDrawerView.replyHandoffPayload(
+                                        text: outputText,
+                                        roleTitle: playbook.resolvedTitle
+                                    ),
+                                       let sendTo = PurahHandoffRouter.sendToSubmenuEntry(
+                                        for: payload,
+                                        store: context.store
+                                       ) {
+                                        entries.append(.separator("ai-playbook-handoff-sep-\(playbook.id)"))
+                                        entries.append(sendTo)
+                                    }
+                                    return entries
+                                }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear
+                                .preference(key: AIContentColumnWidthPreferenceKey.self, value: proxy.size.width)
+                                .preference(key: AIContentColumnHeightPreferenceKey.self, value: proxy.size.height)
+                        }
+                    )
+                    .onPreferenceChange(AIContentColumnWidthPreferenceKey.self) { width in
+                        measuredContentWidth = width
+                    }
+                    .onPreferenceChange(AIContentColumnHeightPreferenceKey.self) { height in
+                        measuredContentHeight = height > 0 ? height : nil
+                    }
+                    .onHover { hovering in
+                        isContentHovered = hovering
+                        refreshPreview(hovering)
+                    }
+                    .onChange(of: isPreviewAvailable) { _, available in
+                        if available { refreshPreview(isContentHovered) }
+                    }
+
+                    HStack(spacing: 6 * scale) {
+                        if showsInlineTools {
+                            Button {
+                                if isRunning { state.stopStreaming() }
+                                state.steppedRunningRoleIds.remove(steppedKey)
+                                state.steppedInputs[steppedKey] = ""
+                                state.steppedOutputs[steppedKey] = ""
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 8.5))
+                                    .foregroundColor(ink.opacity(0.65))
+                                    .frame(width: 16, height: 16)
+                                    .background(ink.opacity(0.06))
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            }
+                            .buttonStyle(.plain)
+                            .help("ai.stepped.reset".localized)
+                            .accessibilityLabel("ai.stepped.reset".localized)
+
+                            Button {
+                                ClipboardHoverPreviewController.shared.togglePin(
+                                    item: previewItem,
+                                    edge: edge,
+                                    palette: palette,
+                                    drawerWidth: drawerW,
+                                    store: context.store,
+                                    prefersMarkdown: true,
+                                    customTitle: playbook.resolvedTitle
+                                )
+                            } label: {
+                                Image(systemName: isPreviewPinned ? "eye.slash" : "eye")
+                                    .font(.system(size: 8.5))
+                                    .foregroundColor(ink.opacity(0.65))
+                                    .frame(width: 16, height: 16)
+                                    .background(ink.opacity(0.06))
+                                    .cornerRadius(CGFloat(tokens.geometry.controlRadius))
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(isPreviewAvailable || isPreviewPinned ? 1 : 0.35)
+                            .disabled(!isPreviewAvailable && !isPreviewPinned)
+                            .help("ai.stepped.preview".localized)
+                            .accessibilityLabel("ai.stepped.preview".localized)
+                        }
+
+                        PurahDrawerHeaderTools(
+                            onSettings: { context.store.openPluginSettings(id: "ai") },
+                            settingsHelp: "ai.stepped.openSettings".localized,
+                            isPinned: isPinned,
+                            tintColor: accentColor,
+                            onTogglePin: { context.togglePin(subItemId) }
+                        )
+                    }
+                }
+                .padding(.leading, edge == .left ? 12 : 18)
+                .padding(.trailing, edge == .left ? 18 : 12)
+                .padding(.vertical, PurahSteppedCardMetrics.verticalPadding)
+                .frame(width: drawerW, height: cardH, alignment: edge == .left ? .leading : .trailing)
+                .liquidDrawerBackground(
+                    shape: PurahDrawerShape.stepped(edge: edge, radius: CGFloat(tokens.geometry.steppedOuterRadius)),
+                    accentColor: accentColor
+                )
+                .transition(.move(edge: edge == .right ? .trailing : .leading))
+            }
+        }
+        .frame(height: activeBarH, alignment: .top)
+        .animation(isExpanded ? PurahMotionPolicy.drawerEntrance : PurahMotionPolicy.drawerExit, value: isExpanded)
+        .onChange(of: isExpanded) { _, expanded in
+            if !expanded {
+                isContentHovered = false
+                ClipboardHoverPreviewController.shared.hide(forItemId: subItemId)
+            }
+        }
+        .onDisappear {
+            ClipboardHoverPreviewController.shared.hide(forItemId: subItemId)
+        }
+    }
+
+    private func runSteppedPlaybook() {
+        let typed = (state.steppedInputs[steppedKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        state.runPlaybook(
+            playbook,
+            customInput: typed.isEmpty ? nil : typed,
+            store: context.store,
+            fromSteppedChip: true
+        )
+    }
+
+    private func copyOutput() {
+        guard !outputText.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(outputText, forType: .string)
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        context.showToast("ai.stepped.copied".localized, "checkmark.circle.fill")
+    }
+}
+
 public struct AISingleZoneDropDelegate: DropDelegate {
     public static let acceptedTypes: [UTType] = [
         .fileURL, .url, .image, .png, .tiff, .pdf, .utf8PlainText, .plainText
@@ -859,6 +1195,17 @@ public struct AISlashSuggestionsPopupView: View {
                                 .padding(.vertical, 1.5)
                                 .background(
                                     Capsule().fill(tokens.successAccent.opacity(0.16))
+                                )
+                        case .playbook:
+                            Text("ai.playbook.slashBadge".localized)
+                                .font(.system(size: 7.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundColor(itemColor.opacity(0.90))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule().fill(itemColor.opacity(0.16))
                                 )
                         }
                     }

@@ -525,6 +525,15 @@ public final class ScreenEdgeCoordinator {
         }
     }
 
+    public func makeKeyWindow(for edge: MountEdge) {
+        guard !isFrozen else { return }
+        if edge == .left {
+            leftRailWindow?.makeKeyAndOrderFront(nil)
+        } else {
+            rightRailWindow?.makeKeyAndOrderFront(nil)
+        }
+    }
+
     /// Returns whether the rail window for the given edge is currently accepting mouse events.
     public func isCanvasInteractive(for edge: MountEdge) -> Bool {
         if edge == .left {

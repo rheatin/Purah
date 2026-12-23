@@ -7,6 +7,7 @@ import PurahCore
 public enum HotKeyTarget: Sendable, Equatable {
     case freeze
     case sculptor
+    case aiQuickAsk
 }
 
 public enum ShortcutValidationIssue: Sendable, Equatable {
@@ -75,14 +76,20 @@ public final class ShortcutRecorderState {
 
         let shortcut = HotKeyShortcut(keyCode: UInt32(event.keyCode), modifiers: carbonMods)
 
-        // Prevent Freeze and Sculptor from accidentally colliding on the exact same chord
-        let otherTarget: HotKeyTarget = (target == .freeze) ? .sculptor : .freeze
-        let otherShortcut: HotKeyShortcut = (otherTarget == .freeze)
-            ? store.hotKeyShortcut
-            : store.sculptorHotKeyShortcut
-        if shortcut == otherShortcut {
-            validationIssue = .conflictsWithOther(otherTarget)
-            return nil
+        // Prevent Freeze, Sculptor, and AI Quick-Ask from colliding on the exact same chord
+        let otherTargets: [HotKeyTarget] = [.freeze, .sculptor, .aiQuickAsk].filter { $0 != target }
+        for otherTarget in otherTargets {
+            let otherShortcut: HotKeyShortcut = {
+                switch otherTarget {
+                case .freeze: return store.hotKeyShortcut
+                case .sculptor: return store.sculptorHotKeyShortcut
+                case .aiQuickAsk: return store.aiQuickAskHotKeyShortcut
+                }
+            }()
+            if shortcut == otherShortcut {
+                validationIssue = .conflictsWithOther(otherTarget)
+                return nil
+            }
         }
 
         validationIssue = nil
@@ -101,6 +108,13 @@ public final class ShortcutRecorderState {
             store.sculptorHotKeyShortcut = shortcut
             store.savePersistentState()
             GlobalHotKeyManager.shared.registerSculptor(shortcut: shortcut)
+        case .aiQuickAsk:
+            store.aiQuickAskHotKeyShortcut = shortcut
+            store.savePersistentState()
+            if store.isAIQuickAskHotKeyEnabled {
+                GlobalHotKeyManager.shared.registerQuickAsk(shortcut: shortcut)
+            }
+            store.onAIQuickAskHotKeySettingsChanged?()
         }
     }
 
@@ -113,6 +127,8 @@ public final class ShortcutRecorderState {
             applyShortcut(.defaultShortcut, store: store)
         case .sculptor:
             applyShortcut(.defaultSculptorShortcut, store: store)
+        case .aiQuickAsk:
+            applyShortcut(.defaultAIQuickAskShortcut, store: store)
         }
     }
 }
@@ -143,6 +159,8 @@ public struct KeyboardShortcutRecorderView: View {
             return store.hotKeyShortcut
         case .sculptor:
             return store.sculptorHotKeyShortcut
+        case .aiQuickAsk:
+            return store.aiQuickAskHotKeyShortcut
         }
     }
 
@@ -152,6 +170,8 @@ public struct KeyboardShortcutRecorderView: View {
             return .defaultShortcut
         case .sculptor:
             return .defaultSculptorShortcut
+        case .aiQuickAsk:
+            return .defaultAIQuickAskShortcut
         }
     }
 
@@ -161,6 +181,8 @@ public struct KeyboardShortcutRecorderView: View {
             return "interaction.hotkeys.freeze.title".localized
         case .sculptor:
             return "interaction.hotkeys.sculptor.title".localized
+        case .aiQuickAsk:
+            return "ai.settings.quickAskHotKey.title".localized
         }
     }
 
@@ -173,6 +195,8 @@ public struct KeyboardShortcutRecorderView: View {
             return "interaction.hotkeys.freeze.subtitle".localized
         case .sculptor:
             return "interaction.hotkeys.sculptor.subtitle".localized
+        case .aiQuickAsk:
+            return "ai.settings.quickAskHotKey.subtitle".localized
         }
     }
 
@@ -182,6 +206,8 @@ public struct KeyboardShortcutRecorderView: View {
             return "command"
         case .sculptor:
             return "viewfinder.rectangular"
+        case .aiQuickAsk:
+            return "sparkles"
         }
     }
 
@@ -206,9 +232,13 @@ public struct KeyboardShortcutRecorderView: View {
                 "Include ⌘, ⌥, ⌃, or ⇧ — or press a function key (F1–F12). Press Esc to cancel."
             )
         case .conflictsWithOther(let otherTarget):
-            let otherTitle = otherTarget == .freeze
-                ? "interaction.hotkeys.freeze.title".localized
-                : "interaction.hotkeys.sculptor.title".localized
+            let otherTitle: String = {
+                switch otherTarget {
+                case .freeze: return "interaction.hotkeys.freeze.title".localized
+                case .sculptor: return "interaction.hotkeys.sculptor.title".localized
+                case .aiQuickAsk: return "ai.settings.quickAskHotKey.title".localized
+                }
+            }()
             return SettingsUXCopy.format(
                 "interaction.hotkeys.error.conflict",
                 "Already used by %@. Press a different shortcut or Esc to cancel.",

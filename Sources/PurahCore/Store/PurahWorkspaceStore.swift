@@ -73,6 +73,8 @@ public final class PurahWorkspaceStore {
 
     public var hotKeyShortcut: HotKeyShortcut = .defaultShortcut
     public var sculptorHotKeyShortcut: HotKeyShortcut = .defaultSculptorShortcut
+    public var isAIQuickAskHotKeyEnabled: Bool = true
+    public var aiQuickAskHotKeyShortcut: HotKeyShortcut = .defaultAIQuickAskShortcut
 
     // Multi-display behavior
     public var displayTargetMode: DisplayTargetMode = .followCursor
@@ -170,6 +172,8 @@ public final class PurahWorkspaceStore {
     public var onRequestExpandCanvas: (@MainActor (MountEdge) -> Void)?
     @ObservationIgnored
     public var onRequestDismissCanvas: (@MainActor (MountEdge?) -> Void)?
+    @ObservationIgnored
+    public var onAIQuickAskHotKeySettingsChanged: (@MainActor () -> Void)?
 
     /// Overrides the screen height the layout maths assume (test seam).
     @ObservationIgnored

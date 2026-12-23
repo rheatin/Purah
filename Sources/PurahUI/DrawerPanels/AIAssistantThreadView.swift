@@ -210,10 +210,14 @@ public struct AIAssistantThreadView: View {
                 state.currentInputText = staged
                 state.stagedDropText = nil
             }
-            if !hasExplicitInitialComposerState,
+            if state.pendingQuickAskFocus {
+                state.pendingQuickAskFocus = false
+                expandComposer(focus: true)
+            } else if !hasExplicitInitialComposerState,
                (!state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || state.activeSkill != nil
-                || !state.stagedAttachments.isEmpty) {
+                || !state.stagedAttachments.isEmpty
+                || state.voiceInputService.isRecording) {
                 isComposerExpanded = true
             }
         }
@@ -560,6 +564,10 @@ public struct AIAssistantThreadView: View {
                         }
                     }
                     .padding(.horizontal, 8)
+
+                    if !state.playbooks.isEmpty {
+                        welcomePlaybooksStrip(controlRadius: controlRadius)
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -1996,6 +2004,8 @@ public struct AIAssistantThreadView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("ai.thread.composerPlaceholder".localized)
 
+            voiceMicButton(size: 24, iconSize: 10.5, autoExpandOnStart: true)
+
             if state.isStreaming {
                 Button {
                     state.stopStreaming()
@@ -2086,6 +2096,10 @@ public struct AIAssistantThreadView: View {
             && state.hasOnlyAutoAttachmentPlaceholdersInInput
             && !state.triageSuggestions.isEmpty {
             zeroPromptTriageStrip(suggestions: state.triageSuggestions, radius: controlRadius)
+        }
+
+        if state.voiceInputService.state != .idle {
+            voiceRecordingBanner(controlRadius: controlRadius)
         }
 
         if hasActiveNonDefaultRole || state.activeSkill != nil || !state.stagedAttachments.isEmpty {
@@ -2180,6 +2194,9 @@ public struct AIAssistantThreadView: View {
                 isFocused: isComposerFocused,
                 accentColor: roleColor
             )
+
+            let micSize: CGFloat = isUltraCompact ? 24 : 26
+            voiceMicButton(size: micSize, iconSize: 10.5, autoExpandOnStart: false)
 
             if state.isStreaming {
                 let stopButtonSize: CGFloat = (canSend || isUltraCompact) ? 26 : 28
@@ -3040,6 +3057,253 @@ public struct AIAssistantThreadView: View {
         .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 
+    // MARK: - Welcome State Playbooks Strip
+    @ViewBuilder
+    private func welcomePlaybooksStrip(controlRadius: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.heart.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(roleColor)
+                Text("ai.playbook.sectionTitle".localized)
+                    .font(tokens.displayFont(size: 8.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(state.playbooks) { playbook in
+                        Button {
+                            suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
+                            followsTail = true
+                            isScrolledUp = false
+                            state.runPlaybook(playbook, store: store)
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: playbook.systemIcon)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(roleColor)
+                                Text(playbook.resolvedTitle)
+                                    .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                    .foregroundColor(ink.opacity(0.90))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 7.5)
+                            .frame(height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(roleColor.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(playbook.resolvedSubtitle.isEmpty ? playbook.resolvedTitle : playbook.resolvedSubtitle)
+                        .accessibilityLabel(playbook.resolvedTitle)
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .focusable(false)
+            .frame(height: 24)
+        }
+    }
+
+    // MARK: - Voice Input Controls & Live Recording Bar
+    @ViewBuilder
+    private func voiceMicButton(size: CGFloat, iconSize: CGFloat, autoExpandOnStart: Bool) -> some View {
+        let isRecording = state.voiceInputService.isRecording
+        let isTranscribing = state.voiceInputService.isTranscribing
+
+        Button {
+            if isRecording {
+                let autoSend = NSEvent.modifierFlags.contains(.shift)
+                Task { @MainActor in
+                    _ = await state.finishVoiceDictation(autoSend: autoSend)
+                }
+            } else if !isTranscribing {
+                if autoExpandOnStart {
+                    expandComposer(focus: false)
+                }
+                Task { @MainActor in
+                    await state.startVoiceDictation()
+                }
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(isRecording ? tokens.dangerAccent.opacity(isDark ? 0.22 : 0.14) : tokens.controlFill)
+                Circle()
+                    .stroke(
+                        isRecording ? tokens.dangerAccent.opacity(0.75) : tokens.cardBorder,
+                        lineWidth: isRecording ? 1.2 : tokens.geometry.borderWidth
+                    )
+                if isTranscribing {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.55)
+                } else {
+                    Image(systemName: isRecording ? "waveform" : "mic.fill")
+                        .font(.system(size: iconSize, weight: .semibold))
+                        .foregroundColor(isRecording ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                        .symbolEffect(.pulse, isActive: isRecording && !reduceMotion)
+                }
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+        }
+        .buttonStyle(TactileButtonStyle())
+        .fixedSize()
+        .disabled(isTranscribing)
+        .help(isRecording ? "ai.voice.stopAndKeepHelp".localized : "ai.voice.micHelp".localized)
+        .accessibilityLabel(isRecording ? "ai.voice.stopAndKeepHelp".localized : "ai.voice.micHelp".localized)
+    }
+
+    @ViewBuilder
+    private func voiceRecordingBanner(controlRadius: CGFloat) -> some View {
+        switch state.voiceInputService.state {
+        case .idle:
+            EmptyView()
+
+        case .recording(let startedAt, _, let audioLevel):
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        let weights: [CGFloat] = [0.45, 0.95, 0.72, 0.55]
+                        let levelBoost = CGFloat(max(audioLevel, 0.22))
+                        let h = max(4, min(12, 12 * weights[idx] * levelBoost))
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(tokens.dangerAccent)
+                            .frame(width: 2.2, height: h)
+                    }
+                }
+                .frame(height: 12)
+                .animation(reduceMotion ? nil : PurahMotionPolicy.microLight, value: audioLevel)
+
+                Text("ai.voice.recordingLabel".localized)
+                    .font(tokens.displayFont(size: 9, weight: .bold))
+                    .foregroundColor(tokens.dangerAccent)
+                    .lineLimit(1)
+
+                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    let elapsed = max(0, Int(timeline.date.timeIntervalSince(startedAt)))
+                    let minutes = elapsed / 60
+                    let seconds = elapsed % 60
+                    Text(String(format: "%d:%02d", minutes, seconds))
+                        .font(tokens.monoFont(size: 8.5, weight: .bold))
+                        .foregroundColor(ink.opacity(0.85))
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    let autoSend = NSEvent.modifierFlags.contains(.shift)
+                    Task { @MainActor in
+                        _ = await state.finishVoiceDictation(autoSend: autoSend)
+                    }
+                } label: {
+                    Text("ai.voice.stopAndKeep".localized)
+                        .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                        .foregroundColor(tokens.dangerAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.dangerAccent)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.voice.stopAndKeepHelp".localized)
+                .accessibilityLabel("ai.voice.stopAndKeepHelp".localized)
+
+                Button {
+                    Task { @MainActor in
+                        await state.cancelVoiceDictation()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(tokens.controlFill))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("ai.voice.cancelHelp".localized)
+                .accessibilityLabel("ai.voice.cancelHelp".localized)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.dangerAccent.opacity(isDark ? 0.16 : 0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(tokens.dangerAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+            )
+
+        case .transcribing:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.60)
+                    .frame(width: 10, height: 10)
+                Text("ai.voice.transcribing".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+
+        case .failed(let message):
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 8.5))
+                    .foregroundColor(tokens.warningAccent)
+                Text(message)
+                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                    .foregroundColor(ink.opacity(0.84))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 2)
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.voiceInputService.dismissError()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundColor(ink.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+                .help("ai.voice.dismissErrorHelp".localized)
+                .accessibilityLabel("ai.voice.dismissErrorHelp".localized)
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.warningAccent.opacity(isDark ? 0.16 : 0.12))
+            )
+        }
+    }
+
     private func filePermissionBanner(req: PendingFilePermissionRequest) -> some View {
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
@@ -3270,6 +3534,16 @@ public struct AIAssistantThreadView: View {
     }
 
     private func submitComposerTurn() {
+        if state.voiceInputService.isRecording {
+            followsTail = true
+            isScrolledUp = false
+            Task { @MainActor in
+                _ = await state.finishVoiceDictation(autoSend: true)
+            }
+            measuredComposerHeight = 32
+            collapseComposer()
+            return
+        }
         let text = state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasVisual = state.isScreenContextAttached && state.liveScreenContext?.level == .visualL2
         guard !text.isEmpty || state.activeSkill != nil || !state.stagedAttachments.isEmpty || hasVisual else {

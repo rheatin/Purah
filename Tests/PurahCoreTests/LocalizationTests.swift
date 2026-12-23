@@ -227,7 +227,8 @@ struct LocalizationTests {
             // +11: Wave 2 10-pod AI context mesh sources (shelf, scripts, terminal, music) and 30-min ambient breadcrumb trail controls.
             // +41: Wave 3 Calm Edge Rituals (morning pulse, pre-meeting brief, evening wrap-up) and Zero-Prompt Drop & Paste Triage pills.
             // +25: Wave 4 Living Artifacts & Co-Edited Notes, word-level diff card, Action Plan batch execution, and active-app writeback.
-            .traditionalChinese: 2160
+            // +47: Wave 5 Native voice dictation, ⌃⌥A Global Quick-Ask hotkey, and Personal Playbooks.
+            .traditionalChinese: 2207
         ]
 
         for (language, expected) in pinnedCoverage {

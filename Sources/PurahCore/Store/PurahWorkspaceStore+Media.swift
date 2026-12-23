@@ -59,6 +59,7 @@ extension PurahWorkspaceStore {
         _ = _vitalsBatteryAlertConfig
         _ = _scriptsEnabledActionIds
         _ = _aiRolePresets
+        _ = _aiPlaybooks
     }
 
     // MARK: - Plugin-Scoped Display Settings
@@ -398,6 +399,23 @@ extension PurahWorkspaceStore {
             }
             mediaDisplay.cachedAIRolePresets = currentPresets
             storage.setCodable(currentPresets, forKey: "rolePresets")
+        }
+    }
+    public var _aiPlaybooks: [AIPersonalPlaybook] {
+        get {
+            _ = mediaDisplay.pluginStorageRevision
+            if let cached = mediaDisplay.cachedAIPlaybooks { return cached }
+            let storage = ScopedPluginStorage(pluginId: "ai", defaults: userDefaults)
+            let resolved = storage.codable(forKey: "personalPlaybooksJSON", as: [AIPersonalPlaybook].self)
+                ?? AIPersonalPlaybook.defaultBuiltInPlaybooks()
+            mediaDisplay.cachedAIPlaybooks = resolved
+            return resolved
+        }
+        set {
+            bumpPluginStorageRevision()
+            mediaDisplay.cachedAIPlaybooks = newValue
+            let storage = ScopedPluginStorage(pluginId: "ai", defaults: userDefaults)
+            storage.setCodable(newValue, forKey: "personalPlaybooksJSON")
         }
     }
     package var _terminalFontFamily: String {

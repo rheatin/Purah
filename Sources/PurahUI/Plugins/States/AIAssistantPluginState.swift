@@ -193,6 +193,7 @@ public final class AIAssistantPluginState: Sendable {
     public let memoryStore: PersonalMemoryStore
     public let transcriptStore: AISessionTranscriptStore
     public let memoryConsolidator: MemoryConsolidator
+    public let voiceInputService: AIVoiceInputService
     @ObservationIgnored public weak var boundStore: PurahWorkspaceStore?
     @ObservationIgnored private var isSyncingProfileFields: Bool = false
     @ObservationIgnored private var lastMemoryConsolidationTask: Task<Void, Never>?
@@ -223,6 +224,7 @@ public final class AIAssistantPluginState: Sendable {
     @ObservationIgnored private var steppedRawStreams: [String: String] = [:]
     @ObservationIgnored private var steppedRunTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var steppedRunIds: [String: UUID] = [:]
+    @ObservationIgnored private var activePlaybookSteppedKey: (key: String, generation: Int)? = nil
 
     public func refreshAvailability() {
         cachedAvailability = AIAssistantAvailability.current(
@@ -710,6 +712,18 @@ public final class AIAssistantPluginState: Sendable {
         rolePresets.filter(\.isEnabled)
     }
 
+    public var playbooks: [AIPersonalPlaybook] {
+        didSet {
+            storage.setCodable(playbooks, forKey: "personalPlaybooksJSON")
+            boundStore?._aiPlaybooks = playbooks
+        }
+    }
+    @ObservationIgnored private var deletedBuiltInPlaybookIds: Set<String> = []
+
+    public var railPinnedPlaybooks: [AIPersonalPlaybook] {
+        playbooks.filter(\.pinToRail)
+    }
+
     /// Single resolved view of the active AI provider, credentials, endpoint,
     /// model, and maxTokens — derived through `AISettingsSnapshot.resolve`.
     public var currentSettingsSnapshot: AISettingsSnapshot {
@@ -858,9 +872,10 @@ public final class AIAssistantPluginState: Sendable {
     /// never touched, so "off" means the data does not leave its pod.
     public func workspaceContextSnapshot(
         store: PurahWorkspaceStore? = nil,
+        preferencesOverride: AIContextPreferences? = nil,
         now: Date = Date()
     ) -> AIContextSnapshot {
-        let prefs = contextPreferences
+        let prefs = preferencesOverride ?? contextPreferences
         guard prefs.hasAnyEnabledSource else {
             return AIContextSnapshot(sections: [], generatedAt: now)
         }
@@ -1106,6 +1121,7 @@ public final class AIAssistantPluginState: Sendable {
     public var isEditingSource: Bool = false
     public var refineInputText: String = ""
     public var focusRequestCounter: Int = 0
+    public var pendingQuickAskFocus: Bool = false
     public var isShowingHistoryPanel: Bool = false {
         didSet {
             if isShowingHistoryPanel && isShowingMemoryBook {
@@ -1764,6 +1780,20 @@ public final class AIAssistantPluginState: Sendable {
             )
         }
 
+        // Personal playbooks
+        for playbook in playbooks {
+            items.append(
+                AISlashCommandItem(
+                    trigger: playbook.slashTrigger,
+                    title: playbook.resolvedTitle,
+                    subtitle: playbook.resolvedSubtitle,
+                    icon: playbook.systemIcon,
+                    colorHex: "#A855F7",
+                    kind: .playbook(playbook)
+                )
+            )
+        }
+
         // Local skills
         for s in localSkills where s.isEnabled {
             items.append(
@@ -1793,6 +1823,9 @@ public final class AIAssistantPluginState: Sendable {
             let title = item.title.lowercased()
             let subtitle = item.subtitle.lowercased()
 
+            if case .playbook = item.kind, "playbook".hasPrefix(query) || "playbooks".hasPrefix(query) {
+                return true
+            }
             if trigger.hasPrefix(query) || title.hasPrefix(query) {
                 return true
             }
@@ -1919,11 +1952,31 @@ public final class AIAssistantPluginState: Sendable {
             self.activeRole = role
             self.activeQuickAction = AIQuickActionType(rawValue: role.id)
             removeSlashTokenFromInput()
+            dismissSlashMenu()
         case .skill(let skill):
             self.activeSkill = skill
             removeSlashTokenFromInput()
+            dismissSlashMenu()
+        case .playbook(let playbook):
+            let target = slashTarget
+            removeSlashTokenFromInput()
+            dismissSlashMenu()
+            let remaining: String = {
+                let raw = (target == .composer ? currentInputText : refineInputText)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return raw
+            }()
+            if target == .composer {
+                currentInputText = ""
+            } else {
+                refineInputText = ""
+            }
+            runPlaybook(
+                playbook,
+                customInput: remaining.isEmpty ? nil : remaining,
+                store: boundStore
+            )
         }
-        dismissSlashMenu()
     }
 
     private func removeSlashTokenFromInput() {
@@ -1958,11 +2011,13 @@ public final class AIAssistantPluginState: Sendable {
         mcpClient: PurahMCPClient = .shared,
         memoryStore: PersonalMemoryStore? = nil,
         transcriptStore: AISessionTranscriptStore? = nil,
-        memoryConsolidator: MemoryConsolidator? = nil
+        memoryConsolidator: MemoryConsolidator? = nil,
+        voiceInputService: AIVoiceInputService? = nil
     ) {
         let resolvedMemoryStore = memoryStore ?? PersonalMemoryStore(fileStorage: repository.storage)
         let resolvedTranscriptStore = transcriptStore ?? AISessionTranscriptStore(fileStorage: repository.storage)
         let resolvedConsolidator = memoryConsolidator ?? MemoryConsolidator(store: resolvedMemoryStore)
+        let resolvedVoiceService = voiceInputService ?? AIVoiceInputService()
 
         self.storage = storage
         self.aiService = aiService
@@ -1972,6 +2027,7 @@ public final class AIAssistantPluginState: Sendable {
         self.memoryStore = resolvedMemoryStore
         self.transcriptStore = resolvedTranscriptStore
         self.memoryConsolidator = resolvedConsolidator
+        self.voiceInputService = resolvedVoiceService
         self.repository = repository
         self.secretStore = secretStore
 
@@ -2198,6 +2254,27 @@ public final class AIAssistantPluginState: Sendable {
             resolvedPresets = AIRolePreset.defaultPresets
         }
         self.rolePresets = resolvedPresets
+
+        let deletedBuiltInPlaybooks = Set(
+            storage.codable(forKey: "deletedBuiltInPlaybookIds", as: [String].self) ?? []
+        )
+        self.deletedBuiltInPlaybookIds = deletedBuiltInPlaybooks
+        if let storedPlaybooks = storage.codable(forKey: "personalPlaybooksJSON", as: [AIPersonalPlaybook].self) {
+            var mergedPlaybooks = storedPlaybooks
+            let existingIds = Set(storedPlaybooks.map(\.id))
+            for builtIn in AIPersonalPlaybook.defaultBuiltInPlaybooks()
+            where !existingIds.contains(builtIn.id) && !deletedBuiltInPlaybooks.contains(builtIn.id) {
+                mergedPlaybooks.append(builtIn)
+            }
+            self.playbooks = mergedPlaybooks
+            if mergedPlaybooks.count != storedPlaybooks.count {
+                storage.setCodable(mergedPlaybooks, forKey: "personalPlaybooksJSON")
+            }
+        } else {
+            let defaults = AIPersonalPlaybook.defaultBuiltInPlaybooks()
+            self.playbooks = defaults
+            storage.setCodable(defaults, forKey: "personalPlaybooksJSON")
+        }
 
         if let actions = storage.codable(forKey: "enabledActions", as: [AIQuickActionType].self) {
             self.enabledActions = actions
@@ -2736,6 +2813,7 @@ public final class AIAssistantPluginState: Sendable {
         self.maxRailRoles = store.aiMaxRailRoles
         self.rolePresets = store._aiRolePresets
         self.enabledActions = store._aiRolePresets.filter(\.isEnabled).compactMap { AIQuickActionType(rawValue: $0.id) }
+        store._aiPlaybooks = self.playbooks
         self.localSkills = LocalSkillDiscoveryService.shared.scanSkills(config: self.skillConfig)
         refreshCapturedSelection()
         refreshAvailability()
@@ -2810,6 +2888,11 @@ public final class AIAssistantPluginState: Sendable {
     public func unmount(store: PurahWorkspaceStore) {
         triageOCRTask?.cancel()
         triageOCRTask = nil
+        if voiceInputService.isRecording {
+            Task { @MainActor [voiceInputService] in
+                _ = await voiceInputService.cancel()
+            }
+        }
         subagentManager.cancelAll()
         for (_, task) in steppedRunTasks { task.cancel() }
         steppedRunTasks.removeAll()
@@ -2876,6 +2959,8 @@ public final class AIAssistantPluginState: Sendable {
         storage.setCodable(Array(dismissedRitualIdOrder.suffix(60)), forKey: "dismissedRitualIds")
         storage.setCodable(rolePresets, forKey: "rolePresets")
         storage.setCodable(enabledActions, forKey: "enabledActions")
+        storage.setCodable(playbooks, forKey: "personalPlaybooksJSON")
+        storage.setCodable(Array(deletedBuiltInPlaybookIds).sorted(), forKey: "deletedBuiltInPlaybookIds")
         var rawModels: [String: [String]] = [:]
         for (provider, models) in fetchedModels {
             rawModels[provider.rawValue] = models
@@ -4486,6 +4571,229 @@ public final class AIAssistantPluginState: Sendable {
         liveScreenContext = freshL1
     }
 
+    // MARK: - Quick-Ask Hotkey Preparation
+
+    public func prepareQuickAsk(capturedContext: AmbientScreenContext?) {
+        liveScreenContext = capturedContext
+        isScreenContextAttached = true
+        screenCaptureErrorMessage = nil
+        if let sel = capturedContext?.selectedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !sel.isEmpty {
+            capturedSelection = sel
+            capturedSourceApp = capturedContext?.appName
+        }
+        if rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+            selectedRoleId = AIQuickActionType.ask.id
+        }
+        pendingQuickAskFocus = true
+        focusRequestCounter &+= 1
+    }
+
+    // MARK: - Native Voice Dictation
+
+    public var currentWhisperEndpoint: AIVoiceWhisperEndpoint? {
+        let activeOpenAI = activeHTTPProfile(for: .openAICompatible)
+        let activeKey = apiKey(for: activeOpenAI).trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeBase = activeOpenAI.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !activeBase.isEmpty && (!activeKey.isEmpty || AIProviderCapabilities.isLoopbackURL(activeBase)) {
+            return AIVoiceWhisperEndpoint(baseURL: activeBase, apiKey: activeKey.isEmpty ? nil : activeKey)
+        }
+        for profile in httpProviderProfiles where profile.protocolKind == .openAICompatible {
+            let key = apiKey(for: profile).trimmingCharacters(in: .whitespacesAndNewlines)
+            let base = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !base.isEmpty && (!key.isEmpty || AIProviderCapabilities.isLoopbackURL(base)) {
+                return AIVoiceWhisperEndpoint(baseURL: base, apiKey: key.isEmpty ? nil : key)
+            }
+        }
+        return nil
+    }
+
+    public func startVoiceDictation() async {
+        let prior = currentInputText
+        await voiceInputService.startRecording(priorInput: prior) { [weak self] updatedText in
+            self?.currentInputText = updatedText
+        }
+    }
+
+    @discardableResult
+    public func finishVoiceDictation(autoSend: Bool = false) async -> String? {
+        let finalized = await voiceInputService.stopAndFinalize(whisperEndpoint: currentWhisperEndpoint)
+        guard let finalized else { return nil }
+        currentInputText = finalized
+        if autoSend && !finalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id }) ?? selectedRole
+            let policy = AIRoleCapabilityPolicy.resolve(for: askRole)
+            currentInputText = ""
+            stagedDropText = nil
+            sendPrompt(finalized, role: askRole, includeHistory: policy.tier == .assistant)
+        }
+        return finalized
+    }
+
+    public func cancelVoiceDictation() async {
+        let restored = await voiceInputService.cancel()
+        currentInputText = restored
+    }
+
+    // MARK: - Personal Playbooks CRUD & Execution
+
+    public func addPlaybook(_ playbook: AIPersonalPlaybook) {
+        var resolved = playbook
+        if playbooks.contains(where: { $0.id == resolved.id }) {
+            resolved.id = "\(resolved.id)-\(UUID().uuidString.prefix(4).lowercased())"
+        }
+        playbooks.append(resolved)
+        if resolved.pinToRail, isDecomposed {
+            boundStore?.ensurePodFitsDecomposedChips(podId: "ai")
+        }
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    public func updatePlaybook(_ playbook: AIPersonalPlaybook) {
+        guard let idx = playbooks.firstIndex(where: { $0.id == playbook.id }) else { return }
+        let wasPinned = playbooks[idx].pinToRail
+        playbooks[idx] = playbook
+        if !wasPinned && playbook.pinToRail && isDecomposed {
+            boundStore?.ensurePodFitsDecomposedChips(podId: "ai")
+        } else if wasPinned && !playbook.pinToRail {
+            boundStore?.unpinItem(id: "ai-playbook-\(playbook.id)")
+        }
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    public func deletePlaybook(id: String) {
+        guard let target = playbooks.first(where: { $0.id == id }) else { return }
+        if target.isBuiltIn {
+            deletedBuiltInPlaybookIds.insert(id)
+            storage.setCodable(Array(deletedBuiltInPlaybookIds).sorted(), forKey: "deletedBuiltInPlaybookIds")
+        }
+        playbooks.removeAll { $0.id == id }
+        boundStore?.unpinItem(id: "ai-playbook-\(id)")
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    public func togglePlaybookPinToRail(id: String) {
+        guard let idx = playbooks.firstIndex(where: { $0.id == id }) else { return }
+        playbooks[idx].pinToRail.toggle()
+        let isNowPinned = playbooks[idx].pinToRail
+        if isNowPinned && isDecomposed {
+            boundStore?.ensurePodFitsDecomposedChips(podId: "ai")
+        } else if !isNowPinned {
+            boundStore?.unpinItem(id: "ai-playbook-\(id)")
+        }
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    @discardableResult
+    public func savePromptAsPlaybook(
+        title: String,
+        prompt: String,
+        icon: String = "bolt.heart.fill"
+    ) -> AIPersonalPlaybook {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slugBase = cleanTitle.lowercased()
+            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let id = (slugBase.isEmpty ? "playbook" : slugBase) + "-\(UUID().uuidString.prefix(4).lowercased())"
+        let created = AIPersonalPlaybook(
+            id: id,
+            title: cleanTitle.isEmpty ? "Custom Playbook" : cleanTitle,
+            subtitle: "",
+            systemIcon: icon.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "bolt.heart.fill" : icon,
+            promptTemplate: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            contextSources: contextPreferences.enabledSources,
+            includeActivityTrail: includeBreadcrumbTrailInPrompt,
+            preferredSlot: .mainAssistant,
+            pinToRail: false,
+            isBuiltIn: false
+        )
+        addPlaybook(created)
+        return created
+    }
+
+    public func runPlaybook(
+        _ playbook: AIPersonalPlaybook,
+        customInput: String? = nil,
+        store: PurahWorkspaceStore? = nil,
+        fromSteppedChip: Bool = false,
+        now: Date = Date()
+    ) {
+        let resolvedStore = store ?? boundStore
+        if let resolvedStore, boundStore == nil {
+            boundStore = resolvedStore
+        }
+
+        let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id })
+            ?? AIRolePreset.from(action: .ask)
+        selectedRoleId = askRole.id
+        activeRole = askRole
+        activeQuickAction = .ask
+
+        if playbook.id == "distill-active-page"
+            || playbook.promptTemplate.contains("{selection}")
+            || liveScreenContext == nil {
+            let previousAutoSense = isAutoScreenPerceptionEnabled
+            if !previousAutoSense && (playbook.id == "distill-active-page" || playbook.promptTemplate.contains("{selection}")) {
+                if let captured = perceptionService.captureLightContext(allowAXSelection: true) {
+                    liveScreenContext = captured
+                    isScreenContextAttached = true
+                }
+            } else {
+                refreshLightScreenContext(for: askRole)
+            }
+        }
+        if liveScreenContext != nil {
+            isScreenContextAttached = true
+        }
+
+        let inputValue = (customInput ?? currentInputText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectionValue = (liveScreenContext?.selectedText ?? capturedSelection ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var expanded = playbook.promptTemplate
+        let hadInputPlaceholder = expanded.contains("{input}")
+        expanded = expanded.replacingOccurrences(of: "{input}", with: inputValue)
+        expanded = expanded.replacingOccurrences(of: "{selection}", with: selectionValue)
+        if !hadInputPlaceholder && !inputValue.isEmpty {
+            expanded = expanded.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + inputValue
+        }
+        expanded = expanded
+            .components(separatedBy: .newlines)
+            .map { $0.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression) }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if customInput == nil {
+            currentInputText = ""
+            stagedDropText = nil
+        }
+
+        let steppedKey = (fromSteppedChip || playbook.pinToRail) ? "playbook-\(playbook.id)" : nil
+        if let steppedKey {
+            steppedOutputs[steppedKey] = ""
+            steppedRawStreams[steppedKey] = ""
+            steppedRunningRoleIds.insert(steppedKey)
+        }
+
+        sendPrompt(
+            expanded.isEmpty ? playbook.resolvedTitle : expanded,
+            quickAction: .ask,
+            role: askRole,
+            originalSelection: selectionValue.isEmpty ? nil : selectionValue,
+            includeHistory: true,
+            bypassFileCheck: false,
+            contextSourcesOverride: playbook.contextSources,
+            includeBreadcrumbTrailOverride: playbook.includeActivityTrail,
+            executionSlotOverride: playbook.preferredSlot,
+            steppedPlaybookKey: steppedKey,
+            now: now
+        )
+    }
+
     /// Strips any L2 screenshot / OCR from `liveScreenContext`, returning cleanly to L1 metadata.
     public func clearVisualCapture() {
         if let existing = liveScreenContext {
@@ -4589,6 +4897,10 @@ public final class AIAssistantPluginState: Sendable {
         customSystemPrompt: String? = nil,
         bypassFileCheck: Bool = false,
         skipFileEnrichment: Bool = false,
+        contextSourcesOverride: Set<AIContextSnapshot.Source>? = nil,
+        includeBreadcrumbTrailOverride: Bool? = nil,
+        executionSlotOverride: AIExecutionSlot? = nil,
+        steppedPlaybookKey: String? = nil,
         now: Date = Date()
     ) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4678,7 +4990,7 @@ public final class AIAssistantPluginState: Sendable {
         if !isWorkflowTransform {
             _ = insertChapterBoundaryIfNeeded(now: now, deferCLIBatchToPostStream: true)
         }
-        let activeSlot: AIExecutionSlot = rolePolicy.tier == .transform ? .fastWorkflow : .mainAssistant
+        let activeSlot: AIExecutionSlot = executionSlotOverride ?? (rolePolicy.tier == .transform ? .fastWorkflow : .mainAssistant)
         let routedSettings = resolvedSettingsSnapshot(for: activeSlot) ?? currentSettingsSnapshot
         let capabilities = AIProviderCapabilities.resolve(
             provider: routedSettings.provider,
@@ -4841,8 +5153,22 @@ public final class AIAssistantPluginState: Sendable {
             dismissedResonanceQuery = nil
         }
 
+        let effectiveContextPreferences: AIContextPreferences = {
+            guard let overrideSources = contextSourcesOverride else {
+                return contextPreferences
+            }
+            var temp = contextPreferences
+            for src in overrideSources {
+                temp.setEnabled(true, for: src)
+            }
+            return temp
+        }()
+
         if rolePolicy.attachesWorkspaceContext {
-            let context = workspaceContextSnapshot(now: now).promptBlock()
+            let context = workspaceContextSnapshot(
+                preferencesOverride: effectiveContextPreferences,
+                now: now
+            ).promptBlock()
             if !context.isEmpty {
                 dynamicContextParts.append(context)
             }
@@ -4859,7 +5185,8 @@ public final class AIAssistantPluginState: Sendable {
             dynamicContextParts.append(livingNoteBlock)
         }
 
-        if rolePolicy.attachesLightScreenContext && includeBreadcrumbTrailInPrompt {
+        let effectiveIncludeTrail = includeBreadcrumbTrailOverride ?? includeBreadcrumbTrailInPrompt
+        if rolePolicy.attachesLightScreenContext && effectiveIncludeTrail {
             let trailBlock = perceptionService.breadcrumbStore.promptBlock(now: now)
             if !trailBlock.isEmpty {
                 dynamicContextParts.append(trailBlock)
@@ -5122,6 +5449,11 @@ public final class AIAssistantPluginState: Sendable {
         accumulatedStreamRaw = ""
         streamGeneration &+= 1
         let generation = streamGeneration
+        if let steppedPlaybookKey {
+            activePlaybookSteppedKey = (key: steppedPlaybookKey, generation: generation)
+        } else {
+            activePlaybookSteppedKey = nil
+        }
 
         let msgsToSend: [AIChatMessage]
         if isWorkflowTransform {
@@ -5172,7 +5504,7 @@ public final class AIAssistantPluginState: Sendable {
         let capturedUserTextForMemory = userMessageContent
         let capturedSkillConfig = skillConfig
         let capturedAllowedPaths = allowedFilePaths
-        let capturedContextPrefs = contextPreferences
+        let capturedContextPrefs = effectiveContextPreferences
         let capturedLongTermMemory = isLongTermMemoryEnabled
         let capturedMCPServers = mcpServers
         let capturedMCPClient = mcpClient
@@ -5512,6 +5844,9 @@ public final class AIAssistantPluginState: Sendable {
             sessions[sIdx].messages[aIdx].reasoningContent = parsed.reasoning
             sessions[sIdx].messages[aIdx].choices = parsed.choices
         }
+        if let stepped = activePlaybookSteppedKey, stepped.generation == target.generation {
+            steppedOutputs[stepped.key] = displayContent
+        }
     }
 
     /// Lands a coalesced paint immediately. Called at the end of a turn and on
@@ -5569,6 +5904,11 @@ public final class AIAssistantPluginState: Sendable {
             lastAttemptedVisualContext = nil
         }
         let diagnosis = AINetworkDiagnosis.message(for: error)
+        if let stepped = activePlaybookSteppedKey, stepped.generation == generation {
+            steppedRunningRoleIds.remove(stepped.key)
+            steppedOutputs[stepped.key] = diagnosis
+            activePlaybookSteppedKey = nil
+        }
         if sessionId == Self.workflowBufferSentinelSessionId {
             if let aIdx = workflowMessages.firstIndex(where: { $0.id == assistantMsgId }) {
                 workflowMessages[aIdx].isError = true
@@ -5621,6 +5961,17 @@ public final class AIAssistantPluginState: Sendable {
         liveToolSteps = []
         activeQuickAction = nil
         currentStreamingTask = nil
+        if let stepped = activePlaybookSteppedKey, stepped.generation == generation {
+            steppedRunningRoleIds.remove(stepped.key)
+            let parsedFinal = AIThinkAndChoicesParser.parse(raw: rawTurnOutput)
+            let cleanFinal = AISubagentDispatchParser.strippingSubagentBlocks(
+                AIActionDraftParser.strippingActionBlock(from: parsedFinal.cleanText)
+            )
+            if !cleanFinal.isEmpty {
+                steppedOutputs[stepped.key] = cleanFinal
+            }
+            activePlaybookSteppedKey = nil
+        }
 
         let rolePolicy = AIRoleCapabilityPolicy.resolve(for: role, action: action)
 
@@ -5817,6 +6168,10 @@ public final class AIAssistantPluginState: Sendable {
         liveToolSteps = []
         activeQuickAction = nil
         midStreamSwitchedFromProviderName = nil
+        if let stepped = activePlaybookSteppedKey {
+            steppedRunningRoleIds.remove(stepped.key)
+            activePlaybookSteppedKey = nil
+        }
         flushDeferredSubagentJobs()
     }
 

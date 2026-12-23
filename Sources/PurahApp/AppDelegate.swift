@@ -156,6 +156,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self?.toggleLiveRailSculptor()
         }
 
+        store.onAIQuickAskHotKeySettingsChanged = { [weak self] in
+            self?.syncAIQuickAskHotKeyRegistration()
+        }
+        syncAIQuickAskHotKeyRegistration()
+
         // Switches the active profile to the one the frontmost app is listed
         // under. Bound after the store's callbacks are wired, because applying a
         // profile asks for a window rebuild.
@@ -376,6 +381,44 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         TransientHUDController.shared.show(isFrozen: frozen, shortcut: store.hotKeyShortcut.displayString)
         updateStatusItemForFreeze()
         DiagnosticLogger.shared.info("Lifecycle", "Global rails freeze mode toggled: \(frozen ? "frozen" : "unfrozen")")
+    }
+
+    private func syncAIQuickAskHotKeyRegistration() {
+        if store.isAIQuickAskHotKeyEnabled {
+            GlobalHotKeyManager.shared.registerQuickAsk(shortcut: store.aiQuickAskHotKeyShortcut) { [weak self] in
+                self?.triggerAIQuickAsk()
+            }
+        } else {
+            GlobalHotKeyManager.shared.unregisterQuickAsk()
+        }
+    }
+
+    @objc public func triggerAIQuickAsk() {
+        guard !store.isRailsFrozen else {
+            DiagnosticLogger.shared.info("Hotkey", "Ignored AI Quick-Ask while rails are frozen")
+            return
+        }
+        if store.isLiveRailEditingMode {
+            store.setLiveRailEditingMode(false)
+        }
+        guard let aiPod = store.pods.first(where: { $0.id == "ai" && $0.isEnabled }) else { return }
+
+        // Capture frontmost external app window & AX selection before activating Purah.
+        let capturedL1 = AmbientPerceptionService.shared.captureLightContext(allowAXSelection: true)
+
+        let aiPlugin = PluginRegistry.shared.plugin(for: "ai") as? AIAssistantPlugin
+        aiPlugin?.state.prepareQuickAsk(capturedContext: capturedL1)
+
+        let steppedItemId: String? = {
+            guard let aiPlugin, aiPlugin.isDecomposed(store: store) else { return nil }
+            return aiPlugin.subItemId(at: 0, store: store)
+        }()
+
+        store.activateDrawerForHandoff(podId: "ai", itemId: steppedItemId)
+        coordinator?.expandCanvas(for: aiPod.edge)
+        coordinator?.setInteractive(true, for: aiPod.edge)
+        coordinator?.makeKeyWindow(for: aiPod.edge)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     public func updateStatusItemForFreeze() {
