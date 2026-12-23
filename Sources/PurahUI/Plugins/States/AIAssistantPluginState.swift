@@ -921,6 +921,65 @@ public final class AIAssistantPluginState: Sendable {
                     "Battery \(metrics.batteryLevel)% \(metrics.isCharging ? "charging" : metrics.powerSource)"
                 ]
             }
+            if prefs.isEnabled(.shelf),
+               let plugin = PluginRegistry.shared.plugin(for: "shelf") as? DropShelfPlugin,
+               !plugin.state.files.isEmpty {
+                let totalSize = ByteCountFormatter.string(fromByteCount: plugin.state.totalByteCount, countStyle: .file)
+                let items = plugin.state.files.prefix(10).map { item -> String in
+                    let star = item.isFavorite ? "★ " : ""
+                    let size = item.sizeDescription.isEmpty ? "" : " (\(item.sizeDescription))"
+                    return "\(star)\(item.name)\(size) [\(item.ingestMode.rawValue)]"
+                }
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "shelf",
+                    displayTitle: "Drop Shelf",
+                    summary: "\(plugin.state.files.count) stashed items (\(totalSize))",
+                    items: Array(items)
+                ))
+            }
+            if prefs.isEnabled(.scripts),
+               let plugin = PluginRegistry.shared.plugin(for: "scripts") as? ScriptRunwayPlugin,
+               !plugin.state.enabledActions.isEmpty {
+                let items = plugin.state.enabledActions.prefix(10).map { action in
+                    action.description.isEmpty
+                        ? "\(action.name) [\(action.commandType.rawValue)]"
+                        : "\(action.name) [\(action.commandType.rawValue)] — \(action.description)"
+                }
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "scripts",
+                    displayTitle: "Script Runway",
+                    summary: "\(plugin.state.enabledActions.count) enabled script(s)",
+                    items: Array(items)
+                ))
+            }
+            if prefs.isEnabled(.terminal),
+               let plugin = PluginRegistry.shared.plugin(for: "terminal") as? TerminalPlugin {
+                var items: [String] = []
+                if let cwd = plugin.terminalManager.activeTabCurrentDirectory, !cwd.isEmpty {
+                    items.append("Working directory: \(cwd)")
+                }
+                if let last = plugin.state.lastCommandCompletion {
+                    items.append("Last command: `\(last.command)` (exit \(last.exitCode), \(last.formattedDuration))")
+                }
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "terminal",
+                    displayTitle: "Terminal",
+                    summary: "shell: \(plugin.terminalManager.shellName)",
+                    items: items
+                ))
+            }
+            if prefs.isEnabled(.music),
+               let plugin = PluginRegistry.shared.plugin(for: "music") as? MusicPlugin,
+               !plugin.state.track.title.isEmpty {
+                let track = plugin.state.track
+                let status = track.isPlaying ? "Playing" : "Paused"
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "music",
+                    displayTitle: "Music",
+                    summary: "\(status): \(track.title)",
+                    items: ["Track: \(track.title)\(track.artist.isEmpty ? "" : " by \(track.artist)")"]
+                ))
+            }
         }
 
         return AIContextBuilder.build(
@@ -998,6 +1057,19 @@ public final class AIAssistantPluginState: Sendable {
             } else {
                 isScreenContextAttached = true
             }
+        }
+    }
+
+    public var includeBreadcrumbTrailInPrompt: Bool {
+        didSet {
+            storage.set(includeBreadcrumbTrailInPrompt, forKey: "includeBreadcrumbTrailInPrompt")
+        }
+    }
+
+    public var isBreadcrumbCaptureEnabled: Bool {
+        didSet {
+            storage.set(isBreadcrumbCaptureEnabled, forKey: "isBreadcrumbCaptureEnabled")
+            perceptionService.isBreadcrumbCaptureEnabled = isBreadcrumbCaptureEnabled
         }
     }
 
@@ -2165,6 +2237,21 @@ public final class AIAssistantPluginState: Sendable {
         self.isAutoScreenPerceptionEnabled = autoPerceptionEnabled
         self.isScreenContextAttached = autoPerceptionEnabled
 
+        if storage.string(forKey: "includeBreadcrumbTrailInPrompt") != nil {
+            self.includeBreadcrumbTrailInPrompt = storage.bool(forKey: "includeBreadcrumbTrailInPrompt")
+        } else {
+            self.includeBreadcrumbTrailInPrompt = false
+        }
+
+        let breadcrumbCaptureEnabled: Bool
+        if storage.string(forKey: "isBreadcrumbCaptureEnabled") != nil {
+            breadcrumbCaptureEnabled = storage.bool(forKey: "isBreadcrumbCaptureEnabled")
+        } else {
+            breadcrumbCaptureEnabled = true
+        }
+        self.isBreadcrumbCaptureEnabled = breadcrumbCaptureEnabled
+        perceptionService.isBreadcrumbCaptureEnabled = breadcrumbCaptureEnabled
+
         if storage.string(forKey: "isLongTermMemoryEnabled") != nil {
             self.isLongTermMemoryEnabled = storage.bool(forKey: "isLongTermMemoryEnabled")
         } else {
@@ -2333,6 +2420,7 @@ public final class AIAssistantPluginState: Sendable {
         let capturedSkillConfig = skillConfig
         let capturedAllowedPaths = allowedFilePaths
         let capturedContextPrefs = contextPreferences
+        let capturedLongTermMemory = isLongTermMemoryEnabled
         let capturedMCPServers = mcpServers
         let capturedMCPClient = mcpClient
         let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
@@ -2346,6 +2434,14 @@ public final class AIAssistantPluginState: Sendable {
                 self?.readWorkspacePodContribution(podId: podId)
             }
         }
+        let searchHandlerBlock: AIToolOrchestrator.WorkspaceSearchHandler = { [weak self] query, source, limit in
+            await MainActor.run {
+                self?.searchWorkspace(query: query, source: source, limit: limit)
+                    ?? "Workspace search unavailable."
+            }
+        }
+        let searchHandler: AIToolOrchestrator.WorkspaceSearchHandler? =
+            (capturedContextPrefs.hasAnyEnabledSource || capturedLongTermMemory) ? searchHandlerBlock : nil
 
         let toolSession: AIToolExecutionSession?
         if capabilities.supportsInAppToolLoop {
@@ -2360,6 +2456,7 @@ public final class AIAssistantPluginState: Sendable {
                     mcpServers: capturedMCPServers,
                     mcpClient: capturedMCPClient,
                     workspacePodReader: podReader,
+                    workspaceSearchHandler: searchHandler,
                     maxRounds: AIToolExecutionSession.subagentDefaultMaxRounds,
                     onStepStarted: {
                         callbacks.onStepStarted($0)
@@ -2379,6 +2476,7 @@ public final class AIAssistantPluginState: Sendable {
                     allowedPaths: capturedAllowedPaths,
                     contextPreferences: capturedContextPrefs,
                     workspacePodReader: podReader,
+                    workspaceSearchHandler: searchHandler,
                     maxRounds: AIToolExecutionSession.subagentDefaultMaxRounds,
                     onStepStarted: {
                         callbacks.onStepStarted($0)
@@ -2736,6 +2834,8 @@ public final class AIAssistantPluginState: Sendable {
         storage.setCodable(mcpServers, forKey: "mcpServers")
         storage.setCodable(contextPreferences, forKey: "contextPreferences")
         storage.set(isAutoScreenPerceptionEnabled, forKey: "isAutoScreenPerceptionEnabled")
+        storage.set(includeBreadcrumbTrailInPrompt, forKey: "includeBreadcrumbTrailInPrompt")
+        storage.set(isBreadcrumbCaptureEnabled, forKey: "isBreadcrumbCaptureEnabled")
         storage.set(isLongTermMemoryEnabled, forKey: "isLongTermMemoryEnabled")
         storage.setCodable(rolePresets, forKey: "rolePresets")
         storage.setCodable(enabledActions, forKey: "enabledActions")
@@ -3781,6 +3881,368 @@ public final class AIAssistantPluginState: Sendable {
         return snapshot.pluginContributions.first(where: { $0.podId == canonical })
     }
 
+    private func resolveBuiltInPlugin<T: PurahPluginAICapabilityProvider>(
+        _ podId: String,
+        as type: T.Type
+    ) -> T? {
+        if let direct = pluginAIBridge.provider(for: podId) as? T {
+            return direct
+        }
+        if pluginAIBridge === PurahPluginAIBridge.shared {
+            return PluginRegistry.shared.plugin(for: podId) as? T
+        }
+        return nil
+    }
+
+    /// On-demand deep keyword search across all items in opted-in Purah workspace pods
+    /// (Notes, Clipboard, Calendar, Todo, Shelf, Scripts, Terminal) and long-term
+    /// Personal Memory, strictly gated by `contextPreferences` and `isLongTermMemoryEnabled`.
+    public func searchWorkspace(
+        query: String,
+        source: String? = nil,
+        limit: Int = 8,
+        store: PurahWorkspaceStore? = nil
+    ) -> String {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else {
+            return "Missing required search query."
+        }
+        let clampedLimit = min(15, max(1, limit))
+        let rawSource = source?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let normalizedSource: String = {
+            guard let rawSource, !rawSource.isEmpty else { return "all" }
+            if rawSource == "reminders" { return "todo" }
+            return rawSource
+        }()
+
+        let validSources = Set(["all", "notes", "clipboard", "calendar", "todo", "shelf", "scripts", "terminal", "memory"])
+        guard validSources.contains(normalizedSource) else {
+            return "Unsupported workspace search source '\(normalizedSource)'."
+        }
+
+        if normalizedSource == "memory" {
+            guard isLongTermMemoryEnabled else {
+                return "Personal memory is not enabled."
+            }
+        } else if normalizedSource != "all" {
+            guard contextPreferences.isPluginEnabled(normalizedSource) else {
+                return "Workspace pod '\(normalizedSource)' is not enabled for AI context access."
+            }
+        } else {
+            let hasAnyPod = ["notes", "clipboard", "calendar", "todo", "shelf", "scripts", "terminal"]
+                .contains { contextPreferences.isPluginEnabled($0) }
+            if !hasAnyPod && !isLongTermMemoryEnabled {
+                return "No workspace pods or personal memory sources are enabled for search."
+            }
+        }
+
+        let resolvedStore = store ?? boundStore
+        let candidateSources: [String] = normalizedSource == "all"
+            ? ["notes", "clipboard", "calendar", "todo", "shelf", "scripts", "terminal", "memory"]
+            : [normalizedSource]
+
+        var buckets: [(heading: String, lines: [String])] = []
+
+        for src in candidateSources {
+            switch src {
+            case "notes":
+                guard contextPreferences.isPluginEnabled("notes"),
+                      let plugin = resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self) else { continue }
+                let matches = plugin.state.documents.compactMap { doc -> String? in
+                    let titleHit = doc.title.localizedCaseInsensitiveContains(trimmedQuery)
+                    let tagHit = !doc.tag.isEmpty && doc.tag.localizedCaseInsensitiveContains(trimmedQuery)
+                    let contentHit = doc.content.localizedCaseInsensitiveContains(trimmedQuery)
+                    guard titleHit || tagHit || contentHit else { return nil }
+                    let tagSuffix = doc.tag.isEmpty ? "" : " [\(doc.tag)]"
+                    let excerpt = Self.centeredSearchExcerpt(
+                        in: doc.content,
+                        matching: trimmedQuery,
+                        maxChars: 400
+                    )
+                    if excerpt.isEmpty {
+                        return "\(doc.title)\(tagSuffix)"
+                    }
+                    return "\(doc.title)\(tagSuffix): \(excerpt)"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Notes [notes]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "clipboard":
+                guard contextPreferences.isPluginEnabled("clipboard"),
+                      let plugin = resolveBuiltInPlugin("clipboard", as: ClipboardPlugin.self) else { continue }
+                let matches = plugin.state.items.compactMap { item -> String? in
+                    let searchable: String
+                    switch item.type {
+                    case .text(let text):
+                        searchable = text
+                    case .color(let hex, _, _, _, _):
+                        searchable = hex
+                    case .image:
+                        return nil
+                    }
+                    guard searchable.localizedCaseInsensitiveContains(trimmedQuery) else { return nil }
+                    let stamp = item.timestamp.formatted(date: .abbreviated, time: .shortened)
+                    let excerpt = Self.centeredSearchExcerpt(
+                        in: searchable,
+                        matching: trimmedQuery,
+                        maxChars: 300
+                    )
+                    return "[\(stamp)] \(excerpt)"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Clipboard [clipboard]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "calendar":
+                guard contextPreferences.isPluginEnabled("calendar") else { continue }
+                let events = resolveBuiltInPlugin("calendar", as: CalendarPlugin.self)?.state.events
+                    ?? resolvedStore?._calendarEvents
+                    ?? []
+                let matches = events.compactMap { event -> String? in
+                    let hit = event.title.localizedCaseInsensitiveContains(trimmedQuery)
+                        || event.location.localizedCaseInsensitiveContains(trimmedQuery)
+                        || event.calendarTitle.localizedCaseInsensitiveContains(trimmedQuery)
+                        || (event.notes?.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
+                    guard hit else { return nil }
+                    let when = event.startTime.formatted(date: .abbreviated, time: .shortened)
+                    var line = "\(when) · \(event.title) (\(event.calendarTitle))"
+                    if !event.location.isEmpty && event.location != "Apple Calendar" {
+                        line += " @ \(event.location)"
+                    }
+                    if let notes = event.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        line += " — \(Self.centeredSearchExcerpt(in: notes, matching: trimmedQuery, maxChars: 180))"
+                    }
+                    return line
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Calendar [calendar]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "todo":
+                guard contextPreferences.isPluginEnabled("todo") else { continue }
+                let todos = resolveBuiltInPlugin("todo", as: TodoPlugin.self)?.state.todos
+                    ?? resolvedStore?._todos
+                    ?? []
+                let matches = todos.compactMap { todo -> String? in
+                    let hit = todo.title.localizedCaseInsensitiveContains(trimmedQuery)
+                        || todo.listTitle.localizedCaseInsensitiveContains(trimmedQuery)
+                    guard hit else { return nil }
+                    let status = todo.isCompleted ? "[done]" : "[open]"
+                    var line = "\(status) \(todo.title) [\(todo.listTitle)]"
+                    if let due = todo.dueDate {
+                        line += " (due \(due.formatted(date: .abbreviated, time: .shortened)))"
+                    }
+                    return line
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Reminders [todo]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "shelf":
+                guard contextPreferences.isPluginEnabled("shelf") else { continue }
+                let files = resolveBuiltInPlugin("shelf", as: DropShelfPlugin.self)?.state.files
+                    ?? resolvedStore?._shelfFiles
+                    ?? []
+                let readableTextExts: Set<String> = ["md", "markdown", "txt", "json", "csv", "log"]
+                let matches = files.compactMap { item -> String? in
+                    let nameHit = item.name.localizedCaseInsensitiveContains(trimmedQuery)
+                        || item.fileExtension.localizedCaseInsensitiveContains(trimmedQuery)
+                    let ext = item.fileExtension.lowercased()
+                    var contentExcerpt: String? = nil
+
+                    if readableTextExts.contains(ext),
+                       let url = item.resolvedURL ?? item.filePath.map({ URL(fileURLWithPath: $0) }),
+                       FileManager.default.fileExists(atPath: url.path) {
+                        let byteSize = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.intValue ?? Int(item.effectiveByteCount)
+                        if byteSize <= 128 * 1024,
+                           let text = try? String(contentsOf: url, encoding: .utf8),
+                           text.localizedCaseInsensitiveContains(trimmedQuery) {
+                            contentExcerpt = Self.centeredSearchExcerpt(
+                                in: text,
+                                matching: trimmedQuery,
+                                maxChars: 300
+                            )
+                        }
+                    }
+
+                    guard nameHit || contentExcerpt != nil else { return nil }
+                    let star = item.isFavorite ? "★ " : ""
+                    let size = item.sizeDescription.isEmpty ? "" : " (\(item.sizeDescription))"
+                    if let contentExcerpt, !contentExcerpt.isEmpty {
+                        return "\(star)\(item.name)\(size): \(contentExcerpt)"
+                    }
+                    return "\(star)\(item.name)\(size) [\(item.ingestMode.rawValue)]"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Drop Shelf [shelf]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "scripts":
+                guard contextPreferences.isPluginEnabled("scripts"),
+                      let plugin = resolveBuiltInPlugin("scripts", as: ScriptRunwayPlugin.self) else { continue }
+                let matches = plugin.state.actions.compactMap { action -> String? in
+                    let hit = action.name.localizedCaseInsensitiveContains(trimmedQuery)
+                        || action.description.localizedCaseInsensitiveContains(trimmedQuery)
+                        || action.scriptContent.localizedCaseInsensitiveContains(trimmedQuery)
+                    guard hit else { return nil }
+                    let desc = action.description.isEmpty ? "" : " — \(action.description)"
+                    let body = Self.centeredSearchExcerpt(
+                        in: action.scriptContent,
+                        matching: trimmedQuery,
+                        maxChars: 220
+                    )
+                    return "\(action.name) [\(action.commandType.rawValue)]\(desc) | \(body)"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Script Runway [scripts]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "terminal":
+                guard contextPreferences.isPluginEnabled("terminal"),
+                      let plugin = resolveBuiltInPlugin("terminal", as: TerminalPlugin.self) else { continue }
+                var matches: [String] = []
+                if let last = plugin.state.lastCommandCompletion,
+                   last.command.localizedCaseInsensitiveContains(trimmedQuery) {
+                    matches.append("Last command: `\(last.command)` (exit \(last.exitCode), \(last.formattedDuration))")
+                }
+                if let buffer = plugin.terminalManager.recentSanitizedBufferText(maxLines: 60, maxChars: 4_000) {
+                    for line in buffer.components(separatedBy: .newlines) where line.localizedCaseInsensitiveContains(trimmedQuery) {
+                        let cleaned = Self.centeredSearchExcerpt(in: line, matching: trimmedQuery, maxChars: 240)
+                        if !cleaned.isEmpty {
+                            matches.append("Buffer: \(cleaned)")
+                        }
+                    }
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Terminal [terminal]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "memory":
+                guard isLongTermMemoryEnabled else { continue }
+                let recalled = memoryStore.recallStructured(query: trimmedQuery, markRecalled: false)
+                var seenIds = Set<String>()
+                var lines: [String] = []
+
+                let recalledItems = recalled.proceduralRules + recalled.semanticFacts + recalled.episodicItems
+                for item in recalledItems {
+                    guard seenIds.insert("mem:\(item.id)").inserted else { continue }
+                    lines.append("[\(item.memoryType.rawValue)/\(item.category.rawValue)] \(item.content)")
+                }
+                for item in memoryStore.activeItems() {
+                    guard !seenIds.contains("mem:\(item.id)") else { continue }
+                    let hit = item.content.localizedCaseInsensitiveContains(trimmedQuery)
+                        || item.keywords.contains(where: { $0.localizedCaseInsensitiveContains(trimmedQuery) })
+                    if hit {
+                        seenIds.insert("mem:\(item.id)")
+                        lines.append("[\(item.memoryType.rawValue)/\(item.category.rawValue)] \(item.content)")
+                    }
+                }
+                for digest in recalled.episodicDigests {
+                    guard seenIds.insert("dig:\(digest.id)").inserted else { continue }
+                    lines.append("[digest] \(digest.title): \(digest.summary)")
+                }
+                for digest in memoryStore.episodicDigests() {
+                    guard !seenIds.contains("dig:\(digest.id)") else { continue }
+                    let hit = digest.title.localizedCaseInsensitiveContains(trimmedQuery)
+                        || digest.summary.localizedCaseInsensitiveContains(trimmedQuery)
+                        || digest.keywords.contains(where: { $0.localizedCaseInsensitiveContains(trimmedQuery) })
+                    if hit {
+                        seenIds.insert("dig:\(digest.id)")
+                        lines.append("[digest] \(digest.title): \(digest.summary)")
+                    }
+                }
+                if !lines.isEmpty {
+                    buckets.append(("Personal Memory [memory]", Array(lines.prefix(clampedLimit))))
+                }
+
+            default:
+                break
+            }
+        }
+
+        guard !buckets.isEmpty else {
+            return "No matches found for \"\(trimmedQuery)\" across enabled workspace sources."
+        }
+
+        // Round-robin across matching sources so one large pod doesn't crowd out others,
+        // while strictly honoring the global `limit`.
+        var selectedByBucket = Array(repeating: [String](), count: buckets.count)
+        var cursors = Array(repeating: 0, count: buckets.count)
+        var totalSelected = 0
+
+        while totalSelected < clampedLimit {
+            var advanced = false
+            for idx in buckets.indices {
+                if totalSelected >= clampedLimit { break }
+                let cursor = cursors[idx]
+                if cursor < buckets[idx].lines.count {
+                    selectedByBucket[idx].append(buckets[idx].lines[cursor])
+                    cursors[idx] = cursor + 1
+                    totalSelected += 1
+                    advanced = true
+                }
+            }
+            if !advanced { break }
+        }
+
+        var outputLines: [String] = ["Workspace search results for \"\(trimmedQuery)\" (\(totalSelected) match(es)):"]
+        for idx in buckets.indices where !selectedByBucket[idx].isEmpty {
+            outputLines.append("")
+            outputLines.append(buckets[idx].heading)
+            for itemLine in selectedByBucket[idx] {
+                outputLines.append("- \(itemLine)")
+            }
+        }
+        return outputLines.joined(separator: "\n")
+    }
+
+    private static func centeredSearchExcerpt(
+        in text: String,
+        matching query: String,
+        maxChars: Int
+    ) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let limit = max(32, maxChars)
+
+        let collapse: (Substring) -> String = { sub in
+            sub.components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
+
+        if let range = trimmed.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+            let leadTarget = limit / 3
+            let startIdx = trimmed.index(
+                range.lowerBound,
+                offsetBy: -leadTarget,
+                limitedBy: trimmed.startIndex
+            ) ?? trimmed.startIndex
+            let endIdx = trimmed.index(
+                startIdx,
+                offsetBy: limit,
+                limitedBy: trimmed.endIndex
+            ) ?? trimmed.endIndex
+
+            var snippet = collapse(trimmed[startIdx..<endIdx])
+            if snippet.count > limit {
+                snippet = String(snippet.prefix(limit))
+            }
+            let hasLeadingClip = startIdx > trimmed.startIndex
+            let hasTrailingClip = endIdx < trimmed.endIndex
+            return "\(hasLeadingClip ? "…" : "")\(snippet)\(hasTrailingClip ? "…" : "")"
+        }
+
+        let collapsed = collapse(trimmed[...])
+        if collapsed.count <= limit {
+            return collapsed
+        }
+        return String(collapsed.prefix(limit - 1)) + "…"
+    }
+
     @discardableResult
     public func importMCPServersFromLocalConfig() -> Int {
         var importedCount = 0
@@ -4349,6 +4811,13 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
+        if rolePolicy.attachesLightScreenContext && includeBreadcrumbTrailInPrompt {
+            let trailBlock = perceptionService.breadcrumbStore.promptBlock(now: now)
+            if !trailBlock.isEmpty {
+                dynamicContextParts.append(trailBlock)
+            }
+        }
+
         var attachedVisualForThisTurn = false
         if rolePolicy.attachesLightScreenContext,
            isScreenContextAttached,
@@ -4656,6 +5125,7 @@ public final class AIAssistantPluginState: Sendable {
         let capturedSkillConfig = skillConfig
         let capturedAllowedPaths = allowedFilePaths
         let capturedContextPrefs = contextPreferences
+        let capturedLongTermMemory = isLongTermMemoryEnabled
         let capturedMCPServers = mcpServers
         let capturedMCPClient = mcpClient
         let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
@@ -4682,6 +5152,14 @@ public final class AIAssistantPluginState: Sendable {
                 self?.readWorkspacePodContribution(podId: podId)
             }
         }
+        let searchHandlerBlock: AIToolOrchestrator.WorkspaceSearchHandler = { [weak self] query, source, limit in
+            await MainActor.run {
+                self?.searchWorkspace(query: query, source: source, limit: limit)
+                    ?? "Workspace search unavailable."
+            }
+        }
+        let searchHandler: AIToolOrchestrator.WorkspaceSearchHandler? =
+            (capturedContextPrefs.hasAnyEnabledSource || capturedLongTermMemory) ? searchHandlerBlock : nil
         let stepStartedHandler: @Sendable (AIToolInvocationStep) -> Void = { [weak self] step in
             toolStepsBox.upsert(step)
             Task { @MainActor [weak self] in
@@ -4758,6 +5236,7 @@ public final class AIAssistantPluginState: Sendable {
                 allowedPaths: capturedAllowedPaths,
                 contextPreferences: capturedContextPrefs,
                 workspacePodReader: podReader,
+                workspaceSearchHandler: searchHandler,
                 onStepStarted: stepStartedHandler,
                 onStepCompleted: stepCompletedHandler
             )
@@ -4780,6 +5259,7 @@ public final class AIAssistantPluginState: Sendable {
                     mcpServers: capturedMCPServers,
                     mcpClient: capturedMCPClient,
                     workspacePodReader: podReader,
+                    workspaceSearchHandler: searchHandler,
                     onStepStarted: stepStartedHandler,
                     onStepCompleted: stepCompletedHandler
                 )

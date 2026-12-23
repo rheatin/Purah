@@ -2365,6 +2365,8 @@ public struct AIAssistantThreadView: View {
                         .help(ambientContextTooltip(context: context, isAttached: isAttached))
                         .accessibilityLabel(ambientContextTooltip(context: context, isAttached: isAttached))
 
+                        breadcrumbTrailPill(controlRadius: controlRadius)
+
                         ForEach(suggestedSkills) { skill in
                             let isHovered = hoveredSuggestedSkillId == skill.id
                             let helpText = String(format: "ai.skills.suggested.help".localized, skill.trigger)
@@ -3162,8 +3164,52 @@ public struct AIAssistantThreadView: View {
     }
 
     @ViewBuilder
+    private func breadcrumbTrailPill(controlRadius: CGFloat) -> some View {
+        let trailCount = state.perceptionService.breadcrumbStore.recentEntries().count
+        let isOn = state.includeBreadcrumbTrailInPrompt
+        let title = trailCount > 0
+            ? "\("ai.perception.trail.pill".localized) \(trailCount)"
+            : "ai.perception.trail.pill".localized
+        let helpText = isOn
+            ? String(format: "ai.perception.trail.attachedHelp".localized, trailCount)
+            : "ai.perception.trail.attachHelp".localized
+
+        Button {
+            withAnimation(PurahMotionPolicy.microLight) {
+                state.includeBreadcrumbTrailInPrompt.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 2.5) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 7.5, weight: .semibold))
+                Text(title)
+                    .font(tokens.bodyFont(size: 8, weight: isOn ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isOn ? roleColor : tokens.hudSecondaryInk.opacity(0.80))
+            .padding(.horizontal, 5.5)
+            .frame(height: 20)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(isOn ? roleColor.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill.opacity(0.65))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(isOn ? roleColor.opacity(0.42) : tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+
+    @ViewBuilder
     private func liveWorkspaceContextPills(controlRadius: CGFloat) -> some View {
-        let sources: [AIContextSnapshot.Source] = [.calendar, .reminders, .notes, .clipboard]
+        let sources: [AIContextSnapshot.Source] = [
+            .calendar, .reminders, .notes, .clipboard,
+            .shelf, .scripts, .terminal, .music, .vitals
+        ]
         ForEach(sources) { source in
             let isOn = state.contextPreferences.isEnabled(source)
             let label = source.displayName

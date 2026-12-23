@@ -3327,6 +3327,67 @@ public struct AIAssistantPluginSettingsView: View {
 
                 Divider().opacity(0.3)
 
+                let trailCount = state.perceptionService.breadcrumbStore.recentEntries().count
+                let controlRadius = CGFloat(tokens.geometry.controlRadius)
+                HStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(tokens.primaryAccent)
+                        .frame(width: 16)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("ai.settings.perception.trail.title".localized)
+                            .font(tokens.bodyFont(size: 10.5, weight: .medium))
+                            .foregroundColor(tokens.hudPrimaryInk)
+                        Text("ai.settings.perception.trail.subtitle".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .regular))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.perceptionService.breadcrumbStore.clear()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(trailCount > 0 ? "\("ai.settings.perception.trail.clear".localized) (\(trailCount))" : "ai.settings.perception.trail.clear".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundColor(trailCount > 0 ? tokens.hudPrimaryInk : tokens.hudSecondaryInk.opacity(0.6))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill.opacity(0.65))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(trailCount == 0)
+                    .help("ai.settings.perception.trail.clearHelp".localized)
+                    .accessibilityLabel("ai.settings.perception.trail.clearHelp".localized)
+
+                    PurahThemedToggle(
+                        isOn: $state.isBreadcrumbCaptureEnabled,
+                        accentColor: tokens.primaryAccent,
+                        accessibilityLabel: PurahA11y.rowLabel(
+                            "ai.settings.perception.trail.title".localized,
+                            detail: "ai.settings.perception.trail.subtitle".localized
+                        ),
+                        helpText: "ai.settings.perception.trail.subtitle".localized
+                    )
+                }
+
+                Divider().opacity(0.3)
+
                 ForEach(AIContextSnapshot.Source.allCases) { source in
                     HStack(spacing: 8) {
                         Image(systemName: source.systemIcon)

@@ -1209,6 +1209,26 @@ public final class TerminalManager: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Returns bounded, credential-scrubbed recent terminal scrollback lines for
+    /// on-demand AI workspace context and deep search.
+    public func recentSanitizedBufferText(maxLines: Int = 30, maxChars: Int = 2_400) -> String? {
+        guard let raw = terminalBufferText(),
+              let scrubbed = CommandSuggestionPrompt.sanitizedRecentOutput(raw) else {
+            return nil
+        }
+        let lineLimit = max(1, maxLines)
+        let charLimit = max(1, maxChars)
+        let lines = scrubbed
+            .components(separatedBy: .newlines)
+            .suffix(lineLimit)
+        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !joined.isEmpty else { return nil }
+        if joined.count > charLimit {
+            return String(joined.suffix(charLimit))
+        }
+        return joined
+    }
+
     public func markProcessTerminated(for source: TerminalView) {        if let idx = tabs.firstIndex(where: { $0.terminalView === source }) {
             tabs[idx].isRunning = false
             if tabs[idx].id == activeTabId {

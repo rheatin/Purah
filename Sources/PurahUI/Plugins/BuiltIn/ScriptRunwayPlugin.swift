@@ -288,6 +288,134 @@ public struct ScriptRunwayPlugin: PurahPodPlugin {
             )
         )
     }
+
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let enabled = state.enabledActions
+        let latestRecord: ScriptRunRecord? = {
+            if let lastId = state.lastExecutedActionId, let rec = state.latestRunRecord(for: lastId) {
+                return rec
+            }
+            return state.actions
+                .compactMap { state.latestRunRecord(for: $0.id) }
+                .max(by: { $0.timestamp < $1.timestamp })
+        }()
+
+        guard !enabled.isEmpty || latestRecord != nil else { return nil }
+
+        var lines: [String] = enabled.prefix(10).map { action in
+            let desc = action.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if desc.isEmpty {
+                return "\(action.name) [\(action.commandType.rawValue)]"
+            }
+            return "\(action.name) [\(action.commandType.rawValue)] — \(desc)"
+        }
+
+        if let record = latestRecord {
+            let duration = String(format: "%.1fs", record.durationSeconds)
+            let cleanedOut = record.output
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            let snippet = cleanedOut.count > 240
+                ? String(cleanedOut.prefix(239)) + "…"
+                : cleanedOut
+            var recLine = "Latest run: \(record.actionName) (exit \(record.exitCode), \(duration))"
+            if !snippet.isEmpty {
+                recLine += " — \(snippet)"
+            }
+            lines.append(recLine)
+        }
+
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Script Runway",
+            summary: "\(enabled.count) enabled script(s)",
+            items: lines
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "run_action",
+                podId: manifest.id,
+                title: "Run Script Action",
+                description: "Execute an enabled Script Runway action by name or ID",
+                parameters: [
+                    PurahAIActionParameter(name: "name", type: "string", description: "Script action name or ID", required: true)
+                ],
+                parametersHint: "name (required)",
+                requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "create_action",
+                podId: manifest.id,
+                title: "Create Script Action",
+                description: "Create a new shell script action on Script Runway",
+                parameters: [
+                    PurahAIActionParameter(name: "name", type: "string", description: "Script action name", required: true),
+                    PurahAIActionParameter(name: "script", type: "string", description: "Shell command or script body", required: true),
+                    PurahAIActionParameter(name: "description", type: "string", description: "Optional description", required: false)
+                ],
+                parametersHint: "name (required), script (required), description (optional)",
+                requiresApproval: true
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        switch actionId {
+        case "run_action":
+            let query = (parameters["name"] ?? parameters["id"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else {
+                return .failure("Running a script requires 'name'.")
+            }
+            let candidates = state.enabledActions
+            let matched = candidates.first(where: { $0.id == query })
+                ?? candidates.first(where: { $0.name.localizedCaseInsensitiveCompare(query) == .orderedSame })
+                ?? candidates.first(where: { $0.name.localizedCaseInsensitiveContains(query) })
+            guard let action = matched else {
+                return .failure("No enabled script action found matching '\(query)'.")
+            }
+            let capturedState = state
+            Task { @MainActor in
+                _ = await capturedState.executeAction(action, store: store)
+            }
+            return .success("Started script \"\(action.name)\".")
+
+        case "create_action":
+            let name = (parameters["name"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let script = (parameters["script"] ?? parameters["command"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let desc = (parameters["description"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !script.isEmpty else {
+                return .failure("Creating a script requires both 'name' and 'script'.")
+            }
+            let item = ScriptActionItem(
+                id: UUID().uuidString,
+                name: name,
+                systemIcon: "bolt.fill",
+                commandType: .shell,
+                scriptContent: script,
+                description: desc
+            )
+            state.addAction(item)
+            store._scriptsEnabledActionIds = state.enabledActionIds
+            return .success("Created script action \"\(item.name)\".")
+
+        default:
+            return .failure("Unknown Scripts action '\(actionId)'.")
+        }
+    }
 }
 
 // MARK: - Quick Notes Plugin

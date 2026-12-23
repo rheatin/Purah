@@ -228,6 +228,79 @@ public struct TerminalPlugin: PurahPodPlugin {
         terminalManager.sendOrEnqueueHandoff(formatted)
         return true
     }
+
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let shell = terminalManager.shellName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedShell = shell.isEmpty ? state.shellName : shell
+        let tabCount = max(terminalManager.tabs.count, state.isProcessRunning ? 1 : 0)
+        let cwd = terminalManager.activeTabCurrentDirectory?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var summaryParts = ["shell: \(resolvedShell)", "\(tabCount) tab(s)"]
+        if let cwd, !cwd.isEmpty {
+            summaryParts.append("cwd: \(cwd)")
+        }
+
+        var items: [String] = []
+        if let cwd, !cwd.isEmpty {
+            items.append("Working directory: \(cwd)")
+        }
+        if let last = state.lastCommandCompletion {
+            items.append("Last command: `\(last.command)` (exit \(last.exitCode), \(last.formattedDuration))")
+        }
+        if let buffer = terminalManager.recentSanitizedBufferText(maxLines: 30, maxChars: 2_400) {
+            let bufferLines = buffer
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .suffix(8)
+            for line in bufferLines {
+                items.append("Output: \(line)")
+            }
+        }
+
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Terminal",
+            summary: summaryParts.joined(separator: " · "),
+            items: items
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "stage_command",
+                podId: manifest.id,
+                title: "Stage Terminal Command",
+                description: "Stage a single-line shell command onto the Terminal prompt without executing it",
+                parameters: [
+                    PurahAIActionParameter(name: "command", type: "string", description: "Shell command to stage on the prompt", required: true)
+                ],
+                parametersHint: "command (required)",
+                requiresApproval: false
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        guard actionId == "stage_command" else {
+            return .failure("Unknown Terminal action '\(actionId)'.")
+        }
+        let command = (parameters["command"] ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !command.isEmpty else {
+            return .failure("Terminal command staging requires a non-empty 'command'.")
+        }
+        terminalManager.stageCommandOnPrompt(command)
+        return .success("Staged command on Terminal prompt.")
+    }
 }
 
 public struct TerminalPluginSettingsView: View {

@@ -9,6 +9,10 @@ public struct AIContextSnapshot: Sendable, Equatable {
         case reminders
         case clipboard
         case notes
+        case shelf
+        case scripts
+        case terminal
+        case music
         case vitals
 
         public var id: String { rawValue }
@@ -20,6 +24,10 @@ public struct AIContextSnapshot: Sendable, Equatable {
             case .reminders: return "ai.context.source.reminders".localized
             case .clipboard: return "ai.context.source.clipboard".localized
             case .notes: return "ai.context.source.notes".localized
+            case .shelf: return "ai.context.source.shelf".localized
+            case .scripts: return "ai.context.source.scripts".localized
+            case .terminal: return "ai.context.source.terminal".localized
+            case .music: return "ai.context.source.music".localized
             case .vitals: return "ai.context.source.vitals".localized
             }
         }
@@ -30,6 +38,10 @@ public struct AIContextSnapshot: Sendable, Equatable {
             case .reminders: return "checklist"
             case .clipboard: return "doc.on.clipboard"
             case .notes: return "note.text"
+            case .shelf: return "tray.and.arrow.down.fill"
+            case .scripts: return "terminal.fill"
+            case .terminal: return "apple.terminal.fill"
+            case .music: return "music.note"
             case .vitals: return "gauge.with.dots.needle.67percent"
             }
         }
@@ -40,6 +52,10 @@ public struct AIContextSnapshot: Sendable, Equatable {
             case .reminders: return "todo"
             case .clipboard: return "clipboard"
             case .notes: return "notes"
+            case .shelf: return "shelf"
+            case .scripts: return "scripts"
+            case .terminal: return "terminal"
+            case .music: return "music"
             case .vitals: return "vitals"
             }
         }

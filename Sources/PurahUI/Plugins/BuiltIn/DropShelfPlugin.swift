@@ -183,6 +183,121 @@ public struct DropShelfPlugin: PurahPodPlugin {
             return false
         }
     }
+
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let files = state.files
+        guard !files.isEmpty else { return nil }
+        let totalSize = ByteCountFormatter.string(fromByteCount: state.totalByteCount, countStyle: .file)
+        let lines = files.prefix(10).map { item -> String in
+            let star = item.isFavorite ? "★ " : ""
+            let ext = item.fileExtension.isEmpty ? "" : ".\(item.fileExtension)"
+            let size = item.sizeDescription.isEmpty ? "" : " (\(item.sizeDescription))"
+            let extTag = ext.isEmpty ? "" : "\(ext), "
+            return "\(star)\(item.name)\(size) [\(extTag)\(item.ingestMode.rawValue)]"
+        }
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Drop Shelf",
+            summary: "\(files.count) stashed items (\(totalSize))",
+            items: Array(lines)
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "stash_text",
+                podId: manifest.id,
+                title: "Stash Text on Shelf",
+                description: "Save a text snippet as a file on Drop Shelf",
+                parameters: [
+                    PurahAIActionParameter(name: "content", type: "string", description: "Text content to stash", required: true)
+                ],
+                parametersHint: "content (required)",
+                requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "stash_url",
+                podId: manifest.id,
+                title: "Stash URL on Shelf",
+                description: "Save a web link (.webloc) on Drop Shelf",
+                parameters: [
+                    PurahAIActionParameter(name: "url", type: "string", description: "HTTP/HTTPS URL to stash", required: true)
+                ],
+                parametersHint: "url (required)",
+                requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "stash_file",
+                podId: manifest.id,
+                title: "Stash File on Shelf",
+                description: "Link a local file path onto Drop Shelf",
+                parameters: [
+                    PurahAIActionParameter(name: "path", type: "string", description: "Local file path to link", required: true)
+                ],
+                parametersHint: "path (required)",
+                requiresApproval: true
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        switch actionId {
+        case "stash_text":
+            let content = (parameters["content"] ?? parameters["text"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty else {
+                return .failure("Shelf text stash requires non-empty 'content'.")
+            }
+            guard let item = state.addDroppedTextSnippet(content) else {
+                return .failure("Failed to stash text snippet on Shelf.")
+            }
+            store._shelfFiles = state.files
+            return .success("Stashed text snippet \"\(item.name)\" on Shelf.")
+
+        case "stash_url":
+            let rawURL = (parameters["url"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawURL.isEmpty,
+                  let parsedURL = URL(string: rawURL),
+                  let scheme = parsedURL.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https"),
+                  parsedURL.host != nil else {
+                return .failure("Shelf URL stash requires a valid http/https 'url'.")
+            }
+            guard let item = state.addDroppedWebLink(parsedURL) else {
+                return .failure("Failed to stash web link on Shelf.")
+            }
+            store._shelfFiles = state.files
+            return .success("Stashed link \"\(item.name)\" on Shelf.")
+
+        case "stash_file":
+            let rawPath = (parameters["path"] ?? parameters["filePath"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawPath.isEmpty else {
+                return .failure("Shelf file stash requires a local 'path'.")
+            }
+            let expanded = (rawPath as NSString).expandingTildeInPath
+            guard FileManager.default.fileExists(atPath: expanded) else {
+                return .failure("File not found at '\(rawPath)'.")
+            }
+            let fileURL = URL(fileURLWithPath: expanded)
+            guard let item = state.addFile(url: fileURL, mode: .link) else {
+                return .failure("Failed to link '\(rawPath)' onto Shelf.")
+            }
+            store._shelfFiles = state.files
+            return .success("Stashed file \"\(item.name)\" on Shelf.")
+
+        default:
+            return .failure("Unknown Shelf action '\(actionId)'.")
+        }
+    }
 }
 
 // MARK: - Header tools

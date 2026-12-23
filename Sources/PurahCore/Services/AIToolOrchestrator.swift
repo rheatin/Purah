@@ -190,6 +190,7 @@ public struct AISubagentToolBridge: Sendable {
 /// `AIDestructiveActionPolicy` and `AIPermissionBridge`.
 public enum AIToolOrchestrator {
     public static let workspacePodToolName = "purah_read_workspace_pod"
+    public static let searchWorkspaceToolName = "purah_search_workspace"
     public static let readFileToolName = "purah_read_file"
     public static let listDirectoryToolName = "purah_list_directory"
     public static let runShellToolName = "purah_run_shell"
@@ -206,6 +207,7 @@ public enum AIToolOrchestrator {
     public static let maxDirectoryEntries = 60
 
     public typealias WorkspacePodReader = @Sendable (String) async -> PurahAIContextContribution?
+    public typealias WorkspaceSearchHandler = @Sendable (_ query: String, _ source: String?, _ limit: Int) async -> String
 
     private struct RegisteredTool: Sendable {
         let schema: AIToolSchema
@@ -461,6 +463,7 @@ public enum AIToolOrchestrator {
         allowedPaths: Set<String>? = [],
         contextPreferences: AIContextPreferences = AIContextPreferences(),
         workspacePodReader: WorkspacePodReader? = nil,
+        workspaceSearchHandler: WorkspaceSearchHandler? = nil,
         maxRounds: Int = AIToolExecutionSession.defaultMaxRounds,
         onStepStarted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
         onStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
@@ -479,6 +482,7 @@ public enum AIToolOrchestrator {
             discoveredMCPTools: [],
             mcpClient: .shared,
             workspacePodReader: workspacePodReader,
+            workspaceSearchHandler: workspaceSearchHandler,
             maxRounds: maxRounds,
             onStepStarted: onStepStarted,
             onStepCompleted: onStepCompleted,
@@ -502,6 +506,7 @@ public enum AIToolOrchestrator {
         mcpServers: [AIMCPServerConfig] = [],
         mcpClient: PurahMCPClient = .shared,
         workspacePodReader: WorkspacePodReader? = nil,
+        workspaceSearchHandler: WorkspaceSearchHandler? = nil,
         maxRounds: Int = AIToolExecutionSession.defaultMaxRounds,
         onStepStarted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
         onStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)? = nil,
@@ -542,6 +547,7 @@ public enum AIToolOrchestrator {
             discoveredMCPTools: discoveredMCP,
             mcpClient: mcpClient,
             workspacePodReader: workspacePodReader,
+            workspaceSearchHandler: workspaceSearchHandler,
             maxRounds: maxRounds,
             onStepStarted: onStepStarted,
             onStepCompleted: onStepCompleted,
@@ -562,6 +568,7 @@ public enum AIToolOrchestrator {
         discoveredMCPTools: [(AIMCPServerConfig, PurahMCPToolDefinition)],
         mcpClient: PurahMCPClient,
         workspacePodReader: WorkspacePodReader?,
+        workspaceSearchHandler: WorkspaceSearchHandler? = nil,
         maxRounds: Int,
         onStepStarted: (@Sendable (AIToolInvocationStep) -> Void)?,
         onStepCompleted: (@Sendable (AIToolInvocationStep) -> Void)?,
@@ -604,6 +611,24 @@ public enum AIToolOrchestrator {
                     rawArgsJSON: rawArgsJSON,
                     contextPreferences: contextPreferences,
                     reader: workspacePodReader
+                )
+            })
+        }
+
+        if let workspaceSearchHandler {
+            let searchWorkspaceSchemaJSON = #"{"type":"object","properties":{"query":{"type":"string","description":"Keyword or phrase to search across enabled Purah workspace pods and personal memory."},"source":{"type":"string","description":"Optional source filter: all (default), notes, clipboard, calendar, todo, shelf, scripts, terminal, or memory."},"limit":{"type":"integer","description":"Maximum number of matches to return (1..15, default 8)."}},"required":["query"]}"#
+            let searchWorkspaceSchema = AIToolSchema(
+                qualifiedName: searchWorkspaceToolName,
+                displayTitle: "Search Workspace",
+                sourceLabel: "Workspace",
+                description: "Deep keyword search across ALL items in enabled Purah workspace pods (Notes, Clipboard, Calendar, Todo, Shelf, Scripts, Terminal) and long-term Personal Memory beyond top-N prompt summaries.",
+                inputSchemaJSON: searchWorkspaceSchemaJSON,
+                isReadOnly: true
+            )
+            appendTool(RegisteredTool(schema: searchWorkspaceSchema) { rawArgsJSON in
+                await executeSearchWorkspace(
+                    rawArgsJSON: rawArgsJSON,
+                    handler: workspaceSearchHandler
                 )
             })
         }
@@ -916,6 +941,35 @@ public enum AIToolOrchestrator {
             lines.append("- \(item)")
         }
         return (lines.joined(separator: "\n"), false)
+    }
+
+    private static func executeSearchWorkspace(
+        rawArgsJSON: String,
+        handler: WorkspaceSearchHandler
+    ) async -> (text: String, isError: Bool) {
+        let args = parseArgumentsDictionary(rawArgsJSON)
+        let query = ((args["query"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return ("Missing required 'query' argument.", true)
+        }
+
+        let rawSource = (args["source"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let normalizedSource: String? = {
+            guard let rawSource, !rawSource.isEmpty else { return nil }
+            if rawSource == "reminders" { return "todo" }
+            return rawSource
+        }()
+
+        let rawLimit = (args["limit"] as? Int)
+            ?? (args["limit"] as? NSNumber)?.intValue
+            ?? 8
+        let clampedLimit = min(15, max(1, rawLimit))
+
+        let output = await handler(query, normalizedSource, clampedLimit)
+        return (output, false)
     }
 
     private static func executeReadFile(
