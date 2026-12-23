@@ -66,6 +66,9 @@ public final class CommandSuggestionService {
         // One reader for the AI settings: `??`, the script drafter and the
         // drawer must never disagree about which provider is in use.
         let settings = AISettingsSnapshot.load(storage: storage, secretStore: secretStore)
+        let systemPrompt = mode == .explain
+            ? CommandSuggestionPrompt.explainSystemPrompt()
+            : CommandSuggestionPrompt.systemPrompt()
 
         func ask(correction: String?) async throws -> CommandSuggestion {
             let answer = try await assistant.streamChat(
@@ -88,9 +91,12 @@ public final class CommandSuggestionService {
                 apiKey: settings.apiKey,
                 endpoint: settings.endpoint,
                 model: settings.model,
-                systemPromptOverride: CommandSuggestionPrompt.systemPrompt()
+                systemPromptOverride: systemPrompt
             )
-            guard let suggestion = CommandSuggestionParser.parse(answer) else {
+            guard let suggestion = CommandSuggestionParser.parse(
+                answer,
+                allowEmptyCommand: mode == .explain
+            ) else {
                 throw SuggestError.unreadableAnswer
             }
             return suggestion
@@ -101,8 +107,10 @@ public final class CommandSuggestionService {
         // The one fact the model cannot know is what is installed here. Checking
         // it costs a few file lookups and catches the answer that was plausible
         // and impossible: an `airport` path Apple deleted in macOS 14.4.
+        // Skip binary probing when `.explain` returned a manual-only answer.
         let path = pathList ?? Self.shellPath()
-        guard let missing = CommandBinaryProbe.missingBinary(in: suggestion.command, pathList: path) else {
+        guard !suggestion.command.isEmpty,
+              let missing = CommandBinaryProbe.missingBinary(in: suggestion.command, pathList: path) else {
             return suggestion
         }
 
@@ -115,6 +123,135 @@ public final class CommandSuggestionService {
             so the command would stop with "command not found". Propose a different command that \
             achieves the same thing using a tool that ships with macOS.
             """)
+    }
+
+    /// Continues a multi-turn `???` diagnostic conversation inside the Terminal
+    /// drawer, reusing the configured AI provider and appending fresh terminal
+    /// scrollback context.
+    public func diagnoseFollowUp(
+        turns: [TerminalDiagnosticTurn],
+        followUp: String,
+        cwd: String?,
+        path: String? = nil,
+        recentOutput: String? = nil,
+        storage: (any PurahPluginStorage)? = nil,
+        secretStore: (any SecretStore)? = nil
+    ) async throws -> CommandSuggestion {
+        let request = String(followUp.prefix(Self.maximumDescriptionLength))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty else { throw SuggestError.emptyRequest }
+
+        let resolvedStorage = storage ?? self.storage
+        let resolvedSecretStore = secretStore ?? self.secretStore
+        let settings = AISettingsSnapshot.load(storage: resolvedStorage, secretStore: resolvedSecretStore)
+        let workingDirectory = cwd ?? NSHomeDirectory()
+        let lastCommand = turns.last?.lastCommand
+        let lastExitStatus = turns.last?.exitStatus.map(Int32.init)
+
+        func askFollowUp(correction: String?) async throws -> CommandSuggestion {
+            let messages = Self.diagnosticFollowUpConversation(
+                turns: turns,
+                followUp: request,
+                workingDirectory: workingDirectory,
+                lastCommand: lastCommand,
+                lastExitStatus: lastExitStatus,
+                correction: correction,
+                recentOutput: recentOutput
+            )
+            let answer = try await assistant.streamChat(
+                messages: messages,
+                provider: settings.provider,
+                cliExecutable: settings.cli,
+                customCLIPath: settings.customCLIPath,
+                customCLIArguments: settings.customCLIArguments,
+                apiKey: settings.apiKey,
+                endpoint: settings.endpoint,
+                model: settings.model,
+                systemPromptOverride: CommandSuggestionPrompt.explainSystemPrompt()
+            )
+            guard let suggestion = CommandSuggestionParser.parse(answer, allowEmptyCommand: true) else {
+                throw SuggestError.unreadableAnswer
+            }
+            return suggestion
+        }
+
+        let suggestion = try await askFollowUp(correction: nil)
+        let resolvedPath = path ?? Self.shellPath()
+        guard !suggestion.command.isEmpty,
+              let missing = CommandBinaryProbe.missingBinary(in: suggestion.command, pathList: resolvedPath) else {
+            return suggestion
+        }
+
+        return try await askFollowUp(correction: """
+            `\(missing)` does not exist on this Mac (\(CommandSuggestionPrompt.currentOSVersion)), \
+            so the command would stop with "command not found". Propose a different command or manual step \
+            that achieves the same thing on macOS.
+            """)
+    }
+
+    static func diagnosticFollowUpConversation(
+        turns: [TerminalDiagnosticTurn],
+        followUp: String,
+        workingDirectory: String,
+        lastCommand: String?,
+        lastExitStatus: Int32?,
+        correction: String?,
+        recentOutput: String?
+    ) -> [AIChatMessage] {
+        var messages: [AIChatMessage] = []
+        for turn in turns.suffix(6) {
+            let userContent: String
+            if turn.userQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                var parts: [String] = []
+                if let cmd = turn.lastCommand, !cmd.isEmpty {
+                    parts.append("Previous command: \(cmd)")
+                }
+                if let status = turn.exitStatus, status != 0 {
+                    parts.append("Exit status: \(status)")
+                }
+                parts.append("Request: diagnose what went wrong.")
+                userContent = parts.joined(separator: "\n")
+            } else {
+                userContent = turn.userQuery
+            }
+            messages.append(AIChatMessage(role: .user, content: userContent))
+            messages.append(AIChatMessage(role: .assistant, content: Self.serializedDiagnosticJSON(turn.suggestion)))
+        }
+        messages.append(AIChatMessage(
+            role: .user,
+            content: CommandSuggestionPrompt.userPrompt(
+                mode: .explain,
+                description: followUp,
+                workingDirectory: workingDirectory,
+                lastCommand: lastCommand,
+                lastExitStatus: lastExitStatus,
+                correction: correction,
+                recentOutput: recentOutput
+            )
+        ))
+        return messages
+    }
+
+    private static func serializedDiagnosticJSON(_ suggestion: CommandSuggestion) -> String {
+        let stepObjects: [[String: Any]] = suggestion.steps.map { step in
+            var obj: [String: Any] = ["text": step.text]
+            if let cmd = step.command {
+                obj["command"] = cmd
+            } else {
+                obj["command"] = NSNull()
+            }
+            return obj
+        }
+        let payload: [String: Any] = [
+            "explanation": suggestion.explanation,
+            "command": suggestion.command,
+            "steps": stepObjects
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let text = String(data: data, encoding: .utf8) else {
+            return suggestion.explanation
+        }
+        return text
     }
 
     /// Earlier `??` exchanges as real messages, then the request as it stands now.

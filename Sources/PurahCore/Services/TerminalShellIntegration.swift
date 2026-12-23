@@ -196,14 +196,24 @@ public enum BashSuggestionIntegration {
           return 1
         fi
         local first_line second_line third_line
-        IFS=$'\\n' read -r first_line second_line third_line <<< "$response"
+        {
+          IFS= read -r first_line
+          IFS= read -r second_line
+          IFS= read -r third_line
+        } <<< "$response"
         if [[ "$first_line" != "#risk="* ]]; then
           printf 'purah: %s\\n' "${second_line:-$first_line}" >&2
           return 1
         fi
+        if [[ -z "$second_line" && -z "$third_line" ]]; then
+          printf 'purah: the answer contained no command\\n' >&2
+          return 1
+        fi
         [[ -n "$third_line" ]] && printf '%s\\n' "$third_line"
-        printf '%s\\n' "$second_line"
-        history -s -- "$second_line"
+        if [[ -n "$second_line" ]]; then
+          printf '%s\\n' "$second_line"
+          history -s -- "$second_line"
+        fi
       }
 
       __purah_suggest() {
@@ -324,10 +334,21 @@ public enum FishSuggestionIntegration {
                 echo "purah: $lines[2]" >&2
                 return 1
             end
-            if test (count $lines) -ge 3; and test -n "$lines[3]"
-                echo "$lines[3]"
+            set -l cmd_line "$lines[2]"
+            set -l exp_line ""
+            if test (count $lines) -ge 3
+                set exp_line "$lines[3]"
             end
-            commandline -r -- "$lines[2]"
+            if test -z "$cmd_line"; and test -z "$exp_line"
+                echo "purah: the answer contained no command" >&2
+                return 1
+            end
+            if test -n "$exp_line"
+                echo "$exp_line"
+            end
+            if test -n "$cmd_line"
+                commandline -r -- "$cmd_line"
+            end
         end
 
         function ?? --description 'Purah natural-language command suggestion'
@@ -393,23 +414,69 @@ public enum TerminalShellIntegration {
         set { startSlot.withLock { $0 = newValue } }
     }
 
+    @MainActor
+    public static var onDiagnosticRequested: (@MainActor (_ query: String, _ lastCommand: String?, _ exitStatus: Int?, _ cwd: String?, _ path: String?) -> Void)?
+
+    @MainActor
+    public static var onDiagnosticCompleted: (@MainActor (_ query: String, _ lastCommand: String?, _ exitStatus: Int?, _ cwd: String?, _ path: String?, _ result: Result<CommandSuggestion, Error>) -> Void)?
+
     /// Installs the files and brings the listener up ahead of time.
     public static func prewarm() {
         guard isEnabled else { return }
         let bridge = TerminalSuggestionBridge.shared
         if bridge.onSuggest == nil {
             bridge.onSuggest = { mode, form in
-                try await CommandSuggestionService.shared.suggest(
+                let query = form["description"] ?? ""
+                let cwd = form["cwd"] ?? NSHomeDirectory()
+                let lastCommand = form["last"]
+                let exitStatus32 = Int32(form["status"] ?? "")
+                let exitStatus = exitStatus32.map(Int.init)
+                let path = form["path"]
+                let history = form["history"]
+                let aliases = form["aliases"]
+                let environment = ShellEnvironmentSnapshot.parse(form)
+
+                if mode == .explain {
+                    await MainActor.run {
+                        onDiagnosticRequested?(query, lastCommand, exitStatus, cwd, path)
+                    }
+                    let recentOutput = await terminalTail?()
+                    do {
+                        let suggestion = try await CommandSuggestionService.shared.suggest(
+                            mode: mode,
+                            description: query,
+                            workingDirectory: cwd,
+                            lastCommand: lastCommand,
+                            lastExitStatus: exitStatus32,
+                            pathList: path,
+                            history: history,
+                            aliases: aliases,
+                            environment: environment,
+                            recentOutput: recentOutput
+                        )
+                        await MainActor.run {
+                            onDiagnosticCompleted?(query, lastCommand, exitStatus, cwd, path, .success(suggestion))
+                        }
+                        return suggestion
+                    } catch {
+                        await MainActor.run {
+                            onDiagnosticCompleted?(query, lastCommand, exitStatus, cwd, path, .failure(error))
+                        }
+                        throw error
+                    }
+                }
+
+                return try await CommandSuggestionService.shared.suggest(
                     mode: mode,
-                    description: form["description"] ?? "",
-                    workingDirectory: form["cwd"] ?? NSHomeDirectory(),
-                    lastCommand: form["last"],
-                    lastExitStatus: Int32(form["status"] ?? ""),
-                    pathList: form["path"],
-                    history: form["history"],
-                    aliases: form["aliases"],
-                    environment: ShellEnvironmentSnapshot.parse(form),
-                    recentOutput: mode == .explain ? await terminalTail?() : nil
+                    description: query,
+                    workingDirectory: cwd,
+                    lastCommand: lastCommand,
+                    lastExitStatus: exitStatus32,
+                    pathList: path,
+                    history: history,
+                    aliases: aliases,
+                    environment: environment,
+                    recentOutput: nil
                 )
             }
         }

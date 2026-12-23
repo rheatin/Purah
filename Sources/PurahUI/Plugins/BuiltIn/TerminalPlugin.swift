@@ -69,6 +69,25 @@ public struct TerminalPlugin: PurahPodPlugin {
                 Self.handleCommandCompletion(completion, state: state, store: store)
             }
         }
+        TerminalShellIntegration.onDiagnosticRequested = { [weak state] query, lastCommand, exitStatus, cwd, path in
+            state?.handleShellDiagnosticRequested(
+                query: query,
+                lastCommand: lastCommand,
+                exitStatus: exitStatus,
+                cwd: cwd,
+                path: path
+            )
+        }
+        TerminalShellIntegration.onDiagnosticCompleted = { [weak state] query, lastCommand, exitStatus, cwd, path, result in
+            state?.handleShellDiagnosticCompleted(
+                query: query,
+                lastCommand: lastCommand,
+                exitStatus: exitStatus,
+                cwd: cwd,
+                path: path,
+                result: result
+            )
+        }
     }
 
     /// Processes a completed shell command, distinguishing success vs failure
@@ -129,6 +148,8 @@ public struct TerminalPlugin: PurahPodPlugin {
         TerminalShellIntegration.onCommandCompletion = nil
         TerminalShellIntegration.onCommandCompletionResult = nil
         TerminalShellIntegration.onCommandStarted = nil
+        TerminalShellIntegration.onDiagnosticRequested = nil
+        TerminalShellIntegration.onDiagnosticCompleted = nil
         terminalManager.isForegroundCommandRunning = false
         state.unmount(store: store)
     }

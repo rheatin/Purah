@@ -223,7 +223,8 @@ struct LocalizationTests {
             // +1: Expanded AI composer collapse button tooltip (ai.composer.collapseHelp).
             // +1: Session-scoped HTTP AI reachability failure status (ai.status.unreachable).
             // +48: Wave 1 Living Memory Book, Turn Memory Receipt, .backgroundMemory Settings Slot, and Personal Resonance Echo Pill (incl. ai.resonance.headerExpanded).
-            .traditionalChinese: 2067
+            // +16: Wave 1.5 Warp-style Terminal ??? multi-turn diagnostic session card (terminal.diag.*).
+            .traditionalChinese: 2083
         ]
 
         for (language, expected) in pinnedCoverage {

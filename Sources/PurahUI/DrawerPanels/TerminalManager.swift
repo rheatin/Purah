@@ -1249,6 +1249,21 @@ public final class TerminalManager: ObservableObject {
         view.send(txt: "?? ")
     }
 
+    /// Stages a suggested command onto the active shell's input line without
+    /// appending a newline, so the user can inspect and press Return.
+    public func stageCommandOnPrompt(_ command: String) {
+        let singleLine = command
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty else { return }
+        if isProcessRunning && !PurahWorkspaceStore.isTestingEnvironment {
+            focusTerminal()
+        }
+        sendOrEnqueueHandoff(singleLine)
+    }
+
     public func sendEOF() {
         guard let view = terminalView else { return }
         view.send(txt: "\u{04}") // Ctrl+D

@@ -2161,5 +2161,23 @@ extension LocalizationTables {
         "ai.resonance.previewHelp": "展开或收起关联上下文预览",
         "ai.resonance.dismissHelp": "忽略此关联建议",
         "ai.resonance.itemToggleHelp": "关联或取消关联该条目",
+
+        // MARK: - Wave 1.5: Warp-style Terminal `???` Multi-Turn Diagnostic Session
+        "terminal.diag.title": "AI 诊断",
+        "terminal.diag.triggerHelp": "使用 AI 诊断上一条命令 (???)",
+        "terminal.diag.handoffHelp": "转入 AI 助手继续对话",
+        "terminal.diag.collapseHelp": "收起诊断卡片",
+        "terminal.diag.expandHelp": "展开诊断卡片",
+        "terminal.diag.closeHelp": "关闭诊断会话",
+        "terminal.diag.loading": "正在诊断…",
+        "terminal.diag.retry": "重试",
+        "terminal.diag.followUpPlaceholder": "继续追问，或反馈执行结果…",
+        "terminal.diag.sendHelp": "发送追问",
+        "terminal.diag.stageCommand": "填入终端",
+        "terminal.diag.stageCommandHelp": "将命令填入终端输入行（不自动执行）",
+        "terminal.diag.manualStepBadge": "手动步骤",
+        "terminal.diag.risk.caution": "注意",
+        "terminal.diag.risk.dangerous": "高危",
+        "terminal.diag.handoffBanner": "来自终端诊断的上下文",
     ]
 }

@@ -2161,5 +2161,23 @@ extension LocalizationTables {
         "ai.resonance.previewHelp": "Toggle resonant personal context preview",
         "ai.resonance.dismissHelp": "Dismiss suggestion",
         "ai.resonance.itemToggleHelp": "Attach or detach this item",
+
+        // MARK: - Wave 1.5: Warp-style Terminal `???` Multi-Turn Diagnostic Session
+        "terminal.diag.title": "AI Diagnose",
+        "terminal.diag.triggerHelp": "Diagnose last command with AI (???)",
+        "terminal.diag.handoffHelp": "Continue in AI Assistant",
+        "terminal.diag.collapseHelp": "Collapse diagnostic card",
+        "terminal.diag.expandHelp": "Expand diagnostic card",
+        "terminal.diag.closeHelp": "Close diagnostic session",
+        "terminal.diag.loading": "Diagnosing…",
+        "terminal.diag.retry": "Retry",
+        "terminal.diag.followUpPlaceholder": "Ask a follow-up or share what happened…",
+        "terminal.diag.sendHelp": "Send follow-up",
+        "terminal.diag.stageCommand": "Insert",
+        "terminal.diag.stageCommandHelp": "Insert command onto terminal prompt without executing",
+        "terminal.diag.manualStepBadge": "Manual",
+        "terminal.diag.risk.caution": "Caution",
+        "terminal.diag.risk.dangerous": "Dangerous",
+        "terminal.diag.handoffBanner": "Terminal Diagnostic Handoff",
     ]
 }
