@@ -939,13 +939,13 @@ public struct AIAssistantPluginSettingsView: View {
         let isExpanded = expandedPlaybookId == playbook.id
 
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 7) {
+                    HStack(alignment: .center, spacing: 7) {
                 Image(systemName: playbook.systemIcon)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(palette.primaryAccent)
                     .frame(width: 16)
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         Text(playbook.resolvedTitle)
                             .font(tokens.displayFont(size: 10.5, weight: .semibold))
@@ -964,12 +964,13 @@ public struct AIAssistantPluginSettingsView: View {
                             .cornerRadius(3)
                     }
 
-                    HStack(spacing: 4) {
+                    SettingsPillFlowLayout(horizontalSpacing: 4, verticalSpacing: 4) {
                         ForEach(Array(playbook.contextSources).sorted(by: { $0.rawValue < $1.rawValue })) { src in
                             Text(src.displayName)
                                 .font(tokens.bodyFont(size: 8, weight: .medium))
                                 .foregroundColor(tokens.hudSecondaryInk)
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 4.5)
                                 .padding(.vertical, 1)
                                 .background(tokens.controlFill)
@@ -980,6 +981,7 @@ public struct AIAssistantPluginSettingsView: View {
                                 .font(tokens.bodyFont(size: 8, weight: .medium))
                                 .foregroundColor(palette.primaryAccent)
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 4.5)
                                 .padding(.vertical, 1)
                                 .background(palette.primaryAccent.opacity(0.12))
@@ -987,8 +989,9 @@ public struct AIAssistantPluginSettingsView: View {
                         }
                     }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
 
                 HStack(spacing: 4) {
                     Text("ai.settings.playbooks.pinToRail".localized)
@@ -1011,6 +1014,8 @@ public struct AIAssistantPluginSettingsView: View {
                         helpText: "ai.settings.playbooks.pinToRailHelp".localized
                     )
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
 
                 Button {
                     withAnimation(PurahMotionPolicy.surfaceSoft) {
@@ -1025,6 +1030,8 @@ public struct AIAssistantPluginSettingsView: View {
                         .cornerRadius(controlRadius)
                 }
                 .buttonStyle(.tactile)
+                .fixedSize()
+                .layoutPriority(1)
                 .help("ai.settings.playbooks.editHelp".localized)
                 .accessibilityLabel("ai.settings.playbooks.editHelp".localized)
 
@@ -1040,6 +1047,8 @@ public struct AIAssistantPluginSettingsView: View {
                             .cornerRadius(controlRadius)
                     }
                     .buttonStyle(.tactile)
+                    .fixedSize()
+                    .layoutPriority(1)
                     .help("ai.settings.playbooks.deleteHelp".localized)
                     .accessibilityLabel("ai.settings.playbooks.deleteHelp".localized)
                 }
@@ -2232,33 +2241,30 @@ public struct AIAssistantPluginSettingsView: View {
                     }
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        httpPresetAddButton(title: "ai.settings.preset.localOllama".localized) {
-                            state.addHTTPProfile(.localOllamaPreset())
-                            state.selectedProvider = .httpOpenAI
-                        }
-                        httpPresetAddButton(title: "+ OpenRouter") {
-                            state.addHTTPProfile(.openRouterPreset())
-                            state.selectedProvider = .httpOpenAI
-                        }
-                        httpPresetAddButton(title: "+ DeepSeek") {
-                            state.addHTTPProfile(.deepSeekPreset())
-                            state.selectedProvider = .httpOpenAI
-                        }
-                        httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
-                            state.addHTTPProfile(AIHTTPProviderProfile(
-                                name: "Custom OpenAI",
-                                protocolKind: .openAICompatible,
-                                baseURL: "https://api.openai.com/v1",
-                                model: "gpt-4o-mini"
-                            ))
-                            state.selectedProvider = .httpOpenAI
-                        }
+                SettingsPillFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                    httpPresetAddButton(title: "ai.settings.preset.localOllama".localized) {
+                        state.addHTTPProfile(.localOllamaPreset())
+                        state.selectedProvider = .httpOpenAI
+                    }
+                    httpPresetAddButton(title: "+ OpenRouter") {
+                        state.addHTTPProfile(.openRouterPreset())
+                        state.selectedProvider = .httpOpenAI
+                    }
+                    httpPresetAddButton(title: "+ DeepSeek") {
+                        state.addHTTPProfile(.deepSeekPreset())
+                        state.selectedProvider = .httpOpenAI
+                    }
+                    httpPresetAddButton(title: "+ " + "ai.settings.addProfile".localized) {
+                        state.addHTTPProfile(AIHTTPProviderProfile(
+                            name: "Custom OpenAI",
+                            protocolKind: .openAICompatible,
+                            baseURL: "https://api.openai.com/v1",
+                            model: "gpt-4o-mini"
+                        ))
+                        state.selectedProvider = .httpOpenAI
                     }
                 }
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .focusable(false)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 98)
             }
 
@@ -2343,7 +2349,7 @@ public struct AIAssistantPluginSettingsView: View {
             Text(title)
                 .font(.system(size: 8.5, weight: .semibold, design: .rounded))
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(palette.primaryAccent.opacity(0.10))
@@ -2355,6 +2361,7 @@ public struct AIAssistantPluginSettingsView: View {
                 )
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     /// Tells the user where a key can live besides this field. Keys saved here
@@ -4268,6 +4275,60 @@ public struct AIAssistantPluginSettingsView: View {
         panel.resolvesAliases = true
         if panel.runModal() == .OK, let url = panel.url {
             state.customCLIPath = url.path
+        }
+    }
+}
+
+private struct SettingsPillFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 5
+    var verticalSpacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var rowWidth: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        var widestRow: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            let clampedWidth = min(size.width, maxWidth)
+            if rowWidth > 0 && rowWidth + horizontalSpacing + clampedWidth > maxWidth {
+                totalHeight += rowHeight + verticalSpacing
+                widestRow = max(widestRow, rowWidth)
+                rowWidth = clampedWidth
+                rowHeight = size.height
+            } else {
+                rowWidth = rowWidth == 0 ? clampedWidth : rowWidth + horizontalSpacing + clampedWidth
+                rowHeight = max(rowHeight, size.height)
+            }
+        }
+
+        totalHeight += rowHeight
+        widestRow = max(widestRow, rowWidth)
+        let resolvedWidth = maxWidth.isFinite ? min(widestRow, maxWidth) : widestRow
+        return CGSize(width: resolvedWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            let clampedWidth = min(size.width, bounds.width)
+            if x > bounds.minX && x + clampedWidth > bounds.maxX + 0.5 {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: x, y: y),
+                proposal: ProposedViewSize(width: clampedWidth, height: size.height)
+            )
+            x += clampedWidth + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
         }
     }
 }

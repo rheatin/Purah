@@ -61,7 +61,7 @@ struct AIActionDraftCard: View {
             HStack(spacing: 4) {
                 Image(systemName: iconName)
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(accentColor)
+                    .foregroundColor(accentColor.adaptiveInk(for: colorScheme))
                 if isEditingInline && !isSaved {
                     TextField(draft.title, text: $editedTitle)
                         .textFieldStyle(.plain)
@@ -89,10 +89,10 @@ struct AIActionDraftCard: View {
                             }
                             isEditingInline.toggle()
                         }
-                    } label: {
+                    }                     label: {
                         Image(systemName: isEditingInline ? "checkmark" : "pencil")
                             .font(.system(size: 8, weight: .semibold))
-                            .foregroundColor(ink.opacity(0.55))
+                            .foregroundColor(ink.opacity(0.75))
                             .frame(width: 16, height: 16)
                     }
                     .buttonStyle(.plain)
@@ -212,7 +212,7 @@ struct AIActionDraftCard: View {
                         .background(
                             Capsule().fill(accentColor.opacity(0.22))
                         )
-                        .foregroundColor(accentColor)
+                        .foregroundColor(accentColor.adaptiveInk(for: colorScheme))
                 }
                 .buttonStyle(.plain)
                 .disabled(isRunning)
@@ -270,7 +270,7 @@ struct AIActionDraftCard: View {
                         .font(.system(size: 6, weight: .bold))
                 }
                 .font(.system(size: 8.5, design: .monospaced))
-                .foregroundColor(accentColor.opacity(0.85))
+                .foregroundColor(accentColor.adaptiveInk(for: colorScheme).opacity(0.9))
             }
         } else if let target {
             Text(target)
@@ -381,7 +381,7 @@ struct AIActionDraftCard: View {
     private func buildDiffAttributedString(tokens diffTokens: [AITextDiffEngine.DiffToken]) -> AttributedString {
         var result = AttributedString()
         let addedInk = tokens.successAccent.adaptiveInk(for: colorScheme)
-        let removedInk = tokens.dangerAccent.adaptiveInk(for: colorScheme)
+        let removedInk = (isDark ? Color(hex: "#FF8A80") : tokens.dangerAccent).adaptiveInk(for: colorScheme)
         for (idx, token) in diffTokens.enumerated() {
             if idx > 0 {
                 let prev = diffTokens[idx - 1]
@@ -401,7 +401,7 @@ struct AIActionDraftCard: View {
                 part.inlinePresentationIntent = .stronglyEmphasized
             case .removed:
                 part.foregroundColor = NSColor(removedInk)
-                part.backgroundColor = NSColor(tokens.dangerAccent.opacity(0.12))
+                part.backgroundColor = NSColor(tokens.dangerAccent.opacity(0.10))
                 part.strikethroughStyle = .single
                 part.strikethroughColor = NSColor(removedInk)
             }

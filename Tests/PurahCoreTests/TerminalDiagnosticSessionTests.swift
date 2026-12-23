@@ -386,6 +386,82 @@ struct TerminalDiagnosticSessionTests {
         print("WAVE1_5_SNAPSHOT_PNGS: \(dark520.path) | \(light420.path)")
     }
 
+    @Test("Wave 6 UI Snapshot: Terminal Diagnostic Card with standalone manual step + 55+ char command at 420pt Light")
+    func testWave6LongCommandAndManualStepLightSnapshot() throws {
+        let suiteName = TestDefaults.uniqueName("wave6_diag_longcmd")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let previousLanguage = LocalizationManager.shared.currentLanguage
+        defer { LocalizationManager.shared.currentLanguage = previousLanguage }
+        LocalizationManager.shared.currentLanguage = .chinese
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let termStorage = ScopedPluginStorage(pluginId: "terminal_wave6_diag", defaults: defaults)
+        let state = TerminalPluginState(storage: termStorage)
+
+        let manager = TerminalManager.shared
+        if manager.tabs.isEmpty {
+            _ = manager.createNewTab(focus: false)
+        }
+        manager.isProcessRunning = true
+        manager.terminalView?.feed(text: "$ npm run deploy --workspace=purah-cloud\r\nerror: EACCES permission denied /usr/local/lib/node_modules\r\n")
+        defer {
+            manager.isProcessRunning = false
+            manager.stopProcess()
+        }
+
+        let longFailedCmd = "npm run deploy --workspace=@purah/cloud-sync --registry=https://registry.npmjs.org"
+        let longCautionCmd = "rm -rf ~/.npm/_cacache && npm cache verify --loglevel=verbose"
+        #expect(longCautionCmd.count >= 55)
+        #expect(CommandRiskClassifier.classify(longCautionCmd) == .caution)
+
+        state.recordCompletion(
+            TerminalCommandCompletion(command: longFailedCmd, exitCode: 1, durationMs: 420),
+            drawerIsClosed: false
+        )
+        state.lastDiagnosticCwd = "/Users/char/Repos/Purah"
+
+        let turn1 = TerminalDiagnosticTurn(
+            userQuery: "",
+            lastCommand: longFailedCmd,
+            exitStatus: 1,
+            suggestion: CommandSuggestion(
+                command: longCautionCmd,
+                explanation: "Stale npm cache or missing Local Network access prevented the deploy.",
+                risk: .caution,
+                steps: [
+                    DiagnosticStep(
+                        id: "w6-manual",
+                        text: "Open System Settings → Privacy & Security → Local Network and enable Purah.",
+                        command: nil
+                    ),
+                    DiagnosticStep(
+                        id: "w6-longcmd",
+                        text: "Clear stale npm cache and verify package store integrity.",
+                        command: longCautionCmd
+                    )
+                ]
+            )
+        )
+        state.diagnosticTurns = [turn1]
+
+        let outDir = URL(fileURLWithPath: "/Users/char/.optimus/tmp/ses_-e5efd5f1933ffe9o2yjnuQ7Dw", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let wave6URL = outDir.appendingPathComponent("wave6_terminal_diag_longcmd_420_light.png")
+
+        try renderAndVerify(
+            PersistentTerminalDrawerView(state: state, store: store),
+            size: CGSize(width: 420, height: 380),
+            isDark: false,
+            outputURL: wave6URL
+        )
+
+        #expect(FileManager.default.fileExists(atPath: wave6URL.path))
+        let byteSize = (try FileManager.default.attributesOfItem(atPath: wave6URL.path)[.size] as? Int) ?? 0
+        #expect(byteSize > 1000)
+    }
+
     private func renderAndVerify<V: View>(
         _ view: V,
         size: CGSize,

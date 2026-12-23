@@ -941,7 +941,7 @@ public final class AIAssistantPluginState: Sendable {
                !plugin.state.files.isEmpty {
                 let totalSize = ByteCountFormatter.string(fromByteCount: plugin.state.totalByteCount, countStyle: .file)
                 let items = plugin.state.files.prefix(10).map { item -> String in
-                    let star = item.isFavorite ? "★ " : ""
+                    let star = item.isFavorite ? "[starred] " : ""
                     let size = item.sizeDescription.isEmpty ? "" : " (\(item.sizeDescription))"
                     return "\(star)\(item.name)\(size) [\(item.ingestMode.rawValue)]"
                 }
@@ -4191,7 +4191,7 @@ public final class AIAssistantPluginState: Sendable {
                     }
 
                     guard nameHit || contentExcerpt != nil else { return nil }
-                    let star = item.isFavorite ? "★ " : ""
+                    let star = item.isFavorite ? "[starred] " : ""
                     let size = item.sizeDescription.isEmpty ? "" : " (\(item.sizeDescription))"
                     if let contentExcerpt, !contentExcerpt.isEmpty {
                         return "\(star)\(item.name)\(size): \(contentExcerpt)"

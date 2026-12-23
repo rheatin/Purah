@@ -945,7 +945,6 @@ public struct AIAssistantThreadView: View {
                 }
             }
         }
-        .padding(.trailing, 14)
     }
 
     private func subagentResultCardView(
@@ -2728,13 +2727,14 @@ public struct AIAssistantThreadView: View {
                             } else {
                                 Image(systemName: "camera.viewfinder")
                                     .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
                             }
                             Text((state.isCapturingWindowVisual ? "ai.perception.capturing" : "ai.perception.captureWindow").localized)
                                 .font(tokens.displayFont(size: 8.5, weight: .semibold))
                                 .tracking(tokens.titleTracking)
                                 .lineLimit(1)
                         }
-                        .foregroundColor(roleColor)
+                        .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
                         .padding(.horizontal, 6)
                         .frame(height: 20)
                         .background(
@@ -2996,12 +2996,12 @@ public struct AIAssistantThreadView: View {
 
     @ViewBuilder
     private func zeroPromptTriageStrip(suggestions: [AIDropTriageSuggestion], radius: CGFloat) -> some View {
+        let adaptedRoleInk = roleColor.adaptiveInk(for: colorScheme)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 Image(systemName: "wand.and.stars")
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(roleColor)
-                    .padding(.leading, 2)
+                    .foregroundColor(adaptedRoleInk)
                     .accessibilityHidden(true)
 
                 ForEach(suggestions) { suggestion in
@@ -3027,7 +3027,7 @@ public struct AIAssistantThreadView: View {
                         HStack(spacing: 3.5) {
                             Image(systemName: suggestion.icon)
                                 .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundColor(roleColor)
+                                .foregroundColor(adaptedRoleInk)
                             Text(suggestion.label)
                                 .font(tokens.bodyFont(size: 9, weight: .semibold))
                                 .foregroundColor(ink.opacity(0.92))
@@ -3086,7 +3086,7 @@ public struct AIAssistantThreadView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: playbook.systemIcon)
                                     .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundColor(roleColor)
+                                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
                                 Text(playbook.resolvedTitle)
                                     .font(tokens.bodyFont(size: 9, weight: .semibold))
                                     .foregroundColor(ink.opacity(0.90))
@@ -3109,11 +3109,23 @@ public struct AIAssistantThreadView: View {
                         .accessibilityLabel(playbook.resolvedTitle)
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.leading, 8)
+                .padding(.trailing, 14)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .focusable(false)
             .frame(height: 24)
+            .mask(
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 14)
+                }
+            )
         }
     }
 

@@ -596,6 +596,7 @@ struct LivingNotesAndActionPlanTests {
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
         let darkURL = outDir.appendingPathComponent("wave4_living_note_plan_340_dark.png")
+        let wave6DarkURL = outDir.appendingPathComponent("wave6_living_note_plan_340_dark.png")
         let lightURL = outDir.appendingPathComponent("wave4_living_note_plan_420_light.png")
 
         let darkView = AIAssistantThreadView(
@@ -612,6 +613,13 @@ struct LivingNotesAndActionPlanTests {
             isDark: true,
             accentColor: Color(hex: askRole.colorHex),
             to: darkURL
+        )
+        try renderPNG(
+            darkView,
+            size: CGSize(width: 340, height: 510),
+            isDark: true,
+            accentColor: Color(hex: askRole.colorHex),
+            to: wave6DarkURL
         )
 
         let lightView = AIAssistantThreadView(
@@ -631,10 +639,13 @@ struct LivingNotesAndActionPlanTests {
         )
 
         #expect(FileManager.default.fileExists(atPath: darkURL.path))
+        #expect(FileManager.default.fileExists(atPath: wave6DarkURL.path))
         #expect(FileManager.default.fileExists(atPath: lightURL.path))
         let darkSize = (try FileManager.default.attributesOfItem(atPath: darkURL.path)[.size] as? Int) ?? 0
+        let wave6DarkSize = (try FileManager.default.attributesOfItem(atPath: wave6DarkURL.path)[.size] as? Int) ?? 0
         let lightSize = (try FileManager.default.attributesOfItem(atPath: lightURL.path)[.size] as? Int) ?? 0
         #expect(darkSize > 1000)
+        #expect(wave6DarkSize > 1000)
         #expect(lightSize > 1000)
     }
 }

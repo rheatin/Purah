@@ -438,6 +438,8 @@ struct VoiceHotKeyAndPlaybooksTests {
         try png.write(to: url, options: .atomic)
         window.orderOut(nil)
 
+        let fitting = hosting.fittingSize
+        #expect(fitting.width <= size.width + 1.0, "Horizontal overflow at \(size.width)pt: fitting.width=\(fitting.width)")
         #expect(hosting.bounds.width <= size.width + 0.5)
     }
 
@@ -499,5 +501,72 @@ struct VoiceHotKeyAndPlaybooksTests {
         let lightSize = (try FileManager.default.attributesOfItem(atPath: lightURL.path)[.size] as? Int) ?? 0
         #expect(darkSize > 1000)
         #expect(lightSize > 1000)
+    }
+
+    @Test("Wave 6 UI Snapshot: English 340pt Dark Voice+Playbooks fade & Chinese 420pt Light Settings HTTP Profiles+Playbooks")
+    func testWave6VoicePlaybooksAndSettingsUISnapshots() async throws {
+        let suite = TestDefaults.uniqueName("wave6_ui_snapshots")
+        let defaults = TestDefaults.make(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = try makeTempDir("purah-wave6-snapshots")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let previousLanguage = LocalizationManager.shared.currentLanguage
+        defer { LocalizationManager.shared.currentLanguage = previousLanguage }
+
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let backend = MockVoiceBackend()
+        let state = makeIsolatedState(defaults: defaults, tempDir: tempDir, voiceBackend: backend)
+        let askRole = AIRolePreset.from(action: .ask)
+
+        let outDir = URL(fileURLWithPath: "/Users/char/.optimus/tmp/ses_-e5efd5f1933ffe9o2yjnuQ7Dw", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        // 1. English 340pt Dark Voice + Welcome Playbooks fade mask
+        LocalizationManager.shared.currentLanguage = .english
+        await state.startVoiceDictation()
+        backend.levelHandler?(0.72)
+        backend.partialHandler?("Organize afternoon timeblocks and draft worklog")
+
+        let enDarkURL = outDir.appendingPathComponent("wave6_voice_playbooks_340_en_dark.png")
+        let enDarkView = AIAssistantThreadView(
+            role: askRole,
+            state: state,
+            store: store,
+            cardWidth: 328,
+            cardHeight: 428,
+            initialComposerExpanded: true
+        )
+        try renderPNG(
+            enDarkView,
+            size: CGSize(width: 340, height: 440),
+            isDark: true,
+            accentColor: Color(hex: askRole.colorHex),
+            to: enDarkURL
+        )
+
+        _ = await state.cancelVoiceDictation()
+
+        // 2. Chinese 420pt Light Settings HTTP Profiles + Personal Playbooks (个人例程 + 新增自定义)
+        LocalizationManager.shared.currentLanguage = .chinese
+        state.togglePlaybookPinToRail(id: "daily-timeblock")
+        let zhLightURL = outDir.appendingPathComponent("wave6_settings_profiles_playbooks_420_light.png")
+        let settingsView = ScrollView(.vertical) {
+            AIAssistantPluginSettingsView(state: state, store: store)
+        }
+        try renderPNG(
+            settingsView,
+            size: CGSize(width: 420, height: 920),
+            isDark: false,
+            accentColor: Color(hex: askRole.colorHex),
+            to: zhLightURL
+        )
+
+        #expect(FileManager.default.fileExists(atPath: enDarkURL.path))
+        #expect(FileManager.default.fileExists(atPath: zhLightURL.path))
+        let enSize = (try FileManager.default.attributesOfItem(atPath: enDarkURL.path)[.size] as? Int) ?? 0
+        let zhSize = (try FileManager.default.attributesOfItem(atPath: zhLightURL.path)[.size] as? Int) ?? 0
+        #expect(enSize > 1000)
+        #expect(zhSize > 1000)
     }
 }

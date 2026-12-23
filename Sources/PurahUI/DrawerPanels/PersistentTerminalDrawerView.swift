@@ -655,6 +655,7 @@ public struct TerminalDiagnosticCardView: View {
 
     private var isDark: Bool { tokens.isDark }
     private var ink: Color { tokens.hudPrimaryInk }
+    private var adaptedTerminalColor: Color { terminalColor.adaptiveInk(for: colorScheme) }
 
     private var headerCommandContext: (command: String, exitStatus: Int?)? {
         if let first = state.diagnosticTurns.first,
@@ -705,12 +706,12 @@ public struct TerminalDiagnosticCardView: View {
                     .tracking(tokens.titleTracking)
                     .lineLimit(1)
             }
-            .foregroundColor(terminalColor)
+            .foregroundColor(adaptedTerminalColor)
             .padding(.horizontal, 5.5)
             .padding(.vertical, 2)
             .background(
                 Capsule()
-                    .fill(terminalColor.opacity(isDark ? 0.16 : 0.12))
+                    .fill(adaptedTerminalColor.opacity(isDark ? 0.16 : 0.12))
             )
             .fixedSize()
 
@@ -734,6 +735,10 @@ public struct TerminalDiagnosticCardView: View {
                 .background(
                     RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                         .fill(tokens.controlElevatedFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(palette.borderColor.opacity(0.22), lineWidth: tokens.geometry.borderWidth)
                 )
             }
 
@@ -863,12 +868,12 @@ public struct TerminalDiagnosticCardView: View {
                             } label: {
                                 Text("terminal.diag.retry".localized)
                                     .font(tokens.bodyFont(size: 9, weight: .semibold))
-                                    .foregroundColor(terminalColor)
+                                    .foregroundColor(adaptedTerminalColor)
                                     .padding(.horizontal, 6.5)
                                     .padding(.vertical, 2.5)
                                     .background(
                                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                            .fill(terminalColor.opacity(isDark ? 0.16 : 0.12))
+                                            .fill(adaptedTerminalColor.opacity(isDark ? 0.16 : 0.12))
                                     )
                             }
                             .buttonStyle(.plain)
@@ -914,7 +919,7 @@ public struct TerminalDiagnosticCardView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.turn.down.right")
                         .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(terminalColor)
+                        .foregroundColor(adaptedTerminalColor)
                     Text(trimmedQuery)
                         .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                         .foregroundColor(ink.opacity(0.92))
@@ -959,7 +964,7 @@ public struct TerminalDiagnosticCardView: View {
                 HStack(alignment: .top, spacing: 4) {
                     Text("\(index).")
                         .font(tokens.monoFont(size: 8.5, weight: .bold))
-                        .foregroundColor(terminalColor)
+                        .foregroundColor(adaptedTerminalColor)
                         .fixedSize()
                     Text(step.text)
                         .font(tokens.bodyFont(size: 9.5, weight: .medium))
@@ -1012,17 +1017,18 @@ public struct TerminalDiagnosticCardView: View {
     private func commandChipView(command: String, risk: CommandRisk, controlRadius: CGFloat) -> some View {
         let riskColor: Color = {
             switch risk {
-            case .safe: return terminalColor
+            case .safe: return adaptedTerminalColor
             case .caution: return tokens.warningAccent.adaptiveInk(for: colorScheme)
             case .dangerous: return tokens.dangerAccent.adaptiveInk(for: colorScheme)
             }
         }()
+        let chipTint = (risk == .safe ? adaptedTerminalColor : riskColor).adaptiveInk(for: colorScheme)
 
-        return HStack(spacing: 4) {
+        return HStack(alignment: .center, spacing: 4) {
             if risk != .safe {
                 Text(risk == .dangerous ? "terminal.diag.risk.dangerous".localized : "terminal.diag.risk.caution".localized)
                     .font(tokens.monoFont(size: 7.5, weight: .bold))
-                    .foregroundColor(riskColor)
+                    .foregroundColor(riskColor.adaptiveInk(for: colorScheme))
                     .padding(.horizontal, 4.5)
                     .padding(.vertical, 1.5)
                     .background(
@@ -1030,15 +1036,17 @@ public struct TerminalDiagnosticCardView: View {
                             .fill(riskColor.opacity(isDark ? 0.18 : 0.13))
                     )
                     .fixedSize()
+                    .layoutPriority(1)
             }
 
             Text(command)
                 .font(tokens.monoFont(size: 9.5, weight: .medium))
                 .foregroundColor(ink.opacity(0.95))
-                .lineLimit(2)
+                .lineLimit(3)
                 .truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             Button {
                 state.stageCommandInTerminal(command)
@@ -1049,16 +1057,17 @@ public struct TerminalDiagnosticCardView: View {
                     Image(systemName: "return")
                         .font(.system(size: 7.5, weight: .bold))
                 }
-                .foregroundColor(risk == .safe ? terminalColor : riskColor)
+                .foregroundColor(chipTint)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background(
                     RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                        .fill((risk == .safe ? terminalColor : riskColor).opacity(isDark ? 0.18 : 0.13))
+                        .fill(chipTint.opacity(isDark ? 0.18 : 0.13))
                 )
             }
             .buttonStyle(.plain)
-            .fixedSize()
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
             .help("terminal.diag.stageCommandHelp".localized)
             .accessibilityLabel("\("terminal.diag.stageCommand".localized) \(command)")
 
@@ -1079,6 +1088,7 @@ public struct TerminalDiagnosticCardView: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
+            .layoutPriority(1)
             .help("ai.action.copy".localized)
             .accessibilityLabel("ai.action.copy".localized)
         }
@@ -1113,7 +1123,7 @@ public struct TerminalDiagnosticCardView: View {
             } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(canSend ? terminalColor : tokens.hudSecondaryInk.opacity(0.45))
+                    .foregroundColor(canSend ? adaptedTerminalColor : tokens.hudSecondaryInk.opacity(0.45))
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
