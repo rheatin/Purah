@@ -102,6 +102,90 @@ public enum PersonalResonanceEngine {
         let tokenSet: Set<String>
     }
 
+    private struct LexicalPreScored {
+        let candidate: PersonalResonanceCandidate
+        let combinedRaw: String
+        let lexicalScore: Double
+        let matchedTerms: [String]
+    }
+
+    private final class SentenceEmbeddingCache: @unchecked Sendable {
+        private final class VectorBox: @unchecked Sendable {
+            let unitVector: [Float]
+            init(unitVector: [Float]) {
+                self.unitVector = unitVector
+            }
+        }
+
+        private let cacheLock = NSLock()
+        private let inferenceLock = NSLock()
+        private var embeddings: [NLLanguage: NLEmbedding?] = [:]
+        private let vectorCache: NSCache<NSString, VectorBox> = {
+            let c = NSCache<NSString, VectorBox>()
+            c.countLimit = 256
+            return c
+        }()
+
+        func embedding(for language: NLLanguage) -> NLEmbedding? {
+            cacheLock.lock()
+            if let cached = embeddings[language] {
+                cacheLock.unlock()
+                return cached
+            }
+            cacheLock.unlock()
+
+            let loaded = NLEmbedding.sentenceEmbedding(for: language)
+
+            cacheLock.lock()
+            embeddings[language] = loaded
+            cacheLock.unlock()
+            return loaded
+        }
+
+        func unitVector(
+            for text: String,
+            language: NLLanguage,
+            using embedding: NLEmbedding,
+            cacheResult: Bool
+        ) -> [Float]? {
+            let cacheKey: NSString? = cacheResult ? ("\(language.rawValue):\(text)" as NSString) : nil
+            if let cacheKey, let cached = vectorCache.object(forKey: cacheKey) {
+                return cached.unitVector
+            }
+
+            inferenceLock.lock()
+            let raw = embedding.vector(for: text)
+            inferenceLock.unlock()
+
+            guard let raw, !raw.isEmpty else { return nil }
+            var normSq: Double = 0.0
+            for v in raw {
+                normSq += v * v
+            }
+            guard normSq > 0.0, normSq.isFinite else { return nil }
+            let invNorm = Float(1.0 / sqrt(normSq))
+            let unit = raw.map { Float($0) * invNorm }
+
+            if let cacheKey {
+                vectorCache.setObject(VectorBox(unitVector: unit), forKey: cacheKey)
+            }
+            return unit
+        }
+
+        static func cosineSimilarity(_ a: [Float], _ b: [Float]) -> Double {
+            guard a.count == b.count, !a.isEmpty else { return 0.0 }
+            var dot: Float = 0.0
+            for i in 0..<a.count {
+                dot += a[i] * b[i]
+            }
+            guard dot.isFinite else { return 0.0 }
+            return max(0.0, min(1.0, Double(dot)))
+        }
+    }
+
+    private static let embeddingCache = SentenceEmbeddingCache()
+    private static let neuralRerankLimit = 16
+
     public static func findMatches(
         query: String,
         candidates: [PersonalResonanceCandidate],
@@ -109,7 +193,7 @@ public enum PersonalResonanceEngine {
         minimumScore: Double = 0.34,
         now: Date = Date()
     ) -> [PersonalResonanceMatch] {
-        guard limit > 0, !candidates.isEmpty else { return [] }
+        guard limit > 0, !candidates.isEmpty, !Task.isCancelled else { return [] }
 
         let normalizedQuery = normalizeText(query)
         guard normalizedQuery.count >= 2 else { return [] }
@@ -119,12 +203,13 @@ public enum PersonalResonanceEngine {
             return []
         }
 
-        let sentenceEmbedding = resolveSentenceEmbedding(for: query)
-
-        var matches: [PersonalResonanceMatch] = []
-        matches.reserveCapacity(min(limit, candidates.count))
+        // Stage 1: Fast pure-Swift lexical pre-scoring across all candidates.
+        var preScored: [LexicalPreScored] = []
+        preScored.reserveCapacity(candidates.count)
 
         for candidate in candidates {
+            if Task.isCancelled { return [] }
+
             let normalizedSnippet = normalizeText(candidate.snippet)
             let normalizedTitle = normalizeText(candidate.title)
 
@@ -136,11 +221,25 @@ public enum PersonalResonanceEngine {
                 continue
             }
 
-            let combinedRaw = [candidate.title, candidate.snippet, candidate.subtitle ?? ""]
-                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                .joined(separator: " ")
-            let normalizedCandidate = normalizeText(combinedRaw)
+            let normalizedSubtitle = candidate.subtitle.map(normalizeText) ?? ""
+            var normalizedParts: [String] = []
+            normalizedParts.reserveCapacity(3)
+            if !normalizedTitle.isEmpty { normalizedParts.append(normalizedTitle) }
+            if !normalizedSnippet.isEmpty { normalizedParts.append(normalizedSnippet) }
+            if !normalizedSubtitle.isEmpty { normalizedParts.append(normalizedSubtitle) }
+            let normalizedCandidate = normalizedParts.joined(separator: " ")
             guard !normalizedCandidate.isEmpty else { continue }
+
+            let combinedRaw: String
+            if let subtitle = candidate.subtitle, !subtitle.isEmpty {
+                combinedRaw = "\(candidate.title) \(candidate.snippet) \(subtitle)"
+            } else if candidate.snippet.isEmpty {
+                combinedRaw = candidate.title
+            } else if candidate.title.isEmpty {
+                combinedRaw = candidate.snippet
+            } else {
+                combinedRaw = "\(candidate.title) \(candidate.snippet)"
+            }
 
             let candidateTokens = tokenize(normalizedCandidate)
             let (lexicalScore, matchedTerms) = scoreLexical(
@@ -151,20 +250,70 @@ public enum PersonalResonanceEngine {
                 candidateTokens: candidateTokens
             )
 
-            let embeddingSim: Double
-            if let sentenceEmbedding {
-                let candidateDoc = String(combinedRaw.prefix(320))
-                let distance = sentenceEmbedding.distance(
-                    between: String(query.prefix(240)),
-                    and: candidateDoc,
-                    distanceType: .cosine
+            preScored.append(
+                LexicalPreScored(
+                    candidate: candidate,
+                    combinedRaw: combinedRaw,
+                    lexicalScore: lexicalScore,
+                    matchedTerms: matchedTerms
                 )
-                if distance.isFinite && distance >= 0.0 && distance <= 2.0 {
-                    embeddingSim = max(0.0, min(1.0, 1.0 - distance))
+            )
+        }
+
+        guard !preScored.isEmpty, !Task.isCancelled else { return [] }
+
+        // Rank by lexical score first, breaking ties by pinned + recency so neural reranking
+        // focuses only on the top shortlist without starving pinned/recent semantic matches.
+        preScored.sort { lhs, rhs in
+            if abs(lhs.lexicalScore - rhs.lexicalScore) > 0.001 {
+                return lhs.lexicalScore > rhs.lexicalScore
+            }
+            if lhs.candidate.isPinned != rhs.candidate.isPinned {
+                return lhs.candidate.isPinned && !rhs.candidate.isPinned
+            }
+            return lhs.candidate.timestamp > rhs.candidate.timestamp
+        }
+
+        // Stage 2: Resolve language, cached NLEmbedding, and query vector ONCE, and only run
+        // neural similarity on the top shortlist (with cached candidate vectors).
+        let shortlistCount = min(neuralRerankLimit, preScored.count)
+        let resolvedEmbedding = resolveSentenceEmbedding(for: query)
+        let queryVector: [Float]?
+        if let resolved = resolvedEmbedding, !Task.isCancelled {
+            queryVector = embeddingCache.unitVector(
+                for: String(query.prefix(240)),
+                language: resolved.language,
+                using: resolved.embedding,
+                cacheResult: false
+            )
+        } else {
+            queryVector = nil
+        }
+
+        var matches: [PersonalResonanceMatch] = []
+        matches.reserveCapacity(min(limit, preScored.count))
+
+        for (index, entry) in preScored.enumerated() {
+            if Task.isCancelled { return [] }
+
+            let lexicalScore = entry.lexicalScore
+            let embeddingSim: Double
+            if index < shortlistCount, let resolved = resolvedEmbedding, let queryVector {
+                let candidateDoc = String(entry.combinedRaw.prefix(320))
+                if let candidateVec = embeddingCache.unitVector(
+                    for: candidateDoc,
+                    language: resolved.language,
+                    using: resolved.embedding,
+                    cacheResult: true
+                ) {
+                    embeddingSim = SentenceEmbeddingCache.cosineSimilarity(queryVector, candidateVec)
                 } else {
                     embeddingSim = 0.0
                 }
             } else {
+                if lexicalScore <= 0.0 {
+                    break
+                }
                 embeddingSim = 0.0
             }
 
@@ -180,18 +329,18 @@ public enum PersonalResonanceEngine {
 
             guard contentScore > 0.15 else { continue }
 
-            let daysOld = max(0.0, now.timeIntervalSince(candidate.timestamp) / 86_400.0)
+            let daysOld = max(0.0, now.timeIntervalSince(entry.candidate.timestamp) / 86_400.0)
             let recencyBonus = 0.08 * exp(-daysOld / 30.0)
-            let pinnedBonus = candidate.isPinned ? 0.06 : 0.0
+            let pinnedBonus = entry.candidate.isPinned ? 0.06 : 0.0
             let totalScore = min(1.0, contentScore + recencyBonus + pinnedBonus)
 
             guard totalScore >= minimumScore else { continue }
 
             matches.append(
                 PersonalResonanceMatch(
-                    candidate: candidate,
+                    candidate: entry.candidate,
                     score: totalScore,
-                    matchedTerms: matchedTerms
+                    matchedTerms: entry.matchedTerms
                 )
             )
         }
@@ -253,10 +402,25 @@ public enum PersonalResonanceEngine {
     // MARK: - Tokenization & Scoring Helpers
 
     private static func normalizeText(_ raw: String) -> String {
-        raw.lowercased()
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        guard !raw.isEmpty else { return "" }
+        var result = ""
+        result.reserveCapacity(raw.utf8.count)
+        var inWhitespace = true
+        for scalar in raw.lowercased().unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                if !inWhitespace {
+                    result.append(" ")
+                    inWhitespace = true
+                }
+            } else {
+                result.unicodeScalars.append(scalar)
+                inWhitespace = false
+            }
+        }
+        if result.last == " " {
+            result.removeLast()
+        }
+        return result
     }
 
     private static func singleLine(_ raw: String, maxChars: Int) -> String {
@@ -434,10 +598,13 @@ public enum PersonalResonanceEngine {
         return (min(1.0, rawScore), matched)
     }
 
-    private static func resolveSentenceEmbedding(for text: String) -> NLEmbedding? {
+    private static func resolveSentenceEmbedding(for text: String) -> (language: NLLanguage, embedding: NLEmbedding)? {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        guard let lang = recognizer.dominantLanguage else { return nil }
-        return NLEmbedding.sentenceEmbedding(for: lang)
+        guard let lang = recognizer.dominantLanguage,
+              let embedding = embeddingCache.embedding(for: lang) else {
+            return nil
+        }
+        return (lang, embedding)
     }
 }

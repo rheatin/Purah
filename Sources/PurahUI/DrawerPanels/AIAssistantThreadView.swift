@@ -3,6 +3,29 @@ import AppKit
 import UniformTypeIdentifiers
 import PurahCore
 
+/// Bounded in-memory thumbnail cache so repeated SwiftUI layout passes never hit disk
+/// via synchronous `NSImage(contentsOfFile:)` decoding.
+@MainActor
+private enum AIThreadThumbnailCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func image(forPath path: String) -> NSImage? {
+        let key = path as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let loaded = NSImage(contentsOfFile: path) else {
+            return nil
+        }
+        cache.setObject(loaded, forKey: key)
+        return loaded
+    }
+}
+
 public struct AIAssistantThreadView: View {
     public let role: AIRolePreset
     @Bindable public var state: AIAssistantPluginState
@@ -14,21 +37,15 @@ public struct AIAssistantThreadView: View {
     @State private var composerFocusRequest: Int = 0
     @State private var composerBlurRequest: Int = 0
     @State private var isComposerExpanded: Bool = false
-    @State private var isComposerFocused: Bool = false
-    @State private var composerBarHeight: CGFloat = 36
-    @State private var measuredComposerHeight: CGFloat = 34
     @State private var suppressTimelineCollapseUntil: TimeInterval = 0
 
     @State private var isDropTargeted: Bool = false
     @State private var dropSessionConcluded: Bool = false
     @State private var hoveredUserMessageId: UUID? = nil
-    @State private var hoveredSuggestedSkillId: String? = nil
-    @State private var hoveredSuggestedRoleId: String? = nil
 
     @State private var expandedReasoningMessageIds: Set<UUID> = []
     @State private var expandedToolTraceMessageIds: Set<UUID> = []
     @State private var hoveredToolTraceMessageId: UUID? = nil
-    @State private var isSubagentStripExpanded: Bool = false
     @State private var expandedSubagentMessageIds: Set<UUID> = []
     @State private var isRitualBannerCollapsed: Bool = false
 
@@ -182,8 +199,23 @@ public struct AIAssistantThreadView: View {
                     .zIndex(20)
             }
 
-            dockedComposerArea
-                .zIndex(state.isSlashMenuVisible ? 200 : 10)
+            AIAssistantComposerDockView(
+                role: role,
+                state: state,
+                store: store,
+                cardHeight: cardHeight,
+                isUltraCompact: isUltraCompact,
+                hasExplicitInitialComposerState: hasExplicitInitialComposerState,
+                isComposerExpanded: $isComposerExpanded,
+                composerFocusRequest: $composerFocusRequest,
+                composerBlurRequest: $composerBlurRequest,
+                suppressTimelineCollapseUntil: $suppressTimelineCollapseUntil,
+                onFollowTail: {
+                    followsTail = true
+                    isScrolledUp = false
+                }
+            )
+            .zIndex(200)
         }
         .frame(width: cardWidth, height: cardHeight)
         .overlay {
@@ -205,22 +237,6 @@ public struct AIAssistantThreadView: View {
                 }
             )
         )
-        .onAppear {
-            if state.currentInputText.isEmpty, let staged = state.stagedDropText, !staged.isEmpty {
-                state.currentInputText = staged
-                state.stagedDropText = nil
-            }
-            if state.pendingQuickAskFocus {
-                state.pendingQuickAskFocus = false
-                expandComposer(focus: true)
-            } else if !hasExplicitInitialComposerState,
-               (!state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || state.activeSkill != nil
-                || !state.stagedAttachments.isEmpty
-                || state.voiceInputService.isRecording) {
-                isComposerExpanded = true
-            }
-        }
         .task(id: role.id) {
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled else { return }
@@ -238,22 +254,6 @@ public struct AIAssistantThreadView: View {
         }
         .onChange(of: state.activeRitualBrief?.id) { _, _ in
             isRitualBannerCollapsed = false
-        }
-        .onChange(of: state.stagedAttachments.count) { oldCount, newCount in
-            if newCount > oldCount && !isComposerExpanded {
-                expandComposer(focus: true)
-            }
-        }
-        .onChange(of: state.focusRequestCounter) { _, _ in
-            expandComposer(focus: true)
-        }
-        .onChange(of: state.subagentManager.hasActiveJobs) { _, hasActive in
-            if !hasActive {
-                isSubagentStripExpanded = false
-            }
-        }
-        .onChange(of: state.currentInputText) { _, newValue in
-            state.scheduleResonanceProbe(for: newValue)
         }
         .onExitCommand {
             if state.isStreaming {
@@ -275,7 +275,7 @@ public struct AIAssistantThreadView: View {
                 ScrollViewReader { proxy in
                     ZStack(alignment: .bottomTrailing) {
                         PurahScrollableBody(indicators: .automatic) {
-                            VStack(alignment: .leading, spacing: 10) {
+                            LazyVStack(alignment: .leading, spacing: 10) {
                                 ForEach(timelineMessages) { message in
                                     timelineRow(for: message)
                                         .id(message.id)
@@ -581,6 +581,78 @@ public struct AIAssistantThreadView: View {
         }
     }
 
+    // MARK: - Welcome State Playbooks Strip
+    @ViewBuilder
+    private func welcomePlaybooksStrip(controlRadius: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.heart.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(roleColor)
+                Text("ai.playbook.sectionTitle".localized)
+                    .font(tokens.displayFont(size: 8.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(state.playbooks) { playbook in
+                        Button {
+                            suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
+                            followsTail = true
+                            isScrolledUp = false
+                            state.runPlaybook(playbook, store: store)
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: playbook.systemIcon)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
+                                Text(playbook.resolvedTitle)
+                                    .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                    .foregroundColor(ink.opacity(0.90))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 7.5)
+                            .frame(height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(roleColor.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(playbook.resolvedSubtitle.isEmpty ? playbook.resolvedTitle : playbook.resolvedSubtitle)
+                        .accessibilityLabel(playbook.resolvedTitle)
+                    }
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 14)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .focusable(false)
+            .frame(height: 24)
+            .mask(
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 14)
+                }
+            )
+        }
+    }
+
     @ViewBuilder
     private func timelineRow(for message: AIChatMessage) -> some View {
         if message.isChapterBoundary {
@@ -723,7 +795,7 @@ public struct AIAssistantThreadView: View {
         HStack(spacing: 4) {
             if attachment.kind == .image,
                let path = attachment.filePath,
-               let nsImg = NSImage(contentsOfFile: path) {
+               let nsImg = AIThreadThumbnailCache.image(forPath: path) {
                 Image(nsImage: nsImg)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -1438,175 +1510,6 @@ public struct AIAssistantThreadView: View {
         )
     }
 
-    // MARK: - Personal Resonance Echo Pill
-    @ViewBuilder
-    private func resonanceEchoPill(radius: CGFloat) -> some View {
-        let displayMatches: [PersonalResonanceMatch] = state.activeResonanceMatches.isEmpty
-            ? Array(state.attachedResonanceMatches.prefix(3))
-            : Array(state.activeResonanceMatches.prefix(3))
-
-        if let topMatch = displayMatches.first {
-            let allAttached = displayMatches.allSatisfy { match in
-                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
-            }
-            let anyAttached = displayMatches.contains { match in
-                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
-            }
-
-            let headerTitle: String = state.isResonancePreviewExpanded
-                ? String(format: "ai.resonance.headerExpanded".localized, displayMatches.count)
-                : topMatch.candidate.title
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Button {
-                        withAnimation(PurahMotionPolicy.microLight) {
-                            state.isResonancePreviewExpanded.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "link")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundColor(anyAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : tokens.hudSecondaryInk)
-
-                            Text(headerTitle)
-                                .font(tokens.bodyFont(size: 9, weight: .medium))
-                                .foregroundColor(anyAttached ? ink : ink.opacity(0.84))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            if !state.isResonancePreviewExpanded && displayMatches.count > 1 {
-                                Text("+\(displayMatches.count - 1)")
-                                    .font(tokens.monoFont(size: 8, weight: .semibold))
-                                    .foregroundColor(palette.primaryAccent.adaptiveInk(for: colorScheme))
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(
-                                        Capsule()
-                                            .fill(palette.primaryAccent.opacity(isDark ? 0.16 : 0.11))
-                                    )
-                                    .fixedSize()
-                            }
-
-                            Image(systemName: state.isResonancePreviewExpanded ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 7, weight: .bold))
-                                .foregroundColor(tokens.hudSecondaryInk)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-                    .help("ai.resonance.previewHelp".localized)
-                    .accessibilityLabel("\(headerTitle) — \("ai.resonance.previewHelp".localized)")
-
-                    Button {
-                        withAnimation(PurahMotionPolicy.microLight) {
-                            if allAttached {
-                                state.detachAllResonance()
-                            } else {
-                                state.attachAllActiveResonance()
-                            }
-                        }
-                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                    } label: {
-                        Text(allAttached ? "ai.resonance.linked".localized : "ai.resonance.link".localized)
-                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                            .foregroundColor(allAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : ink.opacity(0.85))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                    .fill(allAttached ? palette.primaryAccent.opacity(isDark ? 0.20 : 0.14) : tokens.controlElevatedFill)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                    .stroke(allAttached ? palette.primaryAccent.opacity(0.36) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help("ai.resonance.linkHelp".localized)
-                    .accessibilityLabel("ai.resonance.linkHelp".localized)
-
-                    Button {
-                        withAnimation(PurahMotionPolicy.microLight) {
-                            state.dismissActiveResonance()
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 7.5, weight: .bold))
-                            .foregroundColor(tokens.hudSecondaryInk)
-                            .frame(width: 16, height: 16)
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .help("ai.resonance.dismissHelp".localized)
-                    .accessibilityLabel("ai.resonance.dismissHelp".localized)
-                }
-
-                if state.isResonancePreviewExpanded {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(displayMatches) { match in
-                            let isAttached = state.attachedResonanceMatches.contains(where: { $0.id == match.id })
-                            HStack(spacing: 5) {
-                                Image(systemName: match.candidate.source.systemIcon)
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
-                                    .frame(width: 12)
-
-                                VStack(alignment: .leading, spacing: 0.5) {
-                                    Text(match.candidate.title)
-                                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                                        .foregroundColor(ink.opacity(0.92))
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-
-                                    Text(match.candidate.snippet)
-                                        .font(tokens.bodyFont(size: 8, weight: .regular))
-                                        .foregroundColor(tokens.hudSecondaryInk)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                Button {
-                                    withAnimation(PurahMotionPolicy.microLight) {
-                                        state.toggleAttachResonance(match)
-                                    }
-                                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                                } label: {
-                                    Image(systemName: isAttached ? "checkmark.circle.fill" : "plus.circle")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
-                                }
-                                .buttonStyle(.plain)
-                                .fixedSize()
-                                .help("ai.resonance.itemToggleHelp".localized)
-                                .accessibilityLabel("ai.resonance.itemToggleHelp".localized)
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                    .fill(isAttached ? palette.primaryAccent.opacity(isDark ? 0.12 : 0.08) : tokens.controlElevatedFill.opacity(0.7))
-                            )
-                        }
-                    }
-                    .transition(.opacity)
-                }
-            }
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(tokens.controlFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(anyAttached ? palette.primaryAccent.opacity(0.32) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
-            )
-        }
-    }
-
     @ViewBuilder
     private func collapsibleReasoningView(
         messageId: UUID,
@@ -1841,10 +1744,427 @@ public struct AIAssistantThreadView: View {
         withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
             isComposerExpanded = false
         }
+    }
+
+    private func filePermissionBanner(req: PendingFilePermissionRequest) -> some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(tokens.warningAccent)
+                Text("\("ai.permission.requestTitle".localized) \(req.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            HStack(spacing: 5) {
+                Button {
+                    state.approvePendingPermission(allowFolder: false)
+                } label: {
+                    Text("ai.permission.allow".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.successAccent)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    state.approvePendingPermission(allowFolder: true)
+                } label: {
+                    Text("ai.permission.allowFolder".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .semibold))
+                        .foregroundColor(ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+                .layoutPriority(-1)
+
+                Button {
+                    state.denyPendingPermission()
+                } label: {
+                    Text("ai.permission.deny".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.14))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(tokens.warningAccent.opacity(0.45), lineWidth: 1.0)
+        )
+    }
+
+    private func toolPermissionBanner(req: PendingToolPermissionRequest) -> some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accent = req.isDestructive ? tokens.dangerAccent : tokens.warningAccent
+        let alwaysScope: String? = {
+            if let desc = req.suggestionsDescription, !desc.isEmpty {
+                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: desc)
+            }
+            if let key = req.sessionApprovalKey, !key.isEmpty {
+                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: key)
+            }
+            return nil
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: req.isDestructive ? "exclamationmark.shield.fill" : "lock.shield.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(accent)
+                Text(req.toolName)
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let source = req.sourceLabel, !source.isEmpty {
+                    Text(source)
+                        .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(roleColor.opacity(0.16))
+                        .foregroundColor(roleColor)
+                        .cornerRadius(controlRadius)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 2)
+                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    let remaining = max(0, Int(ceil(req.expiresAt.timeIntervalSince(timeline.date))))
+                    Text("\(remaining)s")
+                        .font(tokens.monoFont(size: 7.5, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(remaining <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                Text(req.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
+                    .font(tokens.monoFont(size: 7.5, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(accent.opacity(0.18))
+                    .foregroundColor(accent)
+                    .cornerRadius(controlRadius)
+            }
+
+            if let reason = req.context, !reason.isEmpty {
+                Text(reason)
+                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                    .foregroundColor(accent)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Text(req.commandPreview)
+                .font(tokens.monoFont(size: 8.5, weight: .regular))
+                .foregroundColor(ink.opacity(0.86))
+                .lineLimit(2)
+
+            HStack(spacing: 5) {
+                Button {
+                    state.resolveToolPermission(.allow)
+                } label: {
+                    Text("ai.permission.allow".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.successAccent)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+
+                if let scope = alwaysScope, !scope.isEmpty {
+                    Button {
+                        state.resolveToolPermission(.alwaysAllow)
+                    } label: {
+                        Text(String(format: "ai.permission.alwaysAllow".localized, scope))
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .foregroundColor(ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(tokens.controlFill)
+                            .cornerRadius(controlRadius)
+                    }
+                    .buttonStyle(.plain)
+                    .layoutPriority(-1)
+                }
+
+                Spacer(minLength: 2)
+
+                Button {
+                    state.resolveToolPermission(.deny)
+                } label: {
+                    Text("ai.permission.deny".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(accent.opacity(isDark ? 0.18 : 0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(accent.opacity(0.55), lineWidth: 1.0)
+        )
+    }
+
+    private var dropTargetOverlay: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(roleColor.opacity(0.16))
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
+                .foregroundColor(roleColor)
+            VStack(spacing: 5) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(roleColor)
+                Text("ai.drop.activeHint".localized)
+                    .font(tokens.displayFont(size: 10.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+            }
+        }
+    }
+
+    private func copyMessageText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(trimmed, forType: .string)
+        showToast("ai.toast.copied".localized, icon: "doc.on.doc")
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+    }
+
+    private func insertIntoActiveApp(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        AIAssistantService.shared.replaceSelectionInTargetApp(with: trimmed)
+        let targetApp = AmbientPerceptionService.shared.lastExternalAppName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let targetApp, !targetApp.isEmpty {
+            showToast(String(format: "ai.toast.insertedIntoApp".localized, targetApp), icon: "arrow.uturn.backward.square")
+        } else {
+            showToast("ai.toast.inserted".localized, icon: "arrow.uturn.backward.square")
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+    }
+
+    private func saveToQuickNotes(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let notesPlugin = state.resolveNotesPlugin() {
+            _ = notesPlugin.state.createNote(content: trimmed)
+            showToast("ai.toast.savedToNotes".localized, icon: "note.text")
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        }
+    }
+
+    private func showToast(_ message: String, icon: String? = nil) {
+        if let onToast = store.onToast {
+            onToast(message, icon)
+        } else {
+            store.onCapacityWarningToast?(message)
+        }
+    }
+
+    private func saveDraft(
+        _ draft: AIActionDraft,
+        container: String?,
+        messageID: UUID,
+        draftIndex: Int = 0,
+        totalCount: Int = 1
+    ) -> String? {
+        let outcome = state.executeActionDraft(
+            draft,
+            container: container,
+            messageID: messageID,
+            draftIndex: draftIndex,
+            totalCount: totalCount,
+            store: store
+        )
+        if let error = outcome.error {
+            return error
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        if let toast = outcome.toastMessage {
+            showToast(toast, icon: outcome.toastIcon)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func completedSubagentNoticeBanner(notice: CompletedSubagentNotice) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accent = notice.isFailed ? tokens.dangerAccent : tokens.successAccent
+        HStack(spacing: 5) {
+            Image(systemName: notice.isFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(accent)
+            Text(String(format: "ai.subagent.completedInOtherSession".localized, notice.title))
+                .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                .foregroundColor(ink.opacity(0.88))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button {
+                state.switchSession(to: notice.sessionId)
+                state.completedSubagentNotice = nil
+            } label: {
+                Text("ai.subagent.viewResult".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                    .foregroundColor(accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(accent.opacity(0.16)))
+            }
+            .buttonStyle(.plain)
+            Button {
+                state.completedSubagentNotice = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .buttonStyle(.plain)
+            .help("ai.action.clear".localized)
+            .accessibilityLabel("ai.action.clear".localized)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(accent.opacity(isDark ? 0.14 : 0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(accent.opacity(0.35), lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+}
+
+/// Observation-isolated composer dock so typing in `state.currentInputText` or toggling slash,
+/// resonance, triage, or voice controls only invalidates this child view and NEVER triggers
+/// `AIAssistantThreadView.body` or `timelineArea` re-evaluation.
+struct AIAssistantComposerDockView: View {
+    let role: AIRolePreset
+    @Bindable var state: AIAssistantPluginState
+    let store: PurahWorkspaceStore
+    let cardHeight: CGFloat
+    let isUltraCompact: Bool
+    let hasExplicitInitialComposerState: Bool
+
+    @Binding var isComposerExpanded: Bool
+    @Binding var composerFocusRequest: Int
+    @Binding var composerBlurRequest: Int
+    @Binding var suppressTimelineCollapseUntil: TimeInterval
+    let onFollowTail: () -> Void
+
+    @State private var isComposerFocused: Bool = false
+    @State private var composerBarHeight: CGFloat = 36
+    @State private var measuredComposerHeight: CGFloat = 34
+    @State private var hoveredSuggestedSkillId: String? = nil
+    @State private var hoveredSuggestedRoleId: String? = nil
+    @State private var isSubagentStripExpanded: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var palette: ThemePalette {
+        ThemeManager.shared.palette
+    }
+
+    private var isDark: Bool {
+        tokens.isDark
+    }
+
+    private var ink: Color {
+        tokens.hudPrimaryInk
+    }
+
+    private var roleColor: Color {
+        Color(hex: role.colorHex)
+    }
+
+    private var rolePolicy: AIRoleCapabilityPolicy {
+        AIRoleCapabilityPolicy.resolve(for: role)
+    }
+
+    private func expandComposer(focus: Bool = true) {
+        suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
+            isComposerExpanded = true
+        }
+        if focus {
+            composerFocusRequest &+= 1
+        }
+    }
+
+    private func collapseComposer() {
+        guard isComposerExpanded else { return }
+        if state.isSlashMenuVisible {
+            state.dismissSlashMenu()
+        }
+        composerBlurRequest &+= 1
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+            isComposerExpanded = false
+        }
         isComposerFocused = false
     }
 
-    private var dockedComposerArea: some View {
+    var body: some View {
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
         let canSend = !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1857,7 +2177,7 @@ public struct AIAssistantThreadView: View {
             reduceMotion: reduceMotion
         )
 
-        return VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
+        VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
             if let oldEngine = state.midStreamSwitchedFromProviderName, state.isStreaming {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -1942,6 +2262,212 @@ public struct AIAssistantThreadView: View {
                 ))
                 .zIndex(200)
             }
+        }
+        .onAppear {
+            if state.currentInputText.isEmpty, let staged = state.stagedDropText, !staged.isEmpty {
+                state.currentInputText = staged
+                state.stagedDropText = nil
+            }
+            if state.pendingQuickAskFocus {
+                state.pendingQuickAskFocus = false
+                expandComposer(focus: true)
+            } else if !hasExplicitInitialComposerState,
+               (!state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || state.activeSkill != nil
+                || !state.stagedAttachments.isEmpty
+                || state.voiceInputService.isRecording) {
+                isComposerExpanded = true
+            }
+        }
+        .onChange(of: state.currentInputText) { _, newValue in
+            state.scheduleResonanceProbe(for: newValue)
+        }
+        .onChange(of: state.stagedAttachments.count) { oldCount, newCount in
+            if newCount > oldCount && !isComposerExpanded {
+                expandComposer(focus: true)
+            }
+        }
+        .onChange(of: state.focusRequestCounter) { _, _ in
+            expandComposer(focus: true)
+        }
+        .onChange(of: state.subagentManager.hasActiveJobs) { _, hasActive in
+            if !hasActive {
+                isSubagentStripExpanded = false
+            }
+        }
+        .onChange(of: isComposerExpanded) { _, expanded in
+            if !expanded {
+                isComposerFocused = false
+            }
+        }
+    }
+
+    // MARK: - Personal Resonance Echo Pill
+    @ViewBuilder
+    private func resonanceEchoPill(radius: CGFloat) -> some View {
+        let displayMatches: [PersonalResonanceMatch] = state.activeResonanceMatches.isEmpty
+            ? Array(state.attachedResonanceMatches.prefix(3))
+            : Array(state.activeResonanceMatches.prefix(3))
+
+        if let topMatch = displayMatches.first {
+            let allAttached = displayMatches.allSatisfy { match in
+                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+            }
+            let anyAttached = displayMatches.contains { match in
+                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+            }
+
+            let headerTitle: String = state.isResonancePreviewExpanded
+                ? String(format: "ai.resonance.headerExpanded".localized, displayMatches.count)
+                : topMatch.candidate.title
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.isResonancePreviewExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "link")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(anyAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : tokens.hudSecondaryInk)
+
+                            Text(headerTitle)
+                                .font(tokens.bodyFont(size: 9, weight: .medium))
+                                .foregroundColor(anyAttached ? ink : ink.opacity(0.84))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+
+                            if !state.isResonancePreviewExpanded && displayMatches.count > 1 {
+                                Text("+\(displayMatches.count - 1)")
+                                    .font(tokens.monoFont(size: 8, weight: .semibold))
+                                    .foregroundColor(palette.primaryAccent.adaptiveInk(for: colorScheme))
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule()
+                                            .fill(palette.primaryAccent.opacity(isDark ? 0.16 : 0.11))
+                                    )
+                                    .fixedSize()
+                            }
+
+                            Image(systemName: state.isResonancePreviewExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.resonance.previewHelp".localized)
+                    .accessibilityLabel("\(headerTitle) — \("ai.resonance.previewHelp".localized)")
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            if allAttached {
+                                state.detachAllResonance()
+                            } else {
+                                state.attachAllActiveResonance()
+                            }
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        Text(allAttached ? "ai.resonance.linked".localized : "ai.resonance.link".localized)
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                            .foregroundColor(allAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : ink.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(allAttached ? palette.primaryAccent.opacity(isDark ? 0.20 : 0.14) : tokens.controlElevatedFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .stroke(allAttached ? palette.primaryAccent.opacity(0.36) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.resonance.linkHelp".localized)
+                    .accessibilityLabel("ai.resonance.linkHelp".localized)
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.dismissActiveResonance()
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("ai.resonance.dismissHelp".localized)
+                    .accessibilityLabel("ai.resonance.dismissHelp".localized)
+                }
+
+                if state.isResonancePreviewExpanded {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(displayMatches) { match in
+                            let isAttached = state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+                            HStack(spacing: 5) {
+                                Image(systemName: match.candidate.source.systemIcon)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                    .frame(width: 12)
+
+                                VStack(alignment: .leading, spacing: 0.5) {
+                                    Text(match.candidate.title)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                                        .foregroundColor(ink.opacity(0.92))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+
+                                    Text(match.candidate.snippet)
+                                        .font(tokens.bodyFont(size: 8, weight: .regular))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Button {
+                                    withAnimation(PurahMotionPolicy.microLight) {
+                                        state.toggleAttachResonance(match)
+                                    }
+                                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                                } label: {
+                                    Image(systemName: isAttached ? "checkmark.circle.fill" : "plus.circle")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                }
+                                .buttonStyle(.plain)
+                                .fixedSize()
+                                .help("ai.resonance.itemToggleHelp".localized)
+                                .accessibilityLabel("ai.resonance.itemToggleHelp".localized)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(isAttached ? palette.primaryAccent.opacity(isDark ? 0.12 : 0.08) : tokens.controlElevatedFill.opacity(0.7))
+                            )
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(anyAttached ? palette.primaryAccent.opacity(0.32) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+            )
         }
     }
 
@@ -2671,7 +3197,7 @@ public struct AIAssistantThreadView: View {
 
                 if isVisualAttached, let imagePath = context?.capturedImagePath {
                     HStack(spacing: 4) {
-                        if let nsImage = NSImage(contentsOfFile: imagePath) {
+                        if let nsImage = AIThreadThumbnailCache.image(forPath: imagePath) {
                             Image(nsImage: nsImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
@@ -2811,12 +3337,11 @@ public struct AIAssistantThreadView: View {
             return []
         }
         let effectiveScreen = state.isScreenContextAttached ? state.liveScreenContext : nil
-        return LocalSkillMatcher.recommendedSkills(
-            from: state.localSkills,
+        return state.memoizedRecommendedSkills(
+            for: state.currentInputText,
             screenContext: effectiveScreen,
-            inputText: state.currentInputText,
-            limit: 2,
-            activeSkill: state.activeSkill
+            activeSkill: state.activeSkill,
+            limit: 2
         )
     }
 
@@ -2837,9 +3362,8 @@ public struct AIAssistantThreadView: View {
               state.stagedAttachments.isEmpty || !state.hasOnlyAutoAttachmentPlaceholdersInInput else {
             return []
         }
-        return RoleIntentSuggester.suggestedRoles(
+        return state.memoizedSuggestedRoles(
             for: state.currentInputText,
-            enabledRoles: state.enabledRoles,
             limit: 3
         )
     }
@@ -2853,8 +3377,7 @@ public struct AIAssistantThreadView: View {
                     let helpText = String(format: "ai.thread.suggestedRolesHelp".localized, suggested.title)
 
                     Button {
-                        followsTail = true
-                        isScrolledUp = false
+                        onFollowTail()
                         withAnimation(PurahMotionPolicy.tabSwitch) {
                             state.applySuggestedRole(suggested)
                         }
@@ -3010,8 +3533,7 @@ public struct AIAssistantThreadView: View {
                         let isSend: Bool
                         if case .sendPrompt = suggestion.effect {
                             isSend = true
-                            followsTail = true
-                            isScrolledUp = false
+                            onFollowTail()
                         } else {
                             isSend = false
                         }
@@ -3055,78 +3577,6 @@ public struct AIAssistantThreadView: View {
         .focusable(false)
         .frame(height: 22)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
-    }
-
-    // MARK: - Welcome State Playbooks Strip
-    @ViewBuilder
-    private func welcomePlaybooksStrip(controlRadius: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Image(systemName: "bolt.heart.fill")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(roleColor)
-                Text("ai.playbook.sectionTitle".localized)
-                    .font(tokens.displayFont(size: 8.5, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(tokens.hudSecondaryInk)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(state.playbooks) { playbook in
-                        Button {
-                            suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
-                            followsTail = true
-                            isScrolledUp = false
-                            state.runPlaybook(playbook, store: store)
-                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: playbook.systemIcon)
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
-                                Text(playbook.resolvedTitle)
-                                    .font(tokens.bodyFont(size: 9, weight: .semibold))
-                                    .foregroundColor(ink.opacity(0.90))
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 7.5)
-                            .frame(height: 22)
-                            .background(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .fill(tokens.controlFill)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                                    .stroke(roleColor.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .help(playbook.resolvedSubtitle.isEmpty ? playbook.resolvedTitle : playbook.resolvedSubtitle)
-                        .accessibilityLabel(playbook.resolvedTitle)
-                    }
-                }
-                .padding(.leading, 8)
-                .padding(.trailing, 14)
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .focusable(false)
-            .frame(height: 24)
-            .mask(
-                HStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(
-                        colors: [.black, .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 14)
-                }
-            )
-        }
     }
 
     // MARK: - Voice Input Controls & Live Recording Bar
@@ -3316,239 +3766,9 @@ public struct AIAssistantThreadView: View {
         }
     }
 
-    private func filePermissionBanner(req: PendingFilePermissionRequest) -> some View {
-        let cardRadius = CGFloat(tokens.geometry.cardRadius)
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(tokens.warningAccent)
-                Text("\("ai.permission.requestTitle".localized) \(req.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
-                    .font(tokens.displayFont(size: 9.5, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(ink)
-                    .lineLimit(1)
-                Spacer()
-            }
-
-            HStack(spacing: 5) {
-                Button {
-                    state.approvePendingPermission(allowFolder: false)
-                } label: {
-                    Text("ai.permission.allow".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.successAccent)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    state.approvePendingPermission(allowFolder: true)
-                } label: {
-                    Text("ai.permission.allowFolder".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .semibold))
-                        .foregroundColor(ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-                .layoutPriority(-1)
-
-                Button {
-                    state.denyPendingPermission()
-                } label: {
-                    Text("ai.permission.deny".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(6)
-        .background(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.14))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .stroke(tokens.warningAccent.opacity(0.45), lineWidth: 1.0)
-        )
-    }
-
-    private func toolPermissionBanner(req: PendingToolPermissionRequest) -> some View {
-        let cardRadius = CGFloat(tokens.geometry.cardRadius)
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        let accent = req.isDestructive ? tokens.dangerAccent : tokens.warningAccent
-        let alwaysScope: String? = {
-            if let desc = req.suggestionsDescription, !desc.isEmpty {
-                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: desc)
-            }
-            if let key = req.sessionApprovalKey, !key.isEmpty {
-                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: key)
-            }
-            return nil
-        }()
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: req.isDestructive ? "exclamationmark.shield.fill" : "lock.shield.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(accent)
-                Text(req.toolName)
-                    .font(tokens.displayFont(size: 9.5, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let source = req.sourceLabel, !source.isEmpty {
-                    Text(source)
-                        .font(tokens.monoFont(size: 7.5, weight: .semibold))
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(roleColor.opacity(0.16))
-                        .foregroundColor(roleColor)
-                        .cornerRadius(controlRadius)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                Spacer(minLength: 2)
-                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
-                    let remaining = max(0, Int(ceil(req.expiresAt.timeIntervalSince(timeline.date))))
-                    Text("\(remaining)s")
-                        .font(tokens.monoFont(size: 7.5, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(remaining <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                Text(req.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
-                    .font(tokens.monoFont(size: 7.5, weight: .bold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(accent.opacity(0.18))
-                    .foregroundColor(accent)
-                    .cornerRadius(controlRadius)
-            }
-
-            if let reason = req.context, !reason.isEmpty {
-                Text(reason)
-                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
-                    .foregroundColor(accent)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-
-            Text(req.commandPreview)
-                .font(tokens.monoFont(size: 8.5, weight: .regular))
-                .foregroundColor(ink.opacity(0.86))
-                .lineLimit(2)
-
-            HStack(spacing: 5) {
-                Button {
-                    state.resolveToolPermission(.allow)
-                } label: {
-                    Text("ai.permission.allow".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.successAccent)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-
-                if let scope = alwaysScope, !scope.isEmpty {
-                    Button {
-                        state.resolveToolPermission(.alwaysAllow)
-                    } label: {
-                        Text(String(format: "ai.permission.alwaysAllow".localized, scope))
-                            .font(tokens.bodyFont(size: 9, weight: .semibold))
-                            .foregroundColor(ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(tokens.controlFill)
-                            .cornerRadius(controlRadius)
-                    }
-                    .buttonStyle(.plain)
-                    .layoutPriority(-1)
-                }
-
-                Spacer(minLength: 2)
-
-                Button {
-                    state.resolveToolPermission(.deny)
-                } label: {
-                    Text("ai.permission.deny".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(7)
-        .background(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .fill(accent.opacity(isDark ? 0.18 : 0.12))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .stroke(accent.opacity(0.55), lineWidth: 1.0)
-        )
-    }
-
-    private var dropTargetOverlay: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .fill(roleColor.opacity(0.16))
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
-                .foregroundColor(roleColor)
-            VStack(spacing: 5) {
-                Image(systemName: "tray.and.arrow.down.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(roleColor)
-                Text("ai.drop.activeHint".localized)
-                    .font(tokens.displayFont(size: 10.5, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(ink)
-            }
-        }
-    }
-
     private func submitComposerTurn() {
         if state.voiceInputService.isRecording {
-            followsTail = true
-            isScrolledUp = false
+            onFollowTail()
             Task { @MainActor in
                 _ = await state.finishVoiceDictation(autoSend: true)
             }
@@ -3563,8 +3783,7 @@ public struct AIAssistantThreadView: View {
         }
         let chosenRole = role
         let chosenPolicy = rolePolicy
-        followsTail = true
-        isScrolledUp = false
+        onFollowTail()
         if state.selectedRoleId != AIQuickActionType.ask.id,
            state.rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
             state.selectedRoleId = AIQuickActionType.ask.id
@@ -3577,72 +3796,6 @@ public struct AIAssistantThreadView: View {
             measuredComposerHeight = 32
             collapseComposer()
         }
-    }
-
-    private func copyMessageText(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(trimmed, forType: .string)
-        showToast("ai.toast.copied".localized, icon: "doc.on.doc")
-        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-    }
-
-    private func insertIntoActiveApp(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        AIAssistantService.shared.replaceSelectionInTargetApp(with: trimmed)
-        let targetApp = AmbientPerceptionService.shared.lastExternalAppName?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let targetApp, !targetApp.isEmpty {
-            showToast(String(format: "ai.toast.insertedIntoApp".localized, targetApp), icon: "arrow.uturn.backward.square")
-        } else {
-            showToast("ai.toast.inserted".localized, icon: "arrow.uturn.backward.square")
-        }
-        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-    }
-
-    private func saveToQuickNotes(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if let notesPlugin = state.resolveNotesPlugin() {
-            _ = notesPlugin.state.createNote(content: trimmed)
-            showToast("ai.toast.savedToNotes".localized, icon: "note.text")
-            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-        }
-    }
-
-    private func showToast(_ message: String, icon: String? = nil) {
-        if let onToast = store.onToast {
-            onToast(message, icon)
-        } else {
-            store.onCapacityWarningToast?(message)
-        }
-    }
-
-    private func saveDraft(
-        _ draft: AIActionDraft,
-        container: String?,
-        messageID: UUID,
-        draftIndex: Int = 0,
-        totalCount: Int = 1
-    ) -> String? {
-        let outcome = state.executeActionDraft(
-            draft,
-            container: container,
-            messageID: messageID,
-            draftIndex: draftIndex,
-            totalCount: totalCount,
-            store: store
-        )
-        if let error = outcome.error {
-            return error
-        }
-        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-        if let toast = outcome.toastMessage {
-            showToast(toast, icon: outcome.toastIcon)
-        }
-        return nil
     }
 
     @ViewBuilder
@@ -3726,55 +3879,6 @@ public struct AIAssistantThreadView: View {
             .help(label)
             .accessibilityLabel(label)
         }
-    }
-
-    @ViewBuilder
-    private func completedSubagentNoticeBanner(notice: CompletedSubagentNotice) -> some View {
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        let accent = notice.isFailed ? tokens.dangerAccent : tokens.successAccent
-        HStack(spacing: 5) {
-            Image(systemName: notice.isFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundColor(accent)
-            Text(String(format: "ai.subagent.completedInOtherSession".localized, notice.title))
-                .font(tokens.bodyFont(size: 8.5, weight: .medium))
-                .foregroundColor(ink.opacity(0.88))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Button {
-                state.switchSession(to: notice.sessionId)
-                state.completedSubagentNotice = nil
-            } label: {
-                Text("ai.subagent.viewResult".localized)
-                    .font(tokens.bodyFont(size: 8.5, weight: .bold))
-                    .foregroundColor(accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(accent.opacity(0.16)))
-            }
-            .buttonStyle(.plain)
-            Button {
-                state.completedSubagentNotice = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundColor(tokens.hudSecondaryInk)
-            }
-            .buttonStyle(.plain)
-            .help("ai.action.clear".localized)
-            .accessibilityLabel("ai.action.clear".localized)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .fill(accent.opacity(isDark ? 0.14 : 0.10))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .stroke(accent.opacity(0.35), lineWidth: tokens.geometry.borderWidth)
-        )
     }
 }
 

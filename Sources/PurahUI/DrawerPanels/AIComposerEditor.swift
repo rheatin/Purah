@@ -139,9 +139,6 @@ public final class PurahAIComposerTextView: NSTextView {
 
     public override func didChangeText() {
         super.didChangeText()
-        guard !hasMarkedText() else { return }
-        let cursor = selectedRange().location
-        onTextAndCursorChange?(string, cursor)
     }
 
     public func focusIfNeededOnMount() {
@@ -265,14 +262,20 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         textView.minSize = .zero
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainerInset = NSSize(width: 1, height: 2)
-        textView.font = .systemFont(ofSize: fontSize)
-        textView.textColor = ink
-        textView.insertionPointColor = ink
+        let resolvedInk = ink
+        let resolvedFont = NSFont.systemFont(ofSize: fontSize)
+        textView.font = resolvedFont
+        textView.textColor = resolvedInk
+        textView.insertionPointColor = resolvedInk
         textView.typingAttributes = [
-            .font: NSFont.systemFont(ofSize: fontSize),
-            .foregroundColor: ink
+            .font: resolvedFont,
+            .foregroundColor: resolvedInk
         ]
+        context.coordinator.lastAppliedInk = resolvedInk
+        context.coordinator.lastAppliedFontSize = fontSize
         textView.string = text
+        context.coordinator.lastReportedText = text
+        context.coordinator.lastReportedCursor = textView.selectedRange().location
         textView.onSubmit = onSubmit
         textView.isSlashMenuVisible = isSlashMenuVisible
         textView.onSlashKeyNavigate = onSlashKeyNavigate
@@ -310,11 +313,25 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
             coordinator?.reportContentHeightIfNeeded(for: textView)
         }
 
-        if textView.font?.pointSize != fontSize {
+        let resolvedInk = ink
+        let fontChanged = context.coordinator.lastAppliedFontSize != fontSize || textView.font?.pointSize != fontSize
+        let inkChanged = !(context.coordinator.lastAppliedInk?.isEqual(resolvedInk) ?? false)
+        if fontChanged {
             textView.font = .systemFont(ofSize: fontSize)
+            context.coordinator.lastAppliedFontSize = fontSize
         }
-        textView.textColor = ink
-        textView.insertionPointColor = ink
+        if inkChanged {
+            textView.textColor = resolvedInk
+            textView.insertionPointColor = resolvedInk
+            context.coordinator.lastAppliedInk = resolvedInk
+        }
+        if fontChanged || inkChanged {
+            textView.typingAttributes = [
+                .font: NSFont.systemFont(ofSize: fontSize),
+                .foregroundColor: resolvedInk
+            ]
+        }
+
         if textView.string != text, !textView.hasMarkedText() {
             let savedRanges = textView.selectedRanges
             textView.string = text
@@ -330,8 +347,11 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
             }
             textView.typingAttributes = [
                 .font: NSFont.systemFont(ofSize: fontSize),
-                .foregroundColor: ink
+                .foregroundColor: resolvedInk
             ]
+            context.coordinator.lastReportedText = text
+            context.coordinator.lastReportedCursor = textView.selectedRange().location
+            context.coordinator.lastMeasuredText = nil
         }
 
         // Some AppKit code paths re-register dragged types when the view becomes editable or
@@ -383,6 +403,12 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
         var lastHandledFocusRequest: Int = 0
         var lastHandledBlurRequest: Int = 0
         var lastReportedHeight: CGFloat = 0
+        var lastAppliedInk: NSColor? = nil
+        var lastAppliedFontSize: CGFloat = 0
+        var lastMeasuredText: String? = nil
+        var lastMeasuredWidth: CGFloat = -1
+        var lastReportedText: String = ""
+        var lastReportedCursor: Int = -1
 
         init(parent: PurahAIComposerEditor) {
             self.parent = parent
@@ -398,7 +424,14 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
             guard let callback = parent.onMeasuredHeightChange else {
                 return
             }
-            if textView.string.isEmpty {
+            let currentText = textView.string
+            let currentWidth = textView.bounds.width
+            if currentText.isEmpty {
+                if lastMeasuredText == "" && abs(22 - lastReportedHeight) < 1.0 {
+                    return
+                }
+                lastMeasuredText = ""
+                lastMeasuredWidth = currentWidth
                 if abs(22 - lastReportedHeight) >= 1.0 {
                     lastReportedHeight = 22
                     DispatchQueue.main.async {
@@ -407,11 +440,17 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
                 }
                 return
             }
-            guard textView.bounds.width > 16,
+            guard currentWidth > 16,
                   let layoutManager = textView.layoutManager,
                   let textContainer = textView.textContainer else {
                 return
             }
+            if currentText == lastMeasuredText && abs(currentWidth - lastMeasuredWidth) < 1.0 {
+                return
+            }
+            lastMeasuredText = currentText
+            lastMeasuredWidth = currentWidth
+
             layoutManager.ensureLayout(for: textContainer)
             let usedHeight = layoutManager.usedRect(for: textContainer).height
                 + textView.textContainerInset.height * 2
@@ -428,16 +467,27 @@ public struct PurahAIComposerEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             reportContentHeightIfNeeded(for: textView)
             guard !textView.hasMarkedText() else { return }
-            parent.text = textView.string
+            let currentText = textView.string
             let cursor = textView.selectedRange().location
-            parent.onTextAndCursorChange?(textView.string, cursor)
+            if parent.text != currentText {
+                parent.text = currentText
+            }
+            if currentText != lastReportedText || cursor != lastReportedCursor {
+                lastReportedText = currentText
+                lastReportedCursor = cursor
+                parent.onTextAndCursorChange?(currentText, cursor)
+            }
         }
 
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
             guard !textView.hasMarkedText() else { return }
+            let currentText = textView.string
             let cursor = textView.selectedRange().location
-            parent.onTextAndCursorChange?(textView.string, cursor)
+            guard currentText != lastReportedText || cursor != lastReportedCursor else { return }
+            lastReportedText = currentText
+            lastReportedCursor = cursor
+            parent.onTextAndCursorChange?(currentText, cursor)
         }
     }
 }

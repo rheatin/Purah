@@ -2,6 +2,45 @@
 import SwiftUI
 import PurahCore
 
+/// Bounded in-memory cache for `.noteUpdate` word diffs so repeated SwiftUI layout passes
+/// never re-run $O(N \times M)$ LCS on identical `(original, modified)` pairs.
+@MainActor
+private enum AINoteUpdateDiffCache {
+    private final class Entry {
+        let original: String
+        let modified: String
+        let tokens: [AITextDiffEngine.DiffToken]
+
+        init(original: String, modified: String, tokens: [AITextDiffEngine.DiffToken]) {
+            self.original = original
+            self.modified = modified
+            self.tokens = tokens
+        }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let c = NSCache<NSString, Entry>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func diffWords(original: String, modified: String) -> [AITextDiffEngine.DiffToken] {
+        var hasherA = Hasher()
+        hasherA.combine(original)
+        var hasherB = Hasher()
+        hasherB.combine(modified)
+        let key = "\(original.utf8.count):\(modified.utf8.count):\(hasherA.finalize()):\(hasherB.finalize())" as NSString
+        if let cached = cache.object(forKey: key),
+           cached.original == original,
+           cached.modified == modified {
+            return cached.tokens
+        }
+        let tokens = AITextDiffEngine.diffWords(original: original, modified: modified)
+        cache.setObject(Entry(original: original, modified: modified, tokens: tokens), forKey: key)
+        return tokens
+    }
+}
+
 /// The one row that turns an answer into an entry.
 ///
 /// It sits under the answer it belongs to and shows exactly what Save will
@@ -296,7 +335,7 @@ struct AIActionDraftCard: View {
             return body.isEmpty ? "ai.draft.emptyNote".localized : String(body.prefix(60))
         case .noteUpdate:
             if let original = originalNoteContent {
-                let diffTokens = AITextDiffEngine.diffWords(original: original, modified: draft.notes ?? "")
+                let diffTokens = AINoteUpdateDiffCache.diffWords(original: original, modified: draft.notes ?? "")
                 let addedCount = diffTokens.filter { $0.kind == .added && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
                 let removedCount = diffTokens.filter { $0.kind == .removed && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
                 return "\("ai.livingNote.badge".localized) · +\(addedCount) -\(removedCount)"
@@ -331,7 +370,7 @@ struct AIActionDraftCard: View {
 
     @ViewBuilder
     private func noteUpdateDiffSection(original: String, modified: String) -> some View {
-        let diffTokens = AITextDiffEngine.diffWords(original: original, modified: modified)
+        let diffTokens = AINoteUpdateDiffCache.diffWords(original: original, modified: modified)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
         VStack(alignment: .leading, spacing: 3) {
             Button {

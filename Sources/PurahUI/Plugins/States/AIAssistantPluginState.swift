@@ -214,6 +214,29 @@ public final class AIAssistantPluginState: Sendable {
     @ObservationIgnored private var lastAttemptedVisualContext: AmbientScreenContext? = nil
     /// Cached backend availability so SwiftUI empty-state re-renders never scan PATH on every keystroke.
     public private(set) var cachedAvailability: AIAssistantAvailability? = nil
+    /// Cached provider capabilities so composer renders never hit `FileSecretStore` on disk per keystroke.
+    @ObservationIgnored private var cachedProviderCapabilities: AIProviderCapabilities? = nil
+    @ObservationIgnored private var localSkillsVersion: Int = 0
+    @ObservationIgnored private var rolePresetsVersion: Int = 0
+    @ObservationIgnored private var cachedRecommendedSkillsKey: RecommendedSkillsCacheKey? = nil
+    @ObservationIgnored private var cachedRecommendedSkills: [AILocalSkill] = []
+    @ObservationIgnored private var cachedSuggestedRolesKey: SuggestedRolesCacheKey? = nil
+    @ObservationIgnored private var cachedSuggestedRoles: [AIRolePreset] = []
+
+    private struct RecommendedSkillsCacheKey: Equatable {
+        let effectiveInput: String
+        let screenContextSignature: String
+        let activeSkillId: String?
+        let localSkillsVersion: Int
+        let limit: Int
+    }
+
+    private struct SuggestedRolesCacheKey: Equatable {
+        let trimmedInput: String
+        let rolePresetsVersion: Int
+        let limit: Int
+    }
+
     /// Display name of the provider powering the currently streaming turn when the user switches mid-stream.
     public var midStreamSwitchedFromProviderName: String? = nil
 
@@ -235,6 +258,7 @@ public final class AIAssistantPluginState: Sendable {
 
     private func invalidateAvailability() {
         cachedAvailability = nil
+        cachedProviderCapabilities = nil
         AIHTTPReachabilityTracker.shared.notifySettingsChanged()
     }
 
@@ -259,13 +283,18 @@ public final class AIAssistantPluginState: Sendable {
     public private(set) var pendingToolPermissionQueue: [PendingToolPermissionRequest] = []
 
     // MARK: - Local Skills & Slash Commands
-    public var localSkills: [AILocalSkill] = []
+    public var localSkills: [AILocalSkill] = [] {
+        didSet {
+            localSkillsVersion &+= 1
+            cachedRecommendedSkillsKey = nil
+        }
+    }
     public var activeSkill: AILocalSkill? = nil
     public var isSlashMenuVisible: Bool = false
     public var slashQuery: String = ""
     public var selectedSlashIndex: Int = 0
     public var slashTokenRange: NSRange? = nil
-    private var previousSlashQuery: String = ""
+    @ObservationIgnored private var previousSlashQuery: String = ""
 
     // MARK: - Provider Settings
     public var selectedProvider: AIProviderKind {
@@ -513,6 +542,9 @@ public final class AIAssistantPluginState: Sendable {
     public var cliModel: String {
         didSet {
             storage.set(cliModel, forKey: "cliModel")
+            if oldValue != cliModel {
+                cachedProviderCapabilities = nil
+            }
         }
     }
 
@@ -520,6 +552,7 @@ public final class AIAssistantPluginState: Sendable {
     public var httpProviderProfiles: [AIHTTPProviderProfile] {
         didSet {
             AIHTTPProviderProfileStore.saveProfiles(httpProviderProfiles, to: storage)
+            cachedProviderCapabilities = nil
         }
     }
 
@@ -699,6 +732,8 @@ public final class AIAssistantPluginState: Sendable {
 
     public var rolePresets: [AIRolePreset] {
         didSet {
+            rolePresetsVersion &+= 1
+            cachedSuggestedRolesKey = nil
             storage.setCodable(rolePresets, forKey: "rolePresets")
             boundStore?._aiRolePresets = rolePresets
             let filtered = rolePresets.filter(\.isEnabled).compactMap { AIQuickActionType(rawValue: $0.id) }
@@ -775,15 +810,110 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     /// Resolved capability matrix for the active provider, CLI, model, and endpoint.
+    /// Cached and invalidated inside `invalidateAvailability()` so composer renders never
+    /// read `FileSecretStore` from disk on every keystroke.
     public var currentProviderCapabilities: AIProviderCapabilities {
-        let snapshot = currentSettingsSnapshot
-        return AIProviderCapabilities.resolve(
-            provider: snapshot.provider,
-            cliExecutable: snapshot.cli,
-            model: snapshot.model ?? "",
-            baseURL: snapshot.endpoint,
-            discoveredContract: snapshot.discoveredCLIContract
+        if let cached = cachedProviderCapabilities {
+            return cached
+        }
+        let resolvedModel: String
+        let resolvedEndpoint: String?
+        switch selectedProvider {
+        case .httpOpenAI:
+            let profile = activeHTTPProfile(for: .openAICompatible)
+            resolvedModel = profile.model
+            resolvedEndpoint = profile.baseURL
+        case .httpAnthropic:
+            let profile = activeHTTPProfile(for: .anthropic)
+            resolvedModel = profile.model
+            let trimmed = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            resolvedEndpoint = trimmed.isEmpty ? nil : trimmed
+        case .httpOllama:
+            resolvedModel = ollamaModel
+            resolvedEndpoint = ollamaBaseURL
+        case .localCLI:
+            resolvedModel = cliModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            resolvedEndpoint = nil
+        case .appleIntelligence:
+            resolvedModel = ""
+            resolvedEndpoint = nil
+        }
+        let resolved = AIProviderCapabilities.resolve(
+            provider: selectedProvider,
+            cliExecutable: selectedCLI,
+            model: resolvedModel,
+            baseURL: resolvedEndpoint,
+            discoveredContract: discoveredCLIContract
         )
+        cachedProviderCapabilities = resolved
+        return resolved
+    }
+
+    /// Memoized local skill recommendations so keystroke renders do not re-tokenize every
+    /// `SKILL.md` description when input is short (`< 3` chars) or unchanged.
+    public func memoizedRecommendedSkills(
+        for inputText: String,
+        screenContext: AmbientScreenContext?,
+        activeSkill: AILocalSkill?,
+        limit: Int = 2
+    ) -> [AILocalSkill] {
+        guard limit > 0, !localSkills.isEmpty else { return [] }
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveInput = trimmed.count < 3 ? "" : trimmed
+        let screenSignature: String
+        if let ctx = screenContext, ctx.level != .none {
+            screenSignature = "\(ctx.level.rawValue)|\(ctx.appName)|\(ctx.bundleIdentifier ?? "")|\(ctx.windowTitle ?? "")|\(ctx.browserURL ?? "")"
+        } else {
+            screenSignature = ""
+        }
+        let key = RecommendedSkillsCacheKey(
+            effectiveInput: effectiveInput,
+            screenContextSignature: screenSignature,
+            activeSkillId: activeSkill?.id,
+            localSkillsVersion: localSkillsVersion,
+            limit: limit
+        )
+        if cachedRecommendedSkillsKey == key {
+            return cachedRecommendedSkills
+        }
+        let computed = LocalSkillMatcher.recommendedSkills(
+            from: localSkills,
+            screenContext: screenContext,
+            inputText: effectiveInput,
+            limit: limit,
+            activeSkill: activeSkill
+        )
+        cachedRecommendedSkillsKey = key
+        cachedRecommendedSkills = computed
+        return computed
+    }
+
+    /// Memoized contextual role intent suggestions keyed by normalized input and role presets version.
+    public func memoizedSuggestedRoles(
+        for inputText: String,
+        limit: Int = 3
+    ) -> [AIRolePreset] {
+        guard limit > 0 else { return [] }
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 4, !trimmed.hasPrefix("/") else {
+            return []
+        }
+        let key = SuggestedRolesCacheKey(
+            trimmedInput: trimmed,
+            rolePresetsVersion: rolePresetsVersion,
+            limit: limit
+        )
+        if cachedSuggestedRolesKey == key {
+            return cachedSuggestedRoles
+        }
+        let computed = RoleIntentSuggester.suggestedRoles(
+            for: trimmed,
+            enabledRoles: enabledRoles,
+            limit: limit
+        )
+        cachedSuggestedRolesKey = key
+        cachedSuggestedRoles = computed
+        return computed
     }
 
     /// Resolves the `AISettingsSnapshot` for a workload slot via `AIModelRouter`.
@@ -1879,10 +2009,14 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func dismissSlashMenu() {
+        guard isSlashMenuVisible || !slashQuery.isEmpty || slashTokenRange != nil || selectedSlashIndex != 0 else {
+            return
+        }
         self.isSlashMenuVisible = false
         self.slashQuery = ""
         self.slashTokenRange = nil
         self.selectedSlashIndex = 0
+        self.previousSlashQuery = ""
     }
 
     public func checkSlashTrigger(
@@ -1890,7 +2024,12 @@ public final class AIAssistantPluginState: Sendable {
         cursorLocation: Int,
         editing target: SlashInputTarget = .composer
     ) {
-        slashTarget = target
+        if !isSlashMenuVisible && !text.contains("/") {
+            return
+        }
+        if slashTarget != target {
+            slashTarget = target
+        }
         let nsText = text as NSString
         let safeLocation = max(0, min(cursorLocation, nsText.length))
 
@@ -1929,19 +2068,31 @@ public final class AIAssistantPluginState: Sendable {
             dismissSlashMenu()
             return
         }
-        self.slashQuery = query
-        self.slashTokenRange = NSRange(location: tokenStart, length: tokenLength)
-        self.isSlashMenuVisible = true
+        let nextRange = NSRange(location: tokenStart, length: tokenLength)
+        if self.slashQuery != query {
+            self.slashQuery = query
+        }
+        if self.slashTokenRange != nextRange {
+            self.slashTokenRange = nextRange
+        }
+        if !self.isSlashMenuVisible {
+            self.isSlashMenuVisible = true
+        }
 
         // A narrower result list is a different list: keeping the old index
         // means the highlighted row silently becomes a different command under
         // the cursor, and Enter commits something the user never aimed at.
         if query != previousSlashQuery {
-            self.selectedSlashIndex = 0
+            if self.selectedSlashIndex != 0 {
+                self.selectedSlashIndex = 0
+            }
             previousSlashQuery = query
         } else {
             let count = filteredSlashCommands.count
-            self.selectedSlashIndex = count > 0 ? min(self.selectedSlashIndex, count - 1) : 0
+            let clamped = count > 0 ? min(self.selectedSlashIndex, count - 1) : 0
+            if self.selectedSlashIndex != clamped {
+                self.selectedSlashIndex = clamped
+            }
         }
     }
 
@@ -3641,25 +3792,56 @@ public final class AIAssistantPluginState: Sendable {
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 6 else {
-            activeResonanceMatches = []
-            if attachedResonanceMatches.isEmpty {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            if attachedResonanceMatches.isEmpty && isResonancePreviewExpanded {
                 isResonancePreviewExpanded = false
             }
             return
         }
         if let dismissed = dismissedResonanceQuery, trimmed == dismissed {
-            activeResonanceMatches = []
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
             return
         }
 
         resonanceProbeTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(350))
+                try await Task.sleep(for: .milliseconds(420))
             } catch {
                 return
             }
             guard let self, !Task.isCancelled else { return }
-            self.refreshResonanceMatches(for: trimmed)
+            guard self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+
+            let candidates = self.gatherResonanceCandidates()
+            let now = Date()
+            let detachedProbe = Task.detached(priority: .utility) {
+                PersonalResonanceEngine.findMatches(
+                    query: trimmed,
+                    candidates: candidates,
+                    limit: 3,
+                    minimumScore: 0.34,
+                    now: now
+                )
+            }
+            let matches = await withTaskCancellationHandler {
+                await detachedProbe.value
+            } onCancel: {
+                detachedProbe.cancel()
+            }
+
+            guard !Task.isCancelled else { return }
+            guard self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+            if self.activeResonanceMatches != matches {
+                self.activeResonanceMatches = matches
+            }
         }
     }
 
@@ -3670,14 +3852,18 @@ public final class AIAssistantPluginState: Sendable {
     ) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 6 else {
-            activeResonanceMatches = []
-            if attachedResonanceMatches.isEmpty {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            if attachedResonanceMatches.isEmpty && isResonancePreviewExpanded {
                 isResonancePreviewExpanded = false
             }
             return
         }
         if let dismissed = dismissedResonanceQuery, trimmed == dismissed {
-            activeResonanceMatches = []
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
             return
         }
 
@@ -3685,13 +3871,16 @@ public final class AIAssistantPluginState: Sendable {
         if !extraCandidates.isEmpty {
             candidates.append(contentsOf: extraCandidates)
         }
-        activeResonanceMatches = PersonalResonanceEngine.findMatches(
+        let matches = PersonalResonanceEngine.findMatches(
             query: trimmed,
             candidates: candidates,
             limit: 3,
             minimumScore: 0.34,
             now: now
         )
+        if activeResonanceMatches != matches {
+            activeResonanceMatches = matches
+        }
     }
 
     public func toggleAttachResonance(_ match: PersonalResonanceMatch) {
@@ -3725,9 +3914,17 @@ public final class AIAssistantPluginState: Sendable {
 
     public func gatherResonanceCandidates() -> [PersonalResonanceCandidate] {
         var candidates: [PersonalResonanceCandidate] = []
+        candidates.reserveCapacity(96)
 
         if isLongTermMemoryEnabled {
-            for item in personalMemories where item.status == .active {
+            let activeMemories = personalMemories
+                .filter { $0.status == .active }
+                .sorted { lhs, rhs in
+                    if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                .prefix(60)
+            for item in activeMemories {
                 candidates.append(
                     PersonalResonanceCandidate(
                         id: "mem:\(item.id)",
@@ -3741,7 +3938,10 @@ public final class AIAssistantPluginState: Sendable {
                 )
             }
 
-            for digest in episodicDigests {
+            let recentDigests = episodicDigests
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .prefix(30)
+            for digest in recentDigests {
                 candidates.append(
                     PersonalResonanceCandidate(
                         id: "ep:\(digest.id)",
@@ -3757,7 +3957,13 @@ public final class AIAssistantPluginState: Sendable {
         }
 
         if let notesPlugin = resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self) {
-            for doc in notesPlugin.state.documents {
+            let recentNotes = notesPlugin.state.documents
+                .sorted { lhs, rhs in
+                    if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite && !rhs.isFavorite }
+                    return lhs.timestamp > rhs.timestamp
+                }
+                .prefix(40)
+            for doc in recentNotes {
                 let trimmedContent = doc.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 let trimmedTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmedContent.isEmpty || !trimmedTitle.isEmpty else { continue }
@@ -3786,9 +3992,11 @@ public final class AIAssistantPluginState: Sendable {
                 return false
             }
             let favorites = textItems.filter(\.isFavorite)
-            let recentNonFav = textItems.filter { !$0.isFavorite }.prefix(25)
+            let recentNonFav = textItems.filter { !$0.isFavorite }
             var seenClipIds = Set<String>()
-            for item in favorites + Array(recentNonFav) where seenClipIds.insert(item.id).inserted {
+            var addedClipboardCount = 0
+            for item in favorites + recentNonFav where seenClipIds.insert(item.id).inserted {
+                if addedClipboardCount >= 25 { break }
                 guard case .text(let rawText) = item.type else { continue }
                 let bounded = String(rawText.purahSafeUTF8Prefix(maxBytes: 1024))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3807,11 +4015,18 @@ public final class AIAssistantPluginState: Sendable {
                         subtitle: nil
                     )
                 )
+                addedClipboardCount += 1
             }
         }
 
         if let shelfPlugin = resolveBuiltInPlugin("shelf", as: DropShelfPlugin.self) {
-            for file in shelfPlugin.state.files {
+            let recentFiles = shelfPlugin.state.files
+                .sorted { lhs, rhs in
+                    if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite && !rhs.isFavorite }
+                    return lhs.timestamp > rhs.timestamp
+                }
+                .prefix(25)
+            for file in recentFiles {
                 let originPath = file.originPath ?? file.filePath
                 let folderName = originPath.map {
                     URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent
