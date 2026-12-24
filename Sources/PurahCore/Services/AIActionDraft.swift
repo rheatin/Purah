@@ -9,6 +9,7 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         case event
         case task
         case note
+        case noteUpdate = "note_update"
         case pluginAction = "plugin_action"
         /// Put text on the clipboard (or hand it to the Clipboard pod).
         case clipboard
@@ -37,6 +38,8 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
     /// The command a `.shell` draft proposes to run. Optional and decoded
     /// tolerantly so drafts written before shell support still load.
     public var command: String? = nil
+    /// Optional target document identifier for `.noteUpdate` drafts.
+    public var targetId: String? = nil
 
     public init(
         id: UUID = UUID(),
@@ -50,7 +53,8 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         podId: String? = nil,
         actionId: String? = nil,
         parameters: [String: String] = [:],
-        command: String? = nil
+        command: String? = nil,
+        targetId: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -64,10 +68,11 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         self.actionId = actionId
         self.parameters = parameters
         self.command = command
+        self.targetId = targetId
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, title, start, end, allDay, notes, container, podId, actionId, parameters, command
+        case id, kind, title, start, end, allDay, notes, container, podId, actionId, parameters, command, targetId
     }
 
     public init(from decoder: Decoder) throws {
@@ -84,6 +89,7 @@ public struct AIActionDraft: Codable, Equatable, Sendable, Identifiable {
         self.actionId = try container.decodeIfPresent(String.self, forKey: .actionId)
         self.parameters = try container.decodeIfPresent([String: String].self, forKey: .parameters) ?? [:]
         self.command = try container.decodeIfPresent(String.self, forKey: .command)
+        self.targetId = try container.decodeIfPresent(String.self, forKey: .targetId)
     }
 
     /// What Save actually writes, so an event with no end still has one.
@@ -193,6 +199,10 @@ public enum AIActionDraftParser {
         ```purah-action
         {"kind":"note","title":"…","notes":"markdown body"}
         ```
+        or, to update an existing or pinned Living Note in-place:
+        ```purah-action
+        {"kind":"note_update","targetId":"optional note id","title":"…","notes":"updated markdown body"}
+        ```
         or, to put text on the clipboard:
         ```purah-action
         {"kind":"clipboard","title":"short label","text":"the text to copy"}
@@ -209,7 +219,7 @@ public enum AIActionDraftParser {
         Rules:
         1. Answer normally in prose first; each block is a proposal the person confirms, not the answer itself.
         2. Resolve relative dates ("明天", "周五下午三点", "next Tuesday") against the current date above.
-        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, "clipboard" when they want text copied to the clipboard, "shell" when they explicitly ask for a command to be run, and "plugin_action" for any installed plugin capability below.
+        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, "note_update" to evolve an existing or pinned `<pinned_living_note>` in-place, "clipboard" when they want text copied to the clipboard, "shell" when they explicitly ask for a command to be run, and "plugin_action" for any installed plugin capability below.
         4. When the person asks for multiple things at once (e.g. an event, a reminder, and a plugin action), emit one action per item so each gets its own approval card.
         5. Never invent a calendar, list, podId, or actionId; use null when the person does not name a calendar or list.
         6. Omit the block entirely when the person is not asking for an action.
@@ -247,6 +257,10 @@ public enum AIActionDraftParser {
         ```purah-action
         {"kind":"note","title":"…","notes":"markdown body"}
         ```
+        or, to update an existing or pinned Living Note in-place:
+        ```purah-action
+        {"kind":"note_update","targetId":"optional note id","title":"…","notes":"updated markdown body"}
+        ```
         or, to put text on the clipboard:
         ```purah-action
         {"kind":"clipboard","title":"short label","text":"the text to copy"}
@@ -263,7 +277,7 @@ public enum AIActionDraftParser {
         Rules:
         1. Answer normally in prose first; each block is a proposal the person confirms, not the answer itself.
         2. Resolve relative dates ("明天", "周五下午三点", "next Tuesday") against the current date and time provided in the latest turn context.
-        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, "clipboard" when they want text copied to the clipboard, "shell" when they explicitly ask for a command to be run, and "plugin_action" for any installed plugin capability below.
+        3. Use "task" for a reminder or a to-do, "event" for time blocked on a calendar, "note" when the person wants something written down, "note_update" to evolve an existing or pinned `<pinned_living_note>` in-place, "clipboard" when they want text copied to the clipboard, "shell" when they explicitly ask for a command to be run, and "plugin_action" for any installed plugin capability below.
         4. When the person asks for multiple things at once (e.g. an event, a reminder, and a plugin action), emit one action per item so each gets its own approval card.
         5. Never invent a calendar, list, podId, or actionId; use null when the person does not name a calendar or list.
         6. Omit the block entirely when the person is not asking for an action.
@@ -417,6 +431,7 @@ public enum AIActionDraftParser {
         case "event": kind = .event
         case "task": kind = .task
         case "note": kind = .note
+        case "note_update", "noteupdate": kind = .noteUpdate
         case "plugin_action", "pluginaction", "plugin": kind = .pluginAction
         case "clipboard": kind = .clipboard
         case "shell": kind = .shell
@@ -454,6 +469,30 @@ public enum AIActionDraftParser {
 
         let explicitTitle = (envelope["title"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if kind == .noteUpdate {
+            let rawTargetId = (envelope["targetId"] as? String)
+                ?? (envelope["noteId"] as? String)
+                ?? (envelope["note_id"] as? String)
+            let trimmedTargetId = rawTargetId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let resolvedTargetId: String? = trimmedTargetId.isEmpty ? nil : trimmedTargetId
+            let rawBody = (envelope["notes"] as? String) ?? (envelope["content"] as? String) ?? ""
+            guard !rawBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Failure.missingContent("notes")
+            }
+            if explicitTitle.isEmpty && resolvedTargetId == nil {
+                throw Failure.missingTitle
+            }
+            let resolvedTitle = explicitTitle.isEmpty
+                ? Self.derivedTitle(from: rawBody, fallback: "Update Note")
+                : explicitTitle
+            return AIActionDraft(
+                kind: .noteUpdate,
+                title: resolvedTitle,
+                notes: rawBody,
+                targetId: resolvedTargetId
+            )
+        }
 
         // Clipboard drafts carry their payload in `text` (or `notes`); the
         // title is optional and derived from the payload when absent.

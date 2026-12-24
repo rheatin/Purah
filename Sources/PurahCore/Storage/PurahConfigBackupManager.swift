@@ -142,6 +142,8 @@ public enum PurahConfigBackupManager {
         "purah.hotkey.modifiers",
         "purah.sculptorHotkey.keyCode",
         "purah.sculptorHotkey.modifiers",
+        "purah.aiQuickAskHotKeyEnabled",
+        "purah.aiQuickAskHotKeyShortcut",
         "purah.isTrackpadHapticsEnabled",
         "purah.isControlHapticEnabled",
         "purah.isDrawerPopHapticEnabled",
@@ -201,6 +203,7 @@ public enum PurahConfigBackupManager {
         "purah.plugin.ai.anthropicModel",
         "purah.plugin.ai.ollamaModel",
         "purah.plugin.ai.contextPreferences",
+        "purah.plugin.ai.personalPlaybooksJSON",
         "purah.plugin.ai.skillConfig",
         "purah.plugin.ai.fetchedModels",
         // Calendar

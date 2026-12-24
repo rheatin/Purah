@@ -228,6 +228,19 @@ public struct TodoPlugin: PurahPodPlugin {
                 ],
                 parametersHint: "title (required)",
                 requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "reschedule_task",
+                podId: manifest.id,
+                title: "Reschedule Reminder",
+                description: "Update the due date of an open task or reminder",
+                parameters: [
+                    PurahAIActionParameter(name: "task_id", type: "string", description: "Optional task identifier", required: false),
+                    PurahAIActionParameter(name: "title", type: "string", description: "Title of the task", required: false),
+                    PurahAIActionParameter(name: "due_date", type: "string", description: "New ISO-8601 due date", required: true)
+                ],
+                parametersHint: "task_id or title, due_date (ISO-8601 required)",
+                requiresApproval: true
             )
         ]
     }
@@ -294,6 +307,67 @@ public struct TodoPlugin: PurahPodPlugin {
                 }
             }
             return .success("Completed task \"\(target.title)\".")
+
+        case "reschedule_task":
+            let dueRaw = parameters["due_date"] ?? parameters["due"] ?? parameters["start"] ?? ""
+            guard !dueRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let newDueDate = try? AIActionDraftParser.parseDate(dueRaw) else {
+                return .failure("Task reschedule requires a valid ISO-8601 due_date.")
+            }
+            let requestedId = (parameters["task_id"] ?? parameters["taskId"] ?? parameters["id"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let requestedTitle = (parameters["title"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !requestedId.isEmpty || !requestedTitle.isEmpty else {
+                return .failure("Specify a task_id or title to reschedule.")
+            }
+
+            let allCandidates = effectiveTodos(store: store)
+            let openCandidates = allCandidates.filter { !$0.isCompleted }
+            let searchPool = openCandidates.isEmpty ? allCandidates : openCandidates
+            let matched: TodoItem? = {
+                if !requestedId.isEmpty {
+                    let base = SystemRemindersSyncService.baseIdentifier(from: requestedId)
+                    if let byId = allCandidates.first(where: {
+                        $0.id == requestedId || SystemRemindersSyncService.baseIdentifier(from: $0.id) == base
+                    }) {
+                        return byId
+                    }
+                }
+                if !requestedTitle.isEmpty {
+                    return searchPool.first(where: {
+                        $0.title.localizedCaseInsensitiveCompare(requestedTitle) == .orderedSame
+                    }) ?? searchPool.first(where: {
+                        $0.title.localizedCaseInsensitiveContains(requestedTitle)
+                    }) ?? allCandidates.first(where: {
+                        $0.title.localizedCaseInsensitiveCompare(requestedTitle) == .orderedSame
+                    })
+                }
+                return nil
+            }()
+
+            guard let target = matched else {
+                let label = requestedTitle.isEmpty ? requestedId : requestedTitle
+                return .failure("No task matching \"\(label)\".")
+            }
+
+            if state.remindersService.isAuthorized && !target.id.hasPrefix(TodoItem.localIdPrefix) {
+                let updated = state.remindersService.updateReminderDueDate(id: target.id, dueDate: newDueDate)
+                guard updated else {
+                    return .failure("Could not update due date for \"\(target.title)\".")
+                }
+            } else if !state.remindersService.isAuthorized && !PurahWorkspaceStore.isTestingEnvironment && !target.id.hasPrefix(TodoItem.localIdPrefix) {
+                return .failure(AIActionWriteError.accessDenied.localizedDescription)
+            }
+
+            if let idx = state.todos.firstIndex(where: { $0.id == target.id }) {
+                state.todos[idx].dueDate = newDueDate
+                state.save()
+            }
+            if let sIdx = store._todos.firstIndex(where: { $0.id == target.id }) {
+                store._todos[sIdx].dueDate = newDueDate
+            }
+            return .success("Rescheduled task \"\(target.title)\".")
 
         default:
             return .failure("Unknown Todos action '\(actionId)'.")

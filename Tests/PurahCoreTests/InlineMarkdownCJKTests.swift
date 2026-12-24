@@ -129,7 +129,7 @@ struct InlineMarkdownCJKTests {
         #expect(boldItalic.contains(.boldItalic("emphasis")))
     }
 
-    @Test("Table cell splitter unescapes escaped pipes and respects 340pt column cap")
+    @Test("Table cell splitter unescapes escaped pipes and respects 240pt column cap")
     func escapedPipeInTableAndWideColumnCap() {
         let cells = InteractiveMarkdownPreviewView.splitTableCells(#"| Command | Pattern |"#)
         #expect(cells == ["Command", "Pattern"])
@@ -150,7 +150,195 @@ struct InlineMarkdownCJKTests {
         } else {
             Issue.record("Expected parsed table block")
         }
-        #expect(MarkdownTableView.maxColumnWidth == 340.0)
+        #expect(MarkdownTableView.minColumnWidth == 60.0)
+        #expect(MarkdownTableView.comfortableMinColumnWidth == 96.0)
+        #expect(MarkdownTableView.maxColumnWidth == 240.0)
+    }
+
+    @Test("MarkdownTableView visible-text width estimation strips links and inline markers")
+    func tableVisibleTextWidthStripsMarkdownSyntax() {
+        let linkCell = "[OpenAI Platform](https://platform.openai.com/docs/very/long/path/that/should/not/count)"
+        let plainCell = "OpenAI Platform"
+
+        let linkWidth = MarkdownTableView.estimatedVisualWidth(of: linkCell)
+        let plainWidth = MarkdownTableView.estimatedVisualWidth(of: plainCell)
+        #expect(abs(linkWidth - plainWidth) < 0.01)
+        #expect(linkWidth < MarkdownTableView.maxColumnWidth)
+
+        let styledCell = "**Bold** __AlsoBold__ ~~Old~~ *Italic* `code` \\*escaped\\*"
+        // Visible text is "Bold AlsoBold Old Italic code *escaped*" (39 narrow scalars -> 39 * 6.5 + 18.0 = 271.5pt)
+        let expectedWidth = CGFloat("Bold AlsoBold Old Italic code *escaped*".unicodeScalars.count) * 6.5 + 18.0
+        #expect(abs(MarkdownTableView.estimatedVisualWidth(of: styledCell) - expectedWidth) < 0.01)
+    }
+
+    @Test("MarkdownTableView wrap-first solver fits 3-column mixed CJK/English table at 380pt without horizontal scroll")
+    func tableWrapFirstSolverFitsThreeColumns() {
+        let headers = ["类别", "工具 / 平台", "代表性功能"]
+        let rows = [
+            ["代码编辑", "Cursor / Windsurf / GitHub Copilot", "实时行内补全、多文件上下文重构、自然语言生成单元测试与自动修复诊断"],
+            ["终端工具", "Warp / Claude Code / Codex CLI", "命令行智能建议、自动化脚本执行、跨仓库任务编排与代码库深度检索"],
+        ]
+
+        let layout = MarkdownTableView.resolveColumnLayout(
+            headers: headers,
+            rows: rows,
+            containerWidth: 380.0
+        )
+
+        #expect(layout.needsHorizontalScroll == false)
+        #expect(layout.widths.count == 3)
+        #expect(abs((layout.widths.reduce(0, +) + 2.0) - 380.0) < 0.01)
+        // Short category column stays compact while long columns get a wider share
+        #expect(layout.widths[0] < layout.widths[1])
+        #expect(layout.widths[0] < layout.widths[2])
+        #expect(layout.widths[1] >= MarkdownTableView.comfortableMinColumnWidth)
+        #expect(layout.widths[2] >= MarkdownTableView.comfortableMinColumnWidth)
+    }
+
+    @Test("MarkdownTableView solver enables bounded horizontal scroll for 7-column wide tables at 380pt")
+    func tableBoundedHorizontalScrollForManyColumns() {
+        let headers = [
+            "Service Name",
+            "Deployment Architecture",
+            "Primary Region",
+            "Latency Target",
+            "Error Budget Policy",
+            "Escalation Runbook",
+            "Owner Team",
+        ]
+        let rows = [[
+            "edge-api-gateway-production-cluster",
+            "Multi-AZ containerized Envoy proxy mesh with automated canary rollouts and circuit breakers",
+            "us-west-2 (Oregon) with eu-central-1 failover",
+            "P99 under 45ms across all edge PoPs globally",
+            "99.95% monthly availability SLO with automated freeze",
+            "Page on-call SRE and trigger traffic drain to secondary region",
+            "Core Edge Infrastructure & Reliability Group",
+        ]]
+
+        let layout = MarkdownTableView.resolveColumnLayout(
+            headers: headers,
+            rows: rows,
+            containerWidth: 380.0
+        )
+
+        #expect(layout.needsHorizontalScroll == true)
+        #expect(layout.widths.count == 7)
+        #expect(layout.widths.allSatisfy { $0 >= MarkdownTableView.minColumnWidth && $0 <= MarkdownTableView.maxColumnWidth })
+    }
+
+    @Test("InteractiveMarkdownPreviewView expands multi-line 3-column tables proportionally in both standard and inlineDocumentBody modes without truncation or infinite divider expansion")
+    func interactiveMarkdownPreviewMultiLineTableHostingLayout() throws {
+        let singleLineMarkdown = """
+        | 类别 | 工具 | 功能 |
+        | --- | --- | --- |
+        | 编辑 | Cursor | 补全 |
+        | 终端 | Warp | 建议 |
+        """
+
+        let multiLineMarkdown = """
+        | 类别 | 工具 / 平台 | 代表性功能 |
+        | --- | --- | --- |
+        | 代码编辑 | Cursor / Windsurf / GitHub Copilot | 实时行内补全、多文件上下文重构、自然语言生成单元测试与自动修复诊断，支持跨文件上下文理解与智能差异审查 |
+        | 终端工具 | Warp / Claude Code / Codex CLI | 命令行智能建议、自动化脚本执行、跨仓库任务编排与代码库深度检索，支持多步骤自主执行与结果验证 |
+        """
+
+        func measureInlineHeight(_ md: String) -> CGFloat {
+            let view = InteractiveMarkdownPreviewView(
+                markdown: md,
+                fontSize: 11.5,
+                accentColor: .orange,
+                showsScrollToBottomButton: false,
+                autoFollowTail: false
+            )
+            .inlineDocumentBody()
+            .frame(width: 360, alignment: .topLeading)
+
+            let hostingView = NSHostingView(rootView: view)
+            hostingView.frame = NSRect(origin: .zero, size: CGSize(width: 360, height: 600))
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: CGSize(width: 360, height: 600)),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentView = hostingView
+            hostingView.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            hostingView.layoutSubtreeIfNeeded()
+            return hostingView.fittingSize.height
+        }
+
+        func firstScrollView(in view: NSView) -> NSScrollView? {
+            if let sv = view as? NSScrollView {
+                return sv
+            }
+            for sub in view.subviews {
+                if let found = firstScrollView(in: sub) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        func measureStandardScrollDocumentHeight(_ md: String) throws -> CGFloat {
+            let view = InteractiveMarkdownPreviewView(
+                markdown: md,
+                fontSize: 11.5,
+                accentColor: .orange,
+                showsScrollToBottomButton: false,
+                autoFollowTail: false
+            )
+            .frame(width: 360, height: 80)
+
+            let hostingView = NSHostingView(rootView: view)
+            hostingView.frame = NSRect(origin: .zero, size: CGSize(width: 360, height: 80))
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: CGSize(width: 360, height: 80)),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentView = hostingView
+            hostingView.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            hostingView.layoutSubtreeIfNeeded()
+
+            let scrollView = try #require(firstScrollView(in: hostingView))
+            let docView = try #require(scrollView.documentView)
+            return docView.frame.height
+        }
+
+        let singleInlineHeight = measureInlineHeight(singleLineMarkdown)
+        let multiInlineHeight = measureInlineHeight(multiLineMarkdown)
+        #expect(singleInlineHeight > 30.0)
+        #expect(singleInlineHeight < 140.0)
+        #expect(multiInlineHeight > singleInlineHeight * 1.8)
+        #expect(multiInlineHeight < 500.0)
+
+        let singleStandardHeight = try measureStandardScrollDocumentHeight(singleLineMarkdown)
+        let multiStandardHeight = try measureStandardScrollDocumentHeight(multiLineMarkdown)
+        #expect(singleStandardHeight >= 80.0)
+        #expect(singleStandardHeight < 140.0)
+        #expect(multiStandardHeight > singleStandardHeight * 1.6)
+        #expect(multiStandardHeight < 500.0)
+
+        let wideSingleLineMarkdown = """
+        | C1 | C2 | C3 | C4 | C5 | C6 | C7 |
+        | --- | --- | --- | --- | --- | --- | --- |
+        | A | B | C | D | E | F | G |
+        | H | I | J | K | L | M | N |
+        """
+        let wideMultiLineMarkdown = """
+        | Service | Architecture | Region | Latency | Budget | Runbook | Owner |
+        | --- | --- | --- | --- | --- | --- | --- |
+        | edge-api-gateway-production-cluster | Multi-AZ containerized Envoy proxy mesh with automated canary rollouts, circuit breakers, adaptive retries, shadow traffic mirroring, and per-tenant rate limiting across edge PoPs | us-west-2 (Oregon) with eu-central-1 failover and ap-northeast-1 read replica | P99 under 45ms across all global edge PoPs under peak load | 99.95% monthly availability SLO with automated deploy freeze | Page on-call SRE, inspect error budget burn rate, and trigger traffic drain to secondary region | Core Edge Infrastructure & Reliability Engineering Group |
+        | billing-ledger-settlement-pipeline | 分布式事件驱动对账引擎，支持幂等重试、多币种实时汇率换算、自动对账差异修复与全链路审计追踪 | us-east-1 (Virginia) 主集群与 ap-southeast-1 容灾备份 | 端到端对账延迟低于 120ms，峰值吞吐每秒十万笔 | 99.99% 账务一致性保障与零数据丢失恢复目标 | 自动隔离异常分片并通知值班财务系统工程师介入处理 | 支付清算与核心账务基础架构团队 |
+        """
+        let wideSingleHeight = measureInlineHeight(wideSingleLineMarkdown)
+        let wideMultiHeight = measureInlineHeight(wideMultiLineMarkdown)
+        #expect(wideMultiHeight > wideSingleHeight * 1.8)
+        #expect(wideMultiHeight < 500.0)
     }
 
     @Test("QuickNotesMarkdownHelper styles ~~strikethrough~~ in NSTextStorage and table cells")

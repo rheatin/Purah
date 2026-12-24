@@ -4,6 +4,7 @@ import Carbon
 private struct CarbonRefs: @unchecked Sendable {
     var hotKeyRef: EventHotKeyRef?
     var sculptorHotKeyRef: EventHotKeyRef?
+    var quickAskHotKeyRef: EventHotKeyRef?
     var eventHandlerRef: EventHandlerRef?
 }
 
@@ -16,6 +17,8 @@ public final class GlobalHotKeyManager: Sendable {
     public private(set) var currentShortcut: HotKeyShortcut?
     private var sculptorTriggerAction: (@MainActor () -> Void)?
     public private(set) var currentSculptorShortcut: HotKeyShortcut?
+    private var quickAskTriggerAction: (@MainActor () -> Void)?
+    public private(set) var currentQuickAskShortcut: HotKeyShortcut?
 
     public static var isTestingEnvironment: Bool {
         NSClassFromString("XCTest") != nil ||
@@ -97,6 +100,40 @@ public final class GlobalHotKeyManager: Sendable {
         currentSculptorShortcut = nil
     }
 
+    public func registerQuickAsk(shortcut: HotKeyShortcut, onTrigger: (@MainActor () -> Void)? = nil) {
+        let action = onTrigger ?? self.quickAskTriggerAction
+        unregisterQuickAsk()
+        self.quickAskTriggerAction = action
+        self.currentQuickAskShortcut = shortcut
+
+        guard !Self.isTestingEnvironment else { return }
+
+        let hotKeyID = EventHotKeyID(signature: OSType(0x50555248), id: 3) // 'PURH', ID 3
+        var gMyHotKeyRef: EventHotKeyRef?
+
+        let status = RegisterEventHotKey(
+            shortcut.keyCode,
+            shortcut.modifiers,
+            hotKeyID,
+            GetEventDispatcherTarget(),
+            0,
+            &gMyHotKeyRef
+        )
+
+        if status == noErr {
+            self.refs.quickAskHotKeyRef = gMyHotKeyRef
+        }
+    }
+
+    public func unregisterQuickAsk() {
+        if let ref = refs.quickAskHotKeyRef {
+            UnregisterEventHotKey(ref)
+            refs.quickAskHotKeyRef = nil
+        }
+        quickAskTriggerAction = nil
+        currentQuickAskShortcut = nil
+    }
+
     private func installCarbonEventHandler() {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: OSType(kEventHotKeyPressed))
 
@@ -120,7 +157,9 @@ public final class GlobalHotKeyManager: Sendable {
             let hotKeyIdNum = hotKeyID.id
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
-                    if hotKeyIdNum == 2 {
+                    if hotKeyIdNum == 3 {
+                        manager.quickAskTriggerAction?()
+                    } else if hotKeyIdNum == 2 {
                         manager.sculptorTriggerAction?()
                     } else {
                         manager.triggerAction?()
@@ -129,7 +168,9 @@ public final class GlobalHotKeyManager: Sendable {
             } else {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        if hotKeyIdNum == 2 {
+                        if hotKeyIdNum == 3 {
+                            manager.quickAskTriggerAction?()
+                        } else if hotKeyIdNum == 2 {
                             manager.sculptorTriggerAction?()
                         } else {
                             manager.triggerAction?()
@@ -156,6 +197,9 @@ public final class GlobalHotKeyManager: Sendable {
             UnregisterEventHotKey(ref)
         }
         if let ref = refs.sculptorHotKeyRef {
+            UnregisterEventHotKey(ref)
+        }
+        if let ref = refs.quickAskHotKeyRef {
             UnregisterEventHotKey(ref)
         }
         if let handler = refs.eventHandlerRef {

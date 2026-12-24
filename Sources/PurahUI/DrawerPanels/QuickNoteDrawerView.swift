@@ -1473,8 +1473,138 @@ public struct MarkdownTableView: View {
         self.renderCell = renderCell
     }
 
-    private static func estimatedVisualWidth(of rawText: String) -> CGFloat {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+    public static let minColumnWidth: CGFloat = 60.0
+    public static let comfortableMinColumnWidth: CGFloat = 96.0
+    public static let maxColumnWidth: CGFloat = 240.0
+
+    private static func visibleTextForWidthEstimation(from rawText: String) -> String {
+        var output = ""
+        var index = rawText.startIndex
+
+        func isASCIIAlphaNumeric(_ ch: Character) -> Bool {
+            ch.isASCII && (ch.isLetter || ch.isNumber)
+        }
+
+        func closeRange(of token: String, from start: String.Index, openingLength: Int? = nil) -> Range<String.Index>? {
+            let skip = openingLength ?? token.count
+            guard let contentStart = rawText.index(start, offsetBy: skip, limitedBy: rawText.endIndex),
+                  contentStart < rawText.endIndex else {
+                return nil
+            }
+            return rawText.range(of: token, range: contentStart..<rawText.endIndex)
+        }
+
+        while index < rawText.endIndex {
+            let ch = rawText[index]
+            let rest = rawText[index...]
+
+            // Preserve visible character of backslash-escaped punctuation (e.g. \*, \_, \|, \\)
+            if ch == "\\" {
+                let next = rawText.index(after: index)
+                if next < rawText.endIndex {
+                    let nextChar = rawText[next]
+                    if nextChar.isASCII && nextChar.isPunctuation {
+                        output.append(nextChar)
+                        index = rawText.index(after: next)
+                        continue
+                    }
+                }
+            }
+
+            // Replace [label](url) with visible label so long URLs don't inflate column width
+            if ch == "[",
+               let mid = closeRange(of: "](", from: index, openingLength: 1),
+               mid.upperBound < rawText.endIndex,
+               let end = rawText.range(of: ")", range: mid.upperBound..<rawText.endIndex) {
+                let rawLabel = String(rawText[rawText.index(after: index)..<mid.lowerBound])
+                let rawURL = String(rawText[mid.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if !rawLabel.isEmpty,
+                   !rawLabel.contains("["),
+                   !rawLabel.contains("\n"),
+                   !rawURL.isEmpty,
+                   !rawURL.contains("\n") {
+                    output.append(visibleTextForWidthEstimation(from: rawLabel))
+                    index = end.upperBound
+                    continue
+                }
+            }
+
+            // Strip inline code backticks (`code`)
+            if ch == "`",
+               let close = closeRange(of: "`", from: index) {
+                let inner = String(rawText[rawText.index(after: index)..<close.lowerBound])
+                output.append(inner)
+                index = close.upperBound
+                continue
+            }
+
+            // Strip bold-italic (***text***)
+            if rest.hasPrefix("***"),
+               let close = closeRange(of: "***", from: index) {
+                let inner = String(rawText[rawText.index(index, offsetBy: 3)..<close.lowerBound])
+                if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" ") {
+                    output.append(visibleTextForWidthEstimation(from: inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
+
+            // Strip bold (**text**)
+            if rest.hasPrefix("**"),
+               let close = closeRange(of: "**", from: index) {
+                let inner = String(rawText[rawText.index(index, offsetBy: 2)..<close.lowerBound])
+                if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" ") {
+                    output.append(visibleTextForWidthEstimation(from: inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
+
+            // Strip underscore bold (__text__)
+            if rest.hasPrefix("__"),
+               let close = closeRange(of: "__", from: index) {
+                let inner = String(rawText[rawText.index(index, offsetBy: 2)..<close.lowerBound])
+                let prevIsASCIIWord = index > rawText.startIndex && isASCIIAlphaNumeric(rawText[rawText.index(before: index)])
+                let nextIsASCIIWord = close.upperBound < rawText.endIndex && isASCIIAlphaNumeric(rawText[close.upperBound])
+                if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" "), !(prevIsASCIIWord && nextIsASCIIWord) {
+                    output.append(visibleTextForWidthEstimation(from: inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
+
+            // Strip strikethrough (~~text~~)
+            if rest.hasPrefix("~~"),
+               let close = closeRange(of: "~~", from: index) {
+                let inner = String(rawText[rawText.index(index, offsetBy: 2)..<close.lowerBound])
+                if !inner.isEmpty, !inner.hasPrefix(" "), !inner.hasSuffix(" ") {
+                    output.append(visibleTextForWidthEstimation(from: inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
+
+            // Strip italic (*text*)
+            if ch == "*", !rest.hasPrefix("**"),
+               let close = closeRange(of: "*", from: index) {
+                let inner = String(rawText[rawText.index(after: index)..<close.lowerBound])
+                if !inner.isEmpty, !inner.contains("*"), !inner.hasPrefix(" "), !inner.hasSuffix(" ") {
+                    output.append(visibleTextForWidthEstimation(from: inner))
+                    index = close.upperBound
+                    continue
+                }
+            }
+
+            output.append(ch)
+            index = rawText.index(after: index)
+        }
+
+        return output
+    }
+
+    static func estimatedVisualWidth(of rawText: String) -> CGFloat {
+        let visible = visibleTextForWidthEstimation(from: rawText)
+        let trimmed = visible.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return 0 }
         var total: CGFloat = 0
         for scalar in trimmed.unicodeScalars {
@@ -1490,47 +1620,121 @@ public struct MarkdownTableView: View {
         return total + 18.0
     }
 
-    private var naturalColumnWidths: [CGFloat] {
-        let colCount = max(1, headers.count)
-        var widths: [CGFloat] = Array(repeating: 72.0, count: colCount)
+    public static func resolveColumnLayout(
+        headers: [String],
+        rows: [[String]],
+        containerWidth: CGFloat
+    ) -> (widths: [CGFloat], needsHorizontalScroll: Bool) {
+        let colCount = max(1, headers.count, rows.map(\.count).max() ?? 0)
+        var natural: [CGFloat] = Array(repeating: minColumnWidth, count: colCount)
         for cIdx in 0..<colCount {
             if cIdx < headers.count {
-                let w = Self.estimatedVisualWidth(of: headers[cIdx])
-                if w > widths[cIdx] { widths[cIdx] = w }
+                let w = estimatedVisualWidth(of: headers[cIdx])
+                if w > natural[cIdx] { natural[cIdx] = w }
             }
             for row in rows where cIdx < row.count {
-                let w = Self.estimatedVisualWidth(of: row[cIdx])
-                if w > widths[cIdx] { widths[cIdx] = w }
+                let w = estimatedVisualWidth(of: row[cIdx])
+                if w > natural[cIdx] { natural[cIdx] = w }
             }
-            widths[cIdx] = min(max(widths[cIdx], 72.0), Self.maxColumnWidth)
+            natural[cIdx] = min(max(natural[cIdx], minColumnWidth), maxColumnWidth)
         }
-        return widths
-    }
-
-    static let maxColumnWidth: CGFloat = 340.0
-
-    private var resolvedColumnLayout: (widths: [CGFloat], needsHorizontalScroll: Bool) {
-        let natural = naturalColumnWidths
-        let colCount = headers.count
-        let dividersWidth = CGFloat(max(colCount - 1, 0)) * 1.0
-        let naturalContentTotal = natural.reduce(0, +)
-        let naturalTotal = naturalContentTotal + dividersWidth
 
         guard containerWidth > 0 else {
             return (natural, false)
         }
-        if naturalTotal <= containerWidth {
-            let available = max(containerWidth - dividersWidth, 40)
+
+        let dividersWidth = CGFloat(max(colCount - 1, 0)) * 1.0
+        let available = max(containerWidth - dividersWidth, 40)
+        let naturalContentTotal = natural.reduce(0, +)
+
+        // Case 1: Fits comfortably -> scale proportionally up to available width
+        if naturalContentTotal <= available {
             let scale = naturalContentTotal > 0 ? (available / naturalContentTotal) : 1.0
-            return (natural.map { $0 * scale }, false)
-        } else {
-            return (natural, true)
+            var widths: [CGFloat] = []
+            widths.reserveCapacity(colCount)
+            var runningSum: CGFloat = 0
+            for i in 0..<colCount {
+                let w = (i == colCount - 1) ? max(0, available - runningSum) : (natural[i] * scale)
+                widths.append(w)
+                runningSum += w
+            }
+            return (widths, false)
+        }
+
+        // Case 2: Wrap-first bounded column solver
+        let floors = natural.map { min($0, comfortableMinColumnWidth) }
+        let floorSum = floors.reduce(0, +)
+
+        if floorSum <= available {
+            let extra = available - floorSum
+            let excesses = zip(natural, floors).map { max(0, $0 - $1) }
+            let totalExcess = excesses.reduce(0, +)
+
+            var widths: [CGFloat] = []
+            widths.reserveCapacity(colCount)
+            var runningSum: CGFloat = 0
+            for i in 0..<colCount {
+                let w: CGFloat
+                if i == colCount - 1 {
+                    w = max(0, available - runningSum)
+                } else if totalExcess > 0 {
+                    w = floors[i] + extra * (excesses[i] / totalExcess)
+                } else {
+                    w = floors[i] + extra / CGFloat(colCount)
+                }
+                widths.append(w)
+                runningSum += w
+            }
+            return (widths, false)
+        }
+
+        // Too many columns to fit comfortable floors -> horizontal scroll with bounded column widths
+        return (natural, true)
+    }
+
+    private var resolvedColumnLayout: (widths: [CGFloat], needsHorizontalScroll: Bool) {
+        Self.resolveColumnLayout(headers: headers, rows: rows, containerWidth: containerWidth)
+    }
+
+    private static func textAlignment(for alignment: Alignment) -> TextAlignment {
+        switch alignment {
+        case .center:
+            return .center
+        case .trailing:
+            return .trailing
+        default:
+            return .leading
         }
     }
 
     @ViewBuilder
+    private func tableCell(
+        text: String,
+        fontSize: CGFloat,
+        isBold: Bool,
+        color: Color?,
+        verticalPadding: CGFloat,
+        alignment: Alignment,
+        colWidth: CGFloat
+    ) -> some View {
+        let innerTextWidth = containerWidth > 0 ? max(16, colWidth - 12) : nil
+        renderCell(text, fontSize, isBold, color)
+            .multilineTextAlignment(Self.textAlignment(for: alignment))
+            .lineLimit(nil)
+            .frame(width: innerTextWidth, alignment: alignment)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 6)
+            .padding(.vertical, verticalPadding)
+            .frame(
+                width: containerWidth > 0 ? colWidth : nil,
+                alignment: alignment
+            )
+            .frame(maxWidth: containerWidth > 0 ? nil : .infinity, alignment: alignment)
+    }
+
+    @ViewBuilder
     private func tableGridContent(columnWidths: [CGFloat]) -> some View {
-        let colCount = headers.count
+        let colCount = max(1, headers.count, rows.map(\.count).max() ?? 0)
 
         VStack(spacing: 0) {
             // Header Row
@@ -1538,24 +1742,26 @@ public struct MarkdownTableView: View {
                 ForEach(0..<colCount, id: \.self) { cIdx in
                     let headerText = cIdx < headers.count ? headers[cIdx] : ""
                     let alignment = cIdx < alignments.count ? alignments[cIdx] : .leading
-                    let colWidth = cIdx < columnWidths.count ? columnWidths[cIdx] : 72.0
-                    renderCell(headerText, 10.5, true, accentColor)
-                        .lineLimit(nil)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4.5)
-                        .frame(
-                            width: containerWidth > 0 ? colWidth : nil,
-                            alignment: alignment
-                        )
-                        .frame(maxWidth: containerWidth > 0 ? nil : .infinity, alignment: alignment)
+                    let colWidth = cIdx < columnWidths.count ? columnWidths[cIdx] : Self.minColumnWidth
+                    tableCell(
+                        text: headerText,
+                        fontSize: 10.5,
+                        isBold: true,
+                        color: accentColor,
+                        verticalPadding: 4.5,
+                        alignment: alignment,
+                        colWidth: colWidth
+                    )
 
                     if cIdx < colCount - 1 {
                         Rectangle()
                             .fill(palette.borderColor.opacity(0.25))
                             .frame(width: 1)
+                            .frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity)
                     }
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .background(accentColor.opacity(0.14))
 
             // 1px Horizontal Divider
@@ -1569,24 +1775,26 @@ public struct MarkdownTableView: View {
                     ForEach(0..<colCount, id: \.self) { cIdx in
                         let cellText = cIdx < row.count ? row[cIdx] : ""
                         let alignment = cIdx < alignments.count ? alignments[cIdx] : .leading
-                        let colWidth = cIdx < columnWidths.count ? columnWidths[cIdx] : 72.0
-                        renderCell(cellText, 10.0, false, nil)
-                            .lineLimit(nil)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .frame(
-                                width: containerWidth > 0 ? colWidth : nil,
-                                alignment: alignment
-                            )
-                            .frame(maxWidth: containerWidth > 0 ? nil : .infinity, alignment: alignment)
+                        let colWidth = cIdx < columnWidths.count ? columnWidths[cIdx] : Self.minColumnWidth
+                        tableCell(
+                            text: cellText,
+                            fontSize: 10.0,
+                            isBold: false,
+                            color: nil,
+                            verticalPadding: 4,
+                            alignment: alignment,
+                            colWidth: colWidth
+                        )
 
                         if cIdx < colCount - 1 {
                             Rectangle()
                                 .fill(palette.borderColor.opacity(0.25))
                                 .frame(width: 1)
+                                .frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity)
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .background(
                     rIdx % 2 == 0
                         ? tokens.recessedWellFill.opacity(0.32)
@@ -1610,6 +1818,7 @@ public struct MarkdownTableView: View {
                 ScrollView(.horizontal, showsIndicators: true) {
                     tableGridContent(columnWidths: layout.widths)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 tableGridContent(columnWidths: layout.widths)
             }

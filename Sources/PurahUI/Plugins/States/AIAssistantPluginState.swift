@@ -193,6 +193,7 @@ public final class AIAssistantPluginState: Sendable {
     public let memoryStore: PersonalMemoryStore
     public let transcriptStore: AISessionTranscriptStore
     public let memoryConsolidator: MemoryConsolidator
+    public let voiceInputService: AIVoiceInputService
     @ObservationIgnored public weak var boundStore: PurahWorkspaceStore?
     @ObservationIgnored private var isSyncingProfileFields: Bool = false
     @ObservationIgnored private var lastMemoryConsolidationTask: Task<Void, Never>?
@@ -213,6 +214,29 @@ public final class AIAssistantPluginState: Sendable {
     @ObservationIgnored private var lastAttemptedVisualContext: AmbientScreenContext? = nil
     /// Cached backend availability so SwiftUI empty-state re-renders never scan PATH on every keystroke.
     public private(set) var cachedAvailability: AIAssistantAvailability? = nil
+    /// Cached provider capabilities so composer renders never hit `FileSecretStore` on disk per keystroke.
+    @ObservationIgnored private var cachedProviderCapabilities: AIProviderCapabilities? = nil
+    @ObservationIgnored private var localSkillsVersion: Int = 0
+    @ObservationIgnored private var rolePresetsVersion: Int = 0
+    @ObservationIgnored private var cachedRecommendedSkillsKey: RecommendedSkillsCacheKey? = nil
+    @ObservationIgnored private var cachedRecommendedSkills: [AILocalSkill] = []
+    @ObservationIgnored private var cachedSuggestedRolesKey: SuggestedRolesCacheKey? = nil
+    @ObservationIgnored private var cachedSuggestedRoles: [AIRolePreset] = []
+
+    private struct RecommendedSkillsCacheKey: Equatable {
+        let effectiveInput: String
+        let screenContextSignature: String
+        let activeSkillId: String?
+        let localSkillsVersion: Int
+        let limit: Int
+    }
+
+    private struct SuggestedRolesCacheKey: Equatable {
+        let trimmedInput: String
+        let rolePresetsVersion: Int
+        let limit: Int
+    }
+
     /// Display name of the provider powering the currently streaming turn when the user switches mid-stream.
     public var midStreamSwitchedFromProviderName: String? = nil
 
@@ -223,12 +247,19 @@ public final class AIAssistantPluginState: Sendable {
     @ObservationIgnored private var steppedRawStreams: [String: String] = [:]
     @ObservationIgnored private var steppedRunTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var steppedRunIds: [String: UUID] = [:]
+    @ObservationIgnored private var activePlaybookSteppedKey: (key: String, generation: Int)? = nil
 
     public func refreshAvailability() {
         cachedAvailability = AIAssistantAvailability.current(
             storage: storage,
             secretStore: secretStore
         )
+    }
+
+    private func invalidateAvailability() {
+        cachedAvailability = nil
+        cachedProviderCapabilities = nil
+        AIHTTPReachabilityTracker.shared.notifySettingsChanged()
     }
 
     public func removeQueuedPrompt(id: UUID) {
@@ -252,13 +283,18 @@ public final class AIAssistantPluginState: Sendable {
     public private(set) var pendingToolPermissionQueue: [PendingToolPermissionRequest] = []
 
     // MARK: - Local Skills & Slash Commands
-    public var localSkills: [AILocalSkill] = []
+    public var localSkills: [AILocalSkill] = [] {
+        didSet {
+            localSkillsVersion &+= 1
+            cachedRecommendedSkillsKey = nil
+        }
+    }
     public var activeSkill: AILocalSkill? = nil
     public var isSlashMenuVisible: Bool = false
     public var slashQuery: String = ""
     public var selectedSlashIndex: Int = 0
     public var slashTokenRange: NSRange? = nil
-    private var previousSlashQuery: String = ""
+    @ObservationIgnored private var previousSlashQuery: String = ""
 
     // MARK: - Provider Settings
     public var selectedProvider: AIProviderKind {
@@ -266,7 +302,7 @@ public final class AIAssistantPluginState: Sendable {
             storage.set(selectedProvider.rawValue, forKey: "selectedProvider")
             if oldValue != selectedProvider {
                 AIPermissionBridge.shared.clearSessionApprovals()
-                cachedAvailability = nil
+                invalidateAvailability()
                 if isStreaming {
                     midStreamSwitchedFromProviderName = oldValue.displayName
                 }
@@ -279,7 +315,7 @@ public final class AIAssistantPluginState: Sendable {
             storage.set(selectedCLI.rawValue, forKey: "selectedCLI")
             if oldValue != selectedCLI {
                 AIPermissionBridge.shared.clearSessionApprovals()
-                cachedAvailability = nil
+                invalidateAvailability()
                 if isStreaming && selectedProvider == .localCLI {
                     midStreamSwitchedFromProviderName = oldValue.displayName
                 }
@@ -308,6 +344,9 @@ public final class AIAssistantPluginState: Sendable {
     public var cliHarnesses: [String: CLIHarnessSettings] {
         didSet {
             CLIHarnessStore.save(cliHarnesses, to: storage)
+            if oldValue != cliHarnesses {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -393,7 +432,6 @@ public final class AIAssistantPluginState: Sendable {
         } else {
             all[cli.rawValue] = current
         }
-        cliHarnesses = all
 
         // Keep the legacy Custom keys in sync for readers and backups written
         // before per-CLI storage existed.
@@ -405,6 +443,7 @@ public final class AIAssistantPluginState: Sendable {
                 forKey: "customCLIArgumentsSource"
             )
         }
+        cliHarnesses = all
     }
 
     public var retentionPeriod: PurahRetentionPeriod {
@@ -419,6 +458,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(openAIBaseURL, forKey: "openAIBaseURL")
             syncLegacyFieldToActiveProfile(protocolKind: .openAICompatible) { $0.baseURL = openAIBaseURL }
+            if !isSyncingProfileFields, oldValue != openAIBaseURL {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -430,6 +472,9 @@ public final class AIAssistantPluginState: Sendable {
             if secretKey == "ai.openAIAPIKey" {
                 secretStore.setSecret(openAIAPIKey, forKey: "ai.openAIAPIKey")
             }
+            if !isSyncingProfileFields {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -437,6 +482,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(openAIModel, forKey: "openAIModel")
             syncLegacyFieldToActiveProfile(protocolKind: .openAICompatible) { $0.model = openAIModel }
+            if !isSyncingProfileFields, oldValue != openAIModel {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -444,6 +492,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(anthropicBaseURL, forKey: "anthropicBaseURL")
             syncLegacyFieldToActiveProfile(protocolKind: .anthropic) { $0.baseURL = anthropicBaseURL }
+            if !isSyncingProfileFields, oldValue != anthropicBaseURL {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -454,6 +505,9 @@ public final class AIAssistantPluginState: Sendable {
             if activeHTTPProfile(for: .anthropic).secretKey == "ai.anthropicAPIKey" {
                 secretStore.setSecret(anthropicAPIKey, forKey: "ai.anthropicAPIKey")
             }
+            if !isSyncingProfileFields {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -461,24 +515,36 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             storage.set(anthropicModel, forKey: "anthropicModel")
             syncLegacyFieldToActiveProfile(protocolKind: .anthropic) { $0.model = anthropicModel }
+            if !isSyncingProfileFields, oldValue != anthropicModel {
+                invalidateAvailability()
+            }
         }
     }
 
     public var ollamaBaseURL: String {
         didSet {
             storage.set(ollamaBaseURL, forKey: "ollamaBaseURL")
+            if oldValue != ollamaBaseURL {
+                invalidateAvailability()
+            }
         }
     }
 
     public var ollamaModel: String {
         didSet {
             storage.set(ollamaModel, forKey: "ollamaModel")
+            if oldValue != ollamaModel {
+                invalidateAvailability()
+            }
         }
     }
 
     public var cliModel: String {
         didSet {
             storage.set(cliModel, forKey: "cliModel")
+            if oldValue != cliModel {
+                cachedProviderCapabilities = nil
+            }
         }
     }
 
@@ -486,6 +552,7 @@ public final class AIAssistantPluginState: Sendable {
     public var httpProviderProfiles: [AIHTTPProviderProfile] {
         didSet {
             AIHTTPProviderProfileStore.saveProfiles(httpProviderProfiles, to: storage)
+            cachedProviderCapabilities = nil
         }
     }
 
@@ -493,6 +560,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             AIHTTPProviderProfileStore.setActiveProfileId(activeOpenAIProfileId, for: .openAICompatible, in: storage)
             mirrorActiveProfileToLegacyFields(for: .openAICompatible)
+            if oldValue != activeOpenAIProfileId {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -500,6 +570,9 @@ public final class AIAssistantPluginState: Sendable {
         didSet {
             AIHTTPProviderProfileStore.setActiveProfileId(activeAnthropicProfileId, for: .anthropic, in: storage)
             mirrorActiveProfileToLegacyFields(for: .anthropic)
+            if oldValue != activeAnthropicProfileId {
+                invalidateAvailability()
+            }
         }
     }
 
@@ -555,12 +628,14 @@ public final class AIAssistantPluginState: Sendable {
         guard let idx = httpProviderProfiles.firstIndex(where: { $0.id == profile.id }) else { return }
         var normalized = profile
         normalized.maxTokens = normalized.maxTokens.map { max(256, $0) }
+        guard httpProviderProfiles[idx] != normalized else { return }
         httpProviderProfiles[idx] = normalized
         if normalized.protocolKind == .openAICompatible, activeOpenAIProfileId == normalized.id {
             mirrorActiveProfileToLegacyFields(for: .openAICompatible)
         } else if normalized.protocolKind == .anthropic, activeAnthropicProfileId == normalized.id {
             mirrorActiveProfileToLegacyFields(for: .anthropic)
         }
+        invalidateAvailability()
     }
 
     public func deleteHTTPProfile(id: String) {
@@ -572,12 +647,18 @@ public final class AIAssistantPluginState: Sendable {
         if removed.secretKey != "ai.openAIAPIKey" && removed.secretKey != "ai.anthropicAPIKey" {
             secretStore.setSecret(nil, forKey: removed.secretKey)
         }
+        var didChangeActiveProfile = false
         if let fallback = profiles(for: removed.protocolKind).first {
             if removed.protocolKind == .openAICompatible && activeOpenAIProfileId == id {
                 activeOpenAIProfileId = fallback.id
+                didChangeActiveProfile = true
             } else if removed.protocolKind == .anthropic && activeAnthropicProfileId == id {
                 activeAnthropicProfileId = fallback.id
+                didChangeActiveProfile = true
             }
+        }
+        if !didChangeActiveProfile {
+            invalidateAvailability()
         }
     }
 
@@ -586,6 +667,7 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func setAPIKey(_ key: String, for profile: AIHTTPProviderProfile) {
+        let previous = secretStore.secret(forKey: profile.secretKey) ?? ""
         secretStore.setSecret(key, forKey: profile.secretKey)
         if profile.protocolKind == .openAICompatible, activeOpenAIProfileId == profile.id {
             isSyncingProfileFields = true
@@ -595,6 +677,9 @@ public final class AIAssistantPluginState: Sendable {
             isSyncingProfileFields = true
             anthropicAPIKey = key
             isSyncingProfileFields = false
+        }
+        if previous != key {
+            invalidateAvailability()
         }
     }
 
@@ -647,6 +732,8 @@ public final class AIAssistantPluginState: Sendable {
 
     public var rolePresets: [AIRolePreset] {
         didSet {
+            rolePresetsVersion &+= 1
+            cachedSuggestedRolesKey = nil
             storage.setCodable(rolePresets, forKey: "rolePresets")
             boundStore?._aiRolePresets = rolePresets
             let filtered = rolePresets.filter(\.isEnabled).compactMap { AIQuickActionType(rawValue: $0.id) }
@@ -658,6 +745,18 @@ public final class AIAssistantPluginState: Sendable {
 
     public var enabledRoles: [AIRolePreset] {
         rolePresets.filter(\.isEnabled)
+    }
+
+    public var playbooks: [AIPersonalPlaybook] {
+        didSet {
+            storage.setCodable(playbooks, forKey: "personalPlaybooksJSON")
+            boundStore?._aiPlaybooks = playbooks
+        }
+    }
+    @ObservationIgnored private var deletedBuiltInPlaybookIds: Set<String> = []
+
+    public var railPinnedPlaybooks: [AIPersonalPlaybook] {
+        playbooks.filter(\.pinToRail)
     }
 
     /// Single resolved view of the active AI provider, credentials, endpoint,
@@ -711,15 +810,110 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     /// Resolved capability matrix for the active provider, CLI, model, and endpoint.
+    /// Cached and invalidated inside `invalidateAvailability()` so composer renders never
+    /// read `FileSecretStore` from disk on every keystroke.
     public var currentProviderCapabilities: AIProviderCapabilities {
-        let snapshot = currentSettingsSnapshot
-        return AIProviderCapabilities.resolve(
-            provider: snapshot.provider,
-            cliExecutable: snapshot.cli,
-            model: snapshot.model ?? "",
-            baseURL: snapshot.endpoint,
-            discoveredContract: snapshot.discoveredCLIContract
+        if let cached = cachedProviderCapabilities {
+            return cached
+        }
+        let resolvedModel: String
+        let resolvedEndpoint: String?
+        switch selectedProvider {
+        case .httpOpenAI:
+            let profile = activeHTTPProfile(for: .openAICompatible)
+            resolvedModel = profile.model
+            resolvedEndpoint = profile.baseURL
+        case .httpAnthropic:
+            let profile = activeHTTPProfile(for: .anthropic)
+            resolvedModel = profile.model
+            let trimmed = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            resolvedEndpoint = trimmed.isEmpty ? nil : trimmed
+        case .httpOllama:
+            resolvedModel = ollamaModel
+            resolvedEndpoint = ollamaBaseURL
+        case .localCLI:
+            resolvedModel = cliModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            resolvedEndpoint = nil
+        case .appleIntelligence:
+            resolvedModel = ""
+            resolvedEndpoint = nil
+        }
+        let resolved = AIProviderCapabilities.resolve(
+            provider: selectedProvider,
+            cliExecutable: selectedCLI,
+            model: resolvedModel,
+            baseURL: resolvedEndpoint,
+            discoveredContract: discoveredCLIContract
         )
+        cachedProviderCapabilities = resolved
+        return resolved
+    }
+
+    /// Memoized local skill recommendations so keystroke renders do not re-tokenize every
+    /// `SKILL.md` description when input is short (`< 3` chars) or unchanged.
+    public func memoizedRecommendedSkills(
+        for inputText: String,
+        screenContext: AmbientScreenContext?,
+        activeSkill: AILocalSkill?,
+        limit: Int = 2
+    ) -> [AILocalSkill] {
+        guard limit > 0, !localSkills.isEmpty else { return [] }
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveInput = trimmed.count < 3 ? "" : trimmed
+        let screenSignature: String
+        if let ctx = screenContext, ctx.level != .none {
+            screenSignature = "\(ctx.level.rawValue)|\(ctx.appName)|\(ctx.bundleIdentifier ?? "")|\(ctx.windowTitle ?? "")|\(ctx.browserURL ?? "")"
+        } else {
+            screenSignature = ""
+        }
+        let key = RecommendedSkillsCacheKey(
+            effectiveInput: effectiveInput,
+            screenContextSignature: screenSignature,
+            activeSkillId: activeSkill?.id,
+            localSkillsVersion: localSkillsVersion,
+            limit: limit
+        )
+        if cachedRecommendedSkillsKey == key {
+            return cachedRecommendedSkills
+        }
+        let computed = LocalSkillMatcher.recommendedSkills(
+            from: localSkills,
+            screenContext: screenContext,
+            inputText: effectiveInput,
+            limit: limit,
+            activeSkill: activeSkill
+        )
+        cachedRecommendedSkillsKey = key
+        cachedRecommendedSkills = computed
+        return computed
+    }
+
+    /// Memoized contextual role intent suggestions keyed by normalized input and role presets version.
+    public func memoizedSuggestedRoles(
+        for inputText: String,
+        limit: Int = 3
+    ) -> [AIRolePreset] {
+        guard limit > 0 else { return [] }
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 4, !trimmed.hasPrefix("/") else {
+            return []
+        }
+        let key = SuggestedRolesCacheKey(
+            trimmedInput: trimmed,
+            rolePresetsVersion: rolePresetsVersion,
+            limit: limit
+        )
+        if cachedSuggestedRolesKey == key {
+            return cachedSuggestedRoles
+        }
+        let computed = RoleIntentSuggester.suggestedRoles(
+            for: trimmed,
+            enabledRoles: enabledRoles,
+            limit: limit
+        )
+        cachedSuggestedRolesKey = key
+        cachedSuggestedRoles = computed
+        return computed
     }
 
     /// Resolves the `AISettingsSnapshot` for a workload slot via `AIModelRouter`.
@@ -808,9 +1002,10 @@ public final class AIAssistantPluginState: Sendable {
     /// never touched, so "off" means the data does not leave its pod.
     public func workspaceContextSnapshot(
         store: PurahWorkspaceStore? = nil,
+        preferencesOverride: AIContextPreferences? = nil,
         now: Date = Date()
     ) -> AIContextSnapshot {
-        let prefs = contextPreferences
+        let prefs = preferencesOverride ?? contextPreferences
         guard prefs.hasAnyEnabledSource else {
             return AIContextSnapshot(sections: [], generatedAt: now)
         }
@@ -870,6 +1065,65 @@ public final class AIAssistantPluginState: Sendable {
                     "Disk free \(String(format: "%.1f", metrics.diskFreeGB)) GB of \(String(format: "%.1f", metrics.diskTotalGB)) GB",
                     "Battery \(metrics.batteryLevel)% \(metrics.isCharging ? "charging" : metrics.powerSource)"
                 ]
+            }
+            if prefs.isEnabled(.shelf),
+               let plugin = PluginRegistry.shared.plugin(for: "shelf") as? DropShelfPlugin,
+               !plugin.state.files.isEmpty {
+                let totalSize = ByteCountFormatter.string(fromByteCount: plugin.state.totalByteCount, countStyle: .file)
+                let items = plugin.state.files.prefix(10).map { item -> String in
+                    let star = item.isFavorite ? "[starred] " : ""
+                    let size = item.sizeDescription.isEmpty ? "" : " (\(item.sizeDescription))"
+                    return "\(star)\(item.name)\(size) [\(item.ingestMode.rawValue)]"
+                }
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "shelf",
+                    displayTitle: "Drop Shelf",
+                    summary: "\(plugin.state.files.count) stashed items (\(totalSize))",
+                    items: Array(items)
+                ))
+            }
+            if prefs.isEnabled(.scripts),
+               let plugin = PluginRegistry.shared.plugin(for: "scripts") as? ScriptRunwayPlugin,
+               !plugin.state.enabledActions.isEmpty {
+                let items = plugin.state.enabledActions.prefix(10).map { action in
+                    action.description.isEmpty
+                        ? "\(action.name) [\(action.commandType.rawValue)]"
+                        : "\(action.name) [\(action.commandType.rawValue)] — \(action.description)"
+                }
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "scripts",
+                    displayTitle: "Script Runway",
+                    summary: "\(plugin.state.enabledActions.count) enabled script(s)",
+                    items: Array(items)
+                ))
+            }
+            if prefs.isEnabled(.terminal),
+               let plugin = PluginRegistry.shared.plugin(for: "terminal") as? TerminalPlugin {
+                var items: [String] = []
+                if let cwd = plugin.terminalManager.activeTabCurrentDirectory, !cwd.isEmpty {
+                    items.append("Working directory: \(cwd)")
+                }
+                if let last = plugin.state.lastCommandCompletion {
+                    items.append("Last command: `\(last.command)` (exit \(last.exitCode), \(last.formattedDuration))")
+                }
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "terminal",
+                    displayTitle: "Terminal",
+                    summary: "shell: \(plugin.terminalManager.shellName)",
+                    items: items
+                ))
+            }
+            if prefs.isEnabled(.music),
+               let plugin = PluginRegistry.shared.plugin(for: "music") as? MusicPlugin,
+               !plugin.state.track.title.isEmpty {
+                let track = plugin.state.track
+                let status = track.isPlaying ? "Playing" : "Paused"
+                externalContributions.append(PurahAIContextContribution(
+                    podId: "music",
+                    displayTitle: "Music",
+                    summary: "\(status): \(track.title)",
+                    items: ["Track: \(track.title)\(track.artist.isEmpty ? "" : " by \(track.artist)")"]
+                ))
             }
         }
 
@@ -951,11 +1205,39 @@ public final class AIAssistantPluginState: Sendable {
         }
     }
 
+    public var includeBreadcrumbTrailInPrompt: Bool {
+        didSet {
+            storage.set(includeBreadcrumbTrailInPrompt, forKey: "includeBreadcrumbTrailInPrompt")
+        }
+    }
+
+    public var isBreadcrumbCaptureEnabled: Bool {
+        didSet {
+            storage.set(isBreadcrumbCaptureEnabled, forKey: "isBreadcrumbCaptureEnabled")
+            perceptionService.isBreadcrumbCaptureEnabled = isBreadcrumbCaptureEnabled
+        }
+    }
+
     public var isLongTermMemoryEnabled: Bool {
         didSet {
             storage.set(isLongTermMemoryEnabled, forKey: "isLongTermMemoryEnabled")
         }
     }
+    public var isCalmRitualsEnabled: Bool {
+        didSet {
+            storage.set(isCalmRitualsEnabled, forKey: "isCalmRitualsEnabled")
+            if !isCalmRitualsEnabled {
+                activeRitualBrief = nil
+            }
+        }
+    }
+    public var activeRitualBrief: AIRitualBrief? = nil
+    @ObservationIgnored private var dismissedRitualIdOrder: [String] = []
+    @ObservationIgnored private weak var lastRitualStore: PurahWorkspaceStore?
+    public var dismissedRitualIds: Set<String> {
+        Set(dismissedRitualIdOrder)
+    }
+
     public var personalMemories: [PersonalMemoryItem] = []
     public var episodicDigests: [AISessionEpisodicDigest] = []
 
@@ -969,7 +1251,29 @@ public final class AIAssistantPluginState: Sendable {
     public var isEditingSource: Bool = false
     public var refineInputText: String = ""
     public var focusRequestCounter: Int = 0
-    public var isShowingHistoryPanel: Bool = false
+    public var pendingQuickAskFocus: Bool = false
+    public var isShowingHistoryPanel: Bool = false {
+        didSet {
+            if isShowingHistoryPanel && isShowingMemoryBook {
+                isShowingMemoryBook = false
+            }
+        }
+    }
+    public var isShowingMemoryBook: Bool = false {
+        didSet {
+            if isShowingMemoryBook && isShowingHistoryPanel {
+                isShowingHistoryPanel = false
+                historySearchFocusNonce = 0
+            }
+        }
+    }
+    public private(set) var activeResonanceMatches: [PersonalResonanceMatch] = []
+    public var attachedResonanceMatches: [PersonalResonanceMatch] = []
+    public var isResonancePreviewExpanded: Bool = false
+    @ObservationIgnored private var dismissedResonanceQuery: String?
+    @ObservationIgnored private var resonanceProbeTask: Task<Void, Never>?
+    @ObservationIgnored private var lastEpisodicDistillationTask: Task<Void, Never>?
+    @ObservationIgnored public var resonanceExternalCandidateProvider: (@MainActor () -> [PersonalResonanceCandidate])? = nil
     public var historySearchFocusNonce: Int = 0
     public var viewingStepIndex: Int? = nil
     public var scrollToMessageId: UUID? = nil
@@ -1071,7 +1375,14 @@ public final class AIAssistantPluginState: Sendable {
     public var discoveringMCPServerIds: Set<String> = []
     public var capturedSelection: String? = nil
     public var capturedSourceApp: String? = nil
-    public var stagedAttachments: [AIAttachmentItem] = []
+    public var stagedAttachments: [AIAttachmentItem] = [] {
+        didSet {
+            refreshDropTriage(runOCR: !PurahPluginFileStorage.isRunningTests)
+        }
+    }
+    public private(set) var triageSuggestions: [AIDropTriageSuggestion] = []
+    @ObservationIgnored private var attachmentOCRCache: [UUID: String] = [:]
+    @ObservationIgnored private var triageOCRTask: Task<Void, Never>?
     public var activeQuickAction: AIQuickActionType? = nil
     public var activeRole: AIRolePreset? = nil
 
@@ -1182,6 +1493,11 @@ public final class AIAssistantPluginState: Sendable {
             ) {
                 memoryStore.saveEpisodicDigest(digest)
                 refreshMemorySnapshot()
+                scheduleAsyncEpisodicDigestDistillation(
+                    session: sessionSnapshot,
+                    messages: finishedChapter,
+                    digestId: digestId
+                )
             }
 
             if shouldUseCLIBatchMemoryConsolidation {
@@ -1594,6 +1910,20 @@ public final class AIAssistantPluginState: Sendable {
             )
         }
 
+        // Personal playbooks
+        for playbook in playbooks {
+            items.append(
+                AISlashCommandItem(
+                    trigger: playbook.slashTrigger,
+                    title: playbook.resolvedTitle,
+                    subtitle: playbook.resolvedSubtitle,
+                    icon: playbook.systemIcon,
+                    colorHex: "#A855F7",
+                    kind: .playbook(playbook)
+                )
+            )
+        }
+
         // Local skills
         for s in localSkills where s.isEnabled {
             items.append(
@@ -1623,6 +1953,9 @@ public final class AIAssistantPluginState: Sendable {
             let title = item.title.lowercased()
             let subtitle = item.subtitle.lowercased()
 
+            if case .playbook = item.kind, "playbook".hasPrefix(query) || "playbooks".hasPrefix(query) {
+                return true
+            }
             if trigger.hasPrefix(query) || title.hasPrefix(query) {
                 return true
             }
@@ -1676,10 +2009,14 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func dismissSlashMenu() {
+        guard isSlashMenuVisible || !slashQuery.isEmpty || slashTokenRange != nil || selectedSlashIndex != 0 else {
+            return
+        }
         self.isSlashMenuVisible = false
         self.slashQuery = ""
         self.slashTokenRange = nil
         self.selectedSlashIndex = 0
+        self.previousSlashQuery = ""
     }
 
     public func checkSlashTrigger(
@@ -1687,7 +2024,12 @@ public final class AIAssistantPluginState: Sendable {
         cursorLocation: Int,
         editing target: SlashInputTarget = .composer
     ) {
-        slashTarget = target
+        if !isSlashMenuVisible && !text.contains("/") {
+            return
+        }
+        if slashTarget != target {
+            slashTarget = target
+        }
         let nsText = text as NSString
         let safeLocation = max(0, min(cursorLocation, nsText.length))
 
@@ -1726,19 +2068,31 @@ public final class AIAssistantPluginState: Sendable {
             dismissSlashMenu()
             return
         }
-        self.slashQuery = query
-        self.slashTokenRange = NSRange(location: tokenStart, length: tokenLength)
-        self.isSlashMenuVisible = true
+        let nextRange = NSRange(location: tokenStart, length: tokenLength)
+        if self.slashQuery != query {
+            self.slashQuery = query
+        }
+        if self.slashTokenRange != nextRange {
+            self.slashTokenRange = nextRange
+        }
+        if !self.isSlashMenuVisible {
+            self.isSlashMenuVisible = true
+        }
 
         // A narrower result list is a different list: keeping the old index
         // means the highlighted row silently becomes a different command under
         // the cursor, and Enter commits something the user never aimed at.
         if query != previousSlashQuery {
-            self.selectedSlashIndex = 0
+            if self.selectedSlashIndex != 0 {
+                self.selectedSlashIndex = 0
+            }
             previousSlashQuery = query
         } else {
             let count = filteredSlashCommands.count
-            self.selectedSlashIndex = count > 0 ? min(self.selectedSlashIndex, count - 1) : 0
+            let clamped = count > 0 ? min(self.selectedSlashIndex, count - 1) : 0
+            if self.selectedSlashIndex != clamped {
+                self.selectedSlashIndex = clamped
+            }
         }
     }
 
@@ -1749,11 +2103,31 @@ public final class AIAssistantPluginState: Sendable {
             self.activeRole = role
             self.activeQuickAction = AIQuickActionType(rawValue: role.id)
             removeSlashTokenFromInput()
+            dismissSlashMenu()
         case .skill(let skill):
             self.activeSkill = skill
             removeSlashTokenFromInput()
+            dismissSlashMenu()
+        case .playbook(let playbook):
+            let target = slashTarget
+            removeSlashTokenFromInput()
+            dismissSlashMenu()
+            let remaining: String = {
+                let raw = (target == .composer ? currentInputText : refineInputText)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return raw
+            }()
+            if target == .composer {
+                currentInputText = ""
+            } else {
+                refineInputText = ""
+            }
+            runPlaybook(
+                playbook,
+                customInput: remaining.isEmpty ? nil : remaining,
+                store: boundStore
+            )
         }
-        dismissSlashMenu()
     }
 
     private func removeSlashTokenFromInput() {
@@ -1788,11 +2162,13 @@ public final class AIAssistantPluginState: Sendable {
         mcpClient: PurahMCPClient = .shared,
         memoryStore: PersonalMemoryStore? = nil,
         transcriptStore: AISessionTranscriptStore? = nil,
-        memoryConsolidator: MemoryConsolidator? = nil
+        memoryConsolidator: MemoryConsolidator? = nil,
+        voiceInputService: AIVoiceInputService? = nil
     ) {
         let resolvedMemoryStore = memoryStore ?? PersonalMemoryStore(fileStorage: repository.storage)
         let resolvedTranscriptStore = transcriptStore ?? AISessionTranscriptStore(fileStorage: repository.storage)
         let resolvedConsolidator = memoryConsolidator ?? MemoryConsolidator(store: resolvedMemoryStore)
+        let resolvedVoiceService = voiceInputService ?? AIVoiceInputService()
 
         self.storage = storage
         self.aiService = aiService
@@ -1802,6 +2178,7 @@ public final class AIAssistantPluginState: Sendable {
         self.memoryStore = resolvedMemoryStore
         self.transcriptStore = resolvedTranscriptStore
         self.memoryConsolidator = resolvedConsolidator
+        self.voiceInputService = resolvedVoiceService
         self.repository = repository
         self.secretStore = secretStore
 
@@ -1981,6 +2358,9 @@ public final class AIAssistantPluginState: Sendable {
             effectiveProvider = initialProvider
         }
         self.selectedProvider = effectiveProvider
+        if storedProviderRaw == nil && !PurahPluginFileStorage.isRunningTests {
+            storage.set(effectiveProvider.rawValue, forKey: "selectedProvider")
+        }
 
         let resolvedOpenAIProfile = AIHTTPProviderProfileStore.activeProfile(
             for: .openAICompatible,
@@ -2025,6 +2405,27 @@ public final class AIAssistantPluginState: Sendable {
             resolvedPresets = AIRolePreset.defaultPresets
         }
         self.rolePresets = resolvedPresets
+
+        let deletedBuiltInPlaybooks = Set(
+            storage.codable(forKey: "deletedBuiltInPlaybookIds", as: [String].self) ?? []
+        )
+        self.deletedBuiltInPlaybookIds = deletedBuiltInPlaybooks
+        if let storedPlaybooks = storage.codable(forKey: "personalPlaybooksJSON", as: [AIPersonalPlaybook].self) {
+            var mergedPlaybooks = storedPlaybooks
+            let existingIds = Set(storedPlaybooks.map(\.id))
+            for builtIn in AIPersonalPlaybook.defaultBuiltInPlaybooks()
+            where !existingIds.contains(builtIn.id) && !deletedBuiltInPlaybooks.contains(builtIn.id) {
+                mergedPlaybooks.append(builtIn)
+            }
+            self.playbooks = mergedPlaybooks
+            if mergedPlaybooks.count != storedPlaybooks.count {
+                storage.setCodable(mergedPlaybooks, forKey: "personalPlaybooksJSON")
+            }
+        } else {
+            let defaults = AIPersonalPlaybook.defaultBuiltInPlaybooks()
+            self.playbooks = defaults
+            storage.setCodable(defaults, forKey: "personalPlaybooksJSON")
+        }
 
         if let actions = storage.codable(forKey: "enabledActions", as: [AIQuickActionType].self) {
             self.enabledActions = actions
@@ -2086,8 +2487,36 @@ public final class AIAssistantPluginState: Sendable {
         self.isAutoScreenPerceptionEnabled = autoPerceptionEnabled
         self.isScreenContextAttached = autoPerceptionEnabled
 
-        // Personal memory runs autonomously in the background without user-facing toggle controls.
-        self.isLongTermMemoryEnabled = true
+        if storage.string(forKey: "includeBreadcrumbTrailInPrompt") != nil {
+            self.includeBreadcrumbTrailInPrompt = storage.bool(forKey: "includeBreadcrumbTrailInPrompt")
+        } else {
+            self.includeBreadcrumbTrailInPrompt = false
+        }
+
+        let breadcrumbCaptureEnabled: Bool
+        if storage.string(forKey: "isBreadcrumbCaptureEnabled") != nil {
+            breadcrumbCaptureEnabled = storage.bool(forKey: "isBreadcrumbCaptureEnabled")
+        } else {
+            breadcrumbCaptureEnabled = true
+        }
+        self.isBreadcrumbCaptureEnabled = breadcrumbCaptureEnabled
+        perceptionService.isBreadcrumbCaptureEnabled = breadcrumbCaptureEnabled
+
+        if storage.string(forKey: "isLongTermMemoryEnabled") != nil {
+            self.isLongTermMemoryEnabled = storage.bool(forKey: "isLongTermMemoryEnabled")
+        } else {
+            self.isLongTermMemoryEnabled = true
+        }
+        if storage.string(forKey: "isCalmRitualsEnabled") != nil {
+            self.isCalmRitualsEnabled = storage.bool(forKey: "isCalmRitualsEnabled")
+        } else {
+            self.isCalmRitualsEnabled = true
+        }
+        if let storedDismissedRituals = storage.codable(forKey: "dismissedRitualIds", as: [String].self) {
+            self.dismissedRitualIdOrder = Array(storedDismissedRituals.suffix(60))
+        } else {
+            self.dismissedRitualIdOrder = []
+        }
         self.personalMemories = resolvedMemoryStore.activeItems()
         self.episodicDigests = resolvedMemoryStore.episodicDigests()
 
@@ -2251,6 +2680,7 @@ public final class AIAssistantPluginState: Sendable {
         let capturedSkillConfig = skillConfig
         let capturedAllowedPaths = allowedFilePaths
         let capturedContextPrefs = contextPreferences
+        let capturedLongTermMemory = isLongTermMemoryEnabled
         let capturedMCPServers = mcpServers
         let capturedMCPClient = mcpClient
         let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
@@ -2264,6 +2694,14 @@ public final class AIAssistantPluginState: Sendable {
                 self?.readWorkspacePodContribution(podId: podId)
             }
         }
+        let searchHandlerBlock: AIToolOrchestrator.WorkspaceSearchHandler = { [weak self] query, source, limit in
+            await MainActor.run {
+                self?.searchWorkspace(query: query, source: source, limit: limit)
+                    ?? "Workspace search unavailable."
+            }
+        }
+        let searchHandler: AIToolOrchestrator.WorkspaceSearchHandler? =
+            (capturedContextPrefs.hasAnyEnabledSource || capturedLongTermMemory) ? searchHandlerBlock : nil
 
         let toolSession: AIToolExecutionSession?
         if capabilities.supportsInAppToolLoop {
@@ -2278,6 +2716,7 @@ public final class AIAssistantPluginState: Sendable {
                     mcpServers: capturedMCPServers,
                     mcpClient: capturedMCPClient,
                     workspacePodReader: podReader,
+                    workspaceSearchHandler: searchHandler,
                     maxRounds: AIToolExecutionSession.subagentDefaultMaxRounds,
                     onStepStarted: {
                         callbacks.onStepStarted($0)
@@ -2297,6 +2736,7 @@ public final class AIAssistantPluginState: Sendable {
                     allowedPaths: capturedAllowedPaths,
                     contextPreferences: capturedContextPrefs,
                     workspacePodReader: podReader,
+                    workspaceSearchHandler: searchHandler,
                     maxRounds: AIToolExecutionSession.subagentDefaultMaxRounds,
                     onStepStarted: {
                         callbacks.onStepStarted($0)
@@ -2524,10 +2964,12 @@ public final class AIAssistantPluginState: Sendable {
         self.maxRailRoles = store.aiMaxRailRoles
         self.rolePresets = store._aiRolePresets
         self.enabledActions = store._aiRolePresets.filter(\.isEnabled).compactMap { AIQuickActionType(rawValue: $0.id) }
+        store._aiPlaybooks = self.playbooks
         self.localSkills = LocalSkillDiscoveryService.shared.scanSkills(config: self.skillConfig)
         refreshCapturedSelection()
         refreshAvailability()
         bindPermissionBridge()
+        evaluateRituals(store: store, triggerRailGlowIfClosed: false)
 
         if selectedProvider == .httpOpenAI {
             Task { [weak self] in
@@ -2595,6 +3037,13 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func unmount(store: PurahWorkspaceStore) {
+        triageOCRTask?.cancel()
+        triageOCRTask = nil
+        if voiceInputService.isRecording {
+            Task { @MainActor [voiceInputService] in
+                _ = await voiceInputService.cancel()
+            }
+        }
         subagentManager.cancelAll()
         for (_, task) in steppedRunTasks { task.cancel() }
         steppedRunTasks.removeAll()
@@ -2654,9 +3103,15 @@ public final class AIAssistantPluginState: Sendable {
         storage.setCodable(mcpServers, forKey: "mcpServers")
         storage.setCodable(contextPreferences, forKey: "contextPreferences")
         storage.set(isAutoScreenPerceptionEnabled, forKey: "isAutoScreenPerceptionEnabled")
+        storage.set(includeBreadcrumbTrailInPrompt, forKey: "includeBreadcrumbTrailInPrompt")
+        storage.set(isBreadcrumbCaptureEnabled, forKey: "isBreadcrumbCaptureEnabled")
         storage.set(isLongTermMemoryEnabled, forKey: "isLongTermMemoryEnabled")
+        storage.set(isCalmRitualsEnabled, forKey: "isCalmRitualsEnabled")
+        storage.setCodable(Array(dismissedRitualIdOrder.suffix(60)), forKey: "dismissedRitualIds")
         storage.setCodable(rolePresets, forKey: "rolePresets")
         storage.setCodable(enabledActions, forKey: "enabledActions")
+        storage.setCodable(playbooks, forKey: "personalPlaybooksJSON")
+        storage.setCodable(Array(deletedBuiltInPlaybookIds).sorted(), forKey: "deletedBuiltInPlaybookIds")
         var rawModels: [String: [String]] = [:]
         for (provider, models) in fetchedModels {
             rawModels[provider.rawValue] = models
@@ -2807,6 +3262,39 @@ public final class AIAssistantPluginState: Sendable {
             return
         }
         memoryStore.saveEpisodicDigest(digest)
+        scheduleAsyncEpisodicDigestDistillation(
+            session: session,
+            messages: resolvedMessages,
+            digestId: digest.id
+        )
+    }
+
+    private func scheduleAsyncEpisodicDigestDistillation(
+        session: AIChatSession,
+        messages: [AIChatMessage],
+        digestId: String
+    ) {
+        guard isLongTermMemoryEnabled else { return }
+        guard !PurahPluginFileStorage.isRunningTests || aiService.hasHTTPDataTransport else { return }
+        guard let routed = resolvedSettingsSnapshot(for: .backgroundMemory),
+              routed.provider != .localCLI else {
+            return
+        }
+        let service = aiService
+        let storeRef = memoryStore
+        lastEpisodicDistillationTask = Task { @MainActor [weak self] in
+            guard let distilled = await MemoryConsolidator.distillEpisodicDigest(
+                session: session,
+                messages: messages,
+                digestId: digestId,
+                settings: routed,
+                assistant: service
+            ) else {
+                return
+            }
+            storeRef.saveEpisodicDigest(distilled)
+            self?.refreshMemorySnapshot()
+        }
     }
 
     /// A session nobody has written to yet. It is a placeholder for "the next
@@ -3211,6 +3699,7 @@ public final class AIAssistantPluginState: Sendable {
     public func waitForPendingMemoryConsolidation() async {
         await lastMemoryConsolidationTask?.value
         await activeCLIBatchConsolidationTask?.value
+        await lastEpisodicDistillationTask?.value
     }
 
     public func undoMemoryReceipt(for messageId: UUID) {
@@ -3294,6 +3783,280 @@ public final class AIAssistantPluginState: Sendable {
 
     public func exportMemoriesMarkdown() -> String {
         memoryStore.exportMarkdown()
+    }
+
+    // MARK: - Personal Resonance ("Connecting the Dots")
+    public func scheduleResonanceProbe(for query: String) {
+        resonanceProbeTask?.cancel()
+        resonanceProbeTask = nil
+
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            if attachedResonanceMatches.isEmpty && isResonancePreviewExpanded {
+                isResonancePreviewExpanded = false
+            }
+            return
+        }
+        if let dismissed = dismissedResonanceQuery, trimmed == dismissed {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            return
+        }
+
+        resonanceProbeTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(420))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            guard self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+
+            let candidates = self.gatherResonanceCandidates()
+            let now = Date()
+            let detachedProbe = Task.detached(priority: .utility) {
+                PersonalResonanceEngine.findMatches(
+                    query: trimmed,
+                    candidates: candidates,
+                    limit: 3,
+                    minimumScore: 0.34,
+                    now: now
+                )
+            }
+            let matches = await withTaskCancellationHandler {
+                await detachedProbe.value
+            } onCancel: {
+                detachedProbe.cancel()
+            }
+
+            guard !Task.isCancelled else { return }
+            guard self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+            if self.activeResonanceMatches != matches {
+                self.activeResonanceMatches = matches
+            }
+        }
+    }
+
+    public func refreshResonanceMatches(
+        for query: String,
+        extraCandidates: [PersonalResonanceCandidate] = [],
+        now: Date = Date()
+    ) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            if attachedResonanceMatches.isEmpty && isResonancePreviewExpanded {
+                isResonancePreviewExpanded = false
+            }
+            return
+        }
+        if let dismissed = dismissedResonanceQuery, trimmed == dismissed {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            return
+        }
+
+        var candidates = gatherResonanceCandidates()
+        if !extraCandidates.isEmpty {
+            candidates.append(contentsOf: extraCandidates)
+        }
+        let matches = PersonalResonanceEngine.findMatches(
+            query: trimmed,
+            candidates: candidates,
+            limit: 3,
+            minimumScore: 0.34,
+            now: now
+        )
+        if activeResonanceMatches != matches {
+            activeResonanceMatches = matches
+        }
+    }
+
+    public func toggleAttachResonance(_ match: PersonalResonanceMatch) {
+        if attachedResonanceMatches.contains(where: { $0.id == match.id }) {
+            attachedResonanceMatches.removeAll { $0.id == match.id }
+        } else {
+            attachedResonanceMatches.append(match)
+        }
+    }
+
+    public func attachAllActiveResonance() {
+        for match in activeResonanceMatches {
+            if !attachedResonanceMatches.contains(where: { $0.id == match.id }) {
+                attachedResonanceMatches.append(match)
+            }
+        }
+    }
+
+    public func detachAllResonance() {
+        attachedResonanceMatches.removeAll()
+    }
+
+    public func dismissActiveResonance() {
+        dismissedResonanceQuery = currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        resonanceProbeTask?.cancel()
+        resonanceProbeTask = nil
+        activeResonanceMatches = []
+        attachedResonanceMatches = []
+        isResonancePreviewExpanded = false
+    }
+
+    public func gatherResonanceCandidates() -> [PersonalResonanceCandidate] {
+        var candidates: [PersonalResonanceCandidate] = []
+        candidates.reserveCapacity(96)
+
+        if isLongTermMemoryEnabled {
+            let activeMemories = personalMemories
+                .filter { $0.status == .active }
+                .sorted { lhs, rhs in
+                    if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                .prefix(60)
+            for item in activeMemories {
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "mem:\(item.id)",
+                        source: .memory,
+                        title: item.category.displayName,
+                        snippet: item.content,
+                        timestamp: item.updatedAt,
+                        isPinned: item.isPinned,
+                        subtitle: item.namespace == PersonalMemoryNamespace.global ? nil : item.namespace
+                    )
+                )
+            }
+
+            let recentDigests = episodicDigests
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .prefix(30)
+            for digest in recentDigests {
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "ep:\(digest.id)",
+                        source: .episodicDigest,
+                        title: digest.title,
+                        snippet: digest.summary,
+                        timestamp: digest.updatedAt,
+                        isPinned: false,
+                        subtitle: "\(digest.turnCount)"
+                    )
+                )
+            }
+        }
+
+        if let notesPlugin = resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self) {
+            let recentNotes = notesPlugin.state.documents
+                .sorted { lhs, rhs in
+                    if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite && !rhs.isFavorite }
+                    return lhs.timestamp > rhs.timestamp
+                }
+                .prefix(40)
+            for doc in recentNotes {
+                let trimmedContent = doc.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedContent.isEmpty || !trimmedTitle.isEmpty else { continue }
+                let snippet = trimmedContent.isEmpty
+                    ? trimmedTitle
+                    : String(trimmedContent.prefix(320))
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "note:\(doc.id)",
+                        source: .note,
+                        title: trimmedTitle.isEmpty ? "Untitled Note" : trimmedTitle,
+                        snippet: snippet,
+                        timestamp: doc.timestamp,
+                        isPinned: doc.isFavorite,
+                        subtitle: doc.tag.isEmpty ? nil : doc.tag
+                    )
+                )
+            }
+        }
+
+        if let clipboardPlugin = resolveBuiltInPlugin("clipboard", as: ClipboardPlugin.self) {
+            let textItems = clipboardPlugin.state.items.filter { item in
+                if case .text(let s) = item.type {
+                    return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+                return false
+            }
+            let favorites = textItems.filter(\.isFavorite)
+            let recentNonFav = textItems.filter { !$0.isFavorite }
+            var seenClipIds = Set<String>()
+            var addedClipboardCount = 0
+            for item in favorites + recentNonFav where seenClipIds.insert(item.id).inserted {
+                if addedClipboardCount >= 25 { break }
+                guard case .text(let rawText) = item.type else { continue }
+                let bounded = String(rawText.purahSafeUTF8Prefix(maxBytes: 1024))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !bounded.isEmpty else { continue }
+                let titleLine = bounded
+                    .components(separatedBy: .newlines)
+                    .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? bounded
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "clip:\(item.id)",
+                        source: .clipboard,
+                        title: String(titleLine.prefix(64)),
+                        snippet: String(bounded.prefix(320)),
+                        timestamp: item.timestamp,
+                        isPinned: item.isFavorite,
+                        subtitle: nil
+                    )
+                )
+                addedClipboardCount += 1
+            }
+        }
+
+        if let shelfPlugin = resolveBuiltInPlugin("shelf", as: DropShelfPlugin.self) {
+            let recentFiles = shelfPlugin.state.files
+                .sorted { lhs, rhs in
+                    if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite && !rhs.isFavorite }
+                    return lhs.timestamp > rhs.timestamp
+                }
+                .prefix(25)
+            for file in recentFiles {
+                let originPath = file.originPath ?? file.filePath
+                let folderName = originPath.map {
+                    URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent
+                }
+                let cleanFolder = folderName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let snippet: String
+                if let cleanFolder, !cleanFolder.isEmpty {
+                    snippet = "\(file.name) (\(cleanFolder))"
+                } else {
+                    snippet = file.name
+                }
+                candidates.append(
+                    PersonalResonanceCandidate(
+                        id: "shelf:\(file.id)",
+                        source: .shelf,
+                        title: file.name,
+                        snippet: snippet,
+                        timestamp: file.timestamp,
+                        isPinned: file.isFavorite,
+                        subtitle: cleanFolder?.isEmpty == false ? cleanFolder : nil
+                    )
+                )
+            }
+        }
+
+        if let provider = resonanceExternalCandidateProvider {
+            candidates.append(contentsOf: provider())
+        }
+
+        return candidates
     }
 
     // MARK: - Custom Role Presets Management
@@ -3453,6 +4216,368 @@ public final class AIAssistantPluginState: Sendable {
             )
         }
         return snapshot.pluginContributions.first(where: { $0.podId == canonical })
+    }
+
+    private func resolveBuiltInPlugin<T: PurahPluginAICapabilityProvider>(
+        _ podId: String,
+        as type: T.Type
+    ) -> T? {
+        if let direct = pluginAIBridge.provider(for: podId) as? T {
+            return direct
+        }
+        if pluginAIBridge === PurahPluginAIBridge.shared {
+            return PluginRegistry.shared.plugin(for: podId) as? T
+        }
+        return nil
+    }
+
+    /// On-demand deep keyword search across all items in opted-in Purah workspace pods
+    /// (Notes, Clipboard, Calendar, Todo, Shelf, Scripts, Terminal) and long-term
+    /// Personal Memory, strictly gated by `contextPreferences` and `isLongTermMemoryEnabled`.
+    public func searchWorkspace(
+        query: String,
+        source: String? = nil,
+        limit: Int = 8,
+        store: PurahWorkspaceStore? = nil
+    ) -> String {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else {
+            return "Missing required search query."
+        }
+        let clampedLimit = min(15, max(1, limit))
+        let rawSource = source?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let normalizedSource: String = {
+            guard let rawSource, !rawSource.isEmpty else { return "all" }
+            if rawSource == "reminders" { return "todo" }
+            return rawSource
+        }()
+
+        let validSources = Set(["all", "notes", "clipboard", "calendar", "todo", "shelf", "scripts", "terminal", "memory"])
+        guard validSources.contains(normalizedSource) else {
+            return "Unsupported workspace search source '\(normalizedSource)'."
+        }
+
+        if normalizedSource == "memory" {
+            guard isLongTermMemoryEnabled else {
+                return "Personal memory is not enabled."
+            }
+        } else if normalizedSource != "all" {
+            guard contextPreferences.isPluginEnabled(normalizedSource) else {
+                return "Workspace pod '\(normalizedSource)' is not enabled for AI context access."
+            }
+        } else {
+            let hasAnyPod = ["notes", "clipboard", "calendar", "todo", "shelf", "scripts", "terminal"]
+                .contains { contextPreferences.isPluginEnabled($0) }
+            if !hasAnyPod && !isLongTermMemoryEnabled {
+                return "No workspace pods or personal memory sources are enabled for search."
+            }
+        }
+
+        let resolvedStore = store ?? boundStore
+        let candidateSources: [String] = normalizedSource == "all"
+            ? ["notes", "clipboard", "calendar", "todo", "shelf", "scripts", "terminal", "memory"]
+            : [normalizedSource]
+
+        var buckets: [(heading: String, lines: [String])] = []
+
+        for src in candidateSources {
+            switch src {
+            case "notes":
+                guard contextPreferences.isPluginEnabled("notes"),
+                      let plugin = resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self) else { continue }
+                let matches = plugin.state.documents.compactMap { doc -> String? in
+                    let titleHit = doc.title.localizedCaseInsensitiveContains(trimmedQuery)
+                    let tagHit = !doc.tag.isEmpty && doc.tag.localizedCaseInsensitiveContains(trimmedQuery)
+                    let contentHit = doc.content.localizedCaseInsensitiveContains(trimmedQuery)
+                    guard titleHit || tagHit || contentHit else { return nil }
+                    let tagSuffix = doc.tag.isEmpty ? "" : " [\(doc.tag)]"
+                    let excerpt = Self.centeredSearchExcerpt(
+                        in: doc.content,
+                        matching: trimmedQuery,
+                        maxChars: 400
+                    )
+                    if excerpt.isEmpty {
+                        return "\(doc.title)\(tagSuffix)"
+                    }
+                    return "\(doc.title)\(tagSuffix): \(excerpt)"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Notes [notes]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "clipboard":
+                guard contextPreferences.isPluginEnabled("clipboard"),
+                      let plugin = resolveBuiltInPlugin("clipboard", as: ClipboardPlugin.self) else { continue }
+                let matches = plugin.state.items.compactMap { item -> String? in
+                    let searchable: String
+                    switch item.type {
+                    case .text(let text):
+                        searchable = text
+                    case .color(let hex, _, _, _, _):
+                        searchable = hex
+                    case .image:
+                        return nil
+                    }
+                    guard searchable.localizedCaseInsensitiveContains(trimmedQuery) else { return nil }
+                    let stamp = item.timestamp.formatted(date: .abbreviated, time: .shortened)
+                    let excerpt = Self.centeredSearchExcerpt(
+                        in: searchable,
+                        matching: trimmedQuery,
+                        maxChars: 300
+                    )
+                    return "[\(stamp)] \(excerpt)"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Clipboard [clipboard]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "calendar":
+                guard contextPreferences.isPluginEnabled("calendar") else { continue }
+                let events = resolveBuiltInPlugin("calendar", as: CalendarPlugin.self)?.state.events
+                    ?? resolvedStore?._calendarEvents
+                    ?? []
+                let matches = events.compactMap { event -> String? in
+                    let hit = event.title.localizedCaseInsensitiveContains(trimmedQuery)
+                        || event.location.localizedCaseInsensitiveContains(trimmedQuery)
+                        || event.calendarTitle.localizedCaseInsensitiveContains(trimmedQuery)
+                        || (event.notes?.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
+                    guard hit else { return nil }
+                    let when = event.startTime.formatted(date: .abbreviated, time: .shortened)
+                    var line = "\(when) · \(event.title) (\(event.calendarTitle))"
+                    if !event.location.isEmpty && event.location != "Apple Calendar" {
+                        line += " @ \(event.location)"
+                    }
+                    if let notes = event.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        line += " — \(Self.centeredSearchExcerpt(in: notes, matching: trimmedQuery, maxChars: 180))"
+                    }
+                    return line
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Calendar [calendar]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "todo":
+                guard contextPreferences.isPluginEnabled("todo") else { continue }
+                let todos = resolveBuiltInPlugin("todo", as: TodoPlugin.self)?.state.todos
+                    ?? resolvedStore?._todos
+                    ?? []
+                let matches = todos.compactMap { todo -> String? in
+                    let hit = todo.title.localizedCaseInsensitiveContains(trimmedQuery)
+                        || todo.listTitle.localizedCaseInsensitiveContains(trimmedQuery)
+                    guard hit else { return nil }
+                    let status = todo.isCompleted ? "[done]" : "[open]"
+                    var line = "\(status) \(todo.title) [\(todo.listTitle)]"
+                    if let due = todo.dueDate {
+                        line += " (due \(due.formatted(date: .abbreviated, time: .shortened)))"
+                    }
+                    return line
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Reminders [todo]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "shelf":
+                guard contextPreferences.isPluginEnabled("shelf") else { continue }
+                let files = resolveBuiltInPlugin("shelf", as: DropShelfPlugin.self)?.state.files
+                    ?? resolvedStore?._shelfFiles
+                    ?? []
+                let readableTextExts: Set<String> = ["md", "markdown", "txt", "json", "csv", "log"]
+                let matches = files.compactMap { item -> String? in
+                    let nameHit = item.name.localizedCaseInsensitiveContains(trimmedQuery)
+                        || item.fileExtension.localizedCaseInsensitiveContains(trimmedQuery)
+                    let ext = item.fileExtension.lowercased()
+                    var contentExcerpt: String? = nil
+
+                    if readableTextExts.contains(ext),
+                       let url = item.resolvedURL ?? item.filePath.map({ URL(fileURLWithPath: $0) }),
+                       FileManager.default.fileExists(atPath: url.path) {
+                        let byteSize = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.intValue ?? Int(item.effectiveByteCount)
+                        if byteSize <= 128 * 1024,
+                           let text = try? String(contentsOf: url, encoding: .utf8),
+                           text.localizedCaseInsensitiveContains(trimmedQuery) {
+                            contentExcerpt = Self.centeredSearchExcerpt(
+                                in: text,
+                                matching: trimmedQuery,
+                                maxChars: 300
+                            )
+                        }
+                    }
+
+                    guard nameHit || contentExcerpt != nil else { return nil }
+                    let star = item.isFavorite ? "[starred] " : ""
+                    let size = item.sizeDescription.isEmpty ? "" : " (\(item.sizeDescription))"
+                    if let contentExcerpt, !contentExcerpt.isEmpty {
+                        return "\(star)\(item.name)\(size): \(contentExcerpt)"
+                    }
+                    return "\(star)\(item.name)\(size) [\(item.ingestMode.rawValue)]"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Drop Shelf [shelf]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "scripts":
+                guard contextPreferences.isPluginEnabled("scripts"),
+                      let plugin = resolveBuiltInPlugin("scripts", as: ScriptRunwayPlugin.self) else { continue }
+                let matches = plugin.state.actions.compactMap { action -> String? in
+                    let hit = action.name.localizedCaseInsensitiveContains(trimmedQuery)
+                        || action.description.localizedCaseInsensitiveContains(trimmedQuery)
+                        || action.scriptContent.localizedCaseInsensitiveContains(trimmedQuery)
+                    guard hit else { return nil }
+                    let desc = action.description.isEmpty ? "" : " — \(action.description)"
+                    let body = Self.centeredSearchExcerpt(
+                        in: action.scriptContent,
+                        matching: trimmedQuery,
+                        maxChars: 220
+                    )
+                    return "\(action.name) [\(action.commandType.rawValue)]\(desc) | \(body)"
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Script Runway [scripts]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "terminal":
+                guard contextPreferences.isPluginEnabled("terminal"),
+                      let plugin = resolveBuiltInPlugin("terminal", as: TerminalPlugin.self) else { continue }
+                var matches: [String] = []
+                if let last = plugin.state.lastCommandCompletion,
+                   last.command.localizedCaseInsensitiveContains(trimmedQuery) {
+                    matches.append("Last command: `\(last.command)` (exit \(last.exitCode), \(last.formattedDuration))")
+                }
+                if let buffer = plugin.terminalManager.recentSanitizedBufferText(maxLines: 60, maxChars: 4_000) {
+                    for line in buffer.components(separatedBy: .newlines) where line.localizedCaseInsensitiveContains(trimmedQuery) {
+                        let cleaned = Self.centeredSearchExcerpt(in: line, matching: trimmedQuery, maxChars: 240)
+                        if !cleaned.isEmpty {
+                            matches.append("Buffer: \(cleaned)")
+                        }
+                    }
+                }
+                if !matches.isEmpty {
+                    buckets.append(("Terminal [terminal]", Array(matches.prefix(clampedLimit))))
+                }
+
+            case "memory":
+                guard isLongTermMemoryEnabled else { continue }
+                let recalled = memoryStore.recallStructured(query: trimmedQuery, markRecalled: false)
+                var seenIds = Set<String>()
+                var lines: [String] = []
+
+                let recalledItems = recalled.proceduralRules + recalled.semanticFacts + recalled.episodicItems
+                for item in recalledItems {
+                    guard seenIds.insert("mem:\(item.id)").inserted else { continue }
+                    lines.append("[\(item.memoryType.rawValue)/\(item.category.rawValue)] \(item.content)")
+                }
+                for item in memoryStore.activeItems() {
+                    guard !seenIds.contains("mem:\(item.id)") else { continue }
+                    let hit = item.content.localizedCaseInsensitiveContains(trimmedQuery)
+                        || item.keywords.contains(where: { $0.localizedCaseInsensitiveContains(trimmedQuery) })
+                    if hit {
+                        seenIds.insert("mem:\(item.id)")
+                        lines.append("[\(item.memoryType.rawValue)/\(item.category.rawValue)] \(item.content)")
+                    }
+                }
+                for digest in recalled.episodicDigests {
+                    guard seenIds.insert("dig:\(digest.id)").inserted else { continue }
+                    lines.append("[digest] \(digest.title): \(digest.summary)")
+                }
+                for digest in memoryStore.episodicDigests() {
+                    guard !seenIds.contains("dig:\(digest.id)") else { continue }
+                    let hit = digest.title.localizedCaseInsensitiveContains(trimmedQuery)
+                        || digest.summary.localizedCaseInsensitiveContains(trimmedQuery)
+                        || digest.keywords.contains(where: { $0.localizedCaseInsensitiveContains(trimmedQuery) })
+                    if hit {
+                        seenIds.insert("dig:\(digest.id)")
+                        lines.append("[digest] \(digest.title): \(digest.summary)")
+                    }
+                }
+                if !lines.isEmpty {
+                    buckets.append(("Personal Memory [memory]", Array(lines.prefix(clampedLimit))))
+                }
+
+            default:
+                break
+            }
+        }
+
+        guard !buckets.isEmpty else {
+            return "No matches found for \"\(trimmedQuery)\" across enabled workspace sources."
+        }
+
+        // Round-robin across matching sources so one large pod doesn't crowd out others,
+        // while strictly honoring the global `limit`.
+        var selectedByBucket = Array(repeating: [String](), count: buckets.count)
+        var cursors = Array(repeating: 0, count: buckets.count)
+        var totalSelected = 0
+
+        while totalSelected < clampedLimit {
+            var advanced = false
+            for idx in buckets.indices {
+                if totalSelected >= clampedLimit { break }
+                let cursor = cursors[idx]
+                if cursor < buckets[idx].lines.count {
+                    selectedByBucket[idx].append(buckets[idx].lines[cursor])
+                    cursors[idx] = cursor + 1
+                    totalSelected += 1
+                    advanced = true
+                }
+            }
+            if !advanced { break }
+        }
+
+        var outputLines: [String] = ["Workspace search results for \"\(trimmedQuery)\" (\(totalSelected) match(es)):"]
+        for idx in buckets.indices where !selectedByBucket[idx].isEmpty {
+            outputLines.append("")
+            outputLines.append(buckets[idx].heading)
+            for itemLine in selectedByBucket[idx] {
+                outputLines.append("- \(itemLine)")
+            }
+        }
+        return outputLines.joined(separator: "\n")
+    }
+
+    private static func centeredSearchExcerpt(
+        in text: String,
+        matching query: String,
+        maxChars: Int
+    ) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let limit = max(32, maxChars)
+
+        let collapse: (Substring) -> String = { sub in
+            sub.components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
+
+        if let range = trimmed.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+            let leadTarget = limit / 3
+            let startIdx = trimmed.index(
+                range.lowerBound,
+                offsetBy: -leadTarget,
+                limitedBy: trimmed.startIndex
+            ) ?? trimmed.startIndex
+            let endIdx = trimmed.index(
+                startIdx,
+                offsetBy: limit,
+                limitedBy: trimmed.endIndex
+            ) ?? trimmed.endIndex
+
+            var snippet = collapse(trimmed[startIdx..<endIdx])
+            if snippet.count > limit {
+                snippet = String(snippet.prefix(limit))
+            }
+            let hasLeadingClip = startIdx > trimmed.startIndex
+            let hasTrailingClip = endIdx < trimmed.endIndex
+            return "\(hasLeadingClip ? "…" : "")\(snippet)\(hasTrailingClip ? "…" : "")"
+        }
+
+        let collapsed = collapse(trimmed[...])
+        if collapsed.count <= limit {
+            return collapsed
+        }
+        return String(collapsed.prefix(limit - 1)) + "…"
     }
 
     @discardableResult
@@ -3661,6 +4786,229 @@ public final class AIAssistantPluginState: Sendable {
         liveScreenContext = freshL1
     }
 
+    // MARK: - Quick-Ask Hotkey Preparation
+
+    public func prepareQuickAsk(capturedContext: AmbientScreenContext?) {
+        liveScreenContext = capturedContext
+        isScreenContextAttached = true
+        screenCaptureErrorMessage = nil
+        if let sel = capturedContext?.selectedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !sel.isEmpty {
+            capturedSelection = sel
+            capturedSourceApp = capturedContext?.appName
+        }
+        if rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+            selectedRoleId = AIQuickActionType.ask.id
+        }
+        pendingQuickAskFocus = true
+        focusRequestCounter &+= 1
+    }
+
+    // MARK: - Native Voice Dictation
+
+    public var currentWhisperEndpoint: AIVoiceWhisperEndpoint? {
+        let activeOpenAI = activeHTTPProfile(for: .openAICompatible)
+        let activeKey = apiKey(for: activeOpenAI).trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeBase = activeOpenAI.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !activeBase.isEmpty && (!activeKey.isEmpty || AIProviderCapabilities.isLoopbackURL(activeBase)) {
+            return AIVoiceWhisperEndpoint(baseURL: activeBase, apiKey: activeKey.isEmpty ? nil : activeKey)
+        }
+        for profile in httpProviderProfiles where profile.protocolKind == .openAICompatible {
+            let key = apiKey(for: profile).trimmingCharacters(in: .whitespacesAndNewlines)
+            let base = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !base.isEmpty && (!key.isEmpty || AIProviderCapabilities.isLoopbackURL(base)) {
+                return AIVoiceWhisperEndpoint(baseURL: base, apiKey: key.isEmpty ? nil : key)
+            }
+        }
+        return nil
+    }
+
+    public func startVoiceDictation() async {
+        let prior = currentInputText
+        await voiceInputService.startRecording(priorInput: prior) { [weak self] updatedText in
+            self?.currentInputText = updatedText
+        }
+    }
+
+    @discardableResult
+    public func finishVoiceDictation(autoSend: Bool = false) async -> String? {
+        let finalized = await voiceInputService.stopAndFinalize(whisperEndpoint: currentWhisperEndpoint)
+        guard let finalized else { return nil }
+        currentInputText = finalized
+        if autoSend && !finalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id }) ?? selectedRole
+            let policy = AIRoleCapabilityPolicy.resolve(for: askRole)
+            currentInputText = ""
+            stagedDropText = nil
+            sendPrompt(finalized, role: askRole, includeHistory: policy.tier == .assistant)
+        }
+        return finalized
+    }
+
+    public func cancelVoiceDictation() async {
+        let restored = await voiceInputService.cancel()
+        currentInputText = restored
+    }
+
+    // MARK: - Personal Playbooks CRUD & Execution
+
+    public func addPlaybook(_ playbook: AIPersonalPlaybook) {
+        var resolved = playbook
+        if playbooks.contains(where: { $0.id == resolved.id }) {
+            resolved.id = "\(resolved.id)-\(UUID().uuidString.prefix(4).lowercased())"
+        }
+        playbooks.append(resolved)
+        if resolved.pinToRail, isDecomposed {
+            boundStore?.ensurePodFitsDecomposedChips(podId: "ai")
+        }
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    public func updatePlaybook(_ playbook: AIPersonalPlaybook) {
+        guard let idx = playbooks.firstIndex(where: { $0.id == playbook.id }) else { return }
+        let wasPinned = playbooks[idx].pinToRail
+        playbooks[idx] = playbook
+        if !wasPinned && playbook.pinToRail && isDecomposed {
+            boundStore?.ensurePodFitsDecomposedChips(podId: "ai")
+        } else if wasPinned && !playbook.pinToRail {
+            boundStore?.unpinItem(id: "ai-playbook-\(playbook.id)")
+        }
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    public func deletePlaybook(id: String) {
+        guard let target = playbooks.first(where: { $0.id == id }) else { return }
+        if target.isBuiltIn {
+            deletedBuiltInPlaybookIds.insert(id)
+            storage.setCodable(Array(deletedBuiltInPlaybookIds).sorted(), forKey: "deletedBuiltInPlaybookIds")
+        }
+        playbooks.removeAll { $0.id == id }
+        boundStore?.unpinItem(id: "ai-playbook-\(id)")
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    public func togglePlaybookPinToRail(id: String) {
+        guard let idx = playbooks.firstIndex(where: { $0.id == id }) else { return }
+        playbooks[idx].pinToRail.toggle()
+        let isNowPinned = playbooks[idx].pinToRail
+        if isNowPinned && isDecomposed {
+            boundStore?.ensurePodFitsDecomposedChips(podId: "ai")
+        } else if !isNowPinned {
+            boundStore?.unpinItem(id: "ai-playbook-\(id)")
+        }
+        boundStore?.invalidateLayoutCache()
+        boundStore?.onWindowsRebuildNeeded?()
+    }
+
+    @discardableResult
+    public func savePromptAsPlaybook(
+        title: String,
+        prompt: String,
+        icon: String = "bolt.heart.fill"
+    ) -> AIPersonalPlaybook {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slugBase = cleanTitle.lowercased()
+            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let id = (slugBase.isEmpty ? "playbook" : slugBase) + "-\(UUID().uuidString.prefix(4).lowercased())"
+        let created = AIPersonalPlaybook(
+            id: id,
+            title: cleanTitle.isEmpty ? "Custom Playbook" : cleanTitle,
+            subtitle: "",
+            systemIcon: icon.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "bolt.heart.fill" : icon,
+            promptTemplate: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            contextSources: contextPreferences.enabledSources,
+            includeActivityTrail: includeBreadcrumbTrailInPrompt,
+            preferredSlot: .mainAssistant,
+            pinToRail: false,
+            isBuiltIn: false
+        )
+        addPlaybook(created)
+        return created
+    }
+
+    public func runPlaybook(
+        _ playbook: AIPersonalPlaybook,
+        customInput: String? = nil,
+        store: PurahWorkspaceStore? = nil,
+        fromSteppedChip: Bool = false,
+        now: Date = Date()
+    ) {
+        let resolvedStore = store ?? boundStore
+        if let resolvedStore, boundStore == nil {
+            boundStore = resolvedStore
+        }
+
+        let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id })
+            ?? AIRolePreset.from(action: .ask)
+        selectedRoleId = askRole.id
+        activeRole = askRole
+        activeQuickAction = .ask
+
+        if playbook.id == "distill-active-page"
+            || playbook.promptTemplate.contains("{selection}")
+            || liveScreenContext == nil {
+            let previousAutoSense = isAutoScreenPerceptionEnabled
+            if !previousAutoSense && (playbook.id == "distill-active-page" || playbook.promptTemplate.contains("{selection}")) {
+                if let captured = perceptionService.captureLightContext(allowAXSelection: true) {
+                    liveScreenContext = captured
+                    isScreenContextAttached = true
+                }
+            } else {
+                refreshLightScreenContext(for: askRole)
+            }
+        }
+        if liveScreenContext != nil {
+            isScreenContextAttached = true
+        }
+
+        let inputValue = (customInput ?? currentInputText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectionValue = (liveScreenContext?.selectedText ?? capturedSelection ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var expanded = playbook.promptTemplate
+        let hadInputPlaceholder = expanded.contains("{input}")
+        expanded = expanded.replacingOccurrences(of: "{input}", with: inputValue)
+        expanded = expanded.replacingOccurrences(of: "{selection}", with: selectionValue)
+        if !hadInputPlaceholder && !inputValue.isEmpty {
+            expanded = expanded.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + inputValue
+        }
+        expanded = expanded
+            .components(separatedBy: .newlines)
+            .map { $0.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression) }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if customInput == nil {
+            currentInputText = ""
+            stagedDropText = nil
+        }
+
+        let steppedKey = (fromSteppedChip || playbook.pinToRail) ? "playbook-\(playbook.id)" : nil
+        if let steppedKey {
+            steppedOutputs[steppedKey] = ""
+            steppedRawStreams[steppedKey] = ""
+            steppedRunningRoleIds.insert(steppedKey)
+        }
+
+        sendPrompt(
+            expanded.isEmpty ? playbook.resolvedTitle : expanded,
+            quickAction: .ask,
+            role: askRole,
+            originalSelection: selectionValue.isEmpty ? nil : selectionValue,
+            includeHistory: true,
+            bypassFileCheck: false,
+            contextSourcesOverride: playbook.contextSources,
+            includeBreadcrumbTrailOverride: playbook.includeActivityTrail,
+            executionSlotOverride: playbook.preferredSlot,
+            steppedPlaybookKey: steppedKey,
+            now: now
+        )
+    }
+
     /// Strips any L2 screenshot / OCR from `liveScreenContext`, returning cleanly to L1 metadata.
     public func clearVisualCapture() {
         if let existing = liveScreenContext {
@@ -3764,6 +5112,10 @@ public final class AIAssistantPluginState: Sendable {
         customSystemPrompt: String? = nil,
         bypassFileCheck: Bool = false,
         skipFileEnrichment: Bool = false,
+        contextSourcesOverride: Set<AIContextSnapshot.Source>? = nil,
+        includeBreadcrumbTrailOverride: Bool? = nil,
+        executionSlotOverride: AIExecutionSlot? = nil,
+        steppedPlaybookKey: String? = nil,
         now: Date = Date()
     ) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3853,7 +5205,7 @@ public final class AIAssistantPluginState: Sendable {
         if !isWorkflowTransform {
             _ = insertChapterBoundaryIfNeeded(now: now, deferCLIBatchToPostStream: true)
         }
-        let activeSlot: AIExecutionSlot = rolePolicy.tier == .transform ? .fastWorkflow : .mainAssistant
+        let activeSlot: AIExecutionSlot = executionSlotOverride ?? (rolePolicy.tier == .transform ? .fastWorkflow : .mainAssistant)
         let routedSettings = resolvedSettingsSnapshot(for: activeSlot) ?? currentSettingsSnapshot
         let capabilities = AIProviderCapabilities.resolve(
             provider: routedSettings.provider,
@@ -3913,9 +5265,21 @@ public final class AIAssistantPluginState: Sendable {
                 }
             }
 
+            var offloadPrompt = classification.normalizedPrompt
+            if !attachedResonanceMatches.isEmpty {
+                let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
+                if !resonanceBlock.isEmpty {
+                    offloadPrompt = resonanceBlock + "\n\n" + offloadPrompt
+                }
+                attachedResonanceMatches.removeAll()
+                activeResonanceMatches.removeAll()
+                isResonancePreviewExpanded = false
+                dismissedResonanceQuery = nil
+            }
+
             let job = subagentManager.enqueue(
                 title: classification.title,
-                prompt: classification.normalizedPrompt,
+                prompt: offloadPrompt,
                 attachments: userMsg.attachments,
                 workingDirectory: nil,
                 originSessionId: sessions[sessionIdx].id,
@@ -3993,10 +5357,54 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
+        if !attachedResonanceMatches.isEmpty {
+            let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
+            if !resonanceBlock.isEmpty {
+                dynamicContextParts.append(resonanceBlock)
+            }
+            attachedResonanceMatches.removeAll()
+            activeResonanceMatches.removeAll()
+            isResonancePreviewExpanded = false
+            dismissedResonanceQuery = nil
+        }
+
+        let effectiveContextPreferences: AIContextPreferences = {
+            guard let overrideSources = contextSourcesOverride else {
+                return contextPreferences
+            }
+            var temp = contextPreferences
+            for src in overrideSources {
+                temp.setEnabled(true, for: src)
+            }
+            return temp
+        }()
+
         if rolePolicy.attachesWorkspaceContext {
-            let context = workspaceContextSnapshot(now: now).promptBlock()
+            let context = workspaceContextSnapshot(
+                preferencesOverride: effectiveContextPreferences,
+                now: now
+            ).promptBlock()
             if !context.isEmpty {
                 dynamicContextParts.append(context)
+            }
+        }
+
+        if !isWorkflowTransform, let livingNote = currentPinnedLivingNote() {
+            let escapedId = livingNote.id.replacingOccurrences(of: "\"", with: "&quot;")
+            let escapedTitle = livingNote.title.replacingOccurrences(of: "\"", with: "&quot;")
+            let livingNoteBlock = """
+            <pinned_living_note id="\(escapedId)" title="\(escapedTitle)">
+            \(livingNote.content.prefix(3_000))
+            </pinned_living_note>
+            """
+            dynamicContextParts.append(livingNoteBlock)
+        }
+
+        let effectiveIncludeTrail = includeBreadcrumbTrailOverride ?? includeBreadcrumbTrailInPrompt
+        if rolePolicy.attachesLightScreenContext && effectiveIncludeTrail {
+            let trailBlock = perceptionService.breadcrumbStore.promptBlock(now: now)
+            if !trailBlock.isEmpty {
+                dynamicContextParts.append(trailBlock)
             }
         }
 
@@ -4256,6 +5664,11 @@ public final class AIAssistantPluginState: Sendable {
         accumulatedStreamRaw = ""
         streamGeneration &+= 1
         let generation = streamGeneration
+        if let steppedPlaybookKey {
+            activePlaybookSteppedKey = (key: steppedPlaybookKey, generation: generation)
+        } else {
+            activePlaybookSteppedKey = nil
+        }
 
         let msgsToSend: [AIChatMessage]
         if isWorkflowTransform {
@@ -4306,7 +5719,8 @@ public final class AIAssistantPluginState: Sendable {
         let capturedUserTextForMemory = userMessageContent
         let capturedSkillConfig = skillConfig
         let capturedAllowedPaths = allowedFilePaths
-        let capturedContextPrefs = contextPreferences
+        let capturedContextPrefs = effectiveContextPreferences
+        let capturedLongTermMemory = isLongTermMemoryEnabled
         let capturedMCPServers = mcpServers
         let capturedMCPClient = mcpClient
         let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
@@ -4333,6 +5747,14 @@ public final class AIAssistantPluginState: Sendable {
                 self?.readWorkspacePodContribution(podId: podId)
             }
         }
+        let searchHandlerBlock: AIToolOrchestrator.WorkspaceSearchHandler = { [weak self] query, source, limit in
+            await MainActor.run {
+                self?.searchWorkspace(query: query, source: source, limit: limit)
+                    ?? "Workspace search unavailable."
+            }
+        }
+        let searchHandler: AIToolOrchestrator.WorkspaceSearchHandler? =
+            (capturedContextPrefs.hasAnyEnabledSource || capturedLongTermMemory) ? searchHandlerBlock : nil
         let stepStartedHandler: @Sendable (AIToolInvocationStep) -> Void = { [weak self] step in
             toolStepsBox.upsert(step)
             Task { @MainActor [weak self] in
@@ -4409,6 +5831,7 @@ public final class AIAssistantPluginState: Sendable {
                 allowedPaths: capturedAllowedPaths,
                 contextPreferences: capturedContextPrefs,
                 workspacePodReader: podReader,
+                workspaceSearchHandler: searchHandler,
                 onStepStarted: stepStartedHandler,
                 onStepCompleted: stepCompletedHandler
             )
@@ -4431,6 +5854,7 @@ public final class AIAssistantPluginState: Sendable {
                     mcpServers: capturedMCPServers,
                     mcpClient: capturedMCPClient,
                     workspacePodReader: podReader,
+                    workspaceSearchHandler: searchHandler,
                     onStepStarted: stepStartedHandler,
                     onStepCompleted: stepCompletedHandler
                 )
@@ -4635,6 +6059,9 @@ public final class AIAssistantPluginState: Sendable {
             sessions[sIdx].messages[aIdx].reasoningContent = parsed.reasoning
             sessions[sIdx].messages[aIdx].choices = parsed.choices
         }
+        if let stepped = activePlaybookSteppedKey, stepped.generation == target.generation {
+            steppedOutputs[stepped.key] = displayContent
+        }
     }
 
     /// Lands a coalesced paint immediately. Called at the end of a turn and on
@@ -4692,6 +6119,11 @@ public final class AIAssistantPluginState: Sendable {
             lastAttemptedVisualContext = nil
         }
         let diagnosis = AINetworkDiagnosis.message(for: error)
+        if let stepped = activePlaybookSteppedKey, stepped.generation == generation {
+            steppedRunningRoleIds.remove(stepped.key)
+            steppedOutputs[stepped.key] = diagnosis
+            activePlaybookSteppedKey = nil
+        }
         if sessionId == Self.workflowBufferSentinelSessionId {
             if let aIdx = workflowMessages.firstIndex(where: { $0.id == assistantMsgId }) {
                 workflowMessages[aIdx].isError = true
@@ -4744,6 +6176,17 @@ public final class AIAssistantPluginState: Sendable {
         liveToolSteps = []
         activeQuickAction = nil
         currentStreamingTask = nil
+        if let stepped = activePlaybookSteppedKey, stepped.generation == generation {
+            steppedRunningRoleIds.remove(stepped.key)
+            let parsedFinal = AIThinkAndChoicesParser.parse(raw: rawTurnOutput)
+            let cleanFinal = AISubagentDispatchParser.strippingSubagentBlocks(
+                AIActionDraftParser.strippingActionBlock(from: parsedFinal.cleanText)
+            )
+            if !cleanFinal.isEmpty {
+                steppedOutputs[stepped.key] = cleanFinal
+            }
+            activePlaybookSteppedKey = nil
+        }
 
         let rolePolicy = AIRoleCapabilityPolicy.resolve(for: role, action: action)
 
@@ -4940,6 +6383,10 @@ public final class AIAssistantPluginState: Sendable {
         liveToolSteps = []
         activeQuickAction = nil
         midStreamSwitchedFromProviderName = nil
+        if let stepped = activePlaybookSteppedKey {
+            steppedRunningRoleIds.remove(stepped.key)
+            activePlaybookSteppedKey = nil
+        }
         flushDeferredSubagentJobs()
     }
 
@@ -5471,5 +6918,649 @@ public final class AIAssistantPluginState: Sendable {
         }
 
         return md
+    }
+
+    // MARK: - Calm Edge Rituals (Wave 3)
+
+    public func evaluateRituals(
+        store: PurahWorkspaceStore?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        triggerRailGlowIfClosed: Bool = false
+    ) {
+        guard isCalmRitualsEnabled else {
+            activeRitualBrief = nil
+            return
+        }
+
+        let resolvedStore = store ?? boundStore
+        if let resolvedStore {
+            lastRitualStore = resolvedStore
+        }
+        let events: [CalendarEventItem] = resolvedStore?._calendarEvents
+            ?? (PluginRegistry.shared.plugin(for: "calendar") as? CalendarPlugin)?.state.events
+            ?? []
+        let todos: [TodoItem] = resolvedStore?._todos
+            ?? (PluginRegistry.shared.plugin(for: "todo") as? TodoPlugin)?.state.todos
+            ?? []
+
+        let todayTurns = countUserTurns(onSameDayAs: now, calendar: calendar)
+        let candidates = gatherResonanceCandidates()
+        let previousId = activeRitualBrief?.id
+
+        let brief = AIRitualBriefService.evaluate(
+            now: now,
+            calendar: calendar,
+            events: events,
+            todos: todos,
+            memories: personalMemories,
+            resonanceCandidates: candidates,
+            todayTurnCount: todayTurns,
+            dismissedIds: Set(dismissedRitualIdOrder)
+        )
+        activeRitualBrief = brief
+
+        if let brief,
+           brief.id != previousId,
+           triggerRailGlowIfClosed,
+           let targetStore = resolvedStore,
+           !targetStore.isQuietNow(at: now),
+           targetStore.activeDrawerPodId != "ai",
+           !targetStore.isItemPinned(id: "ai") {
+            targetStore.triggerAlert(id: "ai")
+        }
+    }
+
+    public func dismissActiveRitual(store: PurahWorkspaceStore? = nil) {
+        guard let brief = activeRitualBrief else { return }
+        dismissedRitualIdOrder.removeAll { $0 == brief.id }
+        dismissedRitualIdOrder.append(brief.id)
+        if dismissedRitualIdOrder.count > 60 {
+            dismissedRitualIdOrder.removeFirst(dismissedRitualIdOrder.count - 60)
+        }
+        storage.setCodable(dismissedRitualIdOrder, forKey: "dismissedRitualIds")
+        activeRitualBrief = nil
+        (store ?? boundStore ?? lastRitualStore)?.clearPluginAlert(id: "ai")
+    }
+
+    public func openActiveRitualInThread(store: PurahWorkspaceStore?) {
+        guard let brief = activeRitualBrief else { return }
+        let prompt = brief.synthesisPrompt
+        dismissActiveRitual()
+        if selectedRole.isTransform {
+            if rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+                selectedRoleId = AIQuickActionType.ask.id
+            } else if let firstAssistant = rolePresets.first(where: { !$0.isTransform }) {
+                selectedRoleId = firstAssistant.id
+            }
+        }
+        sendPrompt(prompt, role: selectedRole, includeHistory: true)
+        if let resolvedStore = store ?? boundStore, resolvedStore.activeDrawerPodId != "ai" {
+            resolvedStore.activateDrawer(podId: "ai")
+        }
+    }
+
+    public func saveActiveRitualToNotes(store: PurahWorkspaceStore?) {
+        guard let brief = activeRitualBrief else { return }
+        if let notesPlugin = resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self) {
+            _ = notesPlugin.state.createNote(
+                title: "\(brief.title) · \(brief.subtitle)",
+                content: brief.markdownNoteBody
+            )
+        }
+        let resolvedStore = store ?? boundStore
+        let toastText = "ai.ritual.savedToNotesToast".localized
+        if let onToast = resolvedStore?.onToast {
+            onToast(toastText, "note.text")
+        } else {
+            resolvedStore?.onCapacityWarningToast?(toastText)
+        }
+        dismissActiveRitual()
+    }
+
+    private func countUserTurns(onSameDayAs now: Date, calendar: Calendar) -> Int {
+        var count = 0
+        for session in sessions {
+            let messages: [AIChatMessage]
+            if !session.messages.isEmpty {
+                messages = session.messages
+            } else if calendar.isDate(session.updatedAt, inSameDayAs: now) {
+                messages = transcriptStore.loadMessages(sessionId: session.id) ?? []
+            } else {
+                continue
+            }
+            for msg in messages where !msg.isChapterBoundary && msg.role == .user {
+                if calendar.isDate(msg.timestamp, inSameDayAs: now) {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
+    // MARK: - Zero-Prompt Drop & Paste Triage (Wave 3)
+
+    public var hasOnlyAutoAttachmentPlaceholdersInInput: Bool {
+        var remaining = currentInputText
+        for attachment in stagedAttachments {
+            let lastComponent = (attachment.name as NSString).lastPathComponent
+            let tokensToStrip = [
+                "[\(lastComponent)]",
+                "[\(attachment.name)]",
+                attachment.filePath ?? "",
+                attachment.name
+            ]
+            for token in tokensToStrip where !token.isEmpty {
+                remaining = remaining.replacingOccurrences(of: token, with: "")
+            }
+        }
+        return remaining.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public func removeAttachment(id: UUID) {
+        stagedAttachments.removeAll { $0.id == id }
+    }
+
+    public func clearAttachments() {
+        discardStagedAttachmentFiles(stagedAttachments)
+        stagedAttachments.removeAll()
+    }
+
+    public func seedAttachmentOCR(_ text: String, for attachmentId: UUID, now: Date = Date()) {
+        attachmentOCRCache[attachmentId] = text
+        refreshDropTriage(runOCR: false, now: now)
+    }
+
+    public func refreshDropTriage(
+        runOCR: Bool = !PurahPluginFileStorage.isRunningTests,
+        now: Date = Date()
+    ) {
+        let activeIds = Set(stagedAttachments.map(\.id))
+        attachmentOCRCache = attachmentOCRCache.filter { activeIds.contains($0.key) }
+
+        guard !stagedAttachments.isEmpty else {
+            triageOCRTask?.cancel()
+            triageOCRTask = nil
+            triageSuggestions = []
+            return
+        }
+
+        let initial = AIDropTriageClassifier.classify(
+            attachments: stagedAttachments,
+            ocrSnippets: attachmentOCRCache,
+            now: now
+        )
+        triageSuggestions = initial.suggestions
+
+        guard runOCR else { return }
+
+        let pendingImages: [(id: UUID, path: String)] = stagedAttachments.compactMap { att in
+            guard att.kind == .image,
+                  let path = att.filePath,
+                  !path.isEmpty,
+                  attachmentOCRCache[att.id] == nil else {
+                return nil
+            }
+            return (att.id, path)
+        }
+        guard !pendingImages.isEmpty else { return }
+
+        triageOCRTask?.cancel()
+        let service = aiService
+        triageOCRTask = Task { @MainActor [weak self] in
+            var extracted: [UUID: String] = [:]
+            for target in pendingImages {
+                if Task.isCancelled { return }
+                let ocrText = await Task.detached(priority: .utility) {
+                    service.recognizeTextFromFile(atPath: target.path, maxChars: 2_000)
+                }.value
+                if Task.isCancelled { return }
+                if let ocrText, !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    extracted[target.id] = ocrText
+                }
+            }
+            guard let self, !Task.isCancelled, !extracted.isEmpty else { return }
+            let currentIds = Set(self.stagedAttachments.map(\.id))
+            var updatedAny = false
+            for (id, text) in extracted where currentIds.contains(id) {
+                self.attachmentOCRCache[id] = text
+                updatedAny = true
+            }
+            guard updatedAny else { return }
+            let upgraded = AIDropTriageClassifier.classify(
+                attachments: self.stagedAttachments,
+                ocrSnippets: self.attachmentOCRCache,
+                now: now
+            )
+            self.triageSuggestions = upgraded.suggestions
+        }
+    }
+
+    public func executeTriageSuggestion(
+        _ suggestion: AIDropTriageSuggestion,
+        store: PurahWorkspaceStore? = nil
+    ) {
+        let resolvedStore = store ?? boundStore
+        switch suggestion.effect {
+        case .stashToShelf:
+            guard !stagedAttachments.isEmpty else { return }
+            let count = stagedAttachments.count
+            let urls = stagedAttachments.compactMap { att -> URL? in
+                guard let path = att.filePath, !path.isEmpty else { return nil }
+                return URL(fileURLWithPath: path)
+            }
+            if let shelfPlugin = resolveBuiltInPlugin("shelf", as: DropShelfPlugin.self), !urls.isEmpty {
+                _ = shelfPlugin.state.ingest(urls: urls, mode: .link)
+                resolvedStore?._shelfFiles = shelfPlugin.state.files
+            }
+            if hasOnlyAutoAttachmentPlaceholdersInInput {
+                currentInputText = ""
+                stagedDropText = nil
+            }
+            stagedAttachments.removeAll()
+            let toastMsg = String(format: "ai.triage.stashedToast".localized, count)
+            if let onToast = resolvedStore?.onToast {
+                onToast(toastMsg, "tray.and.arrow.down.fill")
+            } else {
+                resolvedStore?.onCapacityWarningToast?(toastMsg)
+            }
+
+        case .sendPrompt(let prompt):
+            if hasOnlyAutoAttachmentPlaceholdersInInput {
+                currentInputText = ""
+                stagedDropText = nil
+            }
+            if selectedRole.isTransform {
+                if rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
+                    selectedRoleId = AIQuickActionType.ask.id
+                } else if let firstAssistant = rolePresets.first(where: { !$0.isTransform }) {
+                    selectedRoleId = firstAssistant.id
+                }
+            }
+            sendPrompt(prompt, role: selectedRole, includeHistory: true)
+        }
+    }
+
+    // MARK: - Living Artifacts & Co-Edited Notes (Wave 4)
+
+    public func resolveNotesPlugin() -> QuickNotesPlugin? {
+        resolveBuiltInPlugin("notes", as: QuickNotesPlugin.self)
+    }
+
+    public func currentPinnedLivingNote() -> NoteDocument? {
+        guard let noteId = activeSession?.pinnedNoteId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !noteId.isEmpty,
+              let notesPlugin = resolveNotesPlugin() else {
+            return nil
+        }
+        return notesPlugin.state.documents.first(where: { $0.id == noteId })
+    }
+
+    public func bindSessionToLivingNote(noteId: String?) {
+        let normalized = noteId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedId = (normalized?.isEmpty == false) ? normalized : nil
+        guard let idx = sessions.firstIndex(where: { $0.id == activeSessionId }) ?? (sessions.isEmpty ? nil : 0) else {
+            return
+        }
+        sessions[idx].pinnedNoteId = resolvedId
+        sessions[idx].updatedAt = Date()
+        persistSession(sessions[idx])
+    }
+
+    @discardableResult
+    public func pinTurnAsLivingNote(
+        content: String,
+        suggestedTitle: String? = nil,
+        store: PurahWorkspaceStore? = nil
+    ) -> NoteDocument? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let notesPlugin = resolveNotesPlugin() else {
+            return nil
+        }
+        let resolvedStore = store ?? boundStore
+        let sessionIdx = sessions.firstIndex(where: { $0.id == activeSessionId }) ?? (sessions.isEmpty ? nil : 0)
+
+        if let existing = currentPinnedLivingNote() {
+            notesPlugin.state.updateNoteContent(id: existing.id, content: trimmed)
+            notesPlugin.state.selectedNoteId = existing.id
+            notesPlugin.state.save()
+            let updated = notesPlugin.state.documents.first(where: { $0.id == existing.id }) ?? existing
+            let toastMsg = "ai.livingNote.updatedToast".localized
+            if let onToast = resolvedStore?.onToast {
+                onToast(toastMsg, "pin.fill")
+            } else {
+                resolvedStore?.onCapacityWarningToast?(toastMsg)
+            }
+            return updated
+        }
+
+        let created = notesPlugin.state.createNote(title: suggestedTitle, content: trimmed)
+        if let sessionIdx {
+            sessions[sessionIdx].pinnedNoteId = created.id
+            sessions[sessionIdx].updatedAt = Date()
+            persistSession(sessions[sessionIdx])
+        }
+        let toastMsg = "ai.livingNote.pinnedToast".localized
+        if let onToast = resolvedStore?.onToast {
+            onToast(toastMsg, "pin.fill")
+        } else {
+            resolvedStore?.onCapacityWarningToast?(toastMsg)
+        }
+        return created
+    }
+
+    public func originalNoteContent(for draft: AIActionDraft) -> String? {
+        guard draft.kind == .noteUpdate, let notesPlugin = resolveNotesPlugin() else {
+            return nil
+        }
+        if let targetId = draft.targetId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !targetId.isEmpty,
+           let doc = notesPlugin.state.documents.first(where: { $0.id == targetId }) {
+            return doc.content
+        }
+        if let pinned = currentPinnedLivingNote() {
+            return pinned.content
+        }
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty,
+           let doc = notesPlugin.state.documents.first(where: {
+               $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+           }) ?? notesPlugin.state.documents.first(where: {
+               $0.title.localizedCaseInsensitiveContains(title)
+           }) {
+            return doc.content
+        }
+        return nil
+    }
+
+    // MARK: - Composite Action Plans & Batch Execution (Wave 4)
+
+    /// Safety invariant for batch `"Run All"`: `.shell` drafts and any `.pluginAction`
+    /// flagged destructive by `AIDestructiveActionPolicy` are always excluded from
+    /// batch execution so they require deliberate individual confirmation.
+    public func isSafeForBatchExecution(_ draft: AIActionDraft) -> Bool {
+        switch draft.kind {
+        case .shell:
+            return false
+        case .pluginAction:
+            let podId = (draft.podId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let actionId = (draft.actionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let toolName = "\(podId).\(actionId)"
+            let commandParam = draft.parameters["command"] ?? draft.parameters["cmd"]
+            let pathParam = draft.parameters["path"] ?? draft.parameters["filePath"] ?? draft.parameters["targetPath"]
+
+            if let commandParam, !commandParam.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let shellEval = AIDestructiveActionPolicy.evaluate(toolName: "bash", command: commandParam, path: pathParam)
+                if shellEval.isDestructive {
+                    return false
+                }
+            }
+            let eval = AIDestructiveActionPolicy.evaluate(toolName: toolName, command: commandParam, path: pathParam)
+            if eval.isDestructive {
+                return false
+            }
+            if let policyEval = AIDestructiveActionPolicy.requiresApproval(
+                toolName: toolName,
+                command: commandParam,
+                path: pathParam,
+                mode: executionPermissionMode
+            ), policyEval.isDestructive {
+                return false
+            }
+            return true
+        case .event, .task, .note, .noteUpdate, .clipboard:
+            return true
+        }
+    }
+
+    public struct ActionDraftOutcome: Sendable, Equatable {
+        public let error: String?
+        public let toastMessage: String?
+        public let toastIcon: String?
+        public let isDeferredAsync: Bool
+
+        public init(
+            error: String? = nil,
+            toastMessage: String? = nil,
+            toastIcon: String? = nil,
+            isDeferredAsync: Bool = false
+        ) {
+            self.error = error
+            self.toastMessage = toastMessage
+            self.toastIcon = toastIcon
+            self.isDeferredAsync = isDeferredAsync
+        }
+    }
+
+    public struct ActionPlanBatchResult: Sendable, Equatable {
+        public let executedCount: Int
+        public let skippedIndices: [Int]
+        public let errors: [Int: String]
+    }
+
+    public func executeActionDraft(
+        _ draft: AIActionDraft,
+        container: String?,
+        messageID: UUID,
+        draftIndex: Int = 0,
+        totalCount: Int = 1,
+        store: PurahWorkspaceStore? = nil,
+        calendarService: SystemCalendarSyncService = .shared,
+        remindersService: SystemRemindersSyncService = .shared,
+        pasteboard: NSPasteboard = .general
+    ) -> ActionDraftOutcome {
+        let resolvedStore = store ?? boundStore
+        var successToast = "ai.draft.saved".localized
+        var successIcon = "checkmark.circle.fill"
+
+        do {
+            switch draft.kind {
+            case .event:
+                guard let start = draft.start else {
+                    return ActionDraftOutcome(error: AIActionWriteError.noWritableContainer(nil).localizedDescription)
+                }
+                try calendarService.createEvent(
+                    title: draft.title,
+                    start: start,
+                    end: draft.resolvedEnd,
+                    allDay: draft.allDay,
+                    notes: draft.notes,
+                    calendarTitle: container
+                )
+            case .task:
+                try remindersService.createReminder(
+                    title: draft.title,
+                    dueDate: draft.start,
+                    notes: draft.notes,
+                    listTitle: container
+                )
+            case .note:
+                guard let notesPlugin = resolveNotesPlugin() else {
+                    return ActionDraftOutcome(error: "ai.draft.error.notesUnavailable".localized)
+                }
+                _ = notesPlugin.state.createNote(
+                    title: draft.title,
+                    content: draft.notes ?? ""
+                )
+            case .noteUpdate:
+                guard let notesPlugin = resolveNotesPlugin() else {
+                    return ActionDraftOutcome(error: "ai.draft.error.notesUnavailable".localized)
+                }
+                let newBody = draft.notes ?? ""
+                let docs = notesPlugin.state.documents
+                let targetDoc: NoteDocument? = {
+                    if let targetId = draft.targetId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !targetId.isEmpty,
+                       let byId = docs.first(where: { $0.id == targetId }) {
+                        return byId
+                    }
+                    if let pinned = currentPinnedLivingNote() {
+                        return pinned
+                    }
+                    let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty {
+                        return docs.first(where: {
+                            $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+                        }) ?? docs.first(where: {
+                            $0.title.localizedCaseInsensitiveContains(title)
+                        })
+                    }
+                    return nil
+                }()
+                guard let doc = targetDoc else {
+                    return ActionDraftOutcome(error: "ai.draft.error.noteNotFound".localized)
+                }
+                notesPlugin.state.updateNoteContent(id: doc.id, content: newBody)
+                notesPlugin.state.save()
+                successToast = "ai.draft.updatedToast".localized
+                successIcon = "pin.fill"
+            case .clipboard:
+                let payload = (draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? draft.notes!
+                    : draft.title
+                pasteboard.clearContents()
+                pasteboard.setString(payload, forType: .string)
+                successToast = "ai.toast.copied".localized
+            case .shell:
+                let cmd = (draft.command ?? draft.notes ?? draft.title).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cmd.isEmpty else {
+                    return ActionDraftOutcome(error: "ai.draft.error.pluginActionFailed".localized)
+                }
+                let draftKey = Self.actionDraftKey(messageId: messageID, index: draftIndex)
+                guard !runningActionDraftKeys.contains(draftKey) else {
+                    return ActionDraftOutcome(isDeferredAsync: true)
+                }
+                runningActionDraftKeys.insert(draftKey)
+                let capturedDraft = draft
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer { self.runningActionDraftKeys.remove(draftKey) }
+                    let evaluation = AIDestructiveActionPolicy.requiresApproval(
+                        toolName: "bash",
+                        command: cmd,
+                        mode: self.executionPermissionMode
+                    )
+                    if let eval = evaluation {
+                        let decision = await AIPermissionBridge.shared.requestInProcessApproval(
+                            toolName: "shell_draft",
+                            commandPreview: cmd,
+                            context: eval.reason,
+                            isDestructive: eval.isDestructive,
+                            sessionApprovalKey: eval.approvalKey,
+                            sourceLabel: capturedDraft.title
+                        )
+                        if decision == .deny {
+                            self.emitToast("ai.permission.denied".localized, icon: "xmark.shield", store: resolvedStore)
+                            return
+                        }
+                        if decision == .alwaysAllow {
+                            AIPermissionBridge.shared.approveForSession(eval.approvalKey)
+                        }
+                    }
+                    let outcome = await AIToolOrchestrator.executeShellDraft(command: cmd)
+                    let summary = outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if outcome.succeeded {
+                        self.emitToast(
+                            summary.isEmpty ? "ai.draft.done".localized : String(summary.prefix(80)),
+                            icon: "terminal",
+                            store: resolvedStore
+                        )
+                        self.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
+                    } else {
+                        self.emitToast(
+                            summary.isEmpty ? "ai.draft.error.pluginActionFailed".localized : String(summary.prefix(80)),
+                            icon: "exclamationmark.triangle.fill",
+                            store: resolvedStore
+                        )
+                    }
+                }
+                return ActionDraftOutcome(isDeferredAsync: true)
+            case .pluginAction:
+                guard let podId = draft.podId, let actionId = draft.actionId,
+                      let effectiveStore = resolvedStore else {
+                    return ActionDraftOutcome(error: AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription)
+                }
+                let result = pluginAIBridge.executeAction(
+                    podId: podId,
+                    actionId: actionId,
+                    parameters: draft.parameters,
+                    store: effectiveStore
+                )
+                guard result.succeeded else {
+                    return ActionDraftOutcome(
+                        error: result.message.isEmpty ? "ai.draft.error.pluginActionFailed".localized : result.message
+                    )
+                }
+                successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
+            }
+        } catch {
+            return ActionDraftOutcome(error: error.localizedDescription)
+        }
+
+        markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
+        return ActionDraftOutcome(error: nil, toastMessage: successToast, toastIcon: successIcon)
+    }
+
+    @discardableResult
+    public func executeActionPlan(
+        drafts: [AIActionDraft],
+        messageID: UUID,
+        store: PurahWorkspaceStore? = nil,
+        calendarService: SystemCalendarSyncService = .shared,
+        remindersService: SystemRemindersSyncService = .shared,
+        pasteboard: NSPasteboard = .general
+    ) -> ActionPlanBatchResult {
+        let resolvedStore = store ?? boundStore
+        var executedCount = 0
+        var skippedIndices: [Int] = []
+        var errors: [Int: String] = [:]
+
+        for (index, draft) in drafts.enumerated() {
+            if isActionDraftSaved(messageId: messageID, index: index, totalCount: drafts.count) {
+                continue
+            }
+            guard isSafeForBatchExecution(draft) else {
+                skippedIndices.append(index)
+                continue
+            }
+            let outcome = executeActionDraft(
+                draft,
+                container: draft.container,
+                messageID: messageID,
+                draftIndex: index,
+                totalCount: drafts.count,
+                store: resolvedStore,
+                calendarService: calendarService,
+                remindersService: remindersService,
+                pasteboard: pasteboard
+            )
+            if let error = outcome.error {
+                errors[index] = error
+            } else if !outcome.isDeferredAsync {
+                executedCount += 1
+            }
+        }
+
+        if executedCount > 0 {
+            let summaryToast = String(format: "ai.plan.completedToast".localized, executedCount)
+            emitToast(summaryToast, icon: "checkmark.circle.fill", store: resolvedStore)
+        } else if let firstError = errors.values.first {
+            emitToast(firstError, icon: "exclamationmark.triangle.fill", store: resolvedStore)
+        }
+
+        return ActionPlanBatchResult(
+            executedCount: executedCount,
+            skippedIndices: skippedIndices,
+            errors: errors
+        )
+    }
+
+    private func emitToast(_ message: String, icon: String?, store: PurahWorkspaceStore?) {
+        let target = store ?? boundStore
+        if let onToast = target?.onToast {
+            onToast(message, icon)
+        } else {
+            target?.onCapacityWarningToast?(message)
+        }
     }
 }

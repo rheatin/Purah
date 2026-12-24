@@ -32,6 +32,7 @@ public final class PurahMediaDisplayStore {
     @ObservationIgnored var cachedVitalsBatteryAlertConfig: BatteryChargeAlertConfig?
     @ObservationIgnored var cachedScriptsEnabledActionIds: [String]?
     @ObservationIgnored var cachedAIRolePresets: [AIRolePreset]?
+    @ObservationIgnored var cachedAIPlaybooks: [AIPersonalPlaybook]?
 
     /// Test seam for deterministic alert enumeration. Production reads the
     /// live singleton; alert tests inject a known breach.
@@ -53,6 +54,7 @@ public final class PurahMediaDisplayStore {
         cachedVitalsBatteryAlertConfig = nil
         cachedScriptsEnabledActionIds = nil
         cachedAIRolePresets = nil
+        cachedAIPlaybooks = nil
     }
 
     static func defaultEvents() -> [CalendarEventItem] {

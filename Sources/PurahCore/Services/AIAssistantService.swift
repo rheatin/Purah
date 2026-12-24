@@ -88,13 +88,24 @@ public final class AIAssistantService {
     private var lastFocusedAXElement: AXUIElement? = nil
     private let transport: StreamTransport?
     private let httpDataTransport: HTTPDataTransport?
+    private let reachabilityTracker: AIHTTPReachabilityTracker
+
+    public var hasMockTransport: Bool {
+        transport != nil || httpDataTransport != nil
+    }
+
+    public var hasHTTPDataTransport: Bool {
+        httpDataTransport != nil
+    }
 
     public init(
         transport: StreamTransport? = nil,
-        httpDataTransport: HTTPDataTransport? = nil
+        httpDataTransport: HTTPDataTransport? = nil,
+        reachabilityTracker: AIHTTPReachabilityTracker? = nil
     ) {
         self.transport = transport
         self.httpDataTransport = httpDataTransport
+        self.reachabilityTracker = reachabilityTracker ?? (httpDataTransport == nil ? .shared : AIHTTPReachabilityTracker())
         self.availableCLIs = (transport == nil && httpDataTransport == nil) ? detectAvailableCLIs() : []
     }
 
@@ -601,6 +612,13 @@ public final class AIAssistantService {
         )
     }
 
+    public nonisolated func recognizeTextFromFile(
+        atPath path: String,
+        maxChars: Int = AmbientPerceptionService.maxOCRChars
+    ) -> String? {
+        AmbientPerceptionService.recognizeTextFromFile(atPath: path, maxChars: maxChars)
+    }
+
     /// Reads a text-like file, falling back through the encodings files on disk
     /// actually use when UTF-8 fails: UTF-16 with a BOM, GB18030 (Chinese
     /// Windows exports), Shift-JIS (Japanese exports), UTF-16 without a BOM,
@@ -742,6 +760,22 @@ public final class AIAssistantService {
         case .httpAnthropic:
             return true
         case .appleIntelligence, .localCLI, .httpOllama:
+            return false
+        }
+    }
+
+    private static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == URLError.cancelled.rawValue
+    }
+
+    private static func isHTTPProvider(_ provider: AIProviderKind) -> Bool {
+        switch provider {
+        case .httpOpenAI, .httpAnthropic, .httpOllama:
+            return true
+        case .appleIntelligence, .localCLI:
             return false
         }
     }
@@ -1019,6 +1053,24 @@ public final class AIAssistantService {
             return result
         } catch {
             DiagnosticLogger.shared.error("AI", "Request failed: provider=\(provider.displayName), error=\(error.localizedDescription)")
+            if Self.isHTTPProvider(provider),
+               !Self.isCancellationError(error),
+               !Task.isCancelled {
+                let isMissingKey: Bool
+                if case AIAssistantError.missingApiKey = error {
+                    isMissingKey = true
+                } else {
+                    isMissingKey = false
+                }
+                if !isMissingKey {
+                    reachabilityTracker.recordFailure(
+                        provider: provider,
+                        endpoint: endpoint,
+                        apiKey: apiKey,
+                        reason: AINetworkDiagnosis.message(for: error)
+                    )
+                }
+            }
             throw error
         }
     }
@@ -1298,6 +1350,7 @@ public final class AIAssistantService {
             guard let lineStream = streamOutcome.lines else {
                 throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
             }
+            reachabilityTracker.recordSuccess(provider: provider, endpoint: endpoint, apiKey: apiKey)
 
             var roundVisibleContent = ""
             var roundEmittedAnyText = false
@@ -1476,6 +1529,7 @@ public final class AIAssistantService {
         // A server that reports nothing gets the string that was requested —
         // the best available answer, and the one the user chose.
         onServedModel?(servedModel ?? selectedModel)
+        reachabilityTracker.recordSuccess(provider: provider, endpoint: endpoint, apiKey: apiKey)
 
         return fullAccumulated
     }
@@ -1608,6 +1662,7 @@ public final class AIAssistantService {
             guard let lineStream = streamOutcome.lines else {
                 throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
             }
+            reachabilityTracker.recordSuccess(provider: .httpAnthropic, endpoint: endpoint, apiKey: apiKey)
 
             var roundVisibleText = ""
             var roundEmittedAnyText = false
@@ -1749,6 +1804,7 @@ public final class AIAssistantService {
         }
 
         onServedModel?(servedModel ?? selectedModel)
+        reachabilityTracker.recordSuccess(provider: .httpAnthropic, endpoint: endpoint, apiKey: apiKey)
 
         return fullAccumulated
     }
@@ -3811,6 +3867,13 @@ public final class AIAssistantService {
         return synthesized
     }
 
+    private func performHTTPData(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        if let httpDataTransport {
+            return try await httpDataTransport(request)
+        }
+        return try await URLSession.shared.data(for: request)
+    }
+
     // MARK: - Model Discovery
     public func fetchAvailableModels(provider: AIProviderKind, baseURL: String, apiKey: String) async throws -> [String] {
         switch provider {
@@ -3836,22 +3899,37 @@ public final class AIAssistantService {
                 request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             }
 
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-                throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
-            }
+            do {
+                let (data, response) = try await performHTTPData(request)
+                if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+                    throw AIAssistantError.invalidResponse(statusCode: http.statusCode)
+                }
 
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let list = json["data"] as? [[String: Any]] else {
-                throw AIAssistantError.parsingError("Unable to parse OpenAI models array.")
-            }
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let list = json["data"] as? [[String: Any]] else {
+                    throw AIAssistantError.parsingError("Unable to parse OpenAI models array.")
+                }
 
-            let ids = list.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
-            return Array(Set(ids)).sorted()
+                let ids = list.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
+                reachabilityTracker.recordSuccess(provider: .httpOpenAI, endpoint: baseURL, apiKey: apiKey)
+                return Array(Set(ids)).sorted()
+            } catch {
+                if !Self.isCancellationError(error) && !Task.isCancelled {
+                    reachabilityTracker.recordFailure(
+                        provider: .httpOpenAI,
+                        endpoint: baseURL,
+                        apiKey: apiKey,
+                        reason: AINetworkDiagnosis.message(for: error)
+                    )
+                }
+                throw error
+            }
 
         case .httpOllama:
             let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalizedBase = trimmedBase.isEmpty ? "http://localhost:11434" : trimmedBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            var anyProbeSucceeded = false
+            var lastError: Error?
 
             // First attempt Ollama native: /api/tags
             let tagsUrlString = "\(normalizedBase)/api/tags"
@@ -3859,14 +3937,28 @@ public final class AIAssistantService {
                 var request = URLRequest(url: tagsUrl)
                 request.httpMethod = "GET"
                 request.timeoutInterval = 8.0
-                if let (data, response) = try? await URLSession.shared.data(for: request),
-                   let http = response as? HTTPURLResponse, http.statusCode < 400,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let models = json["models"] as? [[String: Any]] {
-                    let names = models.compactMap { $0["name"] as? String }.filter { !$0.isEmpty }
-                    if !names.isEmpty {
-                        return Array(Set(names)).sorted()
+                do {
+                    let (data, response) = try await performHTTPData(request)
+                    if let http = response as? HTTPURLResponse {
+                        if http.statusCode == 200 {
+                            anyProbeSucceeded = true
+                            reachabilityTracker.recordSuccess(provider: .httpOllama, endpoint: baseURL, apiKey: apiKey)
+                            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                               let models = json["models"] as? [[String: Any]] {
+                                let names = models.compactMap { $0["name"] as? String }.filter { !$0.isEmpty }
+                                if !names.isEmpty {
+                                    return Array(Set(names)).sorted()
+                                }
+                            }
+                        } else if http.statusCode >= 400 {
+                            lastError = AIAssistantError.invalidResponse(statusCode: http.statusCode)
+                        }
                     }
+                } catch {
+                    if Self.isCancellationError(error) || Task.isCancelled {
+                        throw error
+                    }
+                    lastError = error
                 }
             }
 
@@ -3876,15 +3968,38 @@ public final class AIAssistantService {
                 var request = URLRequest(url: v1Url)
                 request.httpMethod = "GET"
                 request.timeoutInterval = 8.0
-                if let (data, response) = try? await URLSession.shared.data(for: request),
-                   let http = response as? HTTPURLResponse, http.statusCode < 400,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let list = json["data"] as? [[String: Any]] {
-                    let ids = list.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
-                    if !ids.isEmpty {
-                        return Array(Set(ids)).sorted()
+                do {
+                    let (data, response) = try await performHTTPData(request)
+                    if let http = response as? HTTPURLResponse {
+                        if http.statusCode == 200 {
+                            anyProbeSucceeded = true
+                            reachabilityTracker.recordSuccess(provider: .httpOllama, endpoint: baseURL, apiKey: apiKey)
+                            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                               let list = json["data"] as? [[String: Any]] {
+                                let ids = list.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
+                                if !ids.isEmpty {
+                                    return Array(Set(ids)).sorted()
+                                }
+                            }
+                        } else if http.statusCode >= 400 {
+                            lastError = AIAssistantError.invalidResponse(statusCode: http.statusCode)
+                        }
                     }
+                } catch {
+                    if Self.isCancellationError(error) || Task.isCancelled {
+                        throw error
+                    }
+                    lastError = error
                 }
+            }
+
+            if !anyProbeSucceeded && !Task.isCancelled, let lastError {
+                reachabilityTracker.recordFailure(
+                    provider: .httpOllama,
+                    endpoint: baseURL,
+                    apiKey: apiKey,
+                    reason: AINetworkDiagnosis.message(for: lastError)
+                )
             }
 
             return ["llama3.2", "llama3.1", "qwen2.5-coder", "deepseek-r1", "mistral", "phi3"]
@@ -3924,16 +4039,39 @@ public final class AIAssistantService {
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                if let http = response as? HTTPURLResponse, http.statusCode < 400,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let list = json["data"] as? [[String: Any]] {
-                    let ids = list.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
-                    if !ids.isEmpty {
-                        return Array(Set(ids)).sorted()
+                let (data, response) = try await performHTTPData(request)
+                if let http = response as? HTTPURLResponse {
+                    if http.statusCode >= 400 {
+                        reachabilityTracker.recordFailure(
+                            provider: .httpAnthropic,
+                            endpoint: baseURL,
+                            apiKey: apiKey,
+                            reason: AINetworkDiagnosis.message(for: AIAssistantError.invalidResponse(statusCode: http.statusCode))
+                        )
+                    } else if http.statusCode == 200 {
+                        reachabilityTracker.recordSuccess(
+                            provider: .httpAnthropic,
+                            endpoint: baseURL,
+                            apiKey: apiKey
+                        )
+                        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                           let list = json["data"] as? [[String: Any]] {
+                            let ids = list.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
+                            if !ids.isEmpty {
+                                return Array(Set(ids)).sorted()
+                            }
+                        }
                     }
                 }
             } catch {
+                if !Self.isCancellationError(error) && !Task.isCancelled {
+                    reachabilityTracker.recordFailure(
+                        provider: .httpAnthropic,
+                        endpoint: baseURL,
+                        apiKey: apiKey,
+                        reason: AINetworkDiagnosis.message(for: error)
+                    )
+                }
                 // Return default list if endpoint unavailable
             }
 

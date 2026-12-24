@@ -275,9 +275,21 @@ struct DefaultAICapabilityProvider: PurahPodCapabilityProvider {
         )
     }
 
+    private func visibleSubItemIDs(store: PurahWorkspaceStore) -> [(id: String, title: String)] {
+        let maxRoles = max(store.aiMaxRailRoles, 1)
+        let roles = Array(store._aiRolePresets.filter(\.isEnabled).prefix(maxRoles)).map {
+            (id: "ai-\($0.id)", title: $0.title)
+        }
+        let playbooks = store._aiPlaybooks.filter(\.pinToRail).map {
+            (id: "ai-playbook-\($0.id)", title: $0.resolvedTitle)
+        }
+        return roles + playbooks
+    }
+
     func decomposedPolicy(store: PurahWorkspaceStore) -> PurahDecomposedPolicy {
+        let pinnedPlaybookCount = store._aiPlaybooks.filter(\.pinToRail).count
         let enabledCount = store._aiRolePresets.filter(\.isEnabled).count
-        let count = min(enabledCount, max(store.aiMaxRailRoles, 1))
+        let count = min(enabledCount, max(store.aiMaxRailRoles, 1)) + pinnedPlaybookCount
         return PurahDecomposedPolicy(
             maxRailItems: max(count, 1),
             minChipHeight: 52.0,
@@ -308,8 +320,7 @@ struct DefaultAICapabilityProvider: PurahPodCapabilityProvider {
         if !isDecomposed(store: store) {
             return 260.0
         }
-        let enabledRoles = store._aiRolePresets.filter(\.isEnabled)
-        let count = min(enabledRoles.count, max(store.aiMaxRailRoles, 1))
+        let count = visibleSubItemIDs(store: store).count
         let effectiveCount = max(count, 1)
         return CGFloat(effectiveCount) * 52.0 + CGFloat(effectiveCount - 1) * 2.5
     }
@@ -320,7 +331,12 @@ struct DefaultAICapabilityProvider: PurahPodCapabilityProvider {
 
     func hasPinnedChild(store: PurahWorkspaceStore) -> Bool {
         let enabledRoles = store._aiRolePresets.filter(\.isEnabled)
-        return enabledRoles.contains { store.isItemPinned(id: "ai-\($0.id)") }
+        if enabledRoles.contains(where: { store.isItemPinned(id: "ai-\($0.id)") }) {
+            return true
+        }
+        return store._aiPlaybooks.filter(\.pinToRail).contains {
+            store.isItemPinned(id: "ai-playbook-\($0.id)")
+        }
     }
 
     func ownsSubItemId(_ itemId: String, store: PurahWorkspaceStore) -> Bool {
@@ -329,24 +345,21 @@ struct DefaultAICapabilityProvider: PurahPodCapabilityProvider {
 
     func subItemCount(store: PurahWorkspaceStore) -> Int {
         guard isDecomposed(store: store) else { return 0 }
-        let enabledRoles = store._aiRolePresets.filter(\.isEnabled)
-        return min(enabledRoles.count, max(store.aiMaxRailRoles, 1))
+        return visibleSubItemIDs(store: store).count
     }
 
     func subItemId(at index: Int, store: PurahWorkspaceStore) -> String? {
         guard isDecomposed(store: store) else { return nil }
-        let enabledRoles = store._aiRolePresets.filter(\.isEnabled)
-        let maxCount = min(enabledRoles.count, max(store.aiMaxRailRoles, 1))
-        guard index >= 0, index < maxCount else { return nil }
-        return "ai-\(enabledRoles[index].id)"
+        let items = visibleSubItemIDs(store: store)
+        guard index >= 0, index < items.count else { return nil }
+        return items[index].id
     }
 
     func subItemTitle(at index: Int, store: PurahWorkspaceStore) -> String? {
         guard isDecomposed(store: store) else { return nil }
-        let enabledRoles = store._aiRolePresets.filter(\.isEnabled)
-        let maxCount = min(enabledRoles.count, max(store.aiMaxRailRoles, 1))
-        guard index >= 0, index < maxCount else { return nil }
-        return enabledRoles[index].title
+        let items = visibleSubItemIDs(store: store)
+        guard index >= 0, index < items.count else { return nil }
+        return items[index].title
     }
 }
 

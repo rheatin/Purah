@@ -230,6 +230,17 @@ extension PurahWorkspaceStore {
            let mods = UInt32(exactly: defaults.integer(forKey: "purah.sculptorHotkey.modifiers")) {
             self.sculptorHotKeyShortcut = HotKeyShortcut(keyCode: code, modifiers: mods)
         }
+        if defaults.object(forKey: "purah.aiQuickAskHotKeyEnabled") != nil {
+            self.isAIQuickAskHotKeyEnabled = defaults.bool(forKey: "purah.aiQuickAskHotKeyEnabled")
+        } else {
+            self.isAIQuickAskHotKeyEnabled = true
+        }
+        if let quickAskData = defaults.data(forKey: "purah.aiQuickAskHotKeyShortcut"),
+           let decodedQuickAsk = try? JSONDecoder().decode(HotKeyShortcut.self, from: quickAskData) {
+            self.aiQuickAskHotKeyShortcut = decodedQuickAsk
+        } else {
+            self.aiQuickAskHotKeyShortcut = .defaultAIQuickAskShortcut
+        }
 
         if let modeStr = defaults.string(forKey: "purah.edgeTriggerMode"),
            let mode = EdgeTriggerMode(rawValue: modeStr) {
@@ -410,6 +421,10 @@ extension PurahWorkspaceStore {
         defaults.set(Int(hotKeyShortcut.modifiers), forKey: "purah.hotkey.modifiers")
         defaults.set(Int(sculptorHotKeyShortcut.keyCode), forKey: "purah.sculptorHotkey.keyCode")
         defaults.set(Int(sculptorHotKeyShortcut.modifiers), forKey: "purah.sculptorHotkey.modifiers")
+        defaults.set(isAIQuickAskHotKeyEnabled, forKey: "purah.aiQuickAskHotKeyEnabled")
+        if let quickAskData = try? JSONEncoder().encode(aiQuickAskHotKeyShortcut) {
+            defaults.set(quickAskData, forKey: "purah.aiQuickAskHotKeyShortcut")
+        }
         defaults.set(displayTargetMode.rawValue, forKey: "purah.displayTargetMode")
         defaults.set(showInFullScreenSpaces, forKey: Self.showInFullScreenSpacesDefaultsKey)
         defaults.set(edgeTriggerMode.rawValue, forKey: "purah.edgeTriggerMode")
@@ -486,6 +501,8 @@ extension PurahWorkspaceStore {
         isDynamicBreathingEnabled = true
         hotKeyShortcut = .defaultShortcut
         sculptorHotKeyShortcut = .defaultSculptorShortcut
+        isAIQuickAskHotKeyEnabled = true
+        aiQuickAskHotKeyShortcut = .defaultAIQuickAskShortcut
         displayTargetMode = .followCursor
         showInFullScreenSpaces = true
         edgeTriggerMode = .hoverDwell

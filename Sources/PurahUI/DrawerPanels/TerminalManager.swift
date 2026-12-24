@@ -1209,6 +1209,26 @@ public final class TerminalManager: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Returns bounded, credential-scrubbed recent terminal scrollback lines for
+    /// on-demand AI workspace context and deep search.
+    public func recentSanitizedBufferText(maxLines: Int = 30, maxChars: Int = 2_400) -> String? {
+        guard let raw = terminalBufferText(),
+              let scrubbed = CommandSuggestionPrompt.sanitizedRecentOutput(raw) else {
+            return nil
+        }
+        let lineLimit = max(1, maxLines)
+        let charLimit = max(1, maxChars)
+        let lines = scrubbed
+            .components(separatedBy: .newlines)
+            .suffix(lineLimit)
+        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !joined.isEmpty else { return nil }
+        if joined.count > charLimit {
+            return String(joined.suffix(charLimit))
+        }
+        return joined
+    }
+
     public func markProcessTerminated(for source: TerminalView) {        if let idx = tabs.firstIndex(where: { $0.terminalView === source }) {
             tabs[idx].isRunning = false
             if tabs[idx].id == activeTabId {
@@ -1247,6 +1267,21 @@ public final class TerminalManager: ObservableObject {
         guard let view = terminalView, isProcessRunning else { return }
         focusTerminal()
         view.send(txt: "?? ")
+    }
+
+    /// Stages a suggested command onto the active shell's input line without
+    /// appending a newline, so the user can inspect and press Return.
+    public func stageCommandOnPrompt(_ command: String) {
+        let singleLine = command
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty else { return }
+        if isProcessRunning && !PurahWorkspaceStore.isTestingEnvironment {
+            focusTerminal()
+        }
+        sendOrEnqueueHandoff(singleLine)
     }
 
     public func sendEOF() {

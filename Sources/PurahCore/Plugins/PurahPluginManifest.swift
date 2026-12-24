@@ -605,8 +605,9 @@ public struct PurahPluginManifest: Identifiable, Codable, Sendable, Equatable {
             defaultColorHex: "#A855F7",
             defaultDrawerWidth: 420.0,
             category: .systemService,
-            permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording],
+            permissions: [.pasteboard, .fileSystem, .accessibility, .screenRecording, .microphone],
             tags: ["ai", "assistant", "chat", "translate", "rewrite"],
+            pollingInterval: 60.0,
             supportsAlerts: true,
             alertStyle: .subtleGlow
         )

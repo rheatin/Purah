@@ -144,6 +144,97 @@ public struct MusicPlugin: PurahPodPlugin {
             sourcePluginId: "music"
         ).validated()
     }
+
+    // MARK: - Open Plugin <-> AI Capability Bridge
+
+    public func provideAIContext(store: PurahWorkspaceStore) -> PurahAIContextContribution? {
+        let track = !state.track.title.isEmpty ? state.track : store._musicTrack
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+
+        let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = Self.normalizedSourceDisplayName(
+            sourceApp: track.sourceApp,
+            bundleId: track.sourceBundleId
+        )
+        let status = track.isPlaying ? "Playing" : "Paused"
+
+        var summary = "\(status): \(title)"
+        if !artist.isEmpty {
+            summary += " — \(artist)"
+        }
+
+        var items: [String] = []
+        items.append("Track: \(title)\(artist.isEmpty ? "" : " by \(artist)")")
+        if !album.isEmpty {
+            items.append("Album: \(album)")
+        }
+        items.append("State: \(status)")
+        if !source.isEmpty && source != "Media Player" {
+            items.append("Source App: \(source)")
+        }
+
+        return PurahAIContextContribution(
+            podId: manifest.id,
+            displayTitle: "Music",
+            summary: summary,
+            items: items
+        )
+    }
+
+    public func declaredAIActions() -> [PurahAIActionDescriptor] {
+        [
+            PurahAIActionDescriptor(
+                actionId: "play_pause",
+                podId: manifest.id,
+                title: "Play / Pause Music",
+                description: "Toggle play/pause on the active system media player",
+                parameters: [],
+                parametersHint: "{}",
+                requiresApproval: false
+            ),
+            PurahAIActionDescriptor(
+                actionId: "next_track",
+                podId: manifest.id,
+                title: "Next Track",
+                description: "Skip to the next track in the active system media player",
+                parameters: [],
+                parametersHint: "{}",
+                requiresApproval: false
+            ),
+            PurahAIActionDescriptor(
+                actionId: "previous_track",
+                podId: manifest.id,
+                title: "Previous Track",
+                description: "Return to the previous track in the active system media player",
+                parameters: [],
+                parametersHint: "{}",
+                requiresApproval: false
+            )
+        ]
+    }
+
+    public func executeAIAction(
+        actionId: String,
+        parameters: [String: String],
+        store: PurahWorkspaceStore
+    ) -> PurahAIActionExecutionResult {
+        switch actionId {
+        case "play_pause":
+            state.togglePlayPause(store: store)
+            let nowPlaying = state.track.isPlaying ? "Playing" : "Paused"
+            return .success("Toggled playback (\(nowPlaying)).")
+        case "next_track":
+            state.nextTrack(store: store)
+            return .success("Skipped to next track.")
+        case "previous_track":
+            state.previousTrack(store: store)
+            return .success("Skipped to previous track.")
+        default:
+            return .failure("Unknown Music action '\(actionId)'.")
+        }
+    }
 }
 
 // MARK: - Calendar Plugin

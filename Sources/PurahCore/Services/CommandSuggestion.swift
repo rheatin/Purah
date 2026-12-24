@@ -3,20 +3,89 @@ import Foundation
 
 /// How much damage a suggested command can do if the person simply presses
 /// Return on it.
-public enum CommandRisk: String, Sendable, CaseIterable {
+public enum CommandRisk: String, Sendable, Codable, CaseIterable {
     case safe
     case caution
     case dangerous
 }
 
-/// One command the assistant proposed for a plain-language request.
+/// One actionable step inside a `???` terminal diagnostic response.
+/// May represent a non-command manual step (`command == nil`, e.g. toggling
+/// System Settings or editing a config file) or an executable command step.
+public struct DiagnosticStep: Sendable, Codable, Equatable, Identifiable {
+    public let id: String
+    public let text: String
+    public let command: String?
+    public let risk: CommandRisk?
+
+    public init(
+        id: String = UUID().uuidString,
+        text: String,
+        command: String? = nil,
+        risk: CommandRisk? = nil
+    ) {
+        self.id = id
+        self.text = text
+        let trimmed = command?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            self.command = trimmed
+            self.risk = risk ?? CommandRiskClassifier.classify(trimmed)
+        } else {
+            self.command = nil
+            self.risk = nil
+        }
+    }
+}
+
+/// One command or multi-step diagnosis the assistant proposed.
 public struct CommandSuggestion: Sendable, Equatable {
-    /// A single line, ready for `print -z`. Never contains a newline.
+    /// A single line, ready for `print -z`. Empty when `???` recommends manual
+    /// steps only; never contains a newline.
     public let command: String
-    /// One sentence, in the language the request was written in.
+    /// Concise root-cause diagnosis or command summary, in the request's language.
     public let explanation: String
     /// Decided here, by `CommandRiskClassifier`, never by the model.
     public let risk: CommandRisk
+    /// Optional ordered diagnostic steps (manual actions and/or shell commands).
+    public let steps: [DiagnosticStep]
+
+    public init(
+        command: String,
+        explanation: String,
+        risk: CommandRisk,
+        steps: [DiagnosticStep] = []
+    ) {
+        self.command = command
+        self.explanation = explanation
+        self.risk = risk
+        self.steps = steps
+    }
+}
+
+/// One turn inside a multi-turn `???` terminal diagnostic session.
+public struct TerminalDiagnosticTurn: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let userQuery: String
+    public let lastCommand: String?
+    public let exitStatus: Int?
+    public let suggestion: CommandSuggestion
+    public let timestamp: Date
+
+    public init(
+        id: UUID = UUID(),
+        userQuery: String,
+        lastCommand: String? = nil,
+        exitStatus: Int? = nil,
+        suggestion: CommandSuggestion,
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.userQuery = userQuery
+        self.lastCommand = lastCommand
+        self.exitStatus = exitStatus
+        self.suggestion = suggestion
+        self.timestamp = timestamp
+    }
 }
 
 // MARK: - Risk
@@ -466,6 +535,28 @@ public enum CommandSuggestionPrompt {
         """
     }
 
+    /// System prompt for `???` diagnostic mode and multi-turn follow-ups.
+    /// Produces concise root-cause diagnosis plus optional non-command manual
+    /// steps and optional shell commands.
+    public static func explainSystemPrompt(osVersion: String = currentOSVersion) -> String {
+        """
+        You are an expert macOS terminal diagnostic assistant on \(osVersion) (BSD userland, not GNU).
+        Diagnose why the command failed or answer the user's terminal question, and provide concise actionable steps — including non-command manual steps (System Settings, permissions, config file edits, IDE/browser UI) alongside optional shell commands.
+        Reply with compact JSON only, no prose and no code fences:
+        {"explanation": "...", "command": "...", "steps": [{"text": "...", "command": "..."}]}
+
+        Rules:
+        - "explanation": 1-3 concise sentences diagnosing the root cause or answering the question, in the same language as the request.
+        - "command": one single-line shell command to stage on the prompt (chain with && if needed), OR "" when no shell command should be staged (e.g. purely manual/GUI/config steps).
+        - "steps": ordered list of 1-5 concise actionable steps. Each step has:
+          - "text": clear step instruction (manual action OR command summary).
+          - "command": single-line shell command for this step, or null if purely manual/GUI/editor work.
+        - Use macOS/BSD syntax: sed -i '', stat -f, date -v, xargs -0, no --color=auto.
+        - Read the machine/directory snapshot and shell aliases carefully; never invent files or suggest absent tools.
+        - Never use sudo unless strictly required, never pipe downloads into a shell, and never delete outside the working directory.
+        """
+    }
+
     /// "macOS 27.0" for the machine Purah is running on.
     public static var currentOSVersion: String {
         return "macOS " + ProcessInfo.processInfo.operatingSystemVersion.macOSName
@@ -606,7 +697,12 @@ public enum CommandSuggestionPrompt {
             lines.append("Correction: \(correction)")
         }
         lines.append("")
-        lines.append(#"Answer with exactly this JSON and nothing else: {"command": "...", "explanation": "..."}"#)
+        switch mode {
+        case .suggest:
+            lines.append(#"Answer with exactly this JSON and nothing else: {"command": "...", "explanation": "..."}"#)
+        case .explain:
+            lines.append(#"Answer with exactly this JSON and nothing else: {"explanation": "...", "command": "...", "steps": [{"text": "...", "command": "... or null"}]}"#)
+        }
         return lines.joined(separator: "\n")
     }
 }
@@ -667,9 +763,15 @@ public struct CommandSuggestionTurn: Sendable, Equatable {
 
 public enum CommandSuggestionParser {
 
+    private struct StepPayload: Decodable {
+        let text: String?
+        let command: String?
+    }
+
     private struct Payload: Decodable {
-        let command: String
+        let command: String?
         let explanation: String?
+        let steps: [StepPayload]?
     }
 
     /// Reads a suggestion out of what the model returned.
@@ -678,8 +780,10 @@ public enum CommandSuggestionParser {
     /// the JSON we asked for, and a fenced code block with prose around it. A
     /// model that ignores the instruction and writes a fence is still answering
     /// the question — taking its command is not a guess. Prose with no fence is
-    /// not an answer, and is refused rather than truncated into a command.
-    public static func parse(_ raw: String) -> CommandSuggestion? {
+    /// refused for `??` (`allowEmptyCommand == false`), while `???` diagnostic
+    /// mode (`allowEmptyCommand == true`) allows manual-only explanations and steps
+    /// with an empty primary `command`.
+    public static func parse(_ raw: String, allowEmptyCommand: Bool = false) -> CommandSuggestion? {
         // Reasoning first. `AIAssistantService` wraps every reasoning delta in
         // `<think>` tags and appends it to the same string as the answer, and a
         // model's reasoning about this task quotes the JSON shape it was asked
@@ -687,7 +791,22 @@ public enum CommandSuggestionParser {
         // be found before the real answer.
         let text = strippingReasoning(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        return parseJSON(text) ?? parseFencedBlock(text)
+        let objects = balancedObjects(in: text)
+        if let parsed = parseJSONObjects(objects, allowEmptyCommand: allowEmptyCommand) {
+            return parsed
+        }
+        if let fenced = parseFencedBlock(text) {
+            return fenced
+        }
+        if allowEmptyCommand && objects.isEmpty {
+            return CommandSuggestion(
+                command: "",
+                explanation: text,
+                risk: .safe,
+                steps: []
+            )
+        }
+        return nil
     }
 
     /// Removes `<think>…</think>` spans. An unclosed opener loses only the tag,
@@ -705,16 +824,50 @@ public enum CommandSuggestionParser {
         return result
     }
 
-    private static func parseJSON(_ text: String) -> CommandSuggestion? {
-        for object in balancedObjects(in: text) {
+    private static func parseJSONObjects(_ objects: [String], allowEmptyCommand: Bool) -> CommandSuggestion? {
+        for object in objects {
             guard let data = object.data(using: .utf8),
-                  let payload = try? JSONDecoder().decode(Payload.self, from: data),
-                  let command = singleLine(payload.command) else { continue }
-            return CommandSuggestion(
-                command: command,
-                explanation: (payload.explanation ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-                risk: CommandRiskClassifier.classify(command)
-            )
+                  let payload = try? JSONDecoder().decode(Payload.self, from: data) else { continue }
+            let explanation = (payload.explanation ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let command = payload.command.flatMap { singleLine($0) } ?? ""
+            let steps: [DiagnosticStep] = (payload.steps ?? []).enumerated().compactMap { idx, step in
+                let stepText = (step.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let stepCommand = step.command.flatMap { singleLine($0) }
+                guard !stepText.isEmpty || stepCommand != nil else { return nil }
+                return DiagnosticStep(
+                    id: "step-\(idx)",
+                    text: stepText.isEmpty ? (stepCommand ?? "") : stepText,
+                    command: stepCommand,
+                    risk: stepCommand.map { CommandRiskClassifier.classify($0) }
+                )
+            }
+
+            if allowEmptyCommand {
+                guard !command.isEmpty || !explanation.isEmpty || !steps.isEmpty else { continue }
+                let resolvedRisk: CommandRisk = {
+                    if !command.isEmpty {
+                        return CommandRiskClassifier.classify(command)
+                    }
+                    let stepRisks = steps.compactMap(\.risk)
+                    if stepRisks.contains(.dangerous) { return .dangerous }
+                    if stepRisks.contains(.caution) { return .caution }
+                    return .safe
+                }()
+                return CommandSuggestion(
+                    command: command,
+                    explanation: explanation,
+                    risk: resolvedRisk,
+                    steps: steps
+                )
+            } else {
+                guard !command.isEmpty else { continue }
+                return CommandSuggestion(
+                    command: command,
+                    explanation: explanation,
+                    risk: CommandRiskClassifier.classify(command),
+                    steps: steps
+                )
+            }
         }
         return nil
     }

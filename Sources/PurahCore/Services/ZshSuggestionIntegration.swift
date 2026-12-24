@@ -361,7 +361,7 @@ public enum ZshSuggestionIntegration {
         local command="${lines[2]}"
         local explanation="${lines[3]}"
 
-        if [[ -z "$command" ]]; then
+        if [[ -z "$command" && -z "$explanation" ]]; then
           print -u2 "purah: the answer contained no command"
           return 1
         fi
@@ -380,7 +380,9 @@ public enum ZshSuggestionIntegration {
         # exactly what was offered.
         __purah_remember "$description" "$command" "$explanation"
 
-        print -z -- "$command"
+        if [[ -n "$command" ]]; then
+          print -z -- "$command"
+        fi
       }
 
       __purah_suggest() {

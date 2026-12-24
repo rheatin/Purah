@@ -161,6 +161,19 @@ public struct QuickNotesPlugin: PurahPodPlugin {
                 ],
                 parametersHint: "content (required), title (optional note title)",
                 requiresApproval: true
+            ),
+            PurahAIActionDescriptor(
+                actionId: "update_note",
+                podId: manifest.id,
+                title: "Update Note",
+                description: "Update the Markdown content of an existing note in-place",
+                parameters: [
+                    PurahAIActionParameter(name: "content", type: "string", description: "Updated Markdown body", required: true),
+                    PurahAIActionParameter(name: "note_id", type: "string", description: "Optional target note ID", required: false),
+                    PurahAIActionParameter(name: "title", type: "string", description: "Optional target note title", required: false)
+                ],
+                parametersHint: "content (required), note_id (optional), title (optional)",
+                requiresApproval: true
             )
         ]
     }
@@ -207,6 +220,38 @@ public struct QuickNotesPlugin: PurahPodPlugin {
                 : doc.content + "\n\n" + addition
             state.updateNoteContent(id: doc.id, content: updatedBody)
             return .success("Appended to note \"\(doc.title)\".")
+
+        case "update_note":
+            let newContent = (parameters["content"] ?? parameters["notes"] ?? parameters["text"] ?? "")
+            guard !newContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .failure("Note update requires content.")
+            }
+            let requestedId = (parameters["note_id"] ?? parameters["noteId"] ?? parameters["targetId"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let requestedTitle = (parameters["title"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetDoc: NoteDocument?
+            if !requestedId.isEmpty,
+               let byId = state.documents.first(where: { $0.id == requestedId }) {
+                targetDoc = byId
+            } else if !requestedTitle.isEmpty {
+                targetDoc = state.documents.first(where: {
+                    $0.title.localizedCaseInsensitiveCompare(requestedTitle) == .orderedSame
+                }) ?? state.documents.first(where: {
+                    $0.title.localizedCaseInsensitiveContains(requestedTitle)
+                })
+            } else if requestedId.isEmpty {
+                targetDoc = state.currentDocument ?? state.documents.first
+            } else {
+                targetDoc = nil
+            }
+            guard let doc = targetDoc else {
+                return .failure("No note found to update.")
+            }
+            state.updateNoteContent(id: doc.id, content: newContent)
+            state.save()
+            let updatedTitle = state.documents.first(where: { $0.id == doc.id })?.title ?? doc.title
+            return .success("Updated note \"\(updatedTitle)\".")
 
         default:
             return .failure("Unknown Notes action '\(actionId)'.")

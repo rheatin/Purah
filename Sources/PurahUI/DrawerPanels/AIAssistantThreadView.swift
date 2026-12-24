@@ -3,6 +3,29 @@ import AppKit
 import UniformTypeIdentifiers
 import PurahCore
 
+/// Bounded in-memory thumbnail cache so repeated SwiftUI layout passes never hit disk
+/// via synchronous `NSImage(contentsOfFile:)` decoding.
+@MainActor
+private enum AIThreadThumbnailCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func image(forPath path: String) -> NSImage? {
+        let key = path as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let loaded = NSImage(contentsOfFile: path) else {
+            return nil
+        }
+        cache.setObject(loaded, forKey: key)
+        return loaded
+    }
+}
+
 public struct AIAssistantThreadView: View {
     public let role: AIRolePreset
     @Bindable public var state: AIAssistantPluginState
@@ -14,22 +37,17 @@ public struct AIAssistantThreadView: View {
     @State private var composerFocusRequest: Int = 0
     @State private var composerBlurRequest: Int = 0
     @State private var isComposerExpanded: Bool = false
-    @State private var isComposerFocused: Bool = false
-    @State private var composerBarHeight: CGFloat = 36
-    @State private var measuredComposerHeight: CGFloat = 34
     @State private var suppressTimelineCollapseUntil: TimeInterval = 0
 
     @State private var isDropTargeted: Bool = false
     @State private var dropSessionConcluded: Bool = false
     @State private var hoveredUserMessageId: UUID? = nil
-    @State private var hoveredSuggestedSkillId: String? = nil
-    @State private var hoveredSuggestedRoleId: String? = nil
 
     @State private var expandedReasoningMessageIds: Set<UUID> = []
     @State private var expandedToolTraceMessageIds: Set<UUID> = []
     @State private var hoveredToolTraceMessageId: UUID? = nil
-    @State private var isSubagentStripExpanded: Bool = false
     @State private var expandedSubagentMessageIds: Set<UUID> = []
+    @State private var isRitualBannerCollapsed: Bool = false
 
     @State private var followsTail: Bool = true
     @State private var isScrolledUp: Bool = false
@@ -108,6 +126,45 @@ public struct AIAssistantThreadView: View {
                     .zIndex(12)
             }
 
+            if let brief = state.activeRitualBrief {
+                AIRitualBriefBannerView(
+                    brief: brief,
+                    accentColor: roleColor,
+                    isCollapsed: isRitualBannerCollapsed || isUltraCompact,
+                    canCollapse: !isUltraCompact,
+                    onToggleCollapse: {
+                        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                            isRitualBannerCollapsed.toggle()
+                        }
+                    },
+                    onSynthesize: {
+                        followsTail = true
+                        isScrolledUp = false
+                        withAnimation(PurahMotionPolicy.surfaceSoft) {
+                            state.openActiveRitualInThread(store: store)
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    },
+                    onSaveToNotes: {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.saveActiveRitualToNotes(store: store)
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                    },
+                    onDismiss: {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.dismissActiveRitual()
+                        }
+                    }
+                )
+                .zIndex(11)
+            }
+
+            if let livingNote = state.currentPinnedLivingNote() {
+                pinnedLivingNoteStrip(note: livingNote)
+                    .zIndex(10)
+            }
+
             timelineArea
                 .frame(
                     maxWidth: .infinity,
@@ -142,8 +199,23 @@ public struct AIAssistantThreadView: View {
                     .zIndex(20)
             }
 
-            dockedComposerArea
-                .zIndex(state.isSlashMenuVisible ? 200 : 10)
+            AIAssistantComposerDockView(
+                role: role,
+                state: state,
+                store: store,
+                cardHeight: cardHeight,
+                isUltraCompact: isUltraCompact,
+                hasExplicitInitialComposerState: hasExplicitInitialComposerState,
+                isComposerExpanded: $isComposerExpanded,
+                composerFocusRequest: $composerFocusRequest,
+                composerBlurRequest: $composerBlurRequest,
+                suppressTimelineCollapseUntil: $suppressTimelineCollapseUntil,
+                onFollowTail: {
+                    followsTail = true
+                    isScrolledUp = false
+                }
+            )
+            .zIndex(200)
         }
         .frame(width: cardWidth, height: cardHeight)
         .overlay {
@@ -165,18 +237,6 @@ public struct AIAssistantThreadView: View {
                 }
             )
         )
-        .onAppear {
-            if state.currentInputText.isEmpty, let staged = state.stagedDropText, !staged.isEmpty {
-                state.currentInputText = staged
-                state.stagedDropText = nil
-            }
-            if !hasExplicitInitialComposerState,
-               (!state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || state.activeSkill != nil
-                || !state.stagedAttachments.isEmpty) {
-                isComposerExpanded = true
-            }
-        }
         .task(id: role.id) {
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled else { return }
@@ -184,6 +244,7 @@ public struct AIAssistantThreadView: View {
         }
         .onChange(of: store.activeDrawerPodId) { _, newPodId in
             if newPodId == "ai" {
+                state.evaluateRituals(store: store, triggerRailGlowIfClosed: false)
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(160))
                     guard store.activeDrawerPodId == "ai" else { return }
@@ -191,13 +252,8 @@ public struct AIAssistantThreadView: View {
                 }
             }
         }
-        .onChange(of: state.focusRequestCounter) { _, _ in
-            expandComposer(focus: true)
-        }
-        .onChange(of: state.subagentManager.hasActiveJobs) { _, hasActive in
-            if !hasActive {
-                isSubagentStripExpanded = false
-            }
+        .onChange(of: state.activeRitualBrief?.id) { _, _ in
+            isRitualBannerCollapsed = false
         }
         .onExitCommand {
             if state.isStreaming {
@@ -219,7 +275,7 @@ public struct AIAssistantThreadView: View {
                 ScrollViewReader { proxy in
                     ZStack(alignment: .bottomTrailing) {
                         PurahScrollableBody(indicators: .automatic) {
-                            VStack(alignment: .leading, spacing: 10) {
+                            LazyVStack(alignment: .leading, spacing: 10) {
                                 ForEach(timelineMessages) { message in
                                     timelineRow(for: message)
                                         .id(message.id)
@@ -374,6 +430,7 @@ public struct AIAssistantThreadView: View {
             ("calendar", "ai.thread.prompt2".localized),
             ("chevron.left.forwardslash.chevron.right", "ai.thread.prompt3".localized)
         ]
+        _ = AIHTTPReachabilityTracker.shared.revision
         let availability = state.cachedAvailability ?? AIAssistantAvailability.current(
             storage: state.storage,
             secretStore: state.secretStore
@@ -507,6 +564,10 @@ public struct AIAssistantThreadView: View {
                         }
                     }
                     .padding(.horizontal, 8)
+
+                    if !state.playbooks.isEmpty {
+                        welcomePlaybooksStrip(controlRadius: controlRadius)
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -514,6 +575,81 @@ public struct AIAssistantThreadView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
+        }
+        .onChange(of: AIHTTPReachabilityTracker.shared.revision) { _, _ in
+            state.refreshAvailability()
+        }
+    }
+
+    // MARK: - Welcome State Playbooks Strip
+    @ViewBuilder
+    private func welcomePlaybooksStrip(controlRadius: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.heart.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(roleColor)
+                Text("ai.playbook.sectionTitle".localized)
+                    .font(tokens.displayFont(size: 8.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(state.playbooks) { playbook in
+                        Button {
+                            suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
+                            followsTail = true
+                            isScrolledUp = false
+                            state.runPlaybook(playbook, store: store)
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: playbook.systemIcon)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
+                                Text(playbook.resolvedTitle)
+                                    .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                    .foregroundColor(ink.opacity(0.90))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 7.5)
+                            .frame(height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .stroke(roleColor.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(playbook.resolvedSubtitle.isEmpty ? playbook.resolvedTitle : playbook.resolvedSubtitle)
+                        .accessibilityLabel(playbook.resolvedTitle)
+                    }
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 14)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .focusable(false)
+            .frame(height: 24)
+            .mask(
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 14)
+                }
+            )
         }
     }
 
@@ -659,7 +795,7 @@ public struct AIAssistantThreadView: View {
         HStack(spacing: 4) {
             if attachment.kind == .image,
                let path = attachment.filePath,
-               let nsImg = NSImage(contentsOfFile: path) {
+               let nsImg = AIThreadThumbnailCache.image(forPath: path) {
                 Image(nsImage: nsImg)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -817,20 +953,13 @@ public struct AIAssistantThreadView: View {
                 }
 
                 if !pendingDrafts.isEmpty {
-                    VStack(spacing: 4) {
-                        ForEach(Array(pendingDrafts.enumerated()), id: \.offset) { index, draft in
-                            let draftKey = AIAssistantPluginState.actionDraftKey(messageId: message.id, index: index)
-                            AIActionDraftCard(
-                                stableId: draftKey,
-                                draft: draft,
-                                accentColor: roleColor,
-                                isSaved: state.isActionDraftSaved(
-                                    messageId: message.id,
-                                    index: index,
-                                    totalCount: pendingDrafts.count
-                                ),
-                                isRunning: state.runningActionDraftKeys.contains(draftKey)
-                            ) { editedDraft, container in
+                    if pendingDrafts.count >= 2 {
+                        AIActionPlanGroupView(
+                            messageId: message.id,
+                            drafts: pendingDrafts,
+                            accentColor: roleColor,
+                            state: state,
+                            onSaveSingle: { index, editedDraft, container in
                                 saveDraft(
                                     editedDraft,
                                     container: container,
@@ -838,13 +967,46 @@ public struct AIAssistantThreadView: View {
                                     draftIndex: index,
                                     totalCount: pendingDrafts.count
                                 )
+                            },
+                            onRunAll: {
+                                _ = state.executeActionPlan(
+                                    drafts: pendingDrafts,
+                                    messageID: message.id,
+                                    store: store
+                                )
+                                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
                             }
+                        )
+                    } else if let draft = pendingDrafts.first {
+                        let draftKey = AIAssistantPluginState.actionDraftKey(messageId: message.id, index: 0)
+                        AIActionDraftCard(
+                            stableId: draftKey,
+                            draft: draft,
+                            accentColor: roleColor,
+                            isSaved: state.isActionDraftSaved(
+                                messageId: message.id,
+                                index: 0,
+                                totalCount: 1
+                            ),
+                            isRunning: state.runningActionDraftKeys.contains(draftKey),
+                            originalNoteContent: state.originalNoteContent(for: draft)
+                        ) { editedDraft, container in
+                            saveDraft(
+                                editedDraft,
+                                container: container,
+                                messageID: message.id,
+                                draftIndex: 0,
+                                totalCount: 1
+                            )
                         }
                     }
                 }
 
                 if !isStreamingThisTurn && !cleanContent.isEmpty {
                     assistantTurnFooter(message: message, cleanContent: cleanContent)
+                    if let receipt = message.memoryReceipt {
+                        memoryReceiptChip(receipt: receipt, messageId: message.id)
+                    }
                 }
 
                 if isLatestTurn && !state.isStreaming && !message.choices.isEmpty {
@@ -855,7 +1017,6 @@ public struct AIAssistantThreadView: View {
                 }
             }
         }
-        .padding(.trailing, 14)
     }
 
     private func subagentResultCardView(
@@ -1002,6 +1163,10 @@ public struct AIAssistantThreadView: View {
                 .help(disclosureTitle)
                 .accessibilityLabel(disclosureTitle)
             }
+
+            if let receipt = message.memoryReceipt {
+                memoryReceiptChip(receipt: receipt, messageId: message.id)
+            }
         }
         .padding(8)
         .background(
@@ -1060,6 +1225,17 @@ public struct AIAssistantThreadView: View {
 
     private func assistantTurnFooter(message: AIChatMessage, cleanContent: String) -> some View {
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let targetAppName = AmbientPerceptionService.shared.lastExternalAppName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let insertHelpText: String = {
+            if let targetAppName, !targetAppName.isEmpty {
+                return String(format: "ai.action.insertIntoAppHelp".localized, targetAppName)
+            }
+            return "ai.action.insertIntoActiveAppHelp".localized
+        }()
+        let hasPinnedLivingNote = state.currentPinnedLivingNote() != nil
+        let livingNoteHelpKey = hasPinnedLivingNote ? "ai.livingNote.updateActionHelp" : "ai.livingNote.pinActionHelp"
+
         return HStack(spacing: 4) {
             Button {
                 copyMessageText(cleanContent)
@@ -1076,6 +1252,22 @@ public struct AIAssistantThreadView: View {
             .buttonStyle(.plain)
             .help("ai.action.copy".localized)
             .accessibilityLabel("ai.action.copy".localized)
+
+            Button {
+                insertIntoActiveApp(cleanContent)
+            } label: {
+                Image(systemName: "arrow.uturn.backward.square")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(insertHelpText)
+            .accessibilityLabel(insertHelpText)
 
             Button {
                 state.toggleStarMessage(id: message.id)
@@ -1109,6 +1301,44 @@ public struct AIAssistantThreadView: View {
             .buttonStyle(.plain)
             .help("ai.action.saveToNotes".localized)
             .accessibilityLabel("ai.action.saveToNotes".localized)
+            .purahContextMenu(store: store) {
+                [
+                    .item(PurahDropdownItem(
+                        id: "ai-turn-save-note-\(message.id.uuidString)",
+                        title: "ai.action.saveToNotes".localized,
+                        systemImage: "note.text.badge.plus",
+                        showsCheckmark: false
+                    ) {
+                        saveToQuickNotes(cleanContent)
+                    }),
+                    .item(PurahDropdownItem(
+                        id: "ai-turn-pin-living-\(message.id.uuidString)",
+                        title: "ai.livingNote.pinAction".localized,
+                        systemImage: "pin",
+                        showsCheckmark: false
+                    ) {
+                        _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                    })
+                ]
+            }
+
+            Button {
+                _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+            } label: {
+                Image(systemName: hasPinnedLivingNote ? "pin.fill" : "pin")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(hasPinnedLivingNote ? roleColor : tokens.hudSecondaryInk)
+                    .frame(width: 20, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(hasPinnedLivingNote ? roleColor.opacity(0.14) : tokens.controlFill)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(livingNoteHelpKey.localized)
+            .accessibilityLabel(livingNoteHelpKey.localized)
 
             Button {
                 state.retryAssistantMessage(message)
@@ -1139,6 +1369,145 @@ public struct AIAssistantThreadView: View {
 
             Spacer(minLength: 0)
         }
+    }
+
+    @ViewBuilder
+    private func pinnedLivingNoteStrip(note: NoteDocument) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        HStack(spacing: 5) {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(roleColor)
+
+            Text(note.title)
+                .font(tokens.displayFont(size: 9.5, weight: .semibold))
+                .tracking(tokens.titleTracking)
+                .foregroundColor(ink.opacity(0.90))
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Button {
+                if let notesPlugin = state.resolveNotesPlugin() {
+                    notesPlugin.state.selectedNoteId = note.id
+                }
+                store.activateDrawer(podId: "notes")
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                Text("ai.livingNote.view".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(roleColor.opacity(isDark ? 0.18 : 0.12))
+                    )
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("ai.livingNote.viewHelp".localized)
+            .accessibilityLabel("ai.livingNote.viewHelp".localized)
+
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.bindSessionToLivingNote(noteId: nil)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("ai.livingNote.unbindHelp".localized)
+            .accessibilityLabel("ai.livingNote.unbindHelp".localized)
+        }
+        .padding(.horizontal, 7)
+        .frame(height: 24)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(roleColor.opacity(0.30), lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    // MARK: - Turn Memory Receipt Chip
+    private func memoryReceiptChip(receipt: MemoryTurnReceipt, messageId: UUID) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return HStack(spacing: 5) {
+            Button {
+                withAnimation(PurahMotionPolicy.surfaceSoft) {
+                    state.isShowingMemoryBook = true
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundColor(receipt.isReverted ? tokens.hudSecondaryInk : palette.primaryAccent)
+
+                    Text(receipt.summaryLabel)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(receipt.isReverted ? tokens.hudSecondaryInk : ink.opacity(0.84))
+                        .strikethrough(receipt.isReverted, color: tokens.hudSecondaryInk.opacity(0.6))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("ai.memory.receipt.openHelp".localized)
+            .accessibilityLabel("\(receipt.summaryLabel) — \("ai.memory.receipt.openHelp".localized)")
+
+            if receipt.isReverted {
+                Text("ai.memory.receipt.reverted".localized)
+                    .font(tokens.monoFont(size: 8, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                            .fill(tokens.controlFill)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+            } else {
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.undoMemoryReceipt(for: messageId)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Text("ai.memory.receipt.undo".localized)
+                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.primaryAccent.opacity(isDark ? 0.16 : 0.11))
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.memory.receipt.undoHelp".localized)
+                .accessibilityLabel("ai.memory.receipt.undoHelp".localized)
+            }
+        }
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 3.5)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(tokens.controlFill.opacity(0.8))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
     }
 
     @ViewBuilder
@@ -1375,10 +1744,427 @@ public struct AIAssistantThreadView: View {
         withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
             isComposerExpanded = false
         }
+    }
+
+    private func filePermissionBanner(req: PendingFilePermissionRequest) -> some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(tokens.warningAccent)
+                Text("\("ai.permission.requestTitle".localized) \(req.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            HStack(spacing: 5) {
+                Button {
+                    state.approvePendingPermission(allowFolder: false)
+                } label: {
+                    Text("ai.permission.allow".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.successAccent)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    state.approvePendingPermission(allowFolder: true)
+                } label: {
+                    Text("ai.permission.allowFolder".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .semibold))
+                        .foregroundColor(ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+                .layoutPriority(-1)
+
+                Button {
+                    state.denyPendingPermission()
+                } label: {
+                    Text("ai.permission.deny".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.14))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(tokens.warningAccent.opacity(0.45), lineWidth: 1.0)
+        )
+    }
+
+    private func toolPermissionBanner(req: PendingToolPermissionRequest) -> some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accent = req.isDestructive ? tokens.dangerAccent : tokens.warningAccent
+        let alwaysScope: String? = {
+            if let desc = req.suggestionsDescription, !desc.isEmpty {
+                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: desc)
+            }
+            if let key = req.sessionApprovalKey, !key.isEmpty {
+                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: key)
+            }
+            return nil
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: req.isDestructive ? "exclamationmark.shield.fill" : "lock.shield.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(accent)
+                Text(req.toolName)
+                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let source = req.sourceLabel, !source.isEmpty {
+                    Text(source)
+                        .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(roleColor.opacity(0.16))
+                        .foregroundColor(roleColor)
+                        .cornerRadius(controlRadius)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 2)
+                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    let remaining = max(0, Int(ceil(req.expiresAt.timeIntervalSince(timeline.date))))
+                    Text("\(remaining)s")
+                        .font(tokens.monoFont(size: 7.5, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(remaining <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                Text(req.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
+                    .font(tokens.monoFont(size: 7.5, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(accent.opacity(0.18))
+                    .foregroundColor(accent)
+                    .cornerRadius(controlRadius)
+            }
+
+            if let reason = req.context, !reason.isEmpty {
+                Text(reason)
+                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                    .foregroundColor(accent)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Text(req.commandPreview)
+                .font(tokens.monoFont(size: 8.5, weight: .regular))
+                .foregroundColor(ink.opacity(0.86))
+                .lineLimit(2)
+
+            HStack(spacing: 5) {
+                Button {
+                    state.resolveToolPermission(.allow)
+                } label: {
+                    Text("ai.permission.allow".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.successAccent)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+
+                if let scope = alwaysScope, !scope.isEmpty {
+                    Button {
+                        state.resolveToolPermission(.alwaysAllow)
+                    } label: {
+                        Text(String(format: "ai.permission.alwaysAllow".localized, scope))
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .foregroundColor(ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(tokens.controlFill)
+                            .cornerRadius(controlRadius)
+                    }
+                    .buttonStyle(.plain)
+                    .layoutPriority(-1)
+                }
+
+                Spacer(minLength: 2)
+
+                Button {
+                    state.resolveToolPermission(.deny)
+                } label: {
+                    Text("ai.permission.deny".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tokens.controlFill)
+                        .cornerRadius(controlRadius)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .fill(accent.opacity(isDark ? 0.18 : 0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(accent.opacity(0.55), lineWidth: 1.0)
+        )
+    }
+
+    private var dropTargetOverlay: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .fill(roleColor.opacity(0.16))
+            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
+                .foregroundColor(roleColor)
+            VStack(spacing: 5) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(roleColor)
+                Text("ai.drop.activeHint".localized)
+                    .font(tokens.displayFont(size: 10.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink)
+            }
+        }
+    }
+
+    private func copyMessageText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(trimmed, forType: .string)
+        showToast("ai.toast.copied".localized, icon: "doc.on.doc")
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+    }
+
+    private func insertIntoActiveApp(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        AIAssistantService.shared.replaceSelectionInTargetApp(with: trimmed)
+        let targetApp = AmbientPerceptionService.shared.lastExternalAppName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let targetApp, !targetApp.isEmpty {
+            showToast(String(format: "ai.toast.insertedIntoApp".localized, targetApp), icon: "arrow.uturn.backward.square")
+        } else {
+            showToast("ai.toast.inserted".localized, icon: "arrow.uturn.backward.square")
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+    }
+
+    private func saveToQuickNotes(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let notesPlugin = state.resolveNotesPlugin() {
+            _ = notesPlugin.state.createNote(content: trimmed)
+            showToast("ai.toast.savedToNotes".localized, icon: "note.text")
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        }
+    }
+
+    private func showToast(_ message: String, icon: String? = nil) {
+        if let onToast = store.onToast {
+            onToast(message, icon)
+        } else {
+            store.onCapacityWarningToast?(message)
+        }
+    }
+
+    private func saveDraft(
+        _ draft: AIActionDraft,
+        container: String?,
+        messageID: UUID,
+        draftIndex: Int = 0,
+        totalCount: Int = 1
+    ) -> String? {
+        let outcome = state.executeActionDraft(
+            draft,
+            container: container,
+            messageID: messageID,
+            draftIndex: draftIndex,
+            totalCount: totalCount,
+            store: store
+        )
+        if let error = outcome.error {
+            return error
+        }
+        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        if let toast = outcome.toastMessage {
+            showToast(toast, icon: outcome.toastIcon)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func completedSubagentNoticeBanner(notice: CompletedSubagentNotice) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accent = notice.isFailed ? tokens.dangerAccent : tokens.successAccent
+        HStack(spacing: 5) {
+            Image(systemName: notice.isFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(accent)
+            Text(String(format: "ai.subagent.completedInOtherSession".localized, notice.title))
+                .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                .foregroundColor(ink.opacity(0.88))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button {
+                state.switchSession(to: notice.sessionId)
+                state.completedSubagentNotice = nil
+            } label: {
+                Text("ai.subagent.viewResult".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                    .foregroundColor(accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(accent.opacity(0.16)))
+            }
+            .buttonStyle(.plain)
+            Button {
+                state.completedSubagentNotice = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+            }
+            .buttonStyle(.plain)
+            .help("ai.action.clear".localized)
+            .accessibilityLabel("ai.action.clear".localized)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(accent.opacity(isDark ? 0.14 : 0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(accent.opacity(0.35), lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+}
+
+/// Observation-isolated composer dock so typing in `state.currentInputText` or toggling slash,
+/// resonance, triage, or voice controls only invalidates this child view and NEVER triggers
+/// `AIAssistantThreadView.body` or `timelineArea` re-evaluation.
+struct AIAssistantComposerDockView: View {
+    let role: AIRolePreset
+    @Bindable var state: AIAssistantPluginState
+    let store: PurahWorkspaceStore
+    let cardHeight: CGFloat
+    let isUltraCompact: Bool
+    let hasExplicitInitialComposerState: Bool
+
+    @Binding var isComposerExpanded: Bool
+    @Binding var composerFocusRequest: Int
+    @Binding var composerBlurRequest: Int
+    @Binding var suppressTimelineCollapseUntil: TimeInterval
+    let onFollowTail: () -> Void
+
+    @State private var isComposerFocused: Bool = false
+    @State private var composerBarHeight: CGFloat = 36
+    @State private var measuredComposerHeight: CGFloat = 34
+    @State private var hoveredSuggestedSkillId: String? = nil
+    @State private var hoveredSuggestedRoleId: String? = nil
+    @State private var isSubagentStripExpanded: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var palette: ThemePalette {
+        ThemeManager.shared.palette
+    }
+
+    private var isDark: Bool {
+        tokens.isDark
+    }
+
+    private var ink: Color {
+        tokens.hudPrimaryInk
+    }
+
+    private var roleColor: Color {
+        Color(hex: role.colorHex)
+    }
+
+    private var rolePolicy: AIRoleCapabilityPolicy {
+        AIRoleCapabilityPolicy.resolve(for: role)
+    }
+
+    private func expandComposer(focus: Bool = true) {
+        suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
+            isComposerExpanded = true
+        }
+        if focus {
+            composerFocusRequest &+= 1
+        }
+    }
+
+    private func collapseComposer() {
+        guard isComposerExpanded else { return }
+        if state.isSlashMenuVisible {
+            state.dismissSlashMenu()
+        }
+        composerBlurRequest &+= 1
+        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+            isComposerExpanded = false
+        }
         isComposerFocused = false
     }
 
-    private var dockedComposerArea: some View {
+    var body: some View {
         let cardRadius = CGFloat(tokens.geometry.cardRadius)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
         let canSend = !state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1391,7 +2177,7 @@ public struct AIAssistantThreadView: View {
             reduceMotion: reduceMotion
         )
 
-        return VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
+        VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
             if let oldEngine = state.midStreamSwitchedFromProviderName, state.isStreaming {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -1477,6 +2263,212 @@ public struct AIAssistantThreadView: View {
                 .zIndex(200)
             }
         }
+        .onAppear {
+            if state.currentInputText.isEmpty, let staged = state.stagedDropText, !staged.isEmpty {
+                state.currentInputText = staged
+                state.stagedDropText = nil
+            }
+            if state.pendingQuickAskFocus {
+                state.pendingQuickAskFocus = false
+                expandComposer(focus: true)
+            } else if !hasExplicitInitialComposerState,
+               (!state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || state.activeSkill != nil
+                || !state.stagedAttachments.isEmpty
+                || state.voiceInputService.isRecording) {
+                isComposerExpanded = true
+            }
+        }
+        .onChange(of: state.currentInputText) { _, newValue in
+            state.scheduleResonanceProbe(for: newValue)
+        }
+        .onChange(of: state.stagedAttachments.count) { oldCount, newCount in
+            if newCount > oldCount && !isComposerExpanded {
+                expandComposer(focus: true)
+            }
+        }
+        .onChange(of: state.focusRequestCounter) { _, _ in
+            expandComposer(focus: true)
+        }
+        .onChange(of: state.subagentManager.hasActiveJobs) { _, hasActive in
+            if !hasActive {
+                isSubagentStripExpanded = false
+            }
+        }
+        .onChange(of: isComposerExpanded) { _, expanded in
+            if !expanded {
+                isComposerFocused = false
+            }
+        }
+    }
+
+    // MARK: - Personal Resonance Echo Pill
+    @ViewBuilder
+    private func resonanceEchoPill(radius: CGFloat) -> some View {
+        let displayMatches: [PersonalResonanceMatch] = state.activeResonanceMatches.isEmpty
+            ? Array(state.attachedResonanceMatches.prefix(3))
+            : Array(state.activeResonanceMatches.prefix(3))
+
+        if let topMatch = displayMatches.first {
+            let allAttached = displayMatches.allSatisfy { match in
+                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+            }
+            let anyAttached = displayMatches.contains { match in
+                state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+            }
+
+            let headerTitle: String = state.isResonancePreviewExpanded
+                ? String(format: "ai.resonance.headerExpanded".localized, displayMatches.count)
+                : topMatch.candidate.title
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.isResonancePreviewExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "link")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(anyAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : tokens.hudSecondaryInk)
+
+                            Text(headerTitle)
+                                .font(tokens.bodyFont(size: 9, weight: .medium))
+                                .foregroundColor(anyAttached ? ink : ink.opacity(0.84))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+
+                            if !state.isResonancePreviewExpanded && displayMatches.count > 1 {
+                                Text("+\(displayMatches.count - 1)")
+                                    .font(tokens.monoFont(size: 8, weight: .semibold))
+                                    .foregroundColor(palette.primaryAccent.adaptiveInk(for: colorScheme))
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule()
+                                            .fill(palette.primaryAccent.opacity(isDark ? 0.16 : 0.11))
+                                    )
+                                    .fixedSize()
+                            }
+
+                            Image(systemName: state.isResonancePreviewExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .help("ai.resonance.previewHelp".localized)
+                    .accessibilityLabel("\(headerTitle) — \("ai.resonance.previewHelp".localized)")
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            if allAttached {
+                                state.detachAllResonance()
+                            } else {
+                                state.attachAllActiveResonance()
+                            }
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                    } label: {
+                        Text(allAttached ? "ai.resonance.linked".localized : "ai.resonance.link".localized)
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                            .foregroundColor(allAttached ? palette.primaryAccent.adaptiveInk(for: colorScheme) : ink.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(allAttached ? palette.primaryAccent.opacity(isDark ? 0.20 : 0.14) : tokens.controlElevatedFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .stroke(allAttached ? palette.primaryAccent.opacity(0.36) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.resonance.linkHelp".localized)
+                    .accessibilityLabel("ai.resonance.linkHelp".localized)
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.dismissActiveResonance()
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("ai.resonance.dismissHelp".localized)
+                    .accessibilityLabel("ai.resonance.dismissHelp".localized)
+                }
+
+                if state.isResonancePreviewExpanded {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(displayMatches) { match in
+                            let isAttached = state.attachedResonanceMatches.contains(where: { $0.id == match.id })
+                            HStack(spacing: 5) {
+                                Image(systemName: match.candidate.source.systemIcon)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                    .frame(width: 12)
+
+                                VStack(alignment: .leading, spacing: 0.5) {
+                                    Text(match.candidate.title)
+                                        .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                                        .foregroundColor(ink.opacity(0.92))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+
+                                    Text(match.candidate.snippet)
+                                        .font(tokens.bodyFont(size: 8, weight: .regular))
+                                        .foregroundColor(tokens.hudSecondaryInk)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Button {
+                                    withAnimation(PurahMotionPolicy.microLight) {
+                                        state.toggleAttachResonance(match)
+                                    }
+                                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                                } label: {
+                                    Image(systemName: isAttached ? "checkmark.circle.fill" : "plus.circle")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(isAttached ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                }
+                                .buttonStyle(.plain)
+                                .fixedSize()
+                                .help("ai.resonance.itemToggleHelp".localized)
+                                .accessibilityLabel("ai.resonance.itemToggleHelp".localized)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(isAttached ? palette.primaryAccent.opacity(isDark ? 0.12 : 0.08) : tokens.controlElevatedFill.opacity(0.7))
+                            )
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(anyAttached ? palette.primaryAccent.opacity(0.32) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+            )
+        }
     }
 
     private func collapsedComposerContent(canSend: Bool) -> some View {
@@ -1536,6 +2528,8 @@ public struct AIAssistantThreadView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("ai.thread.composerPlaceholder".localized)
+
+            voiceMicButton(size: 24, iconSize: 10.5, autoExpandOnStart: true)
 
             if state.isStreaming {
                 Button {
@@ -1615,8 +2609,22 @@ public struct AIAssistantThreadView: View {
             ambientContextBar
         }
 
+        if !state.activeResonanceMatches.isEmpty || !state.attachedResonanceMatches.isEmpty {
+            resonanceEchoPill(radius: controlRadius)
+        }
+
         if !suggestedRoles.isEmpty && cardHeight >= 210 {
             contextualRoleSuggestionRow(roles: suggestedRoles, radius: controlRadius)
+        }
+
+        if !state.stagedAttachments.isEmpty
+            && state.hasOnlyAutoAttachmentPlaceholdersInInput
+            && !state.triageSuggestions.isEmpty {
+            zeroPromptTriageStrip(suggestions: state.triageSuggestions, radius: controlRadius)
+        }
+
+        if state.voiceInputService.state != .idle {
+            voiceRecordingBanner(controlRadius: controlRadius)
         }
 
         if hasActiveNonDefaultRole || state.activeSkill != nil || !state.stagedAttachments.isEmpty {
@@ -1681,7 +2689,13 @@ public struct AIAssistantThreadView: View {
                     onFocusChange: { focused in
                         isComposerFocused = focused
                     },
-                    onPasteAttachments: { state.ingestPasteboardAttachments() },
+                    onPasteAttachments: {
+                        let handled = state.ingestPasteboardAttachments()
+                        if handled {
+                            expandComposer(focus: true)
+                        }
+                        return handled
+                    },
                     onMeasuredHeightChange: { newHeight in
                         measuredComposerHeight = newHeight
                     },
@@ -1705,6 +2719,9 @@ public struct AIAssistantThreadView: View {
                 isFocused: isComposerFocused,
                 accentColor: roleColor
             )
+
+            let micSize: CGFloat = isUltraCompact ? 24 : 26
+            voiceMicButton(size: micSize, iconSize: 10.5, autoExpandOnStart: false)
 
             if state.isStreaming {
                 let stopButtonSize: CGFloat = (canSend || isUltraCompact) ? 26 : 28
@@ -2105,6 +3122,8 @@ public struct AIAssistantThreadView: View {
                         .help(ambientContextTooltip(context: context, isAttached: isAttached))
                         .accessibilityLabel(ambientContextTooltip(context: context, isAttached: isAttached))
 
+                        breadcrumbTrailPill(controlRadius: controlRadius)
+
                         ForEach(suggestedSkills) { skill in
                             let isHovered = hoveredSuggestedSkillId == skill.id
                             let helpText = String(format: "ai.skills.suggested.help".localized, skill.trigger)
@@ -2178,7 +3197,7 @@ public struct AIAssistantThreadView: View {
 
                 if isVisualAttached, let imagePath = context?.capturedImagePath {
                     HStack(spacing: 4) {
-                        if let nsImage = NSImage(contentsOfFile: imagePath) {
+                        if let nsImage = AIThreadThumbnailCache.image(forPath: imagePath) {
                             Image(nsImage: nsImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
@@ -2234,13 +3253,14 @@ public struct AIAssistantThreadView: View {
                             } else {
                                 Image(systemName: "camera.viewfinder")
                                     .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
                             }
                             Text((state.isCapturingWindowVisual ? "ai.perception.capturing" : "ai.perception.captureWindow").localized)
                                 .font(tokens.displayFont(size: 8.5, weight: .semibold))
                                 .tracking(tokens.titleTracking)
                                 .lineLimit(1)
                         }
-                        .foregroundColor(roleColor)
+                        .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
                         .padding(.horizontal, 6)
                         .frame(height: 20)
                         .background(
@@ -2317,12 +3337,11 @@ public struct AIAssistantThreadView: View {
             return []
         }
         let effectiveScreen = state.isScreenContextAttached ? state.liveScreenContext : nil
-        return LocalSkillMatcher.recommendedSkills(
-            from: state.localSkills,
+        return state.memoizedRecommendedSkills(
+            for: state.currentInputText,
             screenContext: effectiveScreen,
-            inputText: state.currentInputText,
-            limit: 2,
-            activeSkill: state.activeSkill
+            activeSkill: state.activeSkill,
+            limit: 2
         )
     }
 
@@ -2339,12 +3358,12 @@ public struct AIAssistantThreadView: View {
     private var contextualSuggestedRoles: [AIRolePreset] {
         guard state.activeSkill == nil,
               role.id == AIQuickActionType.ask.id,
-              !state.isSlashMenuVisible else {
+              !state.isSlashMenuVisible,
+              state.stagedAttachments.isEmpty || !state.hasOnlyAutoAttachmentPlaceholdersInInput else {
             return []
         }
-        return RoleIntentSuggester.suggestedRoles(
+        return state.memoizedSuggestedRoles(
             for: state.currentInputText,
-            enabledRoles: state.enabledRoles,
             limit: 3
         )
     }
@@ -2358,8 +3377,7 @@ public struct AIAssistantThreadView: View {
                     let helpText = String(format: "ai.thread.suggestedRolesHelp".localized, suggested.title)
 
                     Button {
-                        followsTail = true
-                        isScrolledUp = false
+                        onFollowTail()
                         withAnimation(PurahMotionPolicy.tabSwitch) {
                             state.applySuggestedRole(suggested)
                         }
@@ -2476,7 +3494,7 @@ public struct AIAssistantThreadView: View {
                 .frame(maxWidth: 110)
             Button {
                 withAnimation(PurahMotionPolicy.microLight) {
-                    state.stagedAttachments.removeAll { $0.id == attachment.id }
+                    state.removeAttachment(id: attachment.id)
                 }
             } label: {
                 Image(systemName: "xmark")
@@ -2499,236 +3517,265 @@ public struct AIAssistantThreadView: View {
         )
     }
 
-    private func filePermissionBanner(req: PendingFilePermissionRequest) -> some View {
-        let cardRadius = CGFloat(tokens.geometry.cardRadius)
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(tokens.warningAccent)
-                Text("\("ai.permission.requestTitle".localized) \(req.paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
-                    .font(tokens.displayFont(size: 9.5, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(ink)
-                    .lineLimit(1)
-                Spacer()
-            }
+    @ViewBuilder
+    private func zeroPromptTriageStrip(suggestions: [AIDropTriageSuggestion], radius: CGFloat) -> some View {
+        let adaptedRoleInk = roleColor.adaptiveInk(for: colorScheme)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(adaptedRoleInk)
+                    .accessibilityHidden(true)
 
-            HStack(spacing: 5) {
-                Button {
-                    state.approvePendingPermission(allowFolder: false)
-                } label: {
-                    Text("ai.permission.allow".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.successAccent)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    state.approvePendingPermission(allowFolder: true)
-                } label: {
-                    Text("ai.permission.allowFolder".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .semibold))
-                        .foregroundColor(ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-                .layoutPriority(-1)
-
-                Button {
-                    state.denyPendingPermission()
-                } label: {
-                    Text("ai.permission.deny".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(6)
-        .background(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.14))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .stroke(tokens.warningAccent.opacity(0.45), lineWidth: 1.0)
-        )
-    }
-
-    private func toolPermissionBanner(req: PendingToolPermissionRequest) -> some View {
-        let cardRadius = CGFloat(tokens.geometry.cardRadius)
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        let accent = req.isDestructive ? tokens.dangerAccent : tokens.warningAccent
-        let alwaysScope: String? = {
-            if let desc = req.suggestionsDescription, !desc.isEmpty {
-                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: desc)
-            }
-            if let key = req.sessionApprovalKey, !key.isEmpty {
-                return AIDestructiveActionPolicy.humanReadableLabel(forApprovalKey: key)
-            }
-            return nil
-        }()
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: req.isDestructive ? "exclamationmark.shield.fill" : "lock.shield.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(accent)
-                Text(req.toolName)
-                    .font(tokens.displayFont(size: 9.5, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let source = req.sourceLabel, !source.isEmpty {
-                    Text(source)
-                        .font(tokens.monoFont(size: 7.5, weight: .semibold))
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(roleColor.opacity(0.16))
-                        .foregroundColor(roleColor)
-                        .cornerRadius(controlRadius)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                Spacer(minLength: 2)
-                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
-                    let remaining = max(0, Int(ceil(req.expiresAt.timeIntervalSince(timeline.date))))
-                    Text("\(remaining)s")
-                        .font(tokens.monoFont(size: 7.5, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(remaining <= 10 ? tokens.dangerAccent : tokens.hudSecondaryInk)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                Text(req.isDestructive ? "ai.permission.destructiveBadge".localized : "ai.permission.agentBadge".localized)
-                    .font(tokens.monoFont(size: 7.5, weight: .bold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(accent.opacity(0.18))
-                    .foregroundColor(accent)
-                    .cornerRadius(controlRadius)
-            }
-
-            if let reason = req.context, !reason.isEmpty {
-                Text(reason)
-                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
-                    .foregroundColor(accent)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-
-            Text(req.commandPreview)
-                .font(tokens.monoFont(size: 8.5, weight: .regular))
-                .foregroundColor(ink.opacity(0.86))
-                .lineLimit(2)
-
-            HStack(spacing: 5) {
-                Button {
-                    state.resolveToolPermission(.allow)
-                } label: {
-                    Text("ai.permission.allow".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.successAccent.contrastingSolidInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.successAccent)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
-
-                if let scope = alwaysScope, !scope.isEmpty {
+                ForEach(suggestions) { suggestion in
                     Button {
-                        state.resolveToolPermission(.alwaysAllow)
+                        suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
+                        let isSend: Bool
+                        if case .sendPrompt = suggestion.effect {
+                            isSend = true
+                            onFollowTail()
+                        } else {
+                            isSend = false
+                        }
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            state.executeTriageSuggestion(suggestion, store: store)
+                        }
+                        if isSend && state.pendingPermissionRequest == nil {
+                            measuredComposerHeight = 32
+                            collapseComposer()
+                        }
+                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                     } label: {
-                        Text(String(format: "ai.permission.alwaysAllow".localized, scope))
-                            .font(tokens.bodyFont(size: 9, weight: .semibold))
-                            .foregroundColor(ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(tokens.controlFill)
-                            .cornerRadius(controlRadius)
+                        HStack(spacing: 3.5) {
+                            Image(systemName: suggestion.icon)
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(adaptedRoleInk)
+                            Text(suggestion.label)
+                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                .foregroundColor(ink.opacity(0.92))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(roleColor.opacity(isDark ? 0.15 : 0.10))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .stroke(roleColor.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                        )
                     }
                     .buttonStyle(.plain)
-                    .layoutPriority(-1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help(suggestion.label)
+                    .accessibilityLabel(suggestion.label)
                 }
-
-                Spacer(minLength: 2)
-
-                Button {
-                    state.resolveToolPermission(.deny)
-                } label: {
-                    Text("ai.permission.deny".localized)
-                        .font(tokens.bodyFont(size: 9, weight: .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(tokens.hudSecondaryInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tokens.controlFill)
-                        .cornerRadius(controlRadius)
-                }
-                .buttonStyle(.plain)
             }
         }
-        .padding(7)
-        .background(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .fill(accent.opacity(isDark ? 0.18 : 0.12))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
-                .stroke(accent.opacity(0.55), lineWidth: 1.0)
-        )
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .focusable(false)
+        .frame(height: 22)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 
-    private var dropTargetOverlay: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .fill(roleColor.opacity(0.16))
-            RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
-                .foregroundColor(roleColor)
-            VStack(spacing: 5) {
-                Image(systemName: "tray.and.arrow.down.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(roleColor)
-                Text("ai.drop.activeHint".localized)
-                    .font(tokens.displayFont(size: 10.5, weight: .bold))
-                    .tracking(tokens.titleTracking)
-                    .foregroundColor(ink)
+    // MARK: - Voice Input Controls & Live Recording Bar
+    @ViewBuilder
+    private func voiceMicButton(size: CGFloat, iconSize: CGFloat, autoExpandOnStart: Bool) -> some View {
+        let isRecording = state.voiceInputService.isRecording
+        let isTranscribing = state.voiceInputService.isTranscribing
+
+        Button {
+            if isRecording {
+                let autoSend = NSEvent.modifierFlags.contains(.shift)
+                Task { @MainActor in
+                    _ = await state.finishVoiceDictation(autoSend: autoSend)
+                }
+            } else if !isTranscribing {
+                if autoExpandOnStart {
+                    expandComposer(focus: false)
+                }
+                Task { @MainActor in
+                    await state.startVoiceDictation()
+                }
             }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(isRecording ? tokens.dangerAccent.opacity(isDark ? 0.22 : 0.14) : tokens.controlFill)
+                Circle()
+                    .stroke(
+                        isRecording ? tokens.dangerAccent.opacity(0.75) : tokens.cardBorder,
+                        lineWidth: isRecording ? 1.2 : tokens.geometry.borderWidth
+                    )
+                if isTranscribing {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.55)
+                } else {
+                    Image(systemName: isRecording ? "waveform" : "mic.fill")
+                        .font(.system(size: iconSize, weight: .semibold))
+                        .foregroundColor(isRecording ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                        .symbolEffect(.pulse, isActive: isRecording && !reduceMotion)
+                }
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+        }
+        .buttonStyle(TactileButtonStyle())
+        .fixedSize()
+        .disabled(isTranscribing)
+        .help(isRecording ? "ai.voice.stopAndKeepHelp".localized : "ai.voice.micHelp".localized)
+        .accessibilityLabel(isRecording ? "ai.voice.stopAndKeepHelp".localized : "ai.voice.micHelp".localized)
+    }
+
+    @ViewBuilder
+    private func voiceRecordingBanner(controlRadius: CGFloat) -> some View {
+        switch state.voiceInputService.state {
+        case .idle:
+            EmptyView()
+
+        case .recording(let startedAt, _, let audioLevel):
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        let weights: [CGFloat] = [0.45, 0.95, 0.72, 0.55]
+                        let levelBoost = CGFloat(max(audioLevel, 0.22))
+                        let h = max(4, min(12, 12 * weights[idx] * levelBoost))
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(tokens.dangerAccent)
+                            .frame(width: 2.2, height: h)
+                    }
+                }
+                .frame(height: 12)
+                .animation(reduceMotion ? nil : PurahMotionPolicy.microLight, value: audioLevel)
+
+                Text("ai.voice.recordingLabel".localized)
+                    .font(tokens.displayFont(size: 9, weight: .bold))
+                    .foregroundColor(tokens.dangerAccent)
+                    .lineLimit(1)
+
+                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    let elapsed = max(0, Int(timeline.date.timeIntervalSince(startedAt)))
+                    let minutes = elapsed / 60
+                    let seconds = elapsed % 60
+                    Text(String(format: "%d:%02d", minutes, seconds))
+                        .font(tokens.monoFont(size: 8.5, weight: .bold))
+                        .foregroundColor(ink.opacity(0.85))
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    let autoSend = NSEvent.modifierFlags.contains(.shift)
+                    Task { @MainActor in
+                        _ = await state.finishVoiceDictation(autoSend: autoSend)
+                    }
+                } label: {
+                    Text("ai.voice.stopAndKeep".localized)
+                        .font(tokens.bodyFont(size: 8.5, weight: .bold))
+                        .foregroundColor(tokens.dangerAccent.contrastingSolidInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.dangerAccent)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.voice.stopAndKeepHelp".localized)
+                .accessibilityLabel("ai.voice.stopAndKeepHelp".localized)
+
+                Button {
+                    Task { @MainActor in
+                        await state.cancelVoiceDictation()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(tokens.controlFill))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("ai.voice.cancelHelp".localized)
+                .accessibilityLabel("ai.voice.cancelHelp".localized)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.dangerAccent.opacity(isDark ? 0.16 : 0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(tokens.dangerAccent.opacity(0.38), lineWidth: tokens.geometry.borderWidth)
+            )
+
+        case .transcribing:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.60)
+                    .frame(width: 10, height: 10)
+                Text("ai.voice.transcribing".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.controlFill)
+            )
+
+        case .failed(let message):
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 8.5))
+                    .foregroundColor(tokens.warningAccent)
+                Text(message)
+                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                    .foregroundColor(ink.opacity(0.84))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 2)
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.voiceInputService.dismissError()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundColor(ink.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+                .help("ai.voice.dismissErrorHelp".localized)
+                .accessibilityLabel("ai.voice.dismissErrorHelp".localized)
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(tokens.warningAccent.opacity(isDark ? 0.16 : 0.12))
+            )
         }
     }
 
     private func submitComposerTurn() {
+        if state.voiceInputService.isRecording {
+            onFollowTail()
+            Task { @MainActor in
+                _ = await state.finishVoiceDictation(autoSend: true)
+            }
+            measuredComposerHeight = 32
+            collapseComposer()
+            return
+        }
         let text = state.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasVisual = state.isScreenContextAttached && state.liveScreenContext?.level == .visualL2
         guard !text.isEmpty || state.activeSkill != nil || !state.stagedAttachments.isEmpty || hasVisual else {
@@ -2736,8 +3783,7 @@ public struct AIAssistantThreadView: View {
         }
         let chosenRole = role
         let chosenPolicy = rolePolicy
-        followsTail = true
-        isScrolledUp = false
+        onFollowTail()
         if state.selectedRoleId != AIQuickActionType.ask.id,
            state.rolePresets.contains(where: { $0.id == AIQuickActionType.ask.id }) {
             state.selectedRoleId = AIQuickActionType.ask.id
@@ -2752,158 +3798,53 @@ public struct AIAssistantThreadView: View {
         }
     }
 
-    private func copyMessageText(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(trimmed, forType: .string)
-        showToast("ai.toast.copied".localized, icon: "doc.on.doc")
-        SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-    }
+    @ViewBuilder
+    private func breadcrumbTrailPill(controlRadius: CGFloat) -> some View {
+        let trailCount = state.perceptionService.breadcrumbStore.recentEntries().count
+        let isOn = state.includeBreadcrumbTrailInPrompt
+        let title = trailCount > 0
+            ? "\("ai.perception.trail.pill".localized) \(trailCount)"
+            : "ai.perception.trail.pill".localized
+        let helpText = isOn
+            ? String(format: "ai.perception.trail.attachedHelp".localized, trailCount)
+            : "ai.perception.trail.attachHelp".localized
 
-    private func saveToQuickNotes(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin {
-            _ = notesPlugin.state.createNote(content: trimmed)
-            showToast("ai.toast.savedToNotes".localized, icon: "note.text")
-            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-        }
-    }
-
-    private func showToast(_ message: String, icon: String? = nil) {
-        if let onToast = store.onToast {
-            onToast(message, icon)
-        } else {
-            store.onCapacityWarningToast?(message)
-        }
-    }
-
-    private func saveDraft(
-        _ draft: AIActionDraft,
-        container: String?,
-        messageID: UUID,
-        draftIndex: Int = 0,
-        totalCount: Int = 1
-    ) -> String? {
-        var successToast = "ai.draft.saved".localized
-        do {
-            switch draft.kind {
-            case .event:
-                guard let start = draft.start else {
-                    return AIActionWriteError.noWritableContainer(nil).localizedDescription
-                }
-                try SystemCalendarSyncService.shared.createEvent(
-                    title: draft.title,
-                    start: start,
-                    end: draft.resolvedEnd,
-                    allDay: draft.allDay,
-                    notes: draft.notes,
-                    calendarTitle: container
-                )
-            case .task:
-                try SystemRemindersSyncService.shared.createReminder(
-                    title: draft.title,
-                    dueDate: draft.start,
-                    notes: draft.notes,
-                    listTitle: container
-                )
-            case .note:
-                guard let notesPlugin = PluginRegistry.shared.plugin(for: "notes") as? QuickNotesPlugin else {
-                    return "ai.draft.error.notesUnavailable".localized
-                }
-                _ = notesPlugin.state.createNote(
-                    title: draft.title,
-                    content: draft.notes ?? ""
-                )
-            case .clipboard:
-                let payload = (draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                    ? draft.notes!
-                    : draft.title
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(payload, forType: .string)
-                successToast = "ai.toast.copied".localized
-            case .shell:
-                let cmd = (draft.command ?? draft.notes ?? draft.title).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cmd.isEmpty else {
-                    return "ai.draft.error.pluginActionFailed".localized
-                }
-                let draftKey = AIAssistantPluginState.actionDraftKey(messageId: messageID, index: draftIndex)
-                guard !state.runningActionDraftKeys.contains(draftKey) else {
-                    return nil
-                }
-                state.runningActionDraftKeys.insert(draftKey)
-                let capturedState = state
-                let capturedDraft = draft
-                Task { @MainActor in
-                    defer { capturedState.runningActionDraftKeys.remove(draftKey) }
-                    let evaluation = AIDestructiveActionPolicy.requiresApproval(
-                        toolName: "bash",
-                        command: cmd,
-                        mode: capturedState.executionPermissionMode
-                    )
-                    if let eval = evaluation {
-                        let decision = await AIPermissionBridge.shared.requestInProcessApproval(
-                            toolName: "shell_draft",
-                            commandPreview: cmd,
-                            context: eval.reason,
-                            isDestructive: eval.isDestructive,
-                            sessionApprovalKey: eval.approvalKey,
-                            sourceLabel: capturedDraft.title
-                        )
-                        if decision == .deny {
-                            showToast("ai.permission.denied".localized, icon: "xmark.shield")
-                            return
-                        }
-                        if decision == .alwaysAllow {
-                            AIPermissionBridge.shared.approveForSession(eval.approvalKey)
-                        }
-                    }
-                    let outcome = await AIToolOrchestrator.executeShellDraft(command: cmd)
-                    let summary = outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if outcome.succeeded {
-                        showToast(
-                            summary.isEmpty ? "ai.draft.done".localized : String(summary.prefix(80)),
-                            icon: "terminal"
-                        )
-                        capturedState.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
-                    } else {
-                        showToast(
-                            summary.isEmpty ? "ai.draft.error.pluginActionFailed".localized : String(summary.prefix(80)),
-                            icon: "exclamationmark.triangle.fill"
-                        )
-                    }
-                }
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-                return nil
-            case .pluginAction:
-                guard let podId = draft.podId, let actionId = draft.actionId else {
-                    return AIActionDraftParser.Failure.missingPluginActionTarget.localizedDescription
-                }
-                let result = state.pluginAIBridge.executeAction(
-                    podId: podId,
-                    actionId: actionId,
-                    parameters: draft.parameters,
-                    store: store
-                )
-                guard result.succeeded else {
-                    return result.message.isEmpty ? "ai.draft.error.pluginActionFailed".localized : result.message
-                }
-                successToast = result.message.isEmpty ? "ai.draft.done".localized : result.message
+        Button {
+            withAnimation(PurahMotionPolicy.microLight) {
+                state.includeBreadcrumbTrailInPrompt.toggle()
             }
-        } catch {
-            return error.localizedDescription
+        } label: {
+            HStack(alignment: .center, spacing: 2.5) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 7.5, weight: .semibold))
+                Text(title)
+                    .font(tokens.bodyFont(size: 8, weight: isOn ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isOn ? roleColor : tokens.hudSecondaryInk.opacity(0.80))
+            .padding(.horizontal, 5.5)
+            .frame(height: 20)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(isOn ? roleColor.opacity(isDark ? 0.16 : 0.12) : tokens.controlFill.opacity(0.65))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(isOn ? roleColor.opacity(0.42) : tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
+            )
         }
-
-        state.markActionDraftSaved(messageId: messageID, index: draftIndex, totalCount: totalCount)
-        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-        showToast(successToast, icon: "checkmark.circle.fill")
-        return nil
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     @ViewBuilder
     private func liveWorkspaceContextPills(controlRadius: CGFloat) -> some View {
-        let sources: [AIContextSnapshot.Source] = [.calendar, .reminders, .notes, .clipboard]
+        let sources: [AIContextSnapshot.Source] = [
+            .calendar, .reminders, .notes, .clipboard,
+            .shelf, .scripts, .terminal, .music, .vitals
+        ]
         ForEach(sources) { source in
             let isOn = state.contextPreferences.isEnabled(source)
             let label = source.displayName
@@ -2939,55 +3880,6 @@ public struct AIAssistantThreadView: View {
             .accessibilityLabel(label)
         }
     }
-
-    @ViewBuilder
-    private func completedSubagentNoticeBanner(notice: CompletedSubagentNotice) -> some View {
-        let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        let accent = notice.isFailed ? tokens.dangerAccent : tokens.successAccent
-        HStack(spacing: 5) {
-            Image(systemName: notice.isFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundColor(accent)
-            Text(String(format: "ai.subagent.completedInOtherSession".localized, notice.title))
-                .font(tokens.bodyFont(size: 8.5, weight: .medium))
-                .foregroundColor(ink.opacity(0.88))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Button {
-                state.switchSession(to: notice.sessionId)
-                state.completedSubagentNotice = nil
-            } label: {
-                Text("ai.subagent.viewResult".localized)
-                    .font(tokens.bodyFont(size: 8.5, weight: .bold))
-                    .foregroundColor(accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(accent.opacity(0.16)))
-            }
-            .buttonStyle(.plain)
-            Button {
-                state.completedSubagentNotice = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundColor(tokens.hudSecondaryInk)
-            }
-            .buttonStyle(.plain)
-            .help("ai.action.clear".localized)
-            .accessibilityLabel("ai.action.clear".localized)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .fill(accent.opacity(isDark ? 0.14 : 0.10))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                .stroke(accent.opacity(0.35), lineWidth: tokens.geometry.borderWidth)
-        )
-    }
 }
 
 private struct StreamingCursorPulseView: View {
@@ -3002,5 +3894,184 @@ private struct StreamingCursorPulseView: View {
                 .fill(accentColor.opacity(opacity))
                 .frame(width: 6, height: 11)
         }
+    }
+}
+
+public struct AIRitualBriefBannerView: View {
+    public let brief: AIRitualBrief
+    public let accentColor: Color
+    public let isCollapsed: Bool
+    public let canCollapse: Bool
+    public let onToggleCollapse: () -> Void
+    public let onSynthesize: () -> Void
+    public let onSaveToNotes: () -> Void
+    public let onDismiss: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    public init(
+        brief: AIRitualBrief,
+        accentColor: Color,
+        isCollapsed: Bool = false,
+        canCollapse: Bool = true,
+        onToggleCollapse: @escaping () -> Void = {},
+        onSynthesize: @escaping () -> Void = {},
+        onSaveToNotes: @escaping () -> Void = {},
+        onDismiss: @escaping () -> Void = {}
+    ) {
+        self.brief = brief
+        self.accentColor = accentColor
+        self.isCollapsed = isCollapsed
+        self.canCollapse = canCollapse
+        self.onToggleCollapse = onToggleCollapse
+        self.onSynthesize = onSynthesize
+        self.onSaveToNotes = onSaveToNotes
+        self.onDismiss = onDismiss
+    }
+
+    public var body: some View {
+        let cardRadius = CGFloat(tokens.geometry.cardRadius)
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let isDark = tokens.isDark
+        let ink = tokens.hudPrimaryInk
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: brief.kind.systemIcon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(accentColor)
+                    .frame(width: 14)
+
+                Text(brief.title)
+                    .font(tokens.displayFont(size: 10, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(ink.opacity(0.94))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(brief.subtitle)
+                    .font(tokens.monoFont(size: 8.5, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+
+                Spacer(minLength: 4)
+
+                if canCollapse {
+                    Button(action: onToggleCollapse) {
+                        Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(tokens.controlFill))
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("ai.ritual.action.collapseHelp".localized)
+                    .accessibilityLabel("ai.ritual.action.collapseHelp".localized)
+                }
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(tokens.controlFill))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("ai.ritual.action.dismissHelp".localized)
+                .accessibilityLabel("ai.ritual.action.dismissHelp".localized)
+            }
+
+            if !isCollapsed {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(brief.highlights.prefix(3).enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .center, spacing: 4) {
+                            Circle()
+                                .fill(accentColor.opacity(0.75))
+                                .frame(width: 3.5, height: 3.5)
+                            Text(line)
+                                .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                                .foregroundColor(ink.opacity(0.86))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                }
+
+                HStack(spacing: 5) {
+                    Button(action: onSynthesize) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("ai.ritual.action.synthesize".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(accentColor.contrastingSolidInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(accentColor)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.ritual.action.synthesizeHelp".localized)
+                    .accessibilityLabel("ai.ritual.action.synthesizeHelp".localized)
+
+                    Button(action: onSaveToNotes) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "note.text.badge.plus")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("ai.ritual.action.saveToNotes".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(ink.opacity(0.88))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.ritual.action.saveToNotesHelp".localized)
+                    .accessibilityLabel("ai.ritual.action.saveToNotesHelp".localized)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 1)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(tokens.controlFill)
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .fill(accentColor.opacity(isDark ? 0.12 : 0.08))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                .stroke(accentColor.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+        )
     }
 }

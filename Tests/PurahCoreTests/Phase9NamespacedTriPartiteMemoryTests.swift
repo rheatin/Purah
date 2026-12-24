@@ -523,7 +523,7 @@ struct Phase9NamespacedTriPartiteMemoryTests {
 
     // MARK: - 5. Settings UI Smoke Render, Silent Memory Subtraction & Zero-Emoji Guardrail
 
-    @Test("Settings view renders cleanly without Personal Memory controls, always enables background memory on load, and keeps zero Unicode emojis")
+    @Test("Settings view renders cleanly with Personal Memory controls, respects stored memory toggle on load, and keeps zero Unicode emojis")
     @MainActor
     func testSettingsMemoryCardAndZeroUnicodeEmojis() throws {
         let tempDir = try makeTempDir("ui_emoji_audit")
@@ -534,17 +534,24 @@ struct Phase9NamespacedTriPartiteMemoryTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let storage = ScopedPluginStorage(pluginId: "ai_p93_ui", defaults: defaults)
-        // Even if a legacy user previously toggled the removed switch off, autonomous background memory initializes enabled.
-        storage.set(false, forKey: "isLongTermMemoryEnabled")
+        // Stored preference is respected on cold start; unset defaults to enabled.
         let fileStorage = PurahPluginFileStorage(pluginId: "ai_p93_ui", customBaseDirectory: tempDir)
         let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_p93_ui", customStorage: fileStorage)
         let memoryStore = PersonalMemoryStore(fileStorage: fileStorage)
+        let defaultState = AIAssistantPluginState(
+            storage: storage,
+            repository: repo,
+            memoryStore: memoryStore
+        )
+        #expect(defaultState.isLongTermMemoryEnabled == true)
+
+        storage.set(false, forKey: "isLongTermMemoryEnabled")
         let state = AIAssistantPluginState(
             storage: storage,
             repository: repo,
             memoryStore: memoryStore
         )
-        #expect(state.isLongTermMemoryEnabled == true)
+        #expect(state.isLongTermMemoryEnabled == false)
 
         _ = state.addManualMemory(
             category: .preference,
@@ -596,9 +603,9 @@ struct Phase9NamespacedTriPartiteMemoryTests {
             contentsOf: repoRoot.appendingPathComponent("Sources/PurahUI/Plugins/BuiltIn/AIAssistantPlugin.swift"),
             encoding: .utf8
         )
-        #expect(!settingsSource.contains("personalMemoryCard"), "Personal Memory settings card must stay removed from UI")
-        #expect(!settingsSource.contains("ai.settings.memory."), "Personal Memory settings localization keys must not appear in Settings UI")
-        #expect(!settingsSource.contains(".backgroundMemory"), "Background memory routing slot must not appear in Settings UI")
+        #expect(settingsSource.contains("personalMemorySettingsCard"), "Personal Memory settings card must be wired into Settings UI")
+        #expect(settingsSource.contains("ai.settings.memory."), "Personal Memory settings localization keys must appear in Settings UI")
+        #expect(settingsSource.contains(".backgroundMemory"), "Background memory routing slot must appear in Settings UI")
 
         let auditedFiles = [
             "Sources/PurahCore/Services/PersonalMemoryStore.swift",

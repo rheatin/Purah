@@ -233,6 +233,10 @@ public final class AmbientPerceptionService {
     public private(set) var lastExternalBundleIdentifier: String?
     public private(set) var lastExternalPID: pid_t?
 
+    public var isBreadcrumbCaptureEnabled: Bool = true
+    public let breadcrumbStore: AmbientBreadcrumbStore
+    @ObservationIgnored public var allowBreadcrumbCaptureInTests: Bool
+
     private let workspace: NSWorkspace
     private let workspaceNotificationCenter: NotificationCenter
     private let ownBundleIdentifier: String?
@@ -259,12 +263,17 @@ public final class AmbientPerceptionService {
     public init(
         workspace: NSWorkspace = .shared,
         ownBundleIdentifier: String? = Bundle.main.bundleIdentifier,
-        ownPID: pid_t = ProcessInfo.processInfo.processIdentifier
+        ownPID: pid_t = ProcessInfo.processInfo.processIdentifier,
+        breadcrumbStore: AmbientBreadcrumbStore = .shared,
+        isBreadcrumbCaptureEnabled: Bool = true
     ) {
         self.workspace = workspace
         self.workspaceNotificationCenter = workspace.notificationCenter
         self.ownBundleIdentifier = ownBundleIdentifier
         self.ownPID = ownPID
+        self.breadcrumbStore = breadcrumbStore
+        self.isBreadcrumbCaptureEnabled = isBreadcrumbCaptureEnabled
+        self.allowBreadcrumbCaptureInTests = (breadcrumbStore !== AmbientBreadcrumbStore.shared)
 
         if let frontmost = workspace.frontmostApplication {
             recordExternalAppIfApplicable(frontmost)
@@ -322,6 +331,18 @@ public final class AmbientPerceptionService {
         lastExternalAppName = app.localizedName ?? app.bundleIdentifier
         lastExternalBundleIdentifier = app.bundleIdentifier
         lastExternalPID = app.processIdentifier
+
+        if isBreadcrumbCaptureEnabled && (!PurahPluginFileStorage.isRunningTests || allowBreadcrumbCaptureInTests) {
+            let appName = app.localizedName ?? app.bundleIdentifier ?? "Unknown App"
+            // Never scrape AX selected text during background app switches (`allowAXSelection: false`).
+            let metadata = Self.captureWindowMetadata(for: app, allowAXSelection: false)
+            breadcrumbStore.recordAppSwitch(
+                appName: appName,
+                bundleIdentifier: app.bundleIdentifier,
+                windowTitle: metadata.windowTitle,
+                urlString: metadata.browserURL
+            )
+        }
         return true
     }
 
@@ -335,17 +356,11 @@ public final class AmbientPerceptionService {
         return nil
     }
 
-    /// Zero screenshots, zero idle CPU. Captures active external app metadata and,
-    /// when Accessibility permission is granted, window title, browser URL, and
-    /// focused selection via AX attributes (never blocking AppleScript).
-    public func captureLightContext(allowAXSelection: Bool = true) -> AmbientScreenContext? {
-        guard let targetApp = resolveTargetExternalApp() else {
-            return nil
-        }
-
-        let appName = targetApp.localizedName ?? targetApp.bundleIdentifier ?? "Unknown App"
+    private static func captureWindowMetadata(
+        for targetApp: NSRunningApplication,
+        allowAXSelection: Bool
+    ) -> (windowTitle: String?, browserURL: String?, selectedText: String?) {
         let bundleId = targetApp.bundleIdentifier
-
         var windowTitle: String?
         var browserURL: String?
         var selectedText: String?
@@ -378,12 +393,27 @@ public final class AmbientPerceptionService {
             }
         }
 
+        return (windowTitle: windowTitle, browserURL: browserURL, selectedText: selectedText)
+    }
+
+    /// Zero screenshots, zero idle CPU. Captures active external app metadata and,
+    /// when Accessibility permission is granted, window title, browser URL, and
+    /// focused selection via AX attributes (never blocking AppleScript).
+    public func captureLightContext(allowAXSelection: Bool = true) -> AmbientScreenContext? {
+        guard let targetApp = resolveTargetExternalApp() else {
+            return nil
+        }
+
+        let appName = targetApp.localizedName ?? targetApp.bundleIdentifier ?? "Unknown App"
+        let bundleId = targetApp.bundleIdentifier
+        let metadata = Self.captureWindowMetadata(for: targetApp, allowAXSelection: allowAXSelection)
+
         return AmbientScreenContext(
             appName: appName,
             bundleIdentifier: bundleId,
-            windowTitle: windowTitle,
-            browserURL: browserURL,
-            selectedText: selectedText,
+            windowTitle: metadata.windowTitle,
+            browserURL: metadata.browserURL,
+            selectedText: metadata.selectedText,
             ocrText: nil,
             capturedImagePath: nil,
             capturedAt: Date(),
