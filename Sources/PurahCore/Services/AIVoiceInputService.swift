@@ -1,6 +1,7 @@
 // Sources/PurahCore/Services/AIVoiceInputService.swift
 import Foundation
 import Observation
+import os
 @preconcurrency import AVFoundation
 @preconcurrency import Speech
 
@@ -315,13 +316,19 @@ private final class AudioRecorderTapContext: @unchecked Sendable {
             let capacity = AVAudioFrameCount(max(ceil(Double(buffer.frameLength) * ratio), 64))
             if let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) {
                 var error: NSError?
-                var didSupplyInput = false
+                let didSupplyInput = OSAllocatedUnfairLock(initialState: false)
                 converter.convert(to: converted, error: &error) { _, outStatus in
-                    if didSupplyInput {
+                    let shouldSupply = didSupplyInput.withLock { alreadySupplied -> Bool in
+                        if alreadySupplied {
+                            return false
+                        }
+                        alreadySupplied = true
+                        return true
+                    }
+                    guard shouldSupply else {
                         outStatus.pointee = .noDataNow
                         return nil
                     }
-                    didSupplyInput = true
                     outStatus.pointee = .haveData
                     return buffer
                 }

@@ -68,25 +68,48 @@ struct ThemeAndControlsCraftTests {
         let viewModel = HostedSurfaceHarnessModel(context: resting)
         let hosting = NSHostingView(rootView: HostedSurfaceHarnessView(model: viewModel))
         hosting.frame = NSRect(x: 0, y: 0, width: 96, height: 28)
-        hosting.layoutSubtreeIfNeeded()
+
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 96, height: 28),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        func flush() {
+            hosting.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            hosting.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+
+        flush()
 
         #expect(CraftABIUpdateProbe.createCount == 1)
         #expect(CraftABIUpdateProbe.updatePayloads.isEmpty)
 
         // Transition A -> B (hover enter)
         viewModel.context = hovered
-        hosting.layoutSubtreeIfNeeded()
+        flush()
         #expect(CraftABIUpdateProbe.updatePayloads.count == 1)
         #expect(CraftABIUpdateProbe.updatePayloads.last?.contains("\"isHovered\":true") == true)
 
         // Redundant B -> B must be skipped by quantized gate
         viewModel.context = hovered
-        hosting.layoutSubtreeIfNeeded()
+        flush()
         #expect(CraftABIUpdateProbe.updatePayloads.count == 1)
 
         // Transition B -> A (hover exit back to initial resting state) MUST fire updateFn
         viewModel.context = resting
-        hosting.layoutSubtreeIfNeeded()
+        flush()
         #expect(CraftABIUpdateProbe.updatePayloads.count == 2)
         #expect(CraftABIUpdateProbe.updatePayloads.last?.contains("\"isHovered\":false") == true)
     }

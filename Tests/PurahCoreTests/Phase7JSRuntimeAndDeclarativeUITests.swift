@@ -26,6 +26,18 @@ struct Phase7JSRuntimeAndDeclarativeUITests {
         return dir
     }
 
+    private func waitUntil(
+        timeout: Duration = .seconds(2),
+        poll: Duration = .milliseconds(15),
+        _ condition: @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !condition() && clock.now < deadline {
+            try await Task.sleep(for: poll)
+        }
+    }
+
     private func makeContext(
         for plugin: JSBackedPodPlugin,
         store: PurahWorkspaceStore
@@ -311,38 +323,50 @@ struct Phase7JSRuntimeAndDeclarativeUITests {
 
         // 1. Allowed exact domain succeeds
         sandbox.callVoid("runFetch", extraArgs: ["https://api.example.com/ok"])
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil {
+            sandbox.storage.string(forKey: "okBody") != nil || sandbox.storage.string(forKey: "errMsg") != nil
+        }
         #expect(sandbox.storage.string(forKey: "okBody") == "\"hello-allowlisted\"")
         #expect(sandbox.storage.string(forKey: "errMsg") == nil)
         #expect(fetchCount.value == 1)
 
         // 2. Allowed wildcard subdomain succeeds
         sandbox.callVoid("runFetch", extraArgs: ["https://sub.trusted.dev/ok"])
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil {
+            sandbox.storage.string(forKey: "okBody") != nil || sandbox.storage.string(forKey: "errMsg") != nil
+        }
         #expect(sandbox.storage.string(forKey: "okBody") == "\"hello-allowlisted\"")
         #expect(fetchCount.value == 2)
 
         // 3. Disallowed domain is rejected BEFORE fetcher runs
         sandbox.callVoid("runFetch", extraArgs: ["https://evil.example.com/ok"])
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil {
+            sandbox.storage.string(forKey: "okBody") != nil || sandbox.storage.string(forKey: "errMsg") != nil
+        }
         #expect(sandbox.storage.string(forKey: "errMsg")?.contains("not listed in manifest.allowedDomains") == true)
         #expect(fetchCount.value == 2)
 
         // 4. Plain HTTP (non-HTTPS) is rejected BEFORE fetcher runs
         sandbox.callVoid("runFetch", extraArgs: ["http://api.example.com/ok"])
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil {
+            sandbox.storage.string(forKey: "okBody") != nil || sandbox.storage.string(forKey: "errMsg") != nil
+        }
         #expect(sandbox.storage.string(forKey: "errMsg")?.contains("https://") == true)
         #expect(fetchCount.value == 2)
 
         // 5. Redirect to non-allowlisted domain is blocked
         sandbox.callVoid("runFetch", extraArgs: ["https://api.example.com/redirect-evil"])
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil {
+            sandbox.storage.string(forKey: "okBody") != nil || sandbox.storage.string(forKey: "errMsg") != nil
+        }
         #expect(sandbox.storage.string(forKey: "okBody") == nil)
         #expect(sandbox.storage.string(forKey: "errMsg")?.contains("Redirect to 'evil.attacker.net' blocked") == true)
 
         // 6. Response > 512 KB is blocked
         sandbox.callVoid("runFetch", extraArgs: ["https://api.example.com/huge"])
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil {
+            sandbox.storage.string(forKey: "okBody") != nil || sandbox.storage.string(forKey: "errMsg") != nil
+        }
         #expect(sandbox.storage.string(forKey: "okBody") == nil)
         #expect(sandbox.storage.string(forKey: "errMsg")?.contains("512 KB") == true)
 
@@ -828,7 +852,9 @@ struct Phase7JSRuntimeAndDeclarativeUITests {
             )
         }
         prPlugin.performAction("refresh-prs", context: prCtx)
-        try await Task.sleep(for: .milliseconds(70))
+        try await waitUntil {
+            capturedAuth.get() != nil && store.activePluginAlertIds.contains("com.purah.market.github-pr-radar")
+        }
         #expect(capturedAuth.get() == "Bearer ghp_starter_pat_xyz")
         #expect(store.activePluginAlertIds.contains("com.purah.market.github-pr-radar"))
 
@@ -840,7 +866,9 @@ struct Phase7JSRuntimeAndDeclarativeUITests {
             return PurahJSHTTPResponse(status: 200, body: Data(body.utf8), finalURL: request.url)
         }
         weatherPlugin.performAction("refresh-weather", context: weatherCtx)
-        try await Task.sleep(for: .milliseconds(70))
+        try await waitUntil {
+            weatherPlugin.headerAccessory(context: weatherCtx)?.text == "23°C"
+        }
         #expect(weatherPlugin.headerAccessory(context: weatherCtx)?.text == "23°C")
 
         // Exercise pomodoro-timer AI action + tick alert

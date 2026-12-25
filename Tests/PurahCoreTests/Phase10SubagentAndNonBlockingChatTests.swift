@@ -18,6 +18,8 @@ private final class ControlledTransportGate: @unchecked Sendable {
     private let lock = NSLock()
     private var nextIndex: Int = 0
     private var pending: [Int: PendingRequest] = [:]
+    private var cancelledIndices: Set<Int> = []
+    private var isCancelledAll = false
     private var receivedRequests: [AIExecutionRequest] = []
 
     func handle(
@@ -34,7 +36,10 @@ private final class ControlledTransportGate: @unchecked Sendable {
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                lock.withLock {
+                let shouldCancelImmediately: Bool = lock.withLock {
+                    if isCancelledAll || Task.isCancelled || cancelledIndices.contains(idx) {
+                        return true
+                    }
                     pending[idx] = PendingRequest(
                         index: idx,
                         request: request,
@@ -42,11 +47,16 @@ private final class ControlledTransportGate: @unchecked Sendable {
                         onChunk: onChunk,
                         continuation: continuation
                     )
+                    return false
+                }
+                if shouldCancelImmediately {
+                    continuation.resume(throwing: CancellationError())
                 }
             }
         } onCancel: {
             let removed: PendingRequest? = lock.withLock {
-                pending.removeValue(forKey: idx)
+                cancelledIndices.insert(idx)
+                return pending.removeValue(forKey: idx)
             }
             removed?.continuation.resume(throwing: CancellationError())
         }
@@ -58,6 +68,10 @@ private final class ControlledTransportGate: @unchecked Sendable {
 
     var pendingCount: Int {
         lock.withLock { pending.count }
+    }
+
+    func isPending(index: Int) -> Bool {
+        lock.withLock { pending[index] != nil }
     }
 
     func receivedSnapshot() -> [AIExecutionRequest] {
@@ -74,6 +88,33 @@ private final class ControlledTransportGate: @unchecked Sendable {
         let entry: PendingRequest? = lock.withLock {
             pending.removeValue(forKey: index)
         }
+        return resumeEntry(entry, reply: reply, servedModel: servedModel, emitChunk: emitChunk)
+    }
+
+    @discardableResult
+    func finish(
+        matchingUserPrompt prompt: String,
+        reply: String,
+        servedModel: String? = nil,
+        emitChunk: Bool = true
+    ) -> Bool {
+        let entry: PendingRequest? = lock.withLock {
+            guard let matchedKey = pending.first(where: { _, candidate in
+                candidate.request.messages.contains(where: { $0.role == .user && $0.content == prompt })
+            })?.key else {
+                return nil
+            }
+            return pending.removeValue(forKey: matchedKey)
+        }
+        return resumeEntry(entry, reply: reply, servedModel: servedModel, emitChunk: emitChunk)
+    }
+
+    private func resumeEntry(
+        _ entry: PendingRequest?,
+        reply: String,
+        servedModel: String?,
+        emitChunk: Bool
+    ) -> Bool {
         guard let entry else { return false }
         if let servedModel {
             entry.onServedModel?(servedModel)
@@ -87,6 +128,7 @@ private final class ControlledTransportGate: @unchecked Sendable {
 
     func cancelAllPending() {
         let all: [PendingRequest] = lock.withLock {
+            isCancelledAll = true
             let values = Array(pending.values)
             pending.removeAll()
             return values
@@ -106,6 +148,8 @@ private final class ControlledSubagentRunnerGate: @unchecked Sendable {
 
     private let lock = NSLock()
     private var active: [String: ActiveRun] = [:]
+    private var cancelledJobIds: Set<String> = []
+    private var isCancelledAll = false
     private var capturedCallbacks: [String: AISubagentWorkerCallbacks] = [:]
 
     func run(
@@ -117,17 +161,25 @@ private final class ControlledSubagentRunnerGate: @unchecked Sendable {
         }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                lock.withLock {
+                let shouldCancelImmediately: Bool = lock.withLock {
+                    if isCancelledAll || Task.isCancelled || cancelledJobIds.contains(job.id) {
+                        return true
+                    }
                     active[job.id] = ActiveRun(
                         jobId: job.id,
                         callbacks: callbacks,
                         continuation: continuation
                     )
+                    return false
+                }
+                if shouldCancelImmediately {
+                    continuation.resume(throwing: CancellationError())
                 }
             }
         } onCancel: {
             let removed: ActiveRun? = lock.withLock {
-                active.removeValue(forKey: job.id)
+                cancelledJobIds.insert(job.id)
+                return active.removeValue(forKey: job.id)
             }
             removed?.continuation.resume(throwing: CancellationError())
         }
@@ -153,6 +205,7 @@ private final class ControlledSubagentRunnerGate: @unchecked Sendable {
 
     func cancelAll() {
         let all: [ActiveRun] = lock.withLock {
+            isCancelledAll = true
             let values = Array(active.values)
             active.removeAll()
             return values
