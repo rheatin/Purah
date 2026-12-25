@@ -2345,6 +2345,9 @@ extension LocalizationTables {
         "ai.memory.archive.restore": "恢复",
         "ai.memory.archive.restoreHelp": "将此记忆恢复到记忆本",
         "ai.memory.archive.restoredToast": "已恢复记忆",
+        "ai.memory.archive.purge": "彻底删除",
+        "ai.memory.archive.emptyAll": "清空回收站",
+        "ai.memory.archive.confirmEmpty": "确认清空",
         "ai.memory.archive.emptyTitle": "回收站为空",
         "ai.memory.archive.emptySubtitle": "手动删除或睡眠整理归档的记忆会在此保留 30 天，可随时一键恢复。",
 

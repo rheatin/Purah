@@ -1279,6 +1279,41 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         return Int(sqlite3_changes(db))
     }
 
+    @discardableResult
+    public func purgeArchivedMemory(archiveId: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil || FileManager.default.fileExists(atPath: databaseURL.path),
+              let db = ensureDatabaseOpenLocked() else {
+            return false
+        }
+
+        let sql = "DELETE FROM memory_archive WHERE id = ?;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return false }
+        defer { sqlite3_finalize(stmt) }
+        Self.bindText(stmt, index: 1, archiveId)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+        return sqlite3_changes(db) > 0
+    }
+
+    @discardableResult
+    public func purgeAllArchivedMemories() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil || FileManager.default.fileExists(atPath: databaseURL.path),
+              let db = ensureDatabaseOpenLocked() else {
+            return 0
+        }
+
+        let sql = "DELETE FROM memory_archive;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return 0 }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return 0 }
+        return Int(sqlite3_changes(db))
+    }
+
     public func deleteEpisodicDigest(id: String) {
         lock.lock()
         defer { lock.unlock() }

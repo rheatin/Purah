@@ -2345,6 +2345,9 @@ extension LocalizationTables {
         "ai.memory.archive.restore": "Restore",
         "ai.memory.archive.restoreHelp": "Restore this memory to your active Memory Book",
         "ai.memory.archive.restoredToast": "Memory restored",
+        "ai.memory.archive.purge": "Delete Permanently",
+        "ai.memory.archive.emptyAll": "Empty Bin",
+        "ai.memory.archive.confirmEmpty": "Confirm Empty",
         "ai.memory.archive.emptyTitle": "Recycle Bin is empty",
         "ai.memory.archive.emptySubtitle": "Deleted and consolidated memories stay recoverable here for 30 days.",
 

@@ -229,7 +229,8 @@ struct LocalizationTests {
             // +25: Wave 4 Living Artifacts & Co-Edited Notes, word-level diff card, Action Plan batch execution, and active-app writeback.
             // +47: Wave 5 Native voice dictation, ⌃⌥A Global Quick-Ask hotkey, and Personal Playbooks.
             // +64: Alma Memory Evolution Wave C (Sleep consolidation preview, 30d Recycle Bin, 3-slot Focus Seeds & Candidate Nuclei, and Incognito thread controls).
-            .traditionalChinese: 2271
+            // +3: Recycle Bin manual purge controls (ai.memory.archive.purge, .emptyAll, .confirmEmpty).
+            .traditionalChinese: 2274
         ]
 
         for (language, expected) in pinnedCoverage {

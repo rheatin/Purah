@@ -3877,6 +3877,24 @@ public final class AIAssistantPluginState: Sendable {
         return purged
     }
 
+    @discardableResult
+    public func purgeArchivedMemory(archiveId: String) -> Bool {
+        let deleted = memoryStore.purgeArchivedMemory(archiveId: archiveId)
+        if deleted {
+            refreshMemorySnapshot()
+        }
+        return deleted
+    }
+
+    @discardableResult
+    public func purgeAllArchivedMemories() -> Int {
+        let purged = memoryStore.purgeAllArchivedMemories()
+        if purged > 0 {
+            refreshMemorySnapshot()
+        }
+        return purged
+    }
+
     // MARK: - Sleep-Time Memory Consolidation Actions
 
     private var resolvedBackgroundMemorySettings: AISettingsSnapshot? {

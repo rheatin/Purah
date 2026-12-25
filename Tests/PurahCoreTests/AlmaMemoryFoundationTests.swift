@@ -227,6 +227,124 @@ struct AlmaMemoryFoundationTests {
         #expect(store.purgeExpiredArchives(retentionDays: 30, now: t0) == 0)
     }
 
+    @Test("Manual Recycle Bin purge deletes individual or all archived rows without touching active memories or digests")
+    @MainActor
+    func testManualPurgeArchivedMemoryAndEmptyBin() throws {
+        let tempDir = try makeTempDir("manual_archive_purge")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = TestDefaults.uniqueName("alma_manual_archive_purge")
+        let defaults = TestDefaults.make(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let storage = ScopedPluginStorage(pluginId: "ai_alma_manual_purge", defaults: defaults)
+        let fileStorage = PurahPluginFileStorage(pluginId: "ai_alma_manual_purge", customBaseDirectory: tempDir)
+        let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_alma_manual_purge", customStorage: fileStorage)
+        let memoryStore = PersonalMemoryStore(fileStorage: fileStorage)
+        let transcriptStore = AISessionTranscriptStore(fileStorage: fileStorage)
+        let secrets = InMemorySecretStore()
+
+        // Empty store edge cases before any DB rows exist.
+        #expect(memoryStore.purgeArchivedMemory(archiveId: "missing-id") == false)
+        #expect(memoryStore.purgeAllArchivedMemories() == 0)
+
+        let t0 = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Seed active memories, an episodic digest, and 3 memories to be archived.
+        let activeKeep = try #require(memoryStore.addManual(
+            category: .profile,
+            content: "Prefers concise Swift 6 APIs with strict concurrency",
+            keywords: ["swift", "concurrency"],
+            isPinned: true,
+            now: t0
+        ))
+        let toArchive1 = try #require(memoryStore.addManual(
+            category: .project,
+            content: "Archived memory item one",
+            keywords: ["archived", "one"],
+            now: t0
+        ))
+        let toArchive2 = try #require(memoryStore.addManual(
+            category: .workflow,
+            content: "Archived memory item two",
+            keywords: ["archived", "two"],
+            now: t0
+        ))
+        let toArchive3 = try #require(memoryStore.addManual(
+            category: .decision,
+            content: "Archived memory item three",
+            keywords: ["archived", "three"],
+            now: t0
+        ))
+
+        let digest = AISessionEpisodicDigest(
+            id: "digest-keep-1",
+            title: "Architecture review chapter",
+            summary: "Confirmed SQLite WAL schema and archive purge isolation.",
+            keywords: ["sqlite", "wal", "archive"],
+            turnCount: 4,
+            createdAt: t0,
+            updatedAt: t0
+        )
+        memoryStore.saveEpisodicDigest(digest)
+
+        let arch1 = try #require(memoryStore.archiveMemory(id: toArchive1.id, reason: "user_delete", now: t0.addingTimeInterval(10)))
+        let arch2 = try #require(memoryStore.archiveMemory(id: toArchive2.id, reason: "exact_dup", now: t0.addingTimeInterval(20)))
+        let arch3 = try #require(memoryStore.archiveMemory(id: toArchive3.id, reason: "expired", now: t0.addingTimeInterval(30)))
+
+        #expect(memoryStore.activeItems().map(\.id) == [activeKeep.id])
+        #expect(memoryStore.episodicDigests().map(\.id) == [digest.id])
+        #expect(memoryStore.archivedItems().count == 3)
+
+        // Direct store-level per-item purge.
+        #expect(memoryStore.purgeArchivedMemory(archiveId: "nonexistent-archive-id") == false)
+        #expect(memoryStore.archivedItems().count == 3)
+
+        #expect(memoryStore.purgeArchivedMemory(archiveId: arch1.id) == true)
+        #expect(memoryStore.purgeArchivedMemory(archiveId: arch1.id) == false)
+        #expect(Set(memoryStore.archivedItems().map(\.id)) == Set([arch2.id, arch3.id]))
+
+        // Active memory and episodic digest remain intact.
+        #expect(memoryStore.activeItems().map(\.id) == [activeKeep.id])
+        #expect(memoryStore.episodicDigests().map(\.id) == [digest.id])
+
+        // Plugin state integration: per-item purge and Empty Bin refresh snapshot cleanly.
+        let state = AIAssistantPluginState(
+            storage: storage,
+            repository: repo,
+            secretStore: secrets,
+            aiService: AIAssistantService(),
+            memoryStore: memoryStore,
+            transcriptStore: transcriptStore
+        )
+        #expect(state.archivedPersonalMemories.count == 2)
+        #expect(state.personalMemories.map(\.id) == [activeKeep.id])
+        #expect(state.episodicDigests.map(\.id) == [digest.id])
+
+        // Purge one more via state, then purge all remaining.
+        #expect(state.purgeArchivedMemory(archiveId: arch2.id) == true)
+        #expect(state.archivedPersonalMemories.map(\.id) == [arch3.id])
+
+        // Add another archived item via state.deletePersonalMemory to verify bulk purge > 1 row.
+        let extra = try #require(state.addManualMemory(category: .project, content: "Temporary throwaway note"))
+        state.deletePersonalMemory(id: extra.id)
+        #expect(state.archivedPersonalMemories.count == 2)
+
+        let purgedAll = state.purgeAllArchivedMemories()
+        #expect(purgedAll == 2)
+        #expect(state.archivedPersonalMemories.isEmpty)
+        #expect(memoryStore.archivedItems().isEmpty)
+
+        // Second Empty Bin is a clean no-op returning 0.
+        #expect(state.purgeAllArchivedMemories() == 0)
+
+        // Active memories and episodic digests are completely untouched after Empty Bin.
+        #expect(state.personalMemories.map(\.id) == [activeKeep.id])
+        #expect(memoryStore.activeItems().map(\.id) == [activeKeep.id])
+        #expect(state.episodicDigests.map(\.id) == [digest.id])
+        #expect(memoryStore.episodicDigests().map(\.id) == [digest.id])
+    }
+
     // MARK: - 3. dynamicRecallBlock & recallPromptBlock Temporal Formatting + Anti-Hallucination Footer
 
     @Test("dynamicRecallBlock renders (temporary) + yyyy-MM-dd date stamp and anti-hallucination purah_search_workspace footer")

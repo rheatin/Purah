@@ -43,6 +43,7 @@ public struct AIMemoryBookOverlayView: View {
 
     @State private var editingMemoryId: String? = nil
     @State private var editingContent: String = ""
+    @State private var isConfirmingEmptyArchive: Bool = false
 
     @State private var filterStripContentMinX: CGFloat = 0
     @State private var filterStripContentMaxX: CGFloat = 0
@@ -188,7 +189,9 @@ public struct AIMemoryBookOverlayView: View {
         VStack(alignment: .leading, spacing: 7) {
             topBar(controlRadius: controlRadius)
 
-            if state.isSleepPreviewRunning || state.pendingSleepPreviewReport != nil {
+            if (state.isSleepPreviewRunning || state.pendingSleepPreviewReport != nil)
+                && selectedFilter != .crystals
+                && selectedFilter != .archive {
                 sleepPreviewBanner(controlRadius: controlRadius)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -248,16 +251,27 @@ public struct AIMemoryBookOverlayView: View {
             if editingMemoryId != nil {
                 editingMemoryId = nil
                 editingContent = ""
+            } else if isConfirmingEmptyArchive {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    isConfirmingEmptyArchive = false
+                }
             } else if isAddingMemory {
                 withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
                     isAddingMemory = false
                 }
-            } else if state.pendingSleepPreviewReport != nil {
+            } else if state.pendingSleepPreviewReport != nil
+                && selectedFilter != .crystals
+                && selectedFilter != .archive {
                 withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
                     state.dismissSleepPreview()
                 }
             } else {
                 closeOverlay()
+            }
+        }
+        .onChange(of: state.archivedPersonalMemories.isEmpty) { _, isEmpty in
+            if isEmpty {
+                isConfirmingEmptyArchive = false
             }
         }
     }
@@ -292,6 +306,11 @@ public struct AIMemoryBookOverlayView: View {
             Spacer(minLength: 4)
 
             Button {
+                if selectedFilter == .crystals || selectedFilter == .archive {
+                    withAnimation(PurahMotionPolicy.tabSwitch) {
+                        selectedFilter = .all
+                    }
+                }
                 Task {
                     await state.previewMemorySleep()
                 }
@@ -495,6 +514,8 @@ public struct AIMemoryBookOverlayView: View {
                                     .foregroundColor(tokens.hudSecondaryInk)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.trailing, 4)
                             }
                         }
                     }
@@ -855,7 +876,7 @@ public struct AIMemoryBookOverlayView: View {
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
-                            .frame(width: 10)
+                            .frame(width: 14)
                         }
                         Color.black
                         if showTrailingFade {
@@ -874,6 +895,7 @@ public struct AIMemoryBookOverlayView: View {
                     }
                 }
                 .onChange(of: selectedFilter) { _, next in
+                    isConfirmingEmptyArchive = false
                     withAnimation(PurahMotionPolicy.tabSwitch) {
                         proxy.scrollTo(next, anchor: .center)
                     }
@@ -1733,12 +1755,86 @@ public struct AIMemoryBookOverlayView: View {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundColor(tokens.hudSecondaryInk)
+                    .fixedSize()
                 Text("ai.memory.archive.retentionCaption".localized)
                     .font(tokens.bodyFont(size: 9, weight: .medium))
                     .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+
+                if !state.archivedPersonalMemories.isEmpty {
+                    if isConfirmingEmptyArchive {
+                        Button {
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                _ = state.purgeAllArchivedMemories()
+                                isConfirmingEmptyArchive = false
+                            }
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                        } label: {
+                            Text("ai.memory.archive.confirmEmpty".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .fill(tokens.dangerAccent)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("ai.memory.archive.confirmEmpty".localized)
+                        .accessibilityLabel("ai.memory.archive.confirmEmpty".localized)
+
+                        Button {
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                isConfirmingEmptyArchive = false
+                            }
+                        } label: {
+                            Text("common.cancel".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .fill(tokens.controlFill)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("common.cancel".localized)
+                        .accessibilityLabel("common.cancel".localized)
+                    } else {
+                        Button {
+                            withAnimation(PurahMotionPolicy.microLight) {
+                                isConfirmingEmptyArchive = true
+                            }
+                        } label: {
+                            Text("ai.memory.archive.emptyAll".localized)
+                                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                                .foregroundColor(tokens.dangerAccent)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .fill(tokens.dangerAccent.opacity(isDark ? 0.14 : 0.10))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .stroke(tokens.dangerAccent.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("ai.memory.archive.emptyAll".localized)
+                        .accessibilityLabel("ai.memory.archive.emptyAll".localized)
+                    }
+                }
             }
             .padding(.horizontal, 4)
 
@@ -1796,6 +1892,7 @@ public struct AIMemoryBookOverlayView: View {
                     .font(tokens.monoFont(size: 8, weight: .medium))
                     .foregroundColor(tokens.hudSecondaryInk)
                     .lineLimit(1)
+                    .truncationMode(.tail)
 
                 Spacer(minLength: 4)
 
@@ -1821,6 +1918,7 @@ public struct AIMemoryBookOverlayView: View {
                     .foregroundColor(palette.primaryAccent)
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2.5)
+                    .frame(minHeight: 20)
                     .background(
                         RoundedRectangle(cornerRadius: radius, style: .continuous)
                             .fill(palette.primaryAccent.opacity(isDark ? 0.18 : 0.12))
@@ -1834,6 +1932,26 @@ public struct AIMemoryBookOverlayView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .help("ai.memory.archive.restoreHelp".localized)
                 .accessibilityLabel("ai.memory.archive.restoreHelp".localized)
+
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        _ = state.purgeArchivedMemory(archiveId: item.id)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("ai.memory.archive.purge".localized)
+                .accessibilityLabel("ai.memory.archive.purge".localized)
             }
 
             Text(item.content)
