@@ -37,15 +37,8 @@ public struct AIAssistantRoleWorkbenchView: View {
     @State private var hoveredSuggestedSkillId: String? = nil
     @State private var isDiffMode: Bool = true
 
-    @State private var thinkingFollowsTail: Bool = true
-    @State private var isThinkingScrolledUp: Bool = false
-    @State private var isHoveringThinkingScroll: Bool = false
-    @State private var thinkingScrollMonitor: Any? = nil
-
-    @State private var diffFollowsTail: Bool = true
-    @State private var isDiffScrolledUp: Bool = false
-    @State private var isHoveringDiffScroll: Bool = false
-    @State private var diffScrollMonitor: Any? = nil
+    @State private var thinkingScrollController = TailFollowScrollController()
+    @State private var diffScrollController = TailFollowScrollController()
 
     public init(
         role: AIRolePreset,
@@ -265,10 +258,8 @@ public struct AIAssistantRoleWorkbenchView: View {
         }
         .onChange(of: isRoleStreaming) { _, streaming in
             if streaming {
-                thinkingFollowsTail = true
-                isThinkingScrolledUp = false
-                diffFollowsTail = true
-                isDiffScrolledUp = false
+                thinkingScrollController.jumpToBottom()
+                diffScrollController.jumpToBottom()
             }
         }
     }
@@ -1515,86 +1506,43 @@ public struct AIAssistantRoleWorkbenchView: View {
 
                 if role.isTransform && (role.id == "polish" || role.id == "grammar") && !sourceText.isEmpty {
                     if isDiffMode {
-                        GeometryReader { outerGeo in
-                            ScrollViewReader { proxy in
-                                ZStack(alignment: .bottomTrailing) {
-                                    PurahScrollableBody {
-                                        VStack(alignment: .leading, spacing: 0) {
-                                            let tokens = AITextDiffEngine.diffWords(original: sourceText, modified: latestResult)
-                                            Text(buildDiffAttributedString(tokens: tokens))
-                                                .font(.system(size: 11.5, weight: .regular))
-                                                .lineSpacing(2.5)
-                                                .textSelection(.enabled)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
+                        ScrollViewReader { proxy in
+                            ZStack(alignment: .bottomTrailing) {
+                                PurahScrollableBody {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        let tokens = AITextDiffEngine.diffWords(original: sourceText, modified: latestResult)
+                                        Text(buildDiffAttributedString(tokens: tokens))
+                                            .font(.system(size: 11.5, weight: .regular))
+                                            .lineSpacing(2.5)
+                                            .textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                                            Color.clear
-                                                .frame(height: 1)
-                                                .id("diffBottomAnchor")
-                                                .background(
-                                                    GeometryReader { geo in
-                                                        Color.clear.preference(
-                                                            key: BottomAnchorMaxYPreferenceKey.self,
-                                                            value: geo.frame(in: .named("diffScroll")).maxY
-                                                        )
-                                                    }
-                                                )
-                                        }
-                                        .frame(maxWidth: .infinity, minHeight: outerGeo.size.height, alignment: .topLeading)
+                                        Color.clear
+                                            .frame(height: 1)
+                                            .id("diffBottomAnchor")
                                     }
-                                    .coordinateSpace(name: "diffScroll")
-                                    .onHover { hovering in
-                                        isHoveringDiffScroll = hovering
-                                    }
-                                    .onPreferenceChange(BottomAnchorMaxYPreferenceKey.self) { bottomMaxY in
-                                        guard bottomMaxY > 0 && outerGeo.size.height > 0 else { return }
-                                        if bottomMaxY > outerGeo.size.height + 24 {
-                                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                                isDiffScrolledUp = true
-                                            }
-                                        } else if bottomMaxY <= outerGeo.size.height + 14 {
-                                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                                isDiffScrolledUp = false
-                                            }
-                                            diffFollowsTail = true
-                                        }
-                                    }
-                                    .onChange(of: latestResult) { _, _ in
-                                        if diffFollowsTail {
-                                            withAnimation(.easeOut(duration: 0.15)) {
-                                                proxy.scrollTo("diffBottomAnchor", anchor: .bottom)
-                                            }
-                                        }
-                                    }
-                                    .onAppear {
-                                        if diffFollowsTail {
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                                }
+                                .purahTailFollow(controller: diffScrollController)
+                                .onChange(of: latestResult) { _, _ in
+                                    if diffScrollController.shouldAutoScrollOnContentUpdate {
+                                        diffScrollController.performProgrammaticScrollToBottom(animated: false) {
                                             proxy.scrollTo("diffBottomAnchor", anchor: .bottom)
                                         }
-                                        if !PurahWorkspaceStore.isTestingEnvironment && diffScrollMonitor == nil {
-                                            diffScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                                                if isHoveringDiffScroll && event.scrollingDeltaY > 1.0 {
-                                                    diffFollowsTail = false
-                                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                                        isDiffScrolledUp = true
-                                                    }
-                                                }
-                                                return event
-                                            }
+                                    }
+                                }
+                                .onAppear {
+                                    if diffScrollController.shouldAutoScrollOnContentUpdate {
+                                        diffScrollController.performProgrammaticScrollToBottom(animated: false) {
+                                            proxy.scrollTo("diffBottomAnchor", anchor: .bottom)
                                         }
                                     }
-                                    .onDisappear {
-                                        if let monitor = diffScrollMonitor {
-                                            NSEvent.removeMonitor(monitor)
-                                            diffScrollMonitor = nil
-                                        }
-                                    }
+                                }
 
-                                    if isDiffScrolledUp {
-                                        FloatingScrollToBottomButton(accentColor: roleColor) {
-                                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                                diffFollowsTail = true
-                                                isDiffScrolledUp = false
-                                                proxy.scrollTo("diffBottomAnchor", anchor: .bottom)
-                                            }
+                                if diffScrollController.showsJumpToBottom {
+                                    FloatingScrollToBottomButton(accentColor: roleColor) {
+                                        diffScrollController.jumpToBottom {
+                                            proxy.scrollTo("diffBottomAnchor", anchor: .bottom)
                                         }
                                     }
                                 }
@@ -1650,84 +1598,43 @@ public struct AIAssistantRoleWorkbenchView: View {
                     .padding(.horizontal, 4)
                     .padding(.top, 2)
 
-                    GeometryReader { outerGeo in
-                        ScrollViewReader { proxy in
-                            ZStack(alignment: .bottomTrailing) {
-                                PurahScrollableBody(indicators: .automatic) {
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        Text(reasoning)
-                                            .font(.system(size: 9.5, design: .monospaced))
-                                            .foregroundColor(ink.opacity(0.70))
-                                            .lineSpacing(2)
-                                            .textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(6)
+                    ScrollViewReader { proxy in
+                        ZStack(alignment: .bottomTrailing) {
+                            PurahScrollableBody(indicators: .automatic) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(reasoning)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundColor(ink.opacity(0.70))
+                                        .lineSpacing(2)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(6)
 
-                                        Color.clear
-                                            .frame(height: 1)
-                                            .id("streamingReasoningAnchor")
-                                            .background(
-                                                GeometryReader { geo in
-                                                    Color.clear.preference(
-                                                        key: BottomAnchorMaxYPreferenceKey.self,
-                                                        value: geo.frame(in: .named("thinkingReasoningScroll")).maxY
-                                                    )
-                                                }
-                                            )
+                                    Color.clear
+                                        .frame(height: 1)
+                                        .id("streamingReasoningAnchor")
+                                }
+                            }
+                            .purahTailFollow(controller: thinkingScrollController)
+                            .onChange(of: reasoning) { _, _ in
+                                if thinkingScrollController.shouldAutoScrollOnContentUpdate {
+                                    thinkingScrollController.performProgrammaticScrollToBottom(animated: false) {
+                                        proxy.scrollTo("streamingReasoningAnchor", anchor: .bottom)
                                     }
                                 }
-                                .coordinateSpace(name: "thinkingReasoningScroll")
-                                .onHover { hovering in
-                                    isHoveringThinkingScroll = hovering
-                                }
-                                .onPreferenceChange(BottomAnchorMaxYPreferenceKey.self) { bottomMaxY in
-                                    guard bottomMaxY > 0 && outerGeo.size.height > 0 else { return }
-                                    if bottomMaxY > outerGeo.size.height + 24 {
-                                        withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                            isThinkingScrolledUp = true
-                                        }
-                                    } else if bottomMaxY <= outerGeo.size.height + 14 {
-                                        withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                            isThinkingScrolledUp = false
-                                        }
-                                        thinkingFollowsTail = true
+                            }
+                            .onAppear {
+                                if thinkingScrollController.shouldAutoScrollOnContentUpdate {
+                                    thinkingScrollController.performProgrammaticScrollToBottom(animated: false) {
+                                        proxy.scrollTo("streamingReasoningAnchor", anchor: .bottom)
                                     }
                                 }
-                                .onChange(of: reasoning) { _, _ in
-                                    if thinkingFollowsTail {
-                                        withAnimation(.easeOut(duration: 0.15)) {
-                                            proxy.scrollTo("streamingReasoningAnchor", anchor: .bottom)
-                                        }
-                                    }
-                                }
-                                .onAppear {
-                                    proxy.scrollTo("streamingReasoningAnchor", anchor: .bottom)
-                                    if !PurahWorkspaceStore.isTestingEnvironment && thinkingScrollMonitor == nil {
-                                        thinkingScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                                            if isHoveringThinkingScroll && event.scrollingDeltaY > 1.0 {
-                                                thinkingFollowsTail = false
-                                                withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                                    isThinkingScrolledUp = true
-                                                }
-                                            }
-                                            return event
-                                        }
-                                    }
-                                }
-                                .onDisappear {
-                                    if let monitor = thinkingScrollMonitor {
-                                        NSEvent.removeMonitor(monitor)
-                                        thinkingScrollMonitor = nil
-                                    }
-                                }
+                            }
 
-                                if isThinkingScrolledUp {
-                                    FloatingScrollToBottomButton(accentColor: roleColor) {
-                                        withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                            thinkingFollowsTail = true
-                                            isThinkingScrolledUp = false
-                                            proxy.scrollTo("streamingReasoningAnchor", anchor: .bottom)
-                                        }
+                            if thinkingScrollController.showsJumpToBottom {
+                                FloatingScrollToBottomButton(accentColor: roleColor) {
+                                    thinkingScrollController.jumpToBottom {
+                                        proxy.scrollTo("streamingReasoningAnchor", anchor: .bottom)
                                     }
                                 }
                             }

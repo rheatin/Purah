@@ -49,12 +49,7 @@ public struct AIAssistantThreadView: View {
     @State private var expandedSubagentMessageIds: Set<UUID> = []
     @State private var isRitualBannerCollapsed: Bool = false
 
-    @State private var followsTail: Bool = true
-    @State private var isScrolledUp: Bool = false
-    @State private var isHoveringTimeline: Bool = false
-    @State private var lastBottomMaxY: CGFloat = 0
-    @State private var lastViewportHeight: CGFloat = 0
-    @State private var scrollMonitor: Any? = nil
+    @State private var scrollController = TailFollowScrollController()
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -138,8 +133,7 @@ public struct AIAssistantThreadView: View {
                         }
                     },
                     onSynthesize: {
-                        followsTail = true
-                        isScrolledUp = false
+                        scrollController.jumpToBottom()
                         withAnimation(PurahMotionPolicy.surfaceSoft) {
                             state.openActiveRitualInThread(store: store)
                         }
@@ -211,8 +205,7 @@ public struct AIAssistantThreadView: View {
                 composerBlurRequest: $composerBlurRequest,
                 suppressTimelineCollapseUntil: $suppressTimelineCollapseUntil,
                 onFollowTail: {
-                    followsTail = true
-                    isScrolledUp = false
+                    scrollController.jumpToBottom()
                 }
             )
             .zIndex(200)
@@ -271,151 +264,110 @@ public struct AIAssistantThreadView: View {
         if !hasNonBoundaryMessages && !state.isStreaming {
             emptyWelcomeState
         } else {
-            GeometryReader { outerGeo in
-                ScrollViewReader { proxy in
-                    ZStack(alignment: .bottomTrailing) {
-                        PurahScrollableBody(indicators: .automatic) {
+            ScrollViewReader { proxy in
+                ZStack(alignment: .bottomTrailing) {
+                    PurahScrollableBody(indicators: .automatic) {
+                        VStack(alignment: .leading, spacing: 0) {
                             LazyVStack(alignment: .leading, spacing: 10) {
                                 ForEach(timelineMessages) { message in
                                     timelineRow(for: message)
                                         .id(message.id)
                                 }
+                            }
 
-                                Color.clear
-                                    .frame(height: 1)
-                                    .id("assistantTimelineBottomAnchor")
-                                    .background(
-                                        GeometryReader { geo in
-                                            Color.clear.preference(
-                                                key: BottomAnchorMaxYPreferenceKey.self,
-                                                value: geo.frame(in: .named("assistantTimelineScroll")).maxY
-                                            )
-                                        }
-                                    )
-                            }
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 4)
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                            .contentShape(Rectangle())
+                            Color.clear
+                                .frame(height: 1)
+                                .id("assistantTimelineBottomAnchor")
                         }
-                        .coordinateSpace(name: "assistantTimelineScroll")
-                        .onHover { hovering in
-                            isHoveringTimeline = hovering
-                        }
-                        .onPreferenceChange(BottomAnchorMaxYPreferenceKey.self) { bottomMaxY in
-                            guard bottomMaxY > 0 && outerGeo.size.height > 0 else { return }
-                            lastBottomMaxY = bottomMaxY
-                            lastViewportHeight = outerGeo.size.height
-                            if followsTail {
-                                if bottomMaxY > outerGeo.size.height + 12 {
-                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                                }
-                                if isScrolledUp {
-                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                        isScrolledUp = false
-                                    }
-                                }
-                            } else if bottomMaxY > outerGeo.size.height + 28 {
-                                if !isScrolledUp {
-                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                        isScrolledUp = true
-                                    }
-                                }
-                            } else if bottomMaxY <= outerGeo.size.height + 12 {
-                                if isScrolledUp {
-                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                        isScrolledUp = false
-                                    }
-                                }
-                                followsTail = true
-                            }
-                        }
-                        .onChange(of: timelineMessages.count) { _, _ in
-                            if followsTail {
-                                DispatchQueue.main.async {
-                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                        proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                                    }
-                                }
-                            }
-                        }
-                        .onChange(of: timelineMessages.last?.content) { _, _ in
-                            if followsTail {
-                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                            }
-                        }
-                        .onChange(of: timelineMessages.last?.reasoningContent) { _, _ in
-                            if followsTail {
-                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                            }
-                        }
-                        .onChange(of: timelineMessages.last?.toolSteps.count) { _, _ in
-                            if followsTail {
-                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                            }
-                        }
-                        .onChange(of: state.liveStatusText) { _, _ in
-                            if followsTail && state.isStreaming {
-                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                            }
-                        }
-                        .onChange(of: isComposerExpanded) { _, _ in
-                            if followsTail {
-                                DispatchQueue.main.async {
-                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                                }
-                            }
-                        }
-                        .onChange(of: store.activeDrawerPodId) { _, newPodId in
-                            if newPodId == "ai" && followsTail {
-                                DispatchQueue.main.async {
-                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                                }
-                            }
-                        }
-                        .onChange(of: state.scrollToMessageNonce) { _, _ in
-                            guard let targetId = state.scrollToMessageId else { return }
-                            followsTail = false
-                            withAnimation(PurahMotionPolicy.surface) {
-                                proxy.scrollTo(targetId, anchor: .center)
-                            }
-                        }
-                        .onAppear {
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .contentShape(Rectangle())
+                    }
+                    .purahTailFollow(controller: scrollController)
+                    .onChange(of: timelineMessages.count) { oldCount, newCount in
+                        if newCount > oldCount, timelineMessages.last?.role == .user {
+                            scrollController.jumpToBottom()
                             DispatchQueue.main.async {
-                                if let targetId = state.scrollToMessageId {
-                                    proxy.scrollTo(targetId, anchor: .center)
-                                } else {
+                                scrollController.jumpToBottom {
                                     proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
                             }
-                            if !PurahWorkspaceStore.isTestingEnvironment && scrollMonitor == nil {
-                                scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                                    let isVerticalUp = abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
-                                        && event.scrollingDeltaY > 1.0
-                                    if isHoveringTimeline && isVerticalUp && lastBottomMaxY > lastViewportHeight + 16 {
-                                        followsTail = false
-                                        withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                            isScrolledUp = true
-                                        }
-                                    }
-                                    return event
+                        } else if scrollController.shouldAutoScrollOnContentUpdate {
+                            DispatchQueue.main.async {
+                                guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                                scrollController.performProgrammaticScrollToBottom(animated: false) {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
                             }
                         }
-                        .onDisappear {
-                            if let monitor = scrollMonitor {
-                                NSEvent.removeMonitor(monitor)
-                                scrollMonitor = nil
+                    }
+                    .onChange(of: timelineMessages.last?.content) { _, _ in
+                        scrollController.scheduleStreamingTailScroll(using: proxy)
+                    }
+                    .onChange(of: timelineMessages.last?.reasoningContent) { _, _ in
+                        scrollController.scheduleStreamingTailScroll(using: proxy)
+                    }
+                    .onChange(of: timelineMessages.last?.toolSteps.count) { _, _ in
+                        scrollController.scheduleStreamingTailScroll(using: proxy)
+                    }
+                    .onChange(of: state.liveStatusText) { _, _ in
+                        if state.isStreaming {
+                            scrollController.scheduleStreamingTailScroll(using: proxy)
+                        }
+                    }
+                    .onChange(of: isComposerExpanded) { _, _ in
+                        if scrollController.shouldAutoScrollOnContentUpdate {
+                            DispatchQueue.main.async {
+                                guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                                scrollController.performProgrammaticScrollToBottom(animated: false) {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
                             }
                         }
+                    }
+                    .onChange(of: store.activeDrawerPodId) { _, newPodId in
+                        if newPodId == "ai" && scrollController.shouldAutoScrollOnContentUpdate {
+                            DispatchQueue.main.async {
+                                guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                                scrollController.performProgrammaticScrollToBottom(animated: false) {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
+                    .onChange(of: state.scrollToMessageNonce) { _, _ in
+                        guard let targetId = state.scrollToMessageId else { return }
+                        scrollController.disengageForManualNavigation()
+                        withAnimation(PurahMotionPolicy.surface) {
+                            proxy.scrollTo(targetId, anchor: .center)
+                        }
+                    }
+                    .onAppear {
+                        scrollController.onReattachedToTail = {
+                            scrollController.performProgrammaticScrollToBottom(animated: false) {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                        DispatchQueue.main.async {
+                            if let targetId = state.scrollToMessageId {
+                                proxy.scrollTo(targetId, anchor: .center)
+                            } else if scrollController.shouldAutoScrollOnContentUpdate {
+                                scrollController.performProgrammaticScrollToBottom(animated: false) {
+                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
+                    .onDisappear {
+                        scrollController.onReattachedToTail = nil
+                        scrollController.cancelPendingStreamingTailScroll()
+                    }
 
-                        if isScrolledUp {
-                            FloatingScrollToBottomButton(accentColor: roleColor) {
-                                withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                    followsTail = true
-                                    isScrolledUp = false
-                                    proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
-                                }
+                    if scrollController.showsJumpToBottom {
+                        FloatingScrollToBottomButton(accentColor: roleColor) {
+                            scrollController.jumpToBottom {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                             }
                         }
                     }
@@ -531,8 +483,7 @@ public struct AIAssistantThreadView: View {
                         ForEach(Array(suggestions.enumerated()), id: \.offset) { _, item in
                             Button {
                                 suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
-                                followsTail = true
-                                isScrolledUp = false
+                                scrollController.jumpToBottom()
                                 state.sendPrompt(item.text, role: role, includeHistory: rolePolicy.tier == .assistant)
                             } label: {
                                 HStack(spacing: 6) {
@@ -602,8 +553,7 @@ public struct AIAssistantThreadView: View {
                     ForEach(state.playbooks) { playbook in
                         Button {
                             suppressTimelineCollapseUntil = ProcessInfo.processInfo.systemUptime + 0.15
-                            followsTail = true
-                            isScrolledUp = false
+                            scrollController.jumpToBottom()
                             state.runPlaybook(playbook, store: store)
                             SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
                         } label: {
@@ -870,7 +820,7 @@ public struct AIAssistantThreadView: View {
                                 .truncationMode(.tail)
                             Spacer(minLength: 0)
                         }
-                        AIShimmerSingleLineView(roleColor: roleColor, widthFraction: 0.72)
+                        AIShimmerSingleLineView(roleColor: roleColor, widthFraction: 1.0)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, 8)
@@ -906,12 +856,13 @@ public struct AIAssistantThreadView: View {
                                     .stroke(tokens.dangerAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
                             )
                         } else {
-                            InteractiveMarkdownPreviewView(
+                            CachedInlineMarkdownView(
                                 markdown: cleanContent,
                                 fontSize: 11.5,
                                 accentColor: roleColor,
-                                showsScrollToBottomButton: false,
-                                autoFollowTail: false,
+                                isDark: isDark,
+                                themePackId: ThemeManager.shared.activeThemePackId,
+                                rendersChecklists: true,
                                 onToggleChecklist: { lineIndex in
                                     state.toggleChecklistLine(
                                         at: lineIndex,
@@ -920,7 +871,7 @@ public struct AIAssistantThreadView: View {
                                     )
                                 }
                             )
-                            .inlineDocumentBody()
+                            .equatable()
                         }
 
                         if isStreamingThisTurn {
@@ -1011,7 +962,7 @@ public struct AIAssistantThreadView: View {
 
                 if isLatestTurn && !state.isStreaming && !message.choices.isEmpty {
                     AIChoiceButtonsView(choices: message.choices, accentColor: roleColor) { choice in
-                        followsTail = true
+                        scrollController.jumpToBottom()
                         state.sendPrompt(choice, role: role, includeHistory: true)
                     }
                 }
@@ -1123,14 +1074,15 @@ public struct AIAssistantThreadView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    InteractiveMarkdownPreviewView(
+                    CachedInlineMarkdownView(
                         markdown: displayedText,
                         fontSize: 11,
                         accentColor: roleColor,
-                        showsScrollToBottomButton: false,
-                        autoFollowTail: false
+                        isDark: isDark,
+                        themePackId: ThemeManager.shared.activeThemePackId,
+                        rendersChecklists: false
                     )
-                    .inlineDocumentBody()
+                    .equatable()
                 }
             }
 
@@ -1554,33 +1506,11 @@ public struct AIAssistantThreadView: View {
             .accessibilityLabel("ai.thought.process".localized)
 
             if isExpanded {
-                ScrollViewReader { reasoningProxy in
-                    PurahScrollableBody(indicators: .automatic) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(reasoning)
-                                .font(tokens.monoFont(size: 9.5, weight: .regular))
-                                .foregroundColor(ink.opacity(0.72))
-                                .lineSpacing(2)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(6)
-                            Color.clear
-                                .frame(height: 1)
-                                .id("reasoningTail")
-                        }
-                    }
-                    .onChange(of: reasoning) { _, _ in
-                        if isStreamingThisTurn {
-                            reasoningProxy.scrollTo("reasoningTail", anchor: .bottom)
-                        }
-                    }
-                }
-                .frame(maxHeight: 96)
-                .background(tokens.recessedWellFill)
-                .cornerRadius(controlRadius)
-                .overlay(
-                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                        .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                AIThreadReasoningScrollView(
+                    reasoning: reasoning,
+                    isStreamingThisTurn: isStreamingThisTurn,
+                    accentColor: roleColor,
+                    controlRadius: controlRadius
                 )
             }
         }
@@ -3885,15 +3815,25 @@ struct AIAssistantComposerDockView: View {
 private struct StreamingCursorPulseView: View {
     let accentColor: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing: Bool = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let opacity = reduceMotion ? 0.85 : (0.35 + 0.65 * (0.5 + 0.5 * sin(t * 5.2)))
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .fill(accentColor.opacity(opacity))
-                .frame(width: 6, height: 11)
-        }
+        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .fill(accentColor)
+            .frame(width: 6, height: 11)
+            .opacity(reduceMotion ? 0.85 : (pulsing ? 0.35 : 1.0))
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.6).repeatForever(autoreverses: true),
+                value: pulsing
+            )
+            .onAppear {
+                if !reduceMotion {
+                    pulsing = true
+                }
+            }
+            .onChange(of: reduceMotion) { _, newValue in
+                pulsing = !newValue
+            }
     }
 }
 
@@ -4072,6 +4012,71 @@ public struct AIRitualBriefBannerView: View {
         .overlay(
             RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                 .stroke(accentColor.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+}
+
+private struct AIThreadReasoningScrollView: View {
+    let reasoning: String
+    let isStreamingThisTurn: Bool
+    let accentColor: Color
+    let controlRadius: CGFloat
+
+    @State private var reasoningScrollController = TailFollowScrollController()
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        ScrollViewReader { reasoningProxy in
+            ZStack(alignment: .bottomTrailing) {
+                PurahScrollableBody(indicators: .automatic) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(reasoning)
+                            .font(tokens.monoFont(size: 9.5, weight: .regular))
+                            .foregroundColor(tokens.hudPrimaryInk.opacity(0.72))
+                            .lineSpacing(2)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
+                        Color.clear
+                            .frame(height: 1)
+                            .id("reasoningTail")
+                    }
+                }
+                .purahTailFollow(controller: reasoningScrollController)
+                .onChange(of: reasoning) { _, _ in
+                    if isStreamingThisTurn && reasoningScrollController.shouldAutoScrollOnContentUpdate {
+                        reasoningScrollController.performProgrammaticScrollToBottom(animated: false) {
+                            reasoningProxy.scrollTo("reasoningTail", anchor: .bottom)
+                        }
+                    }
+                }
+                .onAppear {
+                    if isStreamingThisTurn && reasoningScrollController.shouldAutoScrollOnContentUpdate {
+                        reasoningScrollController.performProgrammaticScrollToBottom(animated: false) {
+                            reasoningProxy.scrollTo("reasoningTail", anchor: .bottom)
+                        }
+                    }
+                }
+
+                if reasoningScrollController.showsJumpToBottom {
+                    FloatingScrollToBottomButton(accentColor: accentColor, compact: true) {
+                        reasoningScrollController.jumpToBottom {
+                            reasoningProxy.scrollTo("reasoningTail", anchor: .bottom)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 96)
+        .background(tokens.recessedWellFill)
+        .cornerRadius(controlRadius)
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
         )
     }
 }
