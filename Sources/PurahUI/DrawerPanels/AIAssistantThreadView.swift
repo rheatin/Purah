@@ -116,6 +116,11 @@ public struct AIAssistantThreadView: View {
 
     public var body: some View {
         VStack(spacing: isUltraCompact ? 4 : 6) {
+            if state.isCurrentSessionIncognito {
+                incognitoStatusStrip
+                    .zIndex(13)
+            }
+
             if let notice = state.completedSubagentNotice {
                 completedSubagentNoticeBanner(notice: notice)
                     .zIndex(12)
@@ -1321,6 +1326,58 @@ public struct AIAssistantThreadView: View {
 
             Spacer(minLength: 0)
         }
+    }
+
+    @ViewBuilder
+    private var incognitoStatusStrip: some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let accent = palette.secondaryAccent
+        HStack(spacing: 5) {
+            Image(systemName: "eye.slash.fill")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(accent)
+                .fixedSize()
+
+            Text("ai.incognito.bannerText".localized)
+                .font(tokens.bodyFont(size: 9, weight: .medium))
+                .foregroundColor(ink.opacity(0.88))
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                    state.toggleCurrentSessionIncognito()
+                }
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                Text("ai.incognito.exitAction".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                    .foregroundColor(accent.adaptiveInk(for: colorScheme))
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(accent.opacity(isDark ? 0.20 : 0.14))
+                    )
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("ai.incognito.exitHelp".localized)
+            .accessibilityLabel("ai.incognito.exitHelp".localized)
+        }
+        .padding(.horizontal, 7)
+        .frame(height: 24)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(accent.opacity(isDark ? 0.12 : 0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(accent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+        )
     }
 
     @ViewBuilder
@@ -3054,6 +3111,8 @@ struct AIAssistantComposerDockView: View {
 
                         breadcrumbTrailPill(controlRadius: controlRadius)
 
+                        incognitoTogglePill(controlRadius: controlRadius)
+
                         ForEach(suggestedSkills) { skill in
                             let isHovered = hoveredSuggestedSkillId == skill.id
                             let helpText = String(format: "ai.skills.suggested.help".localized, skill.trigger)
@@ -3761,6 +3820,43 @@ struct AIAssistantComposerDockView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                     .stroke(isOn ? roleColor.opacity(0.42) : tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+
+    @ViewBuilder
+    private func incognitoTogglePill(controlRadius: CGFloat) -> some View {
+        let isOn = state.isCurrentSessionIncognito
+        let accent = palette.secondaryAccent
+        let helpText = (isOn ? "ai.incognito.disableHelp" : "ai.incognito.enableHelp").localized
+
+        Button {
+            withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                state.toggleCurrentSessionIncognito()
+            }
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+        } label: {
+            HStack(alignment: .center, spacing: 2.5) {
+                Image(systemName: isOn ? "eye.slash.fill" : "eye.slash")
+                    .font(.system(size: 7.5, weight: .semibold))
+                Text("ai.incognito.pill".localized)
+                    .font(tokens.bodyFont(size: 8, weight: isOn ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isOn ? accent.adaptiveInk(for: colorScheme) : tokens.hudSecondaryInk.opacity(0.80))
+            .padding(.horizontal, 5.5)
+            .frame(height: 20)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(isOn ? accent.opacity(isDark ? 0.20 : 0.14) : tokens.controlFill.opacity(0.65))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(isOn ? accent.opacity(0.45) : tokens.cardBorder.opacity(0.7), lineWidth: tokens.geometry.borderWidth)
             )
         }
         .buttonStyle(.plain)

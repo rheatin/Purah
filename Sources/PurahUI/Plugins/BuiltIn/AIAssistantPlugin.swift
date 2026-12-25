@@ -4126,20 +4126,67 @@ public struct AIAssistantPluginSettingsView: View {
 
                 Divider().opacity(0.3)
 
-                HStack(spacing: 8) {
-                    Text(String(
-                        format: "ai.settings.memory.countSummary".localized,
-                        state.personalMemories.count,
-                        state.episodicDigests.count
-                    ))
-                    .font(tokens.bodyFont(size: 10, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk)
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Text(String(
+                            format: "ai.settings.memory.countSummary".localized,
+                            state.personalMemories.count,
+                            state.episodicDigests.count
+                        ))
+                        .font(tokens.bodyFont(size: 10, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+
+                        if !state.archivedPersonalMemories.isEmpty {
+                            Text("·")
+                                .font(tokens.bodyFont(size: 10, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk.opacity(0.6))
+                            Text(String(
+                                format: "ai.settings.memory.archivedSummary".localized,
+                                state.archivedPersonalMemories.count
+                            ))
+                            .font(tokens.bodyFont(size: 10, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .lineLimit(1)
+                        }
+                    }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
                     .background(tokens.hudPrimaryInk.opacity(0.04))
                     .cornerRadius(controlRadius)
 
-                    Spacer()
+                    Spacer(minLength: 4)
+
+                    Button {
+                        state.isShowingMemoryBook = true
+                        store.activateDrawer(podId: "ai")
+                        Task {
+                            await state.previewMemorySleep()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "moon.stars")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("ai.settings.memory.sleepReview".localized)
+                                .font(tokens.bodyFont(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(palette.secondaryAccent)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.secondaryAccent.opacity(0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(palette.secondaryAccent.opacity(0.30), lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.settings.memory.sleepReviewHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.sleepReviewHelp".localized)
 
                     Button {
                         state.isShowingMemoryBook = true
@@ -4150,6 +4197,7 @@ public struct AIAssistantPluginSettingsView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                             Text("ai.settings.memory.openBook".localized)
                                 .font(tokens.bodyFont(size: 10, weight: .semibold))
+                                .lineLimit(1)
                         }
                         .foregroundColor(palette.primaryAccent)
                         .padding(.horizontal, 9)
@@ -4164,6 +4212,7 @@ public struct AIAssistantPluginSettingsView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
                     .help("ai.settings.memory.openBook".localized)
                     .accessibilityLabel("ai.settings.memory.openBook".localized)
                 }

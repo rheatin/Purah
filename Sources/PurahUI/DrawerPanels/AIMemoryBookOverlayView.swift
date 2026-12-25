@@ -7,7 +7,9 @@ public enum AIMemoryBookFilter: String, CaseIterable, Identifiable {
     case all
     case profileAndPrefs
     case projectsDecisions
+    case crystals
     case chapters
+    case archive
 
     public var id: String { rawValue }
 
@@ -17,7 +19,9 @@ public enum AIMemoryBookFilter: String, CaseIterable, Identifiable {
         case .all: return "ai.memory.book.filter.all".localized
         case .profileAndPrefs: return "ai.memory.book.filter.profilePrefs".localized
         case .projectsDecisions: return "ai.memory.book.filter.projectsDecisions".localized
+        case .crystals: return "ai.memory.book.filter.crystals".localized
         case .chapters: return "ai.memory.book.filter.chapters".localized
+        case .archive: return "ai.memory.book.filter.archive".localized
         }
     }
 }
@@ -30,8 +34,12 @@ public struct AIMemoryBookOverlayView: View {
     @State private var selectedFilter: AIMemoryBookFilter = .all
     @State private var isAddingMemory: Bool = false
     @State private var newMemoryCategory: PersonalMemoryCategory = .preference
+    @State private var newMemoryDurability: PersonalMemoryDurability = .permanent
     @State private var newMemoryContent: String = ""
     @State private var newMemoryPinned: Bool = false
+
+    @State private var newSeedName: String = ""
+    @State private var isBackpackExpanded: Bool = false
 
     @State private var editingMemoryId: String? = nil
     @State private var editingContent: String = ""
@@ -39,13 +47,19 @@ public struct AIMemoryBookOverlayView: View {
     @FocusState private var isSearchFocused: Bool
     @FocusState private var isAddFieldFocused: Bool
     @FocusState private var isEditFieldFocused: Bool
+    @FocusState private var isSeedFieldFocused: Bool
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(state: AIAssistantPluginState, store: PurahWorkspaceStore) {
+    public init(
+        state: AIAssistantPluginState,
+        store: PurahWorkspaceStore,
+        initialFilter: AIMemoryBookFilter = .all
+    ) {
         self.state = state
         self.store = store
+        self._selectedFilter = State(initialValue: initialFilter)
     }
 
     private var tokens: PurahSurfaceTokens {
@@ -60,7 +74,9 @@ public struct AIMemoryBookOverlayView: View {
     private var ink: Color { tokens.hudPrimaryInk }
 
     private var filteredMemories: [PersonalMemoryItem] {
-        guard selectedFilter != .chapters else { return [] }
+        guard selectedFilter != .chapters,
+              selectedFilter != .crystals,
+              selectedFilter != .archive else { return [] }
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         return state.personalMemories.filter { item in
@@ -74,7 +90,7 @@ public struct AIMemoryBookOverlayView: View {
                     || item.category == .decision
                     || item.category == .workflow
                     || item.category == .relationship else { return false }
-            case .chapters:
+            case .crystals, .chapters, .archive:
                 return false
             }
 
@@ -94,12 +110,57 @@ public struct AIMemoryBookOverlayView: View {
         }
     }
 
+    private var emergingCandidateNuclei: [MemoryCrystal] {
+        state.memoryCrystals.filter { $0.origin == .nucleus && $0.stage == .candidate && !$0.dormant }
+    }
+
+    private var filteredActiveSeeds: [MemoryCrystal] {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let sorted = state.activeFocusSeeds.sorted { ($0.slot ?? 99) < ($1.slot ?? 99) }
+        guard !trimmedQuery.isEmpty else { return sorted }
+        return sorted.filter {
+            "\($0.name) \($0.summary)".lowercased().contains(trimmedQuery)
+        }
+    }
+
+    private var filteredCandidateNuclei: [MemoryCrystal] {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let list = emergingCandidateNuclei
+        guard !trimmedQuery.isEmpty else { return list }
+        return list.filter {
+            "\($0.name) \($0.summary)".lowercased().contains(trimmedQuery)
+        }
+    }
+
+    private var filteredDormantBackpack: [MemoryCrystal] {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let list = state.memoryCrystals.filter { $0.stage == .candidate && $0.dormant }
+        guard !trimmedQuery.isEmpty else { return list }
+        return list.filter {
+            "\($0.name) \($0.summary)".lowercased().contains(trimmedQuery)
+        }
+    }
+
+    private var filteredArchivedMemories: [ArchivedPersonalMemoryItem] {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmedQuery.isEmpty else { return state.archivedPersonalMemories }
+        return state.archivedPersonalMemories.filter { item in
+            let hay = "\(item.content) \(item.category.rawValue) \(item.archivedReason) \(item.keywords.joined(separator: " "))".lowercased()
+            return hay.contains(trimmedQuery)
+        }
+    }
+
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.cardRadius), style: .continuous)
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
 
         VStack(alignment: .leading, spacing: 7) {
             topBar(controlRadius: controlRadius)
+
+            if state.isSleepPreviewRunning || state.pendingSleepPreviewReport != nil {
+                sleepPreviewBanner(controlRadius: controlRadius)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             if isAddingMemory {
                 inlineAddMemoryDrawer(controlRadius: controlRadius)
@@ -108,7 +169,11 @@ public struct AIMemoryBookOverlayView: View {
 
             searchAndFilterStrip(controlRadius: controlRadius)
 
-            if filteredMemories.isEmpty && filteredDigests.isEmpty {
+            if selectedFilter == .crystals {
+                crystalsTabContent(controlRadius: controlRadius)
+            } else if selectedFilter == .archive {
+                archiveTabContent(controlRadius: controlRadius)
+            } else if filteredMemories.isEmpty && filteredDigests.isEmpty {
                 emptyStateView
             } else {
                 PurahScrollableBody(indicators: .automatic) {
@@ -156,6 +221,10 @@ public struct AIMemoryBookOverlayView: View {
                 withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
                     isAddingMemory = false
                 }
+            } else if state.pendingSleepPreviewReport != nil {
+                withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
+                    state.dismissSleepPreview()
+                }
             } else {
                 closeOverlay()
             }
@@ -164,7 +233,8 @@ public struct AIMemoryBookOverlayView: View {
 
     // MARK: - Top Bar
     private func topBar(controlRadius: CGFloat) -> some View {
-        HStack(spacing: 5) {
+        let isSleepActive = state.isSleepPreviewRunning || state.pendingSleepPreviewReport != nil
+        return HStack(spacing: 4) {
             Image(systemName: "brain.head.profile")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(palette.primaryAccent)
@@ -189,6 +259,38 @@ public struct AIMemoryBookOverlayView: View {
                 .fixedSize()
 
             Spacer(minLength: 4)
+
+            Button {
+                Task {
+                    await state.previewMemorySleep()
+                }
+            } label: {
+                Group {
+                    if state.isSleepPreviewRunning {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.62)
+                    } else {
+                        Image(systemName: "moon.stars")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(isSleepActive ? palette.primaryAccent : tokens.hudSecondaryInk)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .fill(isSleepActive ? palette.primaryAccent.opacity(0.14) : tokens.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                        .stroke(isSleepActive ? palette.primaryAccent.opacity(0.32) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(state.isSleepPreviewRunning)
+            .fixedSize()
+            .help("ai.memory.sleep.previewHelp".localized)
+            .accessibilityLabel("ai.memory.sleep.previewHelp".localized)
 
             Button {
                 withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
@@ -245,7 +347,7 @@ public struct AIMemoryBookOverlayView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(palette.primaryAccent)
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 6.5)
                     .frame(height: 24)
                     .background(
                         RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
@@ -261,6 +363,164 @@ public struct AIMemoryBookOverlayView: View {
             .help("ai.history.done".localized)
             .accessibilityLabel("ai.history.done".localized)
         }
+    }
+
+    // MARK: - Inline Sleep Preview Banner
+    @ViewBuilder
+    private func sleepPreviewBanner(controlRadius: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if state.isSleepPreviewRunning && state.pendingSleepPreviewReport == nil {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.68)
+                    Text("ai.memory.sleep.running".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+            } else if let report = state.pendingSleepPreviewReport {
+                HStack(spacing: 5) {
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent)
+                        .fixedSize()
+
+                    Text("ai.memory.sleep.bannerTitle".localized)
+                        .font(tokens.displayFont(size: 10, weight: .bold))
+                        .tracking(tokens.titleTracking)
+                        .foregroundColor(ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
+                            state.dismissSleepPreview()
+                        }
+                    } label: {
+                        Text("ai.memory.book.cancel".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 3)
+                            .background(
+                                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                    .fill(tokens.controlFill)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    if report.totalActionsProposed > 0 {
+                        Button {
+                            Task {
+                                _ = await state.applyMemorySleep()
+                            }
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                        } label: {
+                            Text("ai.memory.sleep.apply".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                                .padding(.horizontal, 7.5)
+                                .padding(.vertical, 3)
+                                .background(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .fill(palette.primaryAccent)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isSleepPreviewRunning)
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+
+                Text(sleepSummaryLine(for: report))
+                    .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                    .foregroundColor(report.totalActionsProposed == 0 ? tokens.successAccent : ink.opacity(0.86))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                let bullets = sleepPreviewBullets(for: report)
+                if !bullets.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(bullets.prefix(3).enumerated()), id: \.offset) { _, bullet in
+                            HStack(spacing: 4) {
+                                Text(bullet.reasonLabel)
+                                    .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                                    .foregroundColor(bullet.tint)
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule()
+                                            .fill(bullet.tint.opacity(isDark ? 0.18 : 0.12))
+                                    )
+                                    .fixedSize()
+
+                                Text(bullet.content)
+                                    .font(tokens.bodyFont(size: 9, weight: .regular))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .fill(palette.primaryAccent.opacity(isDark ? 0.10 : 0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                .stroke(palette.primaryAccent.opacity(0.30), lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    private func sleepSummaryLine(for report: MemorySleepReport) -> String {
+        guard report.totalActionsProposed > 0 else {
+            return "ai.memory.sleep.noActions".localized
+        }
+        var parts: [String] = []
+        if report.exactDuplicatesArchived > 0 {
+            parts.append(String(format: "ai.memory.sleep.stat.exactDup".localized, report.exactDuplicatesArchived))
+        }
+        if report.expiredTemporaryArchived > 0 {
+            parts.append(String(format: "ai.memory.sleep.stat.expired".localized, report.expiredTemporaryArchived))
+        }
+        if report.similarityMerged > 0 {
+            parts.append(String(format: "ai.memory.sleep.stat.similarity".localized, report.similarityMerged))
+        }
+        if report.llmSynthesizedCount > 0 {
+            parts.append(String(format: "ai.memory.sleep.stat.synthesis".localized, report.llmSynthesizedCount))
+        }
+        if parts.isEmpty {
+            parts.append(String(format: "ai.memory.sleep.stat.exactDup".localized, report.archiveProposals.count))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func sleepPreviewBullets(for report: MemorySleepReport) -> [(reasonLabel: String, content: String, tint: Color)] {
+        var bullets: [(reasonLabel: String, content: String, tint: Color)] = []
+        for synth in report.synthesisProposals {
+            bullets.append((
+                reasonLabel: "ai.memory.archive.reason.llmMerge".localized,
+                content: synth.content,
+                tint: palette.primaryAccent
+            ))
+        }
+        for arch in report.archiveProposals {
+            bullets.append((
+                reasonLabel: archiveReasonLabel(arch.reason),
+                content: arch.content,
+                tint: archiveReasonTint(arch.reason)
+            ))
+        }
+        return Array(bullets.prefix(3))
     }
 
     // MARK: - Inline Add Memory Drawer
@@ -302,6 +562,44 @@ public struct AIMemoryBookOverlayView: View {
                 }
             }
 
+            HStack(spacing: 4) {
+                ForEach(PersonalMemoryDurability.allCases, id: \.rawValue) { durability in
+                    let isSelected = newMemoryDurability == durability
+                    let tint = durability == .temporary ? tokens.warningAccent : palette.primaryAccent
+                    let icon = durability == .temporary ? "hourglass" : "infinity"
+                    let title = durability == .temporary
+                        ? "ai.memory.durability.temporary30d".localized
+                        : "ai.memory.durability.permanent".localized
+                    Button {
+                        withAnimation(PurahMotionPolicy.microLight) {
+                            newMemoryDurability = durability
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: icon)
+                                .font(.system(size: 8, weight: .semibold))
+                            Text(title)
+                                .font(tokens.bodyFont(size: 9, weight: isSelected ? .bold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(isSelected ? tint : tokens.hudSecondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(isSelected ? tint.opacity(isDark ? 0.18 : 0.13) : tokens.controlFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(isSelected ? tint.opacity(0.40) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                Spacer(minLength: 0)
+            }
+
             TextField("ai.memory.book.addPlaceholder".localized, text: $newMemoryContent, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(tokens.bodyFont(size: 10.5, weight: .regular))
@@ -332,6 +630,7 @@ public struct AIMemoryBookOverlayView: View {
                     withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
                         newMemoryContent = ""
                         newMemoryPinned = false
+                        newMemoryDurability = .permanent
                         isAddingMemory = false
                     }
                 } label: {
@@ -424,19 +723,41 @@ public struct AIMemoryBookOverlayView: View {
                     )
             )
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(AIMemoryBookFilter.allCases) { filter in
-                        let isSelected = selectedFilter == filter
-                        Button {
-                            withAnimation(PurahMotionPolicy.tabSwitch) {
-                                selectedFilter = filter
-                            }
-                        } label: {
-                            Text(filter.title)
-                                .font(tokens.bodyFont(size: 9.5, weight: isSelected ? .semibold : .medium))
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(AIMemoryBookFilter.allCases) { filter in
+                            let isSelected = selectedFilter == filter
+                            let badgeCount: Int = {
+                                switch filter {
+                                case .crystals: return emergingCandidateNuclei.count
+                                case .archive: return state.archivedPersonalMemories.count
+                                default: return 0
+                                }
+                            }()
+                            Button {
+                                withAnimation(PurahMotionPolicy.tabSwitch) {
+                                    selectedFilter = filter
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(filter.title)
+                                        .font(tokens.bodyFont(size: 9.5, weight: isSelected ? .semibold : .medium))
+                                        .lineLimit(1)
+
+                                    if badgeCount > 0 {
+                                        Text("\(badgeCount)")
+                                            .font(tokens.monoFont(size: 8, weight: .bold))
+                                            .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 0.5)
+                                            .background(
+                                                Capsule()
+                                                    .fill(isSelected ? palette.primaryAccent.opacity(isDark ? 0.24 : 0.16) : tokens.controlElevatedFill)
+                                            )
+                                    }
+                                }
                                 .foregroundColor(isSelected ? palette.primaryAccent : tokens.hudSecondaryInk)
-                                .lineLimit(1)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3.5)
                                 .background(
@@ -447,9 +768,35 @@ public struct AIMemoryBookOverlayView: View {
                                     RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
                                         .stroke(isSelected ? palette.primaryAccent.opacity(0.35) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
                                 )
+                            }
+                            .buttonStyle(.plain)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .id(filter)
                         }
-                        .buttonStyle(.plain)
-                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.trailing, 14)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .focusable(false)
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 14)
+                    }
+                )
+                .onAppear {
+                    if selectedFilter != .all {
+                        proxy.scrollTo(selectedFilter, anchor: .trailing)
+                    }
+                }
+                .onChange(of: selectedFilter) { _, next in
+                    withAnimation(PurahMotionPolicy.tabSwitch) {
+                        proxy.scrollTo(next, anchor: .center)
                     }
                 }
             }
@@ -495,6 +842,24 @@ public struct AIMemoryBookOverlayView: View {
                 )
                 .fixedSize()
 
+                if item.durability == .temporary {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "hourglass")
+                            .font(.system(size: 7.5, weight: .semibold))
+                        Text(temporaryDurabilityLabel(for: item))
+                            .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(tokens.warningAccent)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(tokens.warningAccent.opacity(isDark ? 0.18 : 0.13))
+                    )
+                    .fixedSize()
+                }
+
                 if item.namespace != PersonalMemoryNamespace.global {
                     Text(item.namespace)
                         .font(tokens.monoFont(size: 8, weight: .medium))
@@ -510,12 +875,6 @@ public struct AIMemoryBookOverlayView: View {
                 }
 
                 Spacer(minLength: 4)
-
-                Text(relativeTimeString(from: item.updatedAt))
-                    .font(tokens.monoFont(size: 8, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
-                    .lineLimit(1)
-                    .fixedSize()
 
                 if !isEditing {
                     HStack(spacing: 3) {
@@ -642,6 +1001,32 @@ public struct AIMemoryBookOverlayView: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 6) {
+                    Text(relativeTimeString(from: item.updatedAt))
+                        .font(tokens.monoFont(size: 8, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
+                        .lineLimit(1)
+                        .fixedSize()
+
+                    if item.recallCount > 0 {
+                        Text("·")
+                            .font(tokens.monoFont(size: 8, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
+
+                        HStack(spacing: 2) {
+                            Image(systemName: "arrow.uturn.right")
+                                .font(.system(size: 7, weight: .semibold))
+                            Text(String(format: "ai.memory.recallCount".localized, item.recallCount))
+                                .font(tokens.monoFont(size: 8, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
+                        .fixedSize()
+                    }
+
+                    Spacer(minLength: 0)
+                }
             }
         }
         .padding(7)
@@ -717,6 +1102,680 @@ public struct AIMemoryBookOverlayView: View {
         )
     }
 
+    // MARK: - Crystals Tab (Focus Seeds · Candidate Nuclei · Dormant Backpack)
+    private func crystalsTabContent(controlRadius: CGFloat) -> some View {
+        let maxSlots = state.crystalService.thresholds.maxSeedSlots
+        let activeCount = state.activeFocusSeeds.count
+        let slotsFull = activeCount >= maxSlots
+        let activeSeeds = filteredActiveSeeds
+        let candidates = filteredCandidateNuclei
+        let dormant = filteredDormantBackpack
+
+        return PurahScrollableBody(indicators: .automatic) {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                // Section 1: Active Focus Seeds (3-Slot Cap)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(palette.primaryAccent)
+                        Text(String(format: "ai.memory.crystals.activeSeedsHeader".localized, activeCount, maxSlots))
+                            .font(tokens.displayFont(size: 9.5, weight: .bold))
+                            .tracking(tokens.titleTracking)
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 2)
+
+                    if slotsFull {
+                        HStack(spacing: 5) {
+                            Image(systemName: "tray.full")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(tokens.warningAccent)
+                                .fixedSize()
+                            Text("ai.memory.crystals.slotsFullHint".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.warningAccent.opacity(isDark ? 0.12 : 0.08))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.warningAccent.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+                        )
+                    } else {
+                        let canPlant = !newSeedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        HStack(spacing: 4) {
+                            TextField("ai.memory.crystals.seedPlaceholder".localized, text: $newSeedName)
+                                .textFieldStyle(.plain)
+                                .font(tokens.bodyFont(size: 10, weight: .regular))
+                                .foregroundColor(ink)
+                                .focused($isSeedFieldFocused)
+                                .onSubmit {
+                                    plantNewFocusSeed()
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4.5)
+                                .purahRecessedWell(cornerRadius: controlRadius, isFocused: isSeedFieldFocused)
+
+                            Button {
+                                plantNewFocusSeed()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text("ai.memory.crystals.plantAction".localized)
+                                        .font(tokens.bodyFont(size: 9.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundColor(canPlant ? palette.primaryAccent.contrastingSolidInk : tokens.hudSecondaryInk.opacity(0.5))
+                                .padding(.horizontal, 8)
+                                .frame(height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .fill(canPlant ? palette.primaryAccent : tokens.controlFill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                        .stroke(canPlant ? palette.primaryAccent.opacity(0.4) : tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canPlant)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .help("ai.memory.crystals.plantHelp".localized)
+                            .accessibilityLabel("ai.memory.crystals.plantHelp".localized)
+                        }
+                    }
+
+                    ForEach(activeSeeds) { seed in
+                        focusSeedCard(seed, radius: controlRadius)
+                    }
+                }
+
+                // Section 2: Emerging Candidate Nuclei
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(palette.secondaryAccent)
+                        Text("ai.memory.crystals.candidatesHeader".localized)
+                            .font(tokens.displayFont(size: 9.5, weight: .bold))
+                            .tracking(tokens.titleTracking)
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .lineLimit(1)
+                        if !candidates.isEmpty {
+                            Text("(\(candidates.count))")
+                                .font(tokens.monoFont(size: 8.5, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 2)
+
+                    if candidates.isEmpty {
+                        if state.crystalContourCount == 0 {
+                            Text("ai.memory.crystals.candidatesEmptyHint".localized)
+                                .font(tokens.bodyFont(size: 9, weight: .regular))
+                                .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                        }
+                    } else {
+                        ForEach(candidates) { crystal in
+                            candidateNucleusCard(crystal, radius: controlRadius)
+                        }
+                    }
+
+                    if state.crystalContourCount > 0 {
+                        HStack(spacing: 5) {
+                            Image(systemName: "waveform.path.ecg")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(palette.secondaryAccent)
+                                .fixedSize()
+                            Text(String(format: "ai.memory.crystals.contourFooter".localized, state.crystalContourCount))
+                                .font(tokens.bodyFont(size: 9, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                        )
+                    }
+                }
+
+                // Section 3: Dormant Backpack (Collapsible)
+                if !dormant.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Button {
+                            withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                                isBackpackExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "archivebox")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                                Text("ai.memory.crystals.backpackHeader".localized)
+                                    .font(tokens.displayFont(size: 9.5, weight: .bold))
+                                    .tracking(tokens.titleTracking)
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                                Text("(\(dormant.count))")
+                                    .font(tokens.monoFont(size: 8.5, weight: .medium))
+                                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
+                                Spacer(minLength: 0)
+                                Image(systemName: isBackpackExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundColor(tokens.hudSecondaryInk)
+                            }
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if isBackpackExpanded {
+                            ForEach(dormant) { item in
+                                dormantBackpackRow(item, radius: controlRadius)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.bottom, 2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func focusSeedCard(_ seed: MemoryCrystal, radius: CGFloat) -> some View {
+        let relations = state.relatedCrystals(for: seed.id)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                if let slot = seed.slot {
+                    Text("#\(slot)")
+                        .font(tokens.monoFont(size: 8.5, weight: .bold))
+                        .foregroundColor(palette.primaryAccent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(palette.primaryAccent.opacity(isDark ? 0.20 : 0.14))
+                        )
+                        .fixedSize()
+                }
+
+                Text(seed.name)
+                    .font(tokens.displayFont(size: 10.5, weight: .bold))
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                Text(String(format: "ai.memory.crystals.mentionCount".localized, seed.mentionCount))
+                    .font(tokens.monoFont(size: 8, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            if !seed.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(seed.summary)
+                    .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                    .foregroundColor(ink.opacity(0.84))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !relations.isEmpty {
+                relatedCrystalsStrip(relations, radius: radius)
+            }
+
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        _ = state.promoteCrystalToFormal(id: seed.id)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 8, weight: .semibold))
+                        Text("ai.memory.crystals.promote".localized)
+                            .font(tokens.bodyFont(size: 9, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(palette.primaryAccent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(palette.primaryAccent.opacity(isDark ? 0.18 : 0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .stroke(palette.primaryAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.memory.crystals.promoteHelp".localized)
+                .accessibilityLabel("ai.memory.crystals.promoteHelp".localized)
+
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.toggleFocusSeedSlot(id: seed.id)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Text("ai.memory.crystals.toBackpack".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.memory.crystals.toBackpackHelp".localized)
+                .accessibilityLabel("ai.memory.crystals.toBackpackHelp".localized)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.deleteCrystal(id: seed.id)
+                    }
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("ai.memory.crystals.deleteHelp".localized)
+                .accessibilityLabel("ai.memory.crystals.deleteHelp".localized)
+            }
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(palette.primaryAccent.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    private func candidateNucleusCard(_ crystal: MemoryCrystal, radius: CGFloat) -> some View {
+        let relations = state.relatedCrystals(for: crystal.id)
+        let spreadDays = max(1, crystal.days.count)
+        let dispersion = String(
+            format: "ai.memory.crystals.dispersionMeta".localized,
+            crystal.mentionCount,
+            crystal.turnIds.count,
+            spreadDays
+        )
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(palette.secondaryAccent)
+                    .fixedSize()
+
+                Text(crystal.name)
+                    .font(tokens.displayFont(size: 10.5, weight: .bold))
+                    .foregroundColor(ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                Text(dispersion)
+                    .font(tokens.monoFont(size: 8, weight: .semibold))
+                    .foregroundColor(palette.secondaryAccent)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule()
+                            .fill(palette.secondaryAccent.opacity(isDark ? 0.18 : 0.12))
+                    )
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            if !crystal.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(crystal.summary)
+                    .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                    .foregroundColor(ink.opacity(0.84))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !relations.isEmpty {
+                relatedCrystalsStrip(relations, radius: radius)
+            }
+
+            HStack(spacing: 5) {
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        _ = state.promoteCrystalToFormal(id: crystal.id)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                } label: {
+                    Text("ai.memory.crystals.promoteConfirm".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .semibold))
+                        .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(palette.primaryAccent)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.memory.crystals.promoteHelp".localized)
+                .accessibilityLabel("ai.memory.crystals.promoteHelp".localized)
+
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.dismissCrystalCandidate(id: crystal.id)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Text("ai.memory.crystals.dismiss".localized)
+                        .font(tokens.bodyFont(size: 9, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(tokens.controlElevatedFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.memory.crystals.dismissHelp".localized)
+                .accessibilityLabel("ai.memory.crystals.dismissHelp".localized)
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(palette.secondaryAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    private func relatedCrystalsStrip(_ relations: [CrystalRelation], radius: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(relations) { rel in
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "link")
+                            .font(.system(size: 7, weight: .semibold))
+                            .foregroundColor(palette.secondaryAccent)
+                        Text(rel.name)
+                            .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                            .foregroundColor(ink.opacity(0.84))
+                            .lineLimit(1)
+                        Text("×\(rel.sharedTurns)")
+                            .font(tokens.monoFont(size: 7.5, weight: .semibold))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                    }
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(tokens.controlElevatedFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                    )
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .focusable(false)
+    }
+
+    private func dormantBackpackRow(_ item: MemoryCrystal, radius: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            Text(item.name)
+                .font(tokens.bodyFont(size: 9.5, weight: .medium))
+                .foregroundColor(ink.opacity(0.86))
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Text(String(format: "ai.memory.crystals.mentionCount".localized, item.mentionCount))
+                .font(tokens.monoFont(size: 8, weight: .medium))
+                .foregroundColor(tokens.hudSecondaryInk)
+                .lineLimit(1)
+                .fixedSize()
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.toggleFocusSeedSlot(id: item.id)
+                }
+                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+            } label: {
+                Text("ai.memory.crystals.reactivate".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                    .foregroundColor(palette.primaryAccent)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(palette.primaryAccent.opacity(isDark ? 0.16 : 0.11))
+                    )
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("ai.memory.crystals.reactivateHelp".localized)
+            .accessibilityLabel("ai.memory.crystals.reactivateHelp".localized)
+
+            Button {
+                withAnimation(PurahMotionPolicy.microLight) {
+                    state.deleteCrystal(id: item.id)
+                }
+            } label: {
+                Text("ai.memory.crystals.delete".localized)
+                    .font(tokens.bodyFont(size: 8.5, weight: .medium))
+                    .foregroundColor(tokens.dangerAccent)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(tokens.dangerAccent.opacity(isDark ? 0.14 : 0.10))
+                    )
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("ai.memory.crystals.deleteHelp".localized)
+            .accessibilityLabel("ai.memory.crystals.deleteHelp".localized)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
+    // MARK: - Archive Tab (30-Day Soft Recycle Bin)
+    private func archiveTabContent(controlRadius: CGFloat) -> some View {
+        let items = filteredArchivedMemories
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                Text("ai.memory.archive.retentionCaption".localized)
+                    .font(tokens.bodyFont(size: 9, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+
+            if items.isEmpty {
+                VStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    Image(systemName: "trash")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.55))
+                    Text("ai.memory.archive.emptyTitle".localized)
+                        .font(tokens.displayFont(size: 11, weight: .bold))
+                        .foregroundColor(ink.opacity(0.88))
+                    Text("ai.memory.archive.emptySubtitle".localized)
+                        .font(tokens.bodyFont(size: 9.5, weight: .regular))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                PurahScrollableBody(indicators: .automatic) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(items) { archived in
+                            archivedMemoryCard(archived, radius: controlRadius)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func archivedMemoryCard(_ item: ArchivedPersonalMemoryItem, radius: CGFloat) -> some View {
+        let reasonTint = archiveReasonTint(item.archivedReason)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(archiveReasonLabel(item.archivedReason))
+                    .font(tokens.displayFont(size: 8.5, weight: .bold))
+                    .tracking(tokens.titleTracking)
+                    .foregroundColor(reasonTint)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(reasonTint.opacity(isDark ? 0.18 : 0.12))
+                    )
+                    .fixedSize()
+
+                Text(item.category.displayName)
+                    .font(tokens.monoFont(size: 8, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(relativeTimeString(from: item.archivedAt))
+                    .font(tokens.monoFont(size: 8, weight: .medium))
+                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.85))
+                    .lineLimit(1)
+                    .fixedSize()
+
+                Button {
+                    withAnimation(PurahMotionPolicy.microLight) {
+                        state.restoreArchivedMemory(archiveId: item.id)
+                    }
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                } label: {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 7.5, weight: .bold))
+                        Text("ai.memory.archive.restore".localized)
+                            .font(tokens.bodyFont(size: 8.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(palette.primaryAccent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(palette.primaryAccent.opacity(isDark ? 0.18 : 0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .stroke(palette.primaryAccent.opacity(0.32), lineWidth: tokens.geometry.borderWidth)
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("ai.memory.archive.restoreHelp".localized)
+                .accessibilityLabel("ai.memory.archive.restoreHelp".localized)
+            }
+
+            Text(item.content)
+                .font(tokens.bodyFont(size: 10, weight: .regular))
+                .foregroundColor(ink.opacity(0.84))
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(tokens.controlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+        )
+    }
+
     // MARK: - Empty State
     private var emptyStateView: some View {
         VStack(spacing: 6) {
@@ -747,13 +1806,56 @@ public struct AIMemoryBookOverlayView: View {
         _ = state.addManualMemory(
             category: newMemoryCategory,
             content: trimmed,
-            isPinned: newMemoryPinned
+            isPinned: newMemoryPinned,
+            durability: newMemoryDurability,
+            expiresInDays: newMemoryDurability == .temporary ? 30 : nil
         )
         SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
         withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.surfaceSoft, reduceMotion: reduceMotion)) {
             newMemoryContent = ""
             newMemoryPinned = false
+            newMemoryDurability = .permanent
             isAddingMemory = false
+        }
+    }
+
+    private func plantNewFocusSeed() {
+        let trimmed = newSeedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if state.plantFocusSeed(name: trimmed) {
+            newSeedName = ""
+            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        }
+    }
+
+    private func temporaryDurabilityLabel(for item: PersonalMemoryItem) -> String {
+        guard let expiresAt = item.expiresAt else {
+            return "ai.memory.durability.temporaryBadge".localized
+        }
+        let remainingDays = Int(ceil(expiresAt.timeIntervalSinceNow / 86_400.0))
+        if remainingDays > 0 {
+            return String(format: "ai.memory.durability.tempDays".localized, remainingDays)
+        }
+        return "ai.memory.durability.tempExpiring".localized
+    }
+
+    private func archiveReasonLabel(_ reason: String) -> String {
+        switch reason {
+        case "exact_dup": return "ai.memory.archive.reason.exactDup".localized
+        case "expired": return "ai.memory.archive.reason.expired".localized
+        case "similarity_merge": return "ai.memory.archive.reason.similarity".localized
+        case "llm_merge": return "ai.memory.archive.reason.llmMerge".localized
+        default: return "ai.memory.archive.reason.deleted".localized
+        }
+    }
+
+    private func archiveReasonTint(_ reason: String) -> Color {
+        switch reason {
+        case "exact_dup": return palette.secondaryAccent
+        case "expired": return tokens.warningAccent
+        case "similarity_merge": return palette.primaryAccent
+        case "llm_merge": return tokens.successAccent
+        default: return tokens.hudSecondaryInk
         }
     }
 

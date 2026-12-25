@@ -191,6 +191,7 @@ public final class AIAssistantPluginState: Sendable {
     public let perceptionService: AmbientPerceptionService
     public let mcpClient: PurahMCPClient
     public let memoryStore: PersonalMemoryStore
+    public let crystalService: MemoryCrystalService
     public let transcriptStore: AISessionTranscriptStore
     public let memoryConsolidator: MemoryConsolidator
     public let voiceInputService: AIVoiceInputService
@@ -1241,6 +1242,12 @@ public final class AIAssistantPluginState: Sendable {
     public var personalMemories: [PersonalMemoryItem] = []
     public var archivedPersonalMemories: [ArchivedPersonalMemoryItem] = []
     public var episodicDigests: [AISessionEpisodicDigest] = []
+    public var memoryCrystals: [MemoryCrystal] = []
+    public var activeFocusSeeds: [MemoryCrystal] = []
+    public var crystalContourCount: Int = 0
+    public var isSleepPreviewRunning: Bool = false
+    public var pendingSleepPreviewReport: MemorySleepReport? = nil
+    public var lastSleepRunSummary: String? = nil
 
     public var liveScreenContext: AmbientScreenContext? = nil
     public var isScreenContextAttached: Bool = true
@@ -2180,11 +2187,13 @@ public final class AIAssistantPluginState: Sendable {
         perceptionService: AmbientPerceptionService = .shared,
         mcpClient: PurahMCPClient = .shared,
         memoryStore: PersonalMemoryStore? = nil,
+        crystalService: MemoryCrystalService? = nil,
         transcriptStore: AISessionTranscriptStore? = nil,
         memoryConsolidator: MemoryConsolidator? = nil,
         voiceInputService: AIVoiceInputService? = nil
     ) {
         let resolvedMemoryStore = memoryStore ?? PersonalMemoryStore(fileStorage: repository.storage)
+        let resolvedCrystalService = crystalService ?? MemoryCrystalService(memoryStore: resolvedMemoryStore)
         let resolvedTranscriptStore = transcriptStore ?? AISessionTranscriptStore(fileStorage: repository.storage)
         let resolvedConsolidator = memoryConsolidator ?? MemoryConsolidator(store: resolvedMemoryStore)
         let resolvedVoiceService = voiceInputService ?? AIVoiceInputService()
@@ -2195,6 +2204,7 @@ public final class AIAssistantPluginState: Sendable {
         self.perceptionService = perceptionService
         self.mcpClient = mcpClient
         self.memoryStore = resolvedMemoryStore
+        self.crystalService = resolvedCrystalService
         self.transcriptStore = resolvedTranscriptStore
         self.memoryConsolidator = resolvedConsolidator
         self.voiceInputService = resolvedVoiceService
@@ -2539,6 +2549,9 @@ public final class AIAssistantPluginState: Sendable {
         self.personalMemories = resolvedMemoryStore.activeItems()
         self.archivedPersonalMemories = resolvedMemoryStore.archivedItems()
         self.episodicDigests = resolvedMemoryStore.episodicDigests()
+        self.memoryCrystals = resolvedCrystalService.allCrystals(includeDormant: true)
+        self.activeFocusSeeds = resolvedCrystalService.activeSeeds()
+        self.crystalContourCount = resolvedCrystalService.contourCount()
 
         if let storedModels = storage.codable(forKey: "fetchedModels", as: [String: [String]].self) {
             var loaded: [AIProviderKind: [String]] = [:]
@@ -2887,6 +2900,12 @@ public final class AIAssistantPluginState: Sendable {
         persistSession(sessions[sIdx])
 
         if job.status == .completed && isLongTermMemoryEnabled && !sessions[sIdx].isIncognito {
+            recordCrystallizationForTurn(
+                userMessage: job.prompt,
+                sessionId: actualSessionId,
+                turnId: resultMsg.id.uuidString,
+                now: finishedAt
+            )
             let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id })
                 ?? AIRolePreset.from(action: .ask)
             if let receipt = memoryConsolidator.consolidateDeterministicTurn(
@@ -3598,6 +3617,9 @@ public final class AIAssistantPluginState: Sendable {
         self.personalMemories = memoryStore.activeItems()
         self.archivedPersonalMemories = memoryStore.archivedItems()
         self.episodicDigests = memoryStore.episodicDigests()
+        self.memoryCrystals = crystalService.allCrystals(includeDormant: true)
+        self.activeFocusSeeds = crystalService.activeSeeds()
+        self.crystalContourCount = crystalService.contourCount()
     }
 
     public var shouldUseCLIBatchMemoryConsolidation: Bool {
@@ -3775,14 +3797,25 @@ public final class AIAssistantPluginState: Sendable {
         content: String,
         namespace: String = PersonalMemoryNamespace.global,
         memoryType: PersonalMemoryType? = nil,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        durability: PersonalMemoryDurability = .permanent,
+        expiresInDays: Int? = nil,
+        now: Date = Date()
     ) -> PersonalMemoryItem? {
+        let resolvedExpiresAt: Date? = {
+            guard durability == .temporary else { return nil }
+            let days = max(1, expiresInDays ?? 30)
+            return now.addingTimeInterval(Double(days) * 86_400.0)
+        }()
         let added = memoryStore.addManual(
             category: category,
             content: content,
             namespace: namespace,
             memoryType: memoryType,
-            isPinned: isPinned
+            isPinned: isPinned,
+            durability: durability,
+            expiresAt: resolvedExpiresAt,
+            now: now
         )
         refreshMemorySnapshot()
         return added
@@ -3791,9 +3824,30 @@ public final class AIAssistantPluginState: Sendable {
     public func updatePersonalMemory(
         id: String,
         content: String,
-        category: PersonalMemoryCategory? = nil
+        category: PersonalMemoryCategory? = nil,
+        durability: PersonalMemoryDurability? = nil,
+        expiresInDays: Int? = nil,
+        now: Date = Date()
     ) {
-        _ = memoryStore.updateContent(id: id, content: content, category: category)
+        let resolvedExpiresAt: Date? = {
+            if let durability {
+                guard durability == .temporary else { return nil }
+                let days = max(1, expiresInDays ?? 30)
+                return now.addingTimeInterval(Double(days) * 86_400.0)
+            }
+            if let days = expiresInDays {
+                return now.addingTimeInterval(Double(max(1, days)) * 86_400.0)
+            }
+            return nil
+        }()
+        _ = memoryStore.updateContent(
+            id: id,
+            content: content,
+            category: category,
+            durability: durability,
+            expiresAt: resolvedExpiresAt,
+            now: now
+        )
         refreshMemorySnapshot()
     }
 
@@ -3808,8 +3862,10 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func restoreArchivedMemory(archiveId: String) {
-        _ = memoryStore.restoreArchivedMemory(archiveId: archiveId)
-        refreshMemorySnapshot()
+        if memoryStore.restoreArchivedMemory(archiveId: archiveId) != nil {
+            refreshMemorySnapshot()
+            emitToast("ai.memory.archive.restoredToast".localized, icon: "arrow.uturn.backward.circle", store: nil)
+        }
     }
 
     @discardableResult
@@ -3819,6 +3875,184 @@ public final class AIAssistantPluginState: Sendable {
             refreshMemorySnapshot()
         }
         return purged
+    }
+
+    // MARK: - Sleep-Time Memory Consolidation Actions
+
+    private var resolvedBackgroundMemorySettings: AISettingsSnapshot? {
+        let allowLLM = !PurahPluginFileStorage.isRunningTests || aiService.hasHTTPDataTransport
+        guard allowLLM else { return nil }
+        return resolvedSettingsSnapshot(for: .backgroundMemory)
+    }
+
+    public func previewMemorySleep(now: Date = Date()) async {
+        guard !isSleepPreviewRunning else { return }
+        isSleepPreviewRunning = true
+        defer { isSleepPreviewRunning = false }
+
+        let storeRef = memoryStore
+        let settings = resolvedBackgroundMemorySettings
+        let assistant: AIAssistantService? = (settings != nil) ? aiService : nil
+
+        let report = await Task.detached(priority: .utility) {
+            await MemorySleepService.preview(
+                store: storeRef,
+                settings: settings,
+                assistant: assistant,
+                now: now
+            )
+        }.value
+
+        self.pendingSleepPreviewReport = report
+    }
+
+    @discardableResult
+    public func applyMemorySleep(now: Date = Date()) async -> MemorySleepReport {
+        isSleepPreviewRunning = true
+        defer { isSleepPreviewRunning = false }
+
+        let storeRef = memoryStore
+        let settings = resolvedBackgroundMemorySettings
+        let assistant: AIAssistantService? = (settings != nil) ? aiService : nil
+
+        let report = await Task.detached(priority: .utility) {
+            await MemorySleepService.run(
+                store: storeRef,
+                settings: settings,
+                assistant: assistant,
+                now: now
+            )
+        }.value
+
+        self.pendingSleepPreviewReport = nil
+        self.refreshMemorySnapshot()
+
+        let archivedTotal = report.exactDuplicatesArchived
+            + report.expiredTemporaryArchived
+            + report.similarityMerged
+            + report.llmArchivedCount
+        let summary: String
+        if archivedTotal == 0 && report.llmSynthesizedCount == 0 {
+            summary = "ai.memory.sleep.cleanSummary".localized
+        } else {
+            summary = String(
+                format: "ai.memory.sleep.appliedSummary".localized,
+                archivedTotal,
+                report.llmSynthesizedCount
+            )
+        }
+        self.lastSleepRunSummary = summary
+        emitToast(summary, icon: "moon.stars.fill", store: nil)
+        return report
+    }
+
+    public func dismissSleepPreview() {
+        pendingSleepPreviewReport = nil
+    }
+
+    // MARK: - Focus Seed & Candidate Nucleus Actions (User-Only Promotion Gate)
+
+    public func recordCrystallizationForTurn(
+        userMessage: String,
+        sessionId: String,
+        turnId: String,
+        now: Date = Date()
+    ) {
+        guard isLongTermMemoryEnabled else { return }
+        if sessions.first(where: { $0.id == sessionId })?.isIncognito == true {
+            return
+        }
+        if sessionId == activeSessionId && isCurrentSessionIncognito {
+            return
+        }
+        let prose = MemoryCrystalService.stripToUserProse(userMessage)
+        guard !prose.isEmpty else { return }
+
+        let occurrence = CrystalOccurrence(
+            sessionId: sessionId,
+            turnId: turnId,
+            day: CrystalOccurrence.dayString(from: now)
+        )
+        let terms = MemoryCrystalService.extractDeterministicAppellations(from: prose)
+        if !terms.isEmpty {
+            _ = crystalService.recordTurnTerms(terms, occurrence: occurrence, now: now)
+        }
+        _ = crystalService.scanActiveSeeds(userText: prose, occurrence: occurrence, now: now)
+        _ = crystalService.sweepIdleNuclei(now: now)
+        refreshMemorySnapshot()
+    }
+
+    @discardableResult
+    public func plantFocusSeed(
+        name: String,
+        summary: String = "",
+        now: Date = Date()
+    ) -> Bool {
+        do {
+            _ = try crystalService.plantSeed(name: name, summary: summary, now: now)
+            refreshMemorySnapshot()
+            return true
+        } catch MemoryCrystalError.slotsFull {
+            emitToast("ai.memory.crystals.slotsFullToast".localized, icon: "tray.full", store: nil)
+            return false
+        } catch MemoryCrystalError.invalidTerm {
+            emitToast("ai.memory.crystals.invalidNameToast".localized, icon: "exclamationmark.circle", store: nil)
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    public func toggleFocusSeedSlot(id: String, now: Date = Date()) {
+        guard let crystal = crystalService.crystal(id: id) else { return }
+        if crystal.slot != nil {
+            _ = try? crystalService.setSeedSlot(id: id, slot: nil, now: now)
+            refreshMemorySnapshot()
+        } else {
+            let occupied = Set(crystalService.activeSeeds().compactMap(\.slot))
+            let maxSlots = crystalService.thresholds.maxSeedSlots
+            guard let freeSlot = (1...maxSlots).first(where: { !occupied.contains($0) }) else {
+                emitToast("ai.memory.crystals.slotsFullToast".localized, icon: "tray.full", store: nil)
+                return
+            }
+            _ = try? crystalService.setSeedSlot(id: id, slot: freeSlot, now: now)
+            refreshMemorySnapshot()
+        }
+    }
+
+    @discardableResult
+    public func promoteCrystalToFormal(
+        id: String,
+        summary: String? = nil,
+        now: Date = Date()
+    ) -> PersonalMemoryItem? {
+        do {
+            let result = try crystalService.promoteToFormal(
+                id: id,
+                editedSummary: summary,
+                into: memoryStore,
+                now: now
+            )
+            refreshMemorySnapshot()
+            emitToast("ai.memory.crystals.promotedToast".localized, icon: "sparkles", store: nil)
+            return result.memory
+        } catch {
+            return nil
+        }
+    }
+
+    public func dismissCrystalCandidate(id: String) {
+        crystalService.dismissCandidate(id: id)
+        refreshMemorySnapshot()
+    }
+
+    public func deleteCrystal(id: String) {
+        crystalService.deleteCrystal(id: id)
+        refreshMemorySnapshot()
+    }
+
+    public func relatedCrystals(for id: String) -> [CrystalRelation] {
+        crystalService.relatedCrystals(for: id)
     }
 
     public func deleteEpisodicDigest(id: String) {
@@ -6378,6 +6612,11 @@ public final class AIAssistantPluginState: Sendable {
            isLongTermMemoryEnabled,
            rolePolicy.participatesInScopedMemoryWrite,
            !trimmedUserText.isEmpty {
+            recordCrystallizationForTurn(
+                userMessage: userMessageText,
+                sessionId: sessionId,
+                turnId: assistantMsgId.uuidString
+            )
             let mainSettings = settings ?? currentSettingsSnapshot
             let routedMemorySnapshot = resolvedSettingsSnapshot(for: .backgroundMemory)
             let useCLIBatchQueue = (rolePolicy.tier == .assistant && shouldUseCLIBatchMemoryConsolidation)

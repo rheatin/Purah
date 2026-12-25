@@ -228,7 +228,8 @@ struct LocalizationTests {
             // +41: Wave 3 Calm Edge Rituals (morning pulse, pre-meeting brief, evening wrap-up) and Zero-Prompt Drop & Paste Triage pills.
             // +25: Wave 4 Living Artifacts & Co-Edited Notes, word-level diff card, Action Plan batch execution, and active-app writeback.
             // +47: Wave 5 Native voice dictation, ⌃⌥A Global Quick-Ask hotkey, and Personal Playbooks.
-            .traditionalChinese: 2207
+            // +64: Alma Memory Evolution Wave C (Sleep consolidation preview, 30d Recycle Bin, 3-slot Focus Seeds & Candidate Nuclei, and Incognito thread controls).
+            .traditionalChinese: 2271
         ]
 
         for (language, expected) in pinnedCoverage {
