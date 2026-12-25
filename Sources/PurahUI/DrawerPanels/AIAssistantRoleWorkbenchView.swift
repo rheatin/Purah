@@ -2098,8 +2098,8 @@ public struct AIAssistantRoleWorkbenchView: View {
             .background(
                 GeometryReader { proxy in
                     Color.clear
-                        .onAppear { refineBarHeight = proxy.size.height }
-                        .onChange(of: proxy.size.height) { _, h in refineBarHeight = h }
+                        .onAppear { updateRefineBarHeight(proxy.size.height) }
+                        .onChange(of: proxy.size.height) { _, h in updateRefineBarHeight(h) }
                 }
             )
             .overlay(alignment: .bottomLeading) {
@@ -2466,6 +2466,16 @@ public struct AIAssistantRoleWorkbenchView: View {
             _ = notesPlugin.state.createNote(content: latestResult)
             showToast("ai.toast.savedToNotes".localized, icon: "note.text")
             SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+        }
+    }
+
+    private func updateRefineBarHeight(_ height: CGFloat) {
+        let rounded = height.rounded()
+        guard abs(refineBarHeight - rounded) > 0.5 else { return }
+        DispatchQueue.main.async {
+            if abs(refineBarHeight - rounded) > 0.5 {
+                refineBarHeight = rounded
+            }
         }
     }
 

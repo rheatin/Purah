@@ -44,11 +44,14 @@ public struct AIAssistantThreadView: View {
     @State private var dropSessionConcluded: Bool = false
     @State private var hoveredUserMessageId: UUID? = nil
 
+    private static let eagerTimelineWindowLimit = 16
+
     @State private var expandedReasoningMessageIds: Set<UUID> = []
     @State private var expandedToolTraceMessageIds: Set<UUID> = []
     @State private var hoveredToolTraceMessageId: UUID? = nil
     @State private var expandedSubagentMessageIds: Set<UUID> = []
     @State private var isRitualBannerCollapsed: Bool = false
+    @State private var isShowingAllTimelineMessages: Bool = false
 
     @State private var scrollController = TailFollowScrollController()
 
@@ -101,6 +104,20 @@ public struct AIAssistantThreadView: View {
             if msg.isChapterBoundary { return true }
             return msg.role != .system
         }
+    }
+
+    private var hiddenEarlierMessageCount: Int {
+        guard !isShowingAllTimelineMessages,
+              state.scrollToMessageId == nil,
+              timelineMessages.count > Self.eagerTimelineWindowLimit else {
+            return 0
+        }
+        return timelineMessages.count - Self.eagerTimelineWindowLimit
+    }
+
+    private var displayedTimelineMessages: [AIChatMessage] {
+        guard hiddenEarlierMessageCount > 0 else { return timelineMessages }
+        return Array(timelineMessages.suffix(Self.eagerTimelineWindowLimit))
     }
 
     private var hasNonBoundaryMessages: Bool {
@@ -254,6 +271,9 @@ public struct AIAssistantThreadView: View {
         .onChange(of: state.activeRitualBrief?.id) { _, _ in
             isRitualBannerCollapsed = false
         }
+        .onChange(of: state.activeSessionId) { _, _ in
+            isShowingAllTimelineMessages = false
+        }
         .onExitCommand {
             if state.isStreaming {
                 state.stopStreaming()
@@ -273,19 +293,52 @@ public struct AIAssistantThreadView: View {
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottomTrailing) {
                     PurahScrollableBody(indicators: .automatic) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            LazyVStack(alignment: .leading, spacing: 10) {
-                                ForEach(timelineMessages) { message in
-                                    timelineRow(for: message)
-                                        .id(message.id)
+                        VStack(alignment: .leading, spacing: 10) {
+                            if hiddenEarlierMessageCount > 0 {
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    Button {
+                                        withAnimation(PurahMotionPolicy.surfaceSoft) {
+                                            isShowingAllTimelineMessages = true
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "clock.arrow.circlepath")
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundColor(roleColor.adaptiveInk(for: colorScheme))
+                                            Text(String(format: "ai.timeline.showEarlier".localized, hiddenEarlierMessageCount))
+                                                .font(tokens.bodyFont(size: 9, weight: .semibold))
+                                                .foregroundColor(tokens.hudSecondaryInk)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            Capsule()
+                                                .fill(tokens.controlFill)
+                                        )
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(tokens.cardBorder, lineWidth: tokens.geometry.borderWidth)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    Spacer(minLength: 0)
                                 }
+                                .padding(.vertical, 2)
+                            }
+
+                            ForEach(displayedTimelineMessages) { message in
+                                timelineRow(for: message)
+                                    .id(message.id)
                             }
 
                             Color.clear
                                 .frame(height: 1)
                                 .id("assistantTimelineBottomAnchor")
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.leading, 4)
+                        .padding(.trailing, 10)
                         .padding(.vertical, 4)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .contentShape(Rectangle())
@@ -295,13 +348,15 @@ public struct AIAssistantThreadView: View {
                         if newCount > oldCount, timelineMessages.last?.role == .user {
                             scrollController.jumpToBottom()
                             DispatchQueue.main.async {
+                                guard scrollController.hasScrollableOverflow || timelineMessages.count > 4 else { return }
                                 scrollController.jumpToBottom {
                                     proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
                             }
                         } else if scrollController.shouldAutoScrollOnContentUpdate {
                             DispatchQueue.main.async {
-                                guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                                guard scrollController.shouldAutoScrollOnContentUpdate,
+                                      scrollController.hasScrollableOverflow || timelineMessages.count > 4 else { return }
                                 scrollController.performProgrammaticScrollToBottom(animated: false) {
                                     proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
@@ -309,23 +364,30 @@ public struct AIAssistantThreadView: View {
                         }
                     }
                     .onChange(of: timelineMessages.last?.content) { _, _ in
-                        scrollController.scheduleStreamingTailScroll(using: proxy)
+                        if scrollController.hasScrollableOverflow || timelineMessages.count > 4 {
+                            scrollController.scheduleStreamingTailScroll(using: proxy)
+                        }
                     }
                     .onChange(of: timelineMessages.last?.reasoningContent) { _, _ in
-                        scrollController.scheduleStreamingTailScroll(using: proxy)
+                        if scrollController.hasScrollableOverflow || timelineMessages.count > 4 {
+                            scrollController.scheduleStreamingTailScroll(using: proxy)
+                        }
                     }
                     .onChange(of: timelineMessages.last?.toolSteps.count) { _, _ in
-                        scrollController.scheduleStreamingTailScroll(using: proxy)
+                        if scrollController.hasScrollableOverflow || timelineMessages.count > 4 {
+                            scrollController.scheduleStreamingTailScroll(using: proxy)
+                        }
                     }
                     .onChange(of: state.liveStatusText) { _, _ in
-                        if state.isStreaming {
+                        if state.isStreaming && (scrollController.hasScrollableOverflow || timelineMessages.count > 4) {
                             scrollController.scheduleStreamingTailScroll(using: proxy)
                         }
                     }
                     .onChange(of: isComposerExpanded) { _, _ in
                         if scrollController.shouldAutoScrollOnContentUpdate {
                             DispatchQueue.main.async {
-                                guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                                guard scrollController.shouldAutoScrollOnContentUpdate,
+                                      scrollController.hasScrollableOverflow || timelineMessages.count > 4 else { return }
                                 scrollController.performProgrammaticScrollToBottom(animated: false) {
                                     proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
@@ -335,7 +397,8 @@ public struct AIAssistantThreadView: View {
                     .onChange(of: store.activeDrawerPodId) { _, newPodId in
                         if newPodId == "ai" && scrollController.shouldAutoScrollOnContentUpdate {
                             DispatchQueue.main.async {
-                                guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                                guard scrollController.shouldAutoScrollOnContentUpdate,
+                                      scrollController.hasScrollableOverflow || timelineMessages.count > 4 else { return }
                                 scrollController.performProgrammaticScrollToBottom(animated: false) {
                                     proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
@@ -344,9 +407,22 @@ public struct AIAssistantThreadView: View {
                     }
                     .onChange(of: state.scrollToMessageNonce) { _, _ in
                         guard let targetId = state.scrollToMessageId else { return }
+                        let needsExpansion = !isShowingAllTimelineMessages
+                            && timelineMessages.count > Self.eagerTimelineWindowLimit
+                        if needsExpansion {
+                            isShowingAllTimelineMessages = true
+                        }
                         scrollController.disengageForManualNavigation()
-                        withAnimation(PurahMotionPolicy.surface) {
-                            proxy.scrollTo(targetId, anchor: .center)
+                        if needsExpansion {
+                            DispatchQueue.main.async {
+                                withAnimation(PurahMotionPolicy.surface) {
+                                    proxy.scrollTo(targetId, anchor: .center)
+                                }
+                            }
+                        } else {
+                            withAnimation(PurahMotionPolicy.surface) {
+                                proxy.scrollTo(targetId, anchor: .center)
+                            }
                         }
                     }
                     .onAppear {
@@ -355,10 +431,28 @@ public struct AIAssistantThreadView: View {
                                 proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                             }
                         }
-                        DispatchQueue.main.async {
-                            if let targetId = state.scrollToMessageId {
-                                proxy.scrollTo(targetId, anchor: .center)
-                            } else if scrollController.shouldAutoScrollOnContentUpdate {
+                        scrollController.onOverflowBecameAvailable = {
+                            guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                            scrollController.performProgrammaticScrollToBottom(animated: false) {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                        if state.scrollToMessageId != nil {
+                            if timelineMessages.count > Self.eagerTimelineWindowLimit {
+                                isShowingAllTimelineMessages = true
+                            }
+                            DispatchQueue.main.async {
+                                if let targetId = state.scrollToMessageId {
+                                    proxy.scrollTo(targetId, anchor: .center)
+                                }
+                            }
+                        } else if scrollController.hasScrollableOverflow,
+                                  scrollController.shouldAutoScrollOnContentUpdate,
+                                  !scrollController.isProgrammaticScrollInFlight {
+                            DispatchQueue.main.async {
+                                guard scrollController.shouldAutoScrollOnContentUpdate,
+                                      scrollController.hasScrollableOverflow,
+                                      !scrollController.isProgrammaticScrollInFlight else { return }
                                 scrollController.performProgrammaticScrollToBottom(animated: false) {
                                     proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                                 }
@@ -367,6 +461,7 @@ public struct AIAssistantThreadView: View {
                     }
                     .onDisappear {
                         scrollController.onReattachedToTail = nil
+                        scrollController.onOverflowBecameAvailable = nil
                         scrollController.cancelPendingStreamingTailScroll()
                     }
 
@@ -2225,8 +2320,8 @@ struct AIAssistantComposerDockView: View {
         .background(
             GeometryReader { proxy in
                 Color.clear
-                    .onAppear { composerBarHeight = proxy.size.height }
-                    .onChange(of: proxy.size.height) { _, h in composerBarHeight = h }
+                    .onAppear { updateComposerBarHeight(proxy.size.height) }
+                    .onChange(of: proxy.size.height) { _, h in updateComposerBarHeight(h) }
             }
         )
         .overlay(alignment: .bottomLeading) {
@@ -2295,6 +2390,16 @@ struct AIAssistantComposerDockView: View {
     }
 
     // MARK: - Personal Resonance Echo Pill
+    private func updateComposerBarHeight(_ height: CGFloat) {
+        let rounded = height.rounded()
+        guard abs(composerBarHeight - rounded) > 0.5 else { return }
+        DispatchQueue.main.async {
+            if abs(composerBarHeight - rounded) > 0.5 {
+                composerBarHeight = rounded
+            }
+        }
+    }
+
     @ViewBuilder
     private func resonanceEchoPill(radius: CGFloat) -> some View {
         let displayMatches: [PersonalResonanceMatch] = state.activeResonanceMatches.isEmpty

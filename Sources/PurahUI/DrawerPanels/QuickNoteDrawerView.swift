@@ -323,27 +323,25 @@ public struct InteractiveMarkdownPreviewView: View {
                 // Long-form document preview: the reader needs to know
                 // there is more below, so it keeps overlay indicators.
                 PurahScrollableBody(indicators: .automatic) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            let blocks = Self.parseBlocks(from: markdown)
-                            if blocks.isEmpty || blocks.allSatisfy({ isBlockEmpty($0) }) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "pencil.line")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(accentColor.opacity(0.75))
-                                    Text("notes.empty".localized)
-                                        .font(tokens.displayFont(size: 11, weight: .regular))
-                                        .tracking(tokens.titleTracking)
-                                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                ForEach(blocks) { block in
-                                    renderBlock(block)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
+                    VStack(alignment: .leading, spacing: 6) {
+                        let blocks = Self.parseBlocks(from: markdown)
+                        if blocks.isEmpty || blocks.allSatisfy({ isBlockEmpty($0) }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "pencil.line")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(accentColor.opacity(0.75))
+                                Text("notes.empty".localized)
+                                    .font(tokens.displayFont(size: 11, weight: .regular))
+                                    .tracking(tokens.titleTracking)
+                                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            ForEach(blocks) { block in
+                                renderBlock(block)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
 

@@ -15,15 +15,25 @@ import PurahCore
 public final class TailFollowScrollController {
     @ObservationIgnored private var state: TailFollowScrollState
     @ObservationIgnored private var currentPhase: TailScrollPhase = .idle
-    @ObservationIgnored private var isProgrammaticScrollInFlight: Bool = false
+    @ObservationIgnored public private(set) var isProgrammaticScrollInFlight: Bool = false
     @ObservationIgnored private var programmaticScrollToken: UInt64 = 0
     @ObservationIgnored private var streamingScrollTask: Task<Void, Never>?
     @ObservationIgnored private var lastStreamingScrollAt: TimeInterval = 0
     @ObservationIgnored private var pendingStreamingScrollAction: (@MainActor () -> Void)?
+    @ObservationIgnored private var hasNotifiedOverflowAvailable: Bool = false
+    @ObservationIgnored private var pendingOverflowCallback: Bool = false
+
+    @ObservationIgnored public private(set) var hasScrollableOverflow: Bool = false
+    @ObservationIgnored public private(set) var lastDistanceFromBottom: CGFloat = 0
 
     /// Optional callback invoked when `followsTail` flips `false -> true`
     /// because the user scrolled back down to the bottom threshold.
     @ObservationIgnored public var onReattachedToTail: (() -> Void)?
+
+    /// Optional callback invoked on the next main runloop tick when scrollable
+    /// overflow first becomes available while tail-following is active and the
+    /// user is not driving the scroll view.
+    @ObservationIgnored public var onOverflowBecameAvailable: (() -> Void)?
 
     /// The sole observable UI property, updated only on actual state flips.
     public private(set) var showsJumpToBottom: Bool = false
@@ -81,6 +91,17 @@ public final class TailFollowScrollController {
         new: TailScrollGeometry,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
+        let previousHasOverflow = hasScrollableOverflow
+        if new.viewportHeight > 0 {
+            let maxOffsetY = max(0, new.contentHeight - new.viewportHeight)
+            let clampedOffsetY = min(max(0, new.offsetY), maxOffsetY)
+            hasScrollableOverflow = new.contentHeight > new.viewportHeight + 1
+            lastDistanceFromBottom = max(0, maxOffsetY - clampedOffsetY)
+            if !hasScrollableOverflow {
+                hasNotifiedOverflowAvailable = false
+            }
+        }
+
         // Never ignore an active `.interacting` gesture. Only suppress spurious
         // offset deltas caused by our own programmatic scrollTo calls.
         if isProgrammaticScrollInFlight && currentPhase != .interacting {
@@ -93,6 +114,35 @@ public final class TailFollowScrollController {
         syncPublishedFlags()
         if !wasFollowingTail && state.followsTail {
             onReattachedToTail?()
+        }
+
+        let isUserDriving = currentPhase == .interacting || currentPhase == .decelerating
+        let overflowJustAvailable = (!previousHasOverflow && hasScrollableOverflow)
+            || (!hasNotifiedOverflowAvailable && hasScrollableOverflow && lastDistanceFromBottom > 2)
+        if overflowJustAvailable
+            && lastDistanceFromBottom > 2
+            && state.followsTail
+            && !isUserDriving
+            && !isProgrammaticScrollInFlight
+            && onOverflowBecameAvailable != nil {
+            hasNotifiedOverflowAvailable = true
+            scheduleOverflowBecameAvailableCallback()
+        }
+    }
+
+    private func scheduleOverflowBecameAvailableCallback() {
+        guard !pendingOverflowCallback, !isProgrammaticScrollInFlight else { return }
+        pendingOverflowCallback = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingOverflowCallback = false
+            guard self.shouldAutoScrollOnContentUpdate,
+                  self.hasScrollableOverflow,
+                  self.lastDistanceFromBottom > 2,
+                  !self.isProgrammaticScrollInFlight else {
+                return
+            }
+            self.onOverflowBecameAvailable?()
         }
     }
 
@@ -154,6 +204,9 @@ public final class TailFollowScrollController {
         animated: Bool = false,
         action: () -> Void
     ) {
+        if isProgrammaticScrollInFlight && !animated {
+            return
+        }
         programmaticScrollToken &+= 1
         let token = programmaticScrollToken
         isProgrammaticScrollInFlight = true
@@ -221,9 +274,9 @@ private struct PurahTailFollowModifier: ViewModifier {
                     }
                     .onScrollGeometryChange(for: TailScrollGeometry.self) { geo in
                         TailScrollGeometry(
-                            offsetY: geo.contentOffset.y + geo.contentInsets.top,
-                            contentHeight: geo.contentSize.height + geo.contentInsets.top + geo.contentInsets.bottom,
-                            viewportHeight: geo.containerSize.height
+                            offsetY: Self.quantizeHalfPoint(geo.contentOffset.y + geo.contentInsets.top),
+                            contentHeight: Self.quantizeHalfPoint(geo.contentSize.height + geo.contentInsets.top + geo.contentInsets.bottom),
+                            viewportHeight: Self.quantizeHalfPoint(geo.containerSize.height)
                         )
                     } action: { oldGeo, newGeo in
                         controller.handleGeometryChange(old: oldGeo, new: newGeo)
@@ -234,6 +287,11 @@ private struct PurahTailFollowModifier: ViewModifier {
         } else {
             content
         }
+    }
+
+    private static func quantizeHalfPoint(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 0 }
+        return (value * 2).rounded() / 2
     }
 
     @available(macOS 15.0, *)

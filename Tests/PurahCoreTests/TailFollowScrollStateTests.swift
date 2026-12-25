@@ -754,7 +754,98 @@ struct TailFollowScrollStateTests {
         #expect(cursorCode.contains("PurahStreamingCursorPulseRepresentable"))
     }
 
-    @Test("Leaving and re-entering AIAssistantDrawerView during Connecting… state renders non-black in Dark and Light modes")
+    @Test("TailFollowScrollController tracks scrollable overflow and fires onOverflowBecameAvailable on next tick only when appropriate")
+    @MainActor
+    func testControllerOverflowTrackingAndCallback() async {
+        let controller = TailFollowScrollController()
+        var overflowCallbacks = 0
+        controller.onOverflowBecameAvailable = {
+            overflowCallbacks += 1
+        }
+
+        // Zero-height viewport must not mark overflow or schedule callback.
+        controller.handleGeometryChange(old: .zero, new: .zero, now: 1.0)
+        #expect(controller.hasScrollableOverflow == false)
+        #expect(controller.lastDistanceFromBottom == 0)
+        try? await Task.sleep(for: .milliseconds(15))
+        #expect(overflowCallbacks == 0)
+
+        // Short non-overflowing thread (contentHeight <= viewportHeight + 1).
+        let shortGeo = TailScrollGeometry(offsetY: 0, contentHeight: 160, viewportHeight: 300)
+        controller.handleGeometryChange(old: .zero, new: shortGeo, now: 1.1)
+        #expect(controller.hasScrollableOverflow == false)
+        #expect(controller.lastDistanceFromBottom == 0)
+        try? await Task.sleep(for: .milliseconds(15))
+        #expect(overflowCallbacks == 0)
+
+        // Thread grows into real scrollable overflow while at top (distanceFromBottom == 220 > 2).
+        let overflowGeo = TailScrollGeometry(offsetY: 0, contentHeight: 520, viewportHeight: 300)
+        controller.handleGeometryChange(old: shortGeo, new: overflowGeo, now: 1.2)
+        #expect(controller.hasScrollableOverflow == true)
+        #expect(controller.lastDistanceFromBottom == 220)
+        #expect(overflowCallbacks == 0, "Callback must fire asynchronously on the next tick")
+        try? await Task.sleep(for: .milliseconds(15))
+        #expect(overflowCallbacks == 1)
+
+        // When user disengages tail-follow, subsequent overflow transition must not fire callback.
+        controller.handleGeometryChange(old: overflowGeo, new: shortGeo, now: 1.3)
+        #expect(controller.hasScrollableOverflow == false)
+        controller.disengageForManualNavigation()
+        controller.handleGeometryChange(old: shortGeo, new: overflowGeo, now: 1.4)
+        try? await Task.sleep(for: .milliseconds(15))
+        #expect(overflowCallbacks == 1)
+    }
+
+    @Test("AIAssistantThreadView.timelineArea and QuickNoteDrawerView.scrollableDocumentContent avoid LazyVStack inside ScrollView")
+    func testTimelineAreaAvoidsLazyVStack() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let threadURL = repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/AIAssistantThreadView.swift")
+        let threadSource = try String(contentsOf: threadURL, encoding: .utf8)
+        let timelineBlock = try #require(
+            Self.extractTypeBlock(from: threadSource, declarationPrefix: "private var timelineArea: some View"),
+            "Could not locate timelineArea in AIAssistantThreadView.swift"
+        )
+        let timelineCode = Self.stripLineComments(timelineBlock)
+        #expect(
+            !timelineCode.contains("LazyVStack"),
+            "AIAssistantThreadView.timelineArea must use an eager VStack so .move(edge:) drawer slide-ins never materialize 0 rows"
+        )
+
+        let notesURL = repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/QuickNoteDrawerView.swift")
+        let notesSource = try String(contentsOf: notesURL, encoding: .utf8)
+        let notesScrollBlock = try #require(
+            Self.extractTypeBlock(from: notesSource, declarationPrefix: "private var scrollableDocumentContent: some View"),
+            "Could not locate scrollableDocumentContent in QuickNoteDrawerView.swift"
+        )
+        let notesScrollCode = Self.stripLineComments(notesScrollBlock)
+        #expect(
+            !notesScrollCode.contains("LazyVStack"),
+            "QuickNoteDrawerView.scrollableDocumentContent must use an eager VStack"
+        )
+    }
+
+    @MainActor
+    private static func findPrimaryTimelineScrollView(in root: NSView) -> NSScrollView? {
+        var candidates: [NSScrollView] = []
+        func collect(_ view: NSView) {
+            if let scroll = view as? NSScrollView,
+               scroll.bounds.width >= 180,
+               scroll.bounds.height >= 80 {
+                candidates.append(scroll)
+            }
+            for subview in view.subviews {
+                collect(subview)
+            }
+        }
+        collect(root)
+        return candidates.max(by: { $0.bounds.height < $1.bounds.height })
+    }
+
+    @Test("Leaving and re-entering AIAssistantDrawerView during Connecting… state renders visible middle timeline content in Dark and Light modes")
     @MainActor
     func testAIAssistantDrawerConnectingLeaveAndReenterNotBlackScreenInDarkAndLightModes() throws {
 
@@ -784,7 +875,21 @@ struct TailFollowScrollStateTests {
             )
             state.boundStore = store
 
-            // Exact Connecting… state: user sent "ping", assistant placeholder is empty with no reasoning yet.
+            // Mirror the real screenshot: pre-meeting reminder card above the timeline +
+            // exact Connecting… state ("ping" user bubble + empty streaming assistant placeholder).
+            state.activeRitualBrief = AIRitualBrief(
+                id: "pre-meeting-test-\(modeLabel)",
+                kind: .preMeetingBrief,
+                title: "Design Sync",
+                subtitle: "In 8m",
+                highlights: [
+                    "Review drawer slide-in animation and timeline layout",
+                    "Confirm Dark and Light mode contrast tokens"
+                ],
+                synthesisPrompt: "Prepare a brief for Design Sync.",
+                markdownNoteBody: "## Design Sync\n- Review drawer timeline",
+                createdAt: Date()
+            )
             state.sessions[0].messages = [
                 AIChatMessage(role: .user, content: "ping"),
                 AIChatMessage(role: .assistant, content: "", reasoningContent: nil)
@@ -834,18 +939,20 @@ struct TailFollowScrollStateTests {
             window.orderBack(nil)
             hostingView.layoutSubtreeIfNeeded()
             hostingView.displayIfNeeded()
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.12))
 
-            // 2. Leave / collapse drawer while still Connecting… (detaches CA views from window).
-            mountController.isExpanded = false
-            hostingView.needsLayout = true
-            hostingView.layoutSubtreeIfNeeded()
-            hostingView.displayIfNeeded()
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+            // 2. Leave / collapse drawer with PurahMotionPolicy.drawerExit (.move(edge: .trailing) + .clipped()).
+            mountController.collapse()
+            for _ in 0..<7 {
+                hostingView.needsLayout = true
+                hostingView.layoutSubtreeIfNeeded()
+                hostingView.displayIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
 
-            // 3. Re-enter / remount drawer while still Connecting… and pump multiple ticks.
-            mountController.isExpanded = true
-            for _ in 0..<4 {
+            // 3. Re-enter / remount drawer with spring .move(edge: .trailing) slide-in while still Connecting…
+            mountController.expand()
+            for _ in 0..<12 {
                 hostingView.needsLayout = true
                 hostingView.layoutSubtreeIfNeeded()
                 hostingView.displayIfNeeded()
@@ -862,17 +969,71 @@ struct TailFollowScrollStateTests {
             let height = rep.pixelsHigh
             #expect(width > 100 && height > 100)
 
-            let insetX = max(16, width / 12)
-            let insetY = max(16, height / 12)
+            // Locate the exact middle timelineArea NSScrollView strictly between the meeting brief card and composer dock.
+            let timelineScrollView = try #require(
+                Self.findPrimaryTimelineScrollView(in: hostingView),
+                "Could not locate middle timelineArea NSScrollView in \(modeLabel) mode"
+            )
+            let scrollRectInHost = timelineScrollView.convert(timelineScrollView.bounds, to: hostingView)
+            #expect(scrollRectInHost.minY > 60, "timelineArea should sit below the ritual brief banner")
+            #expect(scrollRectInHost.maxY < drawerSize.height - 30, "timelineArea should sit above the composer dock")
+            #expect(scrollRectInHost.height >= 120, "timelineArea should have substantial visible height")
+
+            let scaleX = CGFloat(width) / hostingView.bounds.width
+            let scaleY = CGFloat(height) / hostingView.bounds.height
+            let flippedMinY = hostingView.isFlipped
+                ? scrollRectInHost.minY
+                : (hostingView.bounds.height - scrollRectInHost.maxY)
+            let flippedMaxY = hostingView.isFlipped
+                ? scrollRectInHost.maxY
+                : (hostingView.bounds.height - scrollRectInHost.minY)
+
+            let bandMinX = max(8, Int((scrollRectInHost.minX + 8) * scaleX))
+            let bandMaxX = min(width - 8, Int((scrollRectInHost.maxX - 8) * scaleX))
+            let bandMinY = max(8, Int((flippedMinY + 4) * scaleY))
+            let bandMaxY = min(height - 8, Int((flippedMaxY - 4) * scaleY))
+            #expect(bandMaxX > bandMinX + 40 && bandMaxY > bandMinY + 60)
+
+            // Sample the empty lower quarter of the short 2-message timeline as the background baseline.
+            let baselineMinY = bandMinY + ((bandMaxY - bandMinY) * 3) / 4
+            var baselineCount = 0
+            var baselineSumR: Double = 0
+            var baselineSumG: Double = 0
+            var baselineSumB: Double = 0
+            var baselineSumLuma: Double = 0
+            var baselineSumSqLuma: Double = 0
+            for y in stride(from: baselineMinY, to: bandMaxY, by: 2) {
+                for x in stride(from: bandMinX, to: bandMaxX, by: 2) {
+                    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    let r = Double(color.redComponent) * 255.0
+                    let g = Double(color.greenComponent) * 255.0
+                    let b = Double(color.blueComponent) * 255.0
+                    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    baselineCount += 1
+                    baselineSumR += r
+                    baselineSumG += g
+                    baselineSumB += b
+                    baselineSumLuma += luma
+                    baselineSumSqLuma += luma * luma
+                }
+            }
+            #expect(baselineCount > 100)
+            let baseR = baselineSumR / Double(baselineCount)
+            let baseG = baselineSumG / Double(baselineCount)
+            let baseB = baselineSumB / Double(baselineCount)
+            let baseMeanLuma = baselineSumLuma / Double(baselineCount)
+            let baselineVariance = max(0, (baselineSumSqLuma / Double(baselineCount)) - (baseMeanLuma * baseMeanLuma))
+
+            // Now analyze the middle timelineArea Y-band strictly between the meeting brief card and composer dock.
             var sampledCount = 0
-            var nonBlackCount = 0
+            var foregroundCount = 0
             var sumLuma: Double = 0
             var sumSqLuma: Double = 0
             var minChannel: Double = 255
             var maxChannel: Double = 0
 
-            for y in stride(from: insetY, to: height - insetY, by: 2) {
-                for x in stride(from: insetX, to: width - insetX, by: 2) {
+            for y in stride(from: bandMinY, to: bandMaxY, by: 2) {
+                for x in stride(from: bandMinX, to: bandMaxX, by: 2) {
                     guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                     let r = Double(color.redComponent) * 255.0
                     let g = Double(color.greenComponent) * 255.0
@@ -880,8 +1041,12 @@ struct TailFollowScrollStateTests {
                     let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
 
                     sampledCount += 1
-                    if r > 12 || g > 12 || b > 12 {
-                        nonBlackCount += 1
+                    let dr = r - baseR
+                    let dg = g - baseG
+                    let db = b - baseB
+                    let rgbDelta = sqrt(dr * dr + dg * dg + db * db)
+                    if rgbDelta > 12.0 {
+                        foregroundCount += 1
                     }
                     sumLuma += luma
                     sumSqLuma += luma * luma
@@ -891,22 +1056,22 @@ struct TailFollowScrollStateTests {
             }
 
             #expect(sampledCount > 500)
-            let nonBlackRatio = Double(nonBlackCount) / Double(sampledCount)
+            let foregroundRatio = Double(foregroundCount) / Double(sampledCount)
             let meanLuma = sumLuma / Double(sampledCount)
             let variance = max(0, (sumSqLuma / Double(sampledCount)) - (meanLuma * meanLuma))
             let channelSpread = maxChannel - minChannel
 
             #expect(
-                nonBlackRatio > 0.35,
-                "\(modeLabel) mode drawer rendered mostly black after Connecting… leave & re-enter (nonBlackRatio=\(nonBlackRatio), meanLuma=\(meanLuma))"
+                foregroundRatio > 0.03,
+                "\(modeLabel) mode middle timelineArea rendered blank after Connecting… leave & re-enter (foregroundRatio=\(foregroundRatio), variance=\(variance), baselineVariance=\(baselineVariance))"
             )
             #expect(
-                variance > 5.0,
-                "\(modeLabel) mode drawer has flat/black luminance variance after Connecting… leave & re-enter (variance=\(variance), meanLuma=\(meanLuma))"
+                variance > baselineVariance + 10.0,
+                "\(modeLabel) mode middle timelineArea lacks foreground contrast above empty background baseline (variance=\(variance), baselineVariance=\(baselineVariance))"
             )
             #expect(
                 channelSpread > 30.0,
-                "\(modeLabel) mode drawer lacks visible RGB channel spread after Connecting… leave & re-enter (spread=\(channelSpread))"
+                "\(modeLabel) mode middle timelineArea lacks visible RGB channel spread after Connecting… leave & re-enter (spread=\(channelSpread))"
             )
         }
     }
@@ -916,6 +1081,18 @@ struct TailFollowScrollStateTests {
 @MainActor
 private final class DrawerMountController {
     var isExpanded: Bool = true
+
+    func collapse() {
+        withAnimation(PurahMotionPolicy.drawerExit) {
+            isExpanded = false
+        }
+    }
+
+    func expand() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            isExpanded = true
+        }
+    }
 }
 
 private struct ToggleableDrawerHost: View {
@@ -926,7 +1103,10 @@ private struct ToggleableDrawerHost: View {
     let drawerShape: UnevenRoundedRectangle
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .trailing) {
+            Color.clear
+                .frame(width: drawerSize.width, height: drawerSize.height)
+
             if mountController.isExpanded {
                 AIAssistantDrawerView(state: state, store: store)
                     .padding(.horizontal, 12)
@@ -936,11 +1116,15 @@ private struct ToggleableDrawerHost: View {
                         shape: drawerShape,
                         accentColor: Color(hex: AIRolePreset.from(action: .ask).colorHex)
                     )
-            } else {
-                Color.clear
-                    .frame(width: drawerSize.width, height: drawerSize.height)
+                    .transition(
+                        .asymmetric(
+                            insertion: .move(edge: .trailing),
+                            removal: .move(edge: .trailing)
+                        )
+                    )
             }
         }
         .frame(width: drawerSize.width, height: drawerSize.height)
+        .clipped()
     }
 }

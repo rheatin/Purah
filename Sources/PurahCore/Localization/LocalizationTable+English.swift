@@ -1816,6 +1816,7 @@ extension LocalizationTables {
         "ai.thread.queuedSingle": "Next: %@",
         "ai.thread.queuedPlural": "Queued (%d): %@",
         "ai.thread.clearQueuedHelp": "Clear queued follow-up messages",
+        "ai.timeline.showEarlier": "Show %d earlier messages",
 
         // Phase 10.4: Personal Assistant Streaming Status, Execution Policy & Zero-Friction UX
         "ai.status.startingCLI": "Starting %@…",

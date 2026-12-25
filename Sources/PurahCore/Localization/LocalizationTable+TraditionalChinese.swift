@@ -1774,6 +1774,7 @@ extension LocalizationTables {
         "ai.thread.queuedSingle": "下一則待發：%@",
         "ai.thread.queuedPlural": "待傳送 (%d)：%@",
         "ai.thread.clearQueuedHelp": "清空待傳送訊息佇列",
+        "ai.timeline.showEarlier": "顯示更早的 %d 則訊息",
 
         // Phase 10.4: Personal Assistant Streaming Status, Execution Policy & Zero-Friction UX
         "ai.status.startingCLI": "正在啟動 %@…",
