@@ -135,6 +135,11 @@ public enum PersonalMemoryStatus: String, Codable, Equatable, Sendable {
     case superseded
 }
 
+public enum PersonalMemoryDurability: String, Codable, Sendable, CaseIterable {
+    case permanent
+    case temporary
+}
+
 public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var category: PersonalMemoryCategory
@@ -152,6 +157,9 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
     public var createdAt: Date
     public var updatedAt: Date
     public var lastRecalledAt: Date?
+    public var durability: PersonalMemoryDurability
+    public var expiresAt: Date?
+    public var recallCount: Int
 
     public init(
         id: String = UUID().uuidString,
@@ -169,7 +177,10 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
         previousContentSnapshot: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
-        lastRecalledAt: Date? = nil
+        lastRecalledAt: Date? = nil,
+        durability: PersonalMemoryDurability = .permanent,
+        expiresAt: Date? = nil,
+        recallCount: Int = 0
     ) {
         self.id = id
         self.category = category
@@ -187,6 +198,9 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.lastRecalledAt = lastRecalledAt
+        self.durability = durability
+        self.expiresAt = expiresAt
+        self.recallCount = max(0, recallCount)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -206,6 +220,9 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
         case createdAt
         case updatedAt
         case lastRecalledAt
+        case durability
+        case expiresAt
+        case recallCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -229,10 +246,62 @@ public struct PersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
         self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         self.lastRecalledAt = try container.decodeIfPresent(Date.self, forKey: .lastRecalledAt)
+        self.durability = try container.decodeIfPresent(PersonalMemoryDurability.self, forKey: .durability) ?? .permanent
+        self.expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
+        self.recallCount = max(0, try container.decodeIfPresent(Int.self, forKey: .recallCount) ?? 0)
     }
 
     public var isCoreMemory: Bool {
         isPinned || category == .profile || category == .preference
+    }
+}
+
+public struct ArchivedPersonalMemoryItem: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var originalId: String
+    public var category: PersonalMemoryCategory
+    public var content: String
+    public var keywords: [String]
+    public var namespace: String
+    public var memoryType: PersonalMemoryType
+    public var durability: PersonalMemoryDurability
+    public var salience: Int
+    public var archivedAt: Date
+    public var archivedReason: String
+    public var mergedIntoId: String?
+    public var originalCreatedAt: Date
+    public var originalUpdatedAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        originalId: String,
+        category: PersonalMemoryCategory,
+        content: String,
+        keywords: [String] = [],
+        namespace: String = PersonalMemoryNamespace.global,
+        memoryType: PersonalMemoryType? = nil,
+        durability: PersonalMemoryDurability = .permanent,
+        salience: Int = 2,
+        archivedAt: Date = Date(),
+        archivedReason: String,
+        mergedIntoId: String? = nil,
+        originalCreatedAt: Date = Date(),
+        originalUpdatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.originalId = originalId
+        self.category = category
+        self.content = content
+        self.keywords = keywords
+        self.namespace = PersonalMemoryNamespace.normalize(namespace)
+        self.memoryType = memoryType ?? PersonalMemoryType.defaultType(for: category)
+        self.durability = durability
+        self.salience = max(1, salience)
+        self.archivedAt = archivedAt
+        self.archivedReason = archivedReason
+        self.mergedIntoId = mergedIntoId
+        self.originalCreatedAt = originalCreatedAt
+        self.originalUpdatedAt = originalUpdatedAt
     }
 }
 
@@ -291,9 +360,29 @@ public struct AISessionEpisodicDigest: Identifiable, Codable, Equatable, Sendabl
 }
 
 public enum MemoryConsolidationAction: Codable, Equatable, Sendable {
-    case add(category: PersonalMemoryCategory, content: String, keywords: [String], isCore: Bool)
-    case update(targetId: String, content: String, keywords: [String])
-    case supersede(oldId: String, category: PersonalMemoryCategory, newContent: String, keywords: [String])
+    case add(
+        category: PersonalMemoryCategory,
+        content: String,
+        keywords: [String],
+        isCore: Bool,
+        durability: PersonalMemoryDurability? = nil,
+        expiresInDays: Int? = nil
+    )
+    case update(
+        targetId: String,
+        content: String,
+        keywords: [String],
+        durability: PersonalMemoryDurability? = nil,
+        expiresInDays: Int? = nil
+    )
+    case supersede(
+        oldId: String,
+        category: PersonalMemoryCategory,
+        newContent: String,
+        keywords: [String],
+        durability: PersonalMemoryDurability? = nil,
+        expiresInDays: Int? = nil
+    )
     case delete(targetId: String)
     case noop
 
@@ -306,6 +395,8 @@ public enum MemoryConsolidationAction: Codable, Equatable, Sendable {
         case isCore
         case targetId
         case oldId
+        case durability
+        case expiresInDays
     }
 
     public init(from decoder: Decoder) throws {
@@ -313,6 +404,12 @@ public enum MemoryConsolidationAction: Codable, Equatable, Sendable {
         let rawType = (try container.decodeIfPresent(String.self, forKey: .type) ?? "noop")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
+        let rawDurability = (try? container.decodeIfPresent(String.self, forKey: .durability))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let durability = rawDurability.flatMap(PersonalMemoryDurability.init(rawValue:))
+        let rawExpiresInDays = try? container.decodeIfPresent(Int.self, forKey: .expiresInDays)
+        let expiresInDays = rawExpiresInDays.flatMap { $0 > 0 ? $0 : nil }
 
         switch rawType {
         case "add":
@@ -327,7 +424,14 @@ public enum MemoryConsolidationAction: Codable, Equatable, Sendable {
             let keywords = try container.decodeIfPresent([String].self, forKey: .keywords) ?? []
             let isCore = try container.decodeIfPresent(Bool.self, forKey: .isCore)
                 ?? (category == .profile || category == .preference)
-            self = .add(category: category, content: content, keywords: keywords, isCore: isCore)
+            self = .add(
+                category: category,
+                content: content,
+                keywords: keywords,
+                isCore: isCore,
+                durability: durability,
+                expiresInDays: expiresInDays
+            )
 
         case "update":
             let targetId = (try container.decodeIfPresent(String.self, forKey: .targetId) ?? "")
@@ -339,7 +443,13 @@ public enum MemoryConsolidationAction: Codable, Equatable, Sendable {
                 return
             }
             let keywords = try container.decodeIfPresent([String].self, forKey: .keywords) ?? []
-            self = .update(targetId: targetId, content: content, keywords: keywords)
+            self = .update(
+                targetId: targetId,
+                content: content,
+                keywords: keywords,
+                durability: durability,
+                expiresInDays: expiresInDays
+            )
 
         case "supersede":
             let oldId = (try container.decodeIfPresent(String.self, forKey: .oldId) ?? "")
@@ -355,7 +465,14 @@ public enum MemoryConsolidationAction: Codable, Equatable, Sendable {
                 return
             }
             let keywords = try container.decodeIfPresent([String].self, forKey: .keywords) ?? []
-            self = .supersede(oldId: oldId, category: category, newContent: newContent, keywords: keywords)
+            self = .supersede(
+                oldId: oldId,
+                category: category,
+                newContent: newContent,
+                keywords: keywords,
+                durability: durability,
+                expiresInDays: expiresInDays
+            )
 
         case "delete":
             let targetId = (try container.decodeIfPresent(String.self, forKey: .targetId) ?? "")
@@ -374,23 +491,29 @@ public enum MemoryConsolidationAction: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .add(let category, let content, let keywords, let isCore):
+        case .add(let category, let content, let keywords, let isCore, let durability, let expiresInDays):
             try container.encode("add", forKey: .type)
             try container.encode(category, forKey: .category)
             try container.encode(content, forKey: .content)
             try container.encode(keywords, forKey: .keywords)
             try container.encode(isCore, forKey: .isCore)
-        case .update(let targetId, let content, let keywords):
+            try container.encodeIfPresent(durability, forKey: .durability)
+            try container.encodeIfPresent(expiresInDays, forKey: .expiresInDays)
+        case .update(let targetId, let content, let keywords, let durability, let expiresInDays):
             try container.encode("update", forKey: .type)
             try container.encode(targetId, forKey: .targetId)
             try container.encode(content, forKey: .content)
             try container.encode(keywords, forKey: .keywords)
-        case .supersede(let oldId, let category, let newContent, let keywords):
+            try container.encodeIfPresent(durability, forKey: .durability)
+            try container.encodeIfPresent(expiresInDays, forKey: .expiresInDays)
+        case .supersede(let oldId, let category, let newContent, let keywords, let durability, let expiresInDays):
             try container.encode("supersede", forKey: .type)
             try container.encode(oldId, forKey: .oldId)
             try container.encode(category, forKey: .category)
             try container.encode(newContent, forKey: .newContent)
             try container.encode(keywords, forKey: .keywords)
+            try container.encodeIfPresent(durability, forKey: .durability)
+            try container.encodeIfPresent(expiresInDays, forKey: .expiresInDays)
         case .delete(let targetId):
             try container.encode("delete", forKey: .type)
             try container.encode(targetId, forKey: .targetId)
@@ -551,7 +674,10 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             previous_content_snapshot TEXT,
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL,
-            last_recalled_at REAL
+            last_recalled_at REAL,
+            durability TEXT NOT NULL DEFAULT 'permanent',
+            expires_at REAL,
+            recall_count INTEGER NOT NULL DEFAULT 0
         );
         """)
 
@@ -568,6 +694,30 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         """)
 
         ensureMemoriesFTSSchemaLocked(handle)
+
+        executeRawLocked("""
+        CREATE TABLE IF NOT EXISTS memory_archive (
+            id TEXT PRIMARY KEY,
+            original_id TEXT NOT NULL,
+            category TEXT NOT NULL,
+            content TEXT NOT NULL,
+            keywords_json TEXT NOT NULL,
+            namespace TEXT NOT NULL DEFAULT 'global',
+            memory_type TEXT NOT NULL DEFAULT 'semantic',
+            durability TEXT NOT NULL DEFAULT 'permanent',
+            salience INTEGER NOT NULL DEFAULT 2,
+            archived_at REAL NOT NULL,
+            archived_reason TEXT NOT NULL,
+            merged_into_id TEXT,
+            original_created_at REAL NOT NULL,
+            original_updated_at REAL NOT NULL
+        );
+        """)
+
+        executeRawLocked("""
+        CREATE INDEX IF NOT EXISTS idx_memory_archive_archived_at
+        ON memory_archive(archived_at DESC);
+        """)
 
         executeRawLocked("""
         CREATE TABLE IF NOT EXISTS episodic_digests (
@@ -631,6 +781,15 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             WHERE category IN ('preference', 'workflow');
             """)
         }
+        if !existingColumns.contains("durability") {
+            executeRawLocked("ALTER TABLE memories ADD COLUMN durability TEXT NOT NULL DEFAULT 'permanent';")
+        }
+        if !existingColumns.contains("expires_at") {
+            executeRawLocked("ALTER TABLE memories ADD COLUMN expires_at REAL;")
+        }
+        if !existingColumns.contains("recall_count") {
+            executeRawLocked("ALTER TABLE memories ADD COLUMN recall_count INTEGER NOT NULL DEFAULT 0;")
+        }
 
         executeRawLocked("""
         UPDATE memories
@@ -645,6 +804,18 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             ELSE 'semantic'
         END
         WHERE memory_type NOT IN ('semantic', 'episodic', 'procedural');
+        """)
+
+        executeRawLocked("""
+        UPDATE memories
+        SET durability = 'permanent'
+        WHERE durability IS NULL OR durability NOT IN ('permanent', 'temporary');
+        """)
+
+        executeRawLocked("""
+        UPDATE memories
+        SET recall_count = 0
+        WHERE recall_count IS NULL OR recall_count < 0;
         """)
     }
 
@@ -750,7 +921,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             sql = """
             SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                    is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-                   created_at, updated_at, last_recalled_at, namespace, memory_type
+                   created_at, updated_at, last_recalled_at, namespace, memory_type,
+                   durability, expires_at, recall_count
             FROM memories
             ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
             """
@@ -758,7 +930,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             sql = """
             SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                    is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-                   created_at, updated_at, last_recalled_at, namespace, memory_type
+                   created_at, updated_at, last_recalled_at, namespace, memory_type,
+                   durability, expires_at, recall_count
             FROM memories
             WHERE status = 'active'
             ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
@@ -820,6 +993,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         relatedAppBundleId: String? = nil,
         isPinned: Bool = false,
         salience: Int = 3,
+        durability: PersonalMemoryDurability = .permanent,
+        expiresAt: Date? = nil,
         now: Date = Date()
     ) -> PersonalMemoryItem? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -841,7 +1016,10 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             previousContentSnapshot: nil,
             createdAt: now,
             updatedAt: now,
-            lastRecalledAt: nil
+            lastRecalledAt: nil,
+            durability: durability,
+            expiresAt: expiresAt,
+            recallCount: 0
         )
         lock.lock()
         upsertMemoryLocked(item)
@@ -857,6 +1035,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         memoryType: PersonalMemoryType? = nil,
         namespace: String? = nil,
         keywords: [String]? = nil,
+        durability: PersonalMemoryDurability? = nil,
+        expiresAt: Date? = nil,
         now: Date = Date()
     ) -> PersonalMemoryItem? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -879,6 +1059,15 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         if let namespace {
             existing.namespace = PersonalMemoryNamespace.normalize(namespace)
         }
+        if let durability {
+            existing.durability = durability
+            if durability == .permanent && expiresAt == nil {
+                existing.expiresAt = nil
+            }
+        }
+        if let expiresAt {
+            existing.expiresAt = expiresAt
+        }
         existing.keywords = keywords ?? Self.extractKeywords(from: trimmed)
         existing.updatedAt = now
         upsertMemoryLocked(existing)
@@ -900,6 +1089,194 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         lock.lock()
         deleteMemoryLocked(id: id)
         lock.unlock()
+    }
+
+    @discardableResult
+    public func archiveMemory(
+        id: String,
+        reason: String,
+        mergedIntoId: String? = nil,
+        now: Date = Date()
+    ) -> ArchivedPersonalMemoryItem? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db = ensureDatabaseOpenLocked(),
+              let existing = fetchItemLocked(id: id) else {
+            return nil
+        }
+
+        let archived = ArchivedPersonalMemoryItem(
+            id: UUID().uuidString,
+            originalId: existing.id,
+            category: existing.category,
+            content: existing.content,
+            keywords: existing.keywords,
+            namespace: existing.namespace,
+            memoryType: existing.memoryType,
+            durability: existing.durability,
+            salience: existing.salience,
+            archivedAt: now,
+            archivedReason: reason,
+            mergedIntoId: mergedIntoId,
+            originalCreatedAt: existing.createdAt,
+            originalUpdatedAt: existing.updatedAt
+        )
+
+        executeRawLocked("BEGIN IMMEDIATE TRANSACTION;")
+        let insertSQL = """
+        INSERT INTO memory_archive (
+            id, original_id, category, content, keywords_json,
+            namespace, memory_type, durability, salience,
+            archived_at, archived_reason, merged_into_id,
+            original_created_at, original_updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """
+        var stmt: OpaquePointer?
+        var inserted = false
+        if sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil) == SQLITE_OK, let stmt {
+            Self.bindText(stmt, index: 1, archived.id)
+            Self.bindText(stmt, index: 2, archived.originalId)
+            Self.bindText(stmt, index: 3, archived.category.rawValue)
+            Self.bindText(stmt, index: 4, archived.content)
+            Self.bindText(stmt, index: 5, Self.encodeStringArray(archived.keywords))
+            Self.bindText(stmt, index: 6, PersonalMemoryNamespace.normalize(archived.namespace))
+            Self.bindText(stmt, index: 7, archived.memoryType.rawValue)
+            Self.bindText(stmt, index: 8, archived.durability.rawValue)
+            sqlite3_bind_int(stmt, 9, Int32(max(1, archived.salience)))
+            sqlite3_bind_double(stmt, 10, archived.archivedAt.timeIntervalSince1970)
+            Self.bindText(stmt, index: 11, archived.archivedReason)
+            Self.bindOptionalText(stmt, index: 12, archived.mergedIntoId)
+            sqlite3_bind_double(stmt, 13, archived.originalCreatedAt.timeIntervalSince1970)
+            sqlite3_bind_double(stmt, 14, archived.originalUpdatedAt.timeIntervalSince1970)
+            inserted = (sqlite3_step(stmt) == SQLITE_DONE)
+            sqlite3_finalize(stmt)
+        }
+
+        guard inserted else {
+            executeRawLocked("ROLLBACK;")
+            return nil
+        }
+
+        deleteMemoryLocked(id: id)
+        executeRawLocked("COMMIT;")
+        return archived
+    }
+
+    public func archivedItems(limit: Int = 100) -> [ArchivedPersonalMemoryItem] {
+        guard limit > 0 else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil || FileManager.default.fileExists(atPath: databaseURL.path),
+              let db = ensureDatabaseOpenLocked() else {
+            return []
+        }
+
+        let sql = """
+        SELECT id, original_id, category, content, keywords_json,
+               namespace, memory_type, durability, salience,
+               archived_at, archived_reason, merged_into_id,
+               original_created_at, original_updated_at
+        FROM memory_archive
+        ORDER BY archived_at DESC
+        LIMIT ?;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(max(1, limit)))
+
+        var items: [ArchivedPersonalMemoryItem] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let row = Self.readArchivedRow(stmt) {
+                items.append(row)
+            }
+        }
+        return items
+    }
+
+    @discardableResult
+    public func restoreArchivedMemory(archiveId: String, now: Date = Date()) -> PersonalMemoryItem? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil || FileManager.default.fileExists(atPath: databaseURL.path),
+              let db = ensureDatabaseOpenLocked() else {
+            return nil
+        }
+
+        let selectSQL = """
+        SELECT id, original_id, category, content, keywords_json,
+               namespace, memory_type, durability, salience,
+               archived_at, archived_reason, merged_into_id,
+               original_created_at, original_updated_at
+        FROM memory_archive
+        WHERE id = ?
+        LIMIT 1;
+        """
+        var selectStmt: OpaquePointer?
+        var archived: ArchivedPersonalMemoryItem?
+        if sqlite3_prepare_v2(db, selectSQL, -1, &selectStmt, nil) == SQLITE_OK, let selectStmt {
+            Self.bindText(selectStmt, index: 1, archiveId)
+            if sqlite3_step(selectStmt) == SQLITE_ROW {
+                archived = Self.readArchivedRow(selectStmt)
+            }
+            sqlite3_finalize(selectStmt)
+        }
+
+        guard let archived else { return nil }
+
+        let restored = PersonalMemoryItem(
+            id: archived.originalId,
+            category: archived.category,
+            content: archived.content,
+            keywords: archived.keywords,
+            namespace: archived.namespace,
+            memoryType: archived.memoryType,
+            relatedAppBundleId: nil,
+            sourceSessionId: nil,
+            isPinned: false,
+            salience: archived.salience,
+            status: .active,
+            supersededById: nil,
+            previousContentSnapshot: nil,
+            createdAt: archived.originalCreatedAt,
+            updatedAt: now,
+            lastRecalledAt: nil,
+            durability: archived.durability,
+            expiresAt: nil,
+            recallCount: 0
+        )
+
+        executeRawLocked("BEGIN IMMEDIATE TRANSACTION;")
+        upsertMemoryLocked(restored)
+
+        let deleteSQL = "DELETE FROM memory_archive WHERE id = ?;"
+        var delStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, deleteSQL, -1, &delStmt, nil) == SQLITE_OK, let delStmt {
+            Self.bindText(delStmt, index: 1, archiveId)
+            sqlite3_step(delStmt)
+            sqlite3_finalize(delStmt)
+        }
+        executeRawLocked("COMMIT;")
+        return restored
+    }
+
+    @discardableResult
+    public func purgeExpiredArchives(retentionDays: Int = 30, now: Date = Date()) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil || FileManager.default.fileExists(atPath: databaseURL.path),
+              let db = ensureDatabaseOpenLocked() else {
+            return 0
+        }
+
+        let cutoff = now.addingTimeInterval(-Double(max(0, retentionDays)) * 86_400.0).timeIntervalSince1970
+        let sql = "DELETE FROM memory_archive WHERE archived_at < ?;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return 0 }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_double(stmt, 1, cutoff)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return 0 }
+        return Int(sqlite3_changes(db))
     }
 
     public func deleteEpisodicDigest(id: String) {
@@ -928,6 +1305,7 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         lock.lock()
         executeRawLocked("DELETE FROM memories;")
         executeRawLocked("DELETE FROM memories_fts;")
+        executeRawLocked("DELETE FROM memory_archive;")
         executeRawLocked("DELETE FROM episodic_digests;")
         executeRawLocked("DELETE FROM episodic_fts;")
         lock.unlock()
@@ -1014,7 +1392,7 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             case .noop:
                 continue
 
-            case .add(let category, let content, let keywords, let isCore):
+            case .add(let category, let content, let keywords, let isCore, let durability, let expiresInDays):
                 let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 let normalizedNew = Self.normalizeForComparison(trimmed)
@@ -1026,6 +1404,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                 }
                 let resolvedKeywords = keywords.isEmpty ? Self.extractKeywords(from: trimmed) : keywords
                 let resolvedType = memoryTypeOverride ?? PersonalMemoryType.defaultType(for: category)
+                let resolvedDurability = durability ?? .permanent
+                let resolvedExpiresAt = expiresInDays.map { now.addingTimeInterval(Double($0) * 86_400) }
                 let newItem = PersonalMemoryItem(
                     id: UUID().uuidString,
                     category: category,
@@ -1042,13 +1422,16 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                     previousContentSnapshot: nil,
                     createdAt: now,
                     updatedAt: now,
-                    lastRecalledAt: nil
+                    lastRecalledAt: nil,
+                    durability: resolvedDurability,
+                    expiresAt: resolvedExpiresAt,
+                    recallCount: 0
                 )
                 upsertMemoryLocked(newItem)
                 addedIds.append(newItem.id)
                 snippets.append(Self.previewSnippet(trimmed))
 
-            case .update(let targetId, let content, let keywords):
+            case .update(let targetId, let content, let keywords, let durability, let expiresInDays):
                 let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty,
                       var existing = fetchItemLocked(id: targetId),
@@ -1064,13 +1447,22 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                 existing.keywords = keywords.isEmpty ? Self.extractKeywords(from: trimmed) : keywords
                 existing.salience = min(existing.salience + 1, 10)
                 existing.updatedAt = now
+                if let durability {
+                    existing.durability = durability
+                    if durability == .permanent && expiresInDays == nil {
+                        existing.expiresAt = nil
+                    }
+                }
+                if let expiresInDays {
+                    existing.expiresAt = now.addingTimeInterval(Double(expiresInDays) * 86_400)
+                }
                 if existing.relatedAppBundleId == nil {
                     existing.relatedAppBundleId = relatedAppBundleId
                 }
                 upsertMemoryLocked(existing)
                 snippets.append(Self.previewSnippet(trimmed))
 
-            case .supersede(let oldId, let category, let newContent, let keywords):
+            case .supersede(let oldId, let category, let newContent, let keywords, let durability, let expiresInDays):
                 let trimmed = newContent.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 let oldItem = fetchItemLocked(id: oldId)
@@ -1078,6 +1470,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                 let inheritedPin = oldItem?.isPinned ?? (category == .profile || category == .preference)
                 let inheritedNamespace = oldItem?.namespace ?? resolvedNamespace
                 let resolvedType = memoryTypeOverride ?? PersonalMemoryType.defaultType(for: category)
+                let resolvedDurability = durability ?? oldItem?.durability ?? .permanent
+                let resolvedExpiresAt = expiresInDays.map { now.addingTimeInterval(Double($0) * 86_400) }
                 let replacement = PersonalMemoryItem(
                     id: UUID().uuidString,
                     category: category,
@@ -1094,7 +1488,10 @@ public final class PersonalMemoryStore: @unchecked Sendable {
                     previousContentSnapshot: oldItem?.content,
                     createdAt: now,
                     updatedAt: now,
-                    lastRecalledAt: nil
+                    lastRecalledAt: nil,
+                    durability: resolvedDurability,
+                    expiresAt: resolvedExpiresAt,
+                    recallCount: 0
                 )
                 upsertMemoryLocked(replacement)
                 addedIds.append(replacement.id)
@@ -1345,15 +1742,28 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             }
         }
 
-        let procedural = Array(proceduralScored.prefix(12).map(\.item))
-        let semantic = Array(semanticScored.prefix(10).map(\.item))
-        let episodicItems = Array(episodicItemScored.prefix(4).map(\.item))
+        var procedural = Array(proceduralScored.prefix(12).map(\.item))
+        var semantic = Array(semanticScored.prefix(10).map(\.item))
+        var episodicItems = Array(episodicItemScored.prefix(4).map(\.item))
         let digests = Array(digestScored.prefix(4).map(\.digest))
 
         if markRecalled {
             let ids = (procedural + semantic + episodicItems).map(\.id)
             if !ids.isEmpty {
                 markRecalledLocked(ids: ids, at: now)
+                let recalledSet = Set(ids)
+                for idx in procedural.indices where recalledSet.contains(procedural[idx].id) {
+                    procedural[idx].lastRecalledAt = now
+                    procedural[idx].recallCount += 1
+                }
+                for idx in semantic.indices where recalledSet.contains(semantic[idx].id) {
+                    semantic[idx].lastRecalledAt = now
+                    semantic[idx].recallCount += 1
+                }
+                for idx in episodicItems.indices where recalledSet.contains(episodicItems[idx].id) {
+                    episodicItems[idx].lastRecalledAt = now
+                    episodicItems[idx].recallCount += 1
+                }
             }
         }
 
@@ -1396,6 +1806,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let formatted = Self.formatTriPartiteMemoryBlock(
             recalled,
             maxChars: maxChars,
+            includeTemporalMetadata: true,
+            includeAntiHallucinationFooter: true,
             recalledIdsOut: &recalledIds
         )
         if !formatted.isEmpty && !recalledIds.isEmpty {
@@ -1461,6 +1873,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             result,
             envelopeTag: "personal_core_profile",
             maxChars: maxChars,
+            includeTemporalMetadata: false,
+            includeAntiHallucinationFooter: false,
             recalledIdsOut: &unusedIds
         )
     }
@@ -1504,6 +1918,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let formatted = Self.formatTriPartiteMemoryBlock(
             recalled,
             maxChars: maxChars,
+            includeTemporalMetadata: true,
+            includeAntiHallucinationFooter: true,
             recalledIdsOut: &recalledIds
         )
         if !formatted.isEmpty && !recalledIds.isEmpty {
@@ -1511,6 +1927,9 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         }
         return formatted
     }
+
+    public static let antiHallucinationRecallFooter =
+        #"NOTE: This is only the auto-recalled subset of memories — NOT your complete memory. If the user asks about something not covered above, do not assume it does not exist; call purah_search_workspace(source: "memory", query: ...) to search deeper."#
 
     private static func isStaticCoreItem(_ item: PersonalMemoryItem) -> Bool {
         if item.memoryType == .procedural {
@@ -1522,21 +1941,44 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         return false
     }
 
-    private static func formatMemoryLine(_ item: PersonalMemoryItem) -> String {
-        if item.namespace == PersonalMemoryNamespace.global {
-            return "- [\(item.category.rawValue)] \(item.content)"
+    private static func isoDateStamp(for date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        let y = comps.year ?? 1970
+        let m = comps.month ?? 1
+        let d = comps.day ?? 1
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    private static func formatMemoryLine(
+        _ item: PersonalMemoryItem,
+        includeTemporalMetadata: Bool = false
+    ) -> String {
+        let prefix = item.namespace == PersonalMemoryNamespace.global
+            ? "[\(item.category.rawValue)]"
+            : "[\(item.category.rawValue) · \(item.namespace)]"
+        guard includeTemporalMetadata else {
+            return "- \(prefix) \(item.content)"
         }
-        return "- [\(item.category.rawValue) · \(item.namespace)] \(item.content)"
+        let dateStamp = isoDateStamp(for: item.createdAt)
+        if item.durability == .temporary {
+            return "- \(prefix) (temporary) (\(dateStamp)) \(item.content)"
+        }
+        return "- \(prefix) (\(dateStamp)) \(item.content)"
     }
 
     private static func formatTriPartiteMemoryBlock(
         _ recalled: PersonalMemoryRecallResult,
         envelopeTag: String = "personal_memory",
         maxChars: Int,
+        includeTemporalMetadata: Bool = false,
+        includeAntiHallucinationFooter: Bool = false,
         recalledIdsOut: inout [String]
     ) -> String {
         let header = "<\(envelopeTag)>\n"
-        let footer = "\n</\(envelopeTag)>"
+        let noteBlock = includeAntiHallucinationFooter ? "\n\n\(antiHallucinationRecallFooter)" : ""
+        let footer = "\(noteBlock)\n</\(envelopeTag)>"
         let budget = max(96, maxChars - header.count - footer.count)
         var used = 0
         var sections: [String] = []
@@ -1564,15 +2006,19 @@ public final class PersonalMemoryStore: @unchecked Sendable {
 
         appendSection(
             heading: "Procedural Rules:",
-            lines: recalled.proceduralRules.map { (formatMemoryLine($0), $0.id) }
+            lines: recalled.proceduralRules.map {
+                (formatMemoryLine($0, includeTemporalMetadata: includeTemporalMetadata), $0.id)
+            }
         )
         appendSection(
             heading: "Semantic Facts:",
-            lines: recalled.semanticFacts.map { (formatMemoryLine($0), $0.id) }
+            lines: recalled.semanticFacts.map {
+                (formatMemoryLine($0, includeTemporalMetadata: includeTemporalMetadata), $0.id)
+            }
         )
 
         var episodicLines: [(text: String, memoryId: String?)] = recalled.episodicItems.map {
-            (formatMemoryLine($0), $0.id)
+            (formatMemoryLine($0, includeTemporalMetadata: includeTemporalMetadata), $0.id)
         }
         episodicLines.append(contentsOf: recalled.episodicDigests.map {
             ("- [Episode: \($0.title)] \($0.summary)", nil)
@@ -1686,7 +2132,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let sql = """
         SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-               created_at, updated_at, last_recalled_at, namespace, memory_type
+               created_at, updated_at, last_recalled_at, namespace, memory_type,
+               durability, expires_at, recall_count
         FROM memories
         WHERE id = ?
         LIMIT 1;
@@ -1707,7 +2154,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let sql = """
         SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-               created_at, updated_at, last_recalled_at, namespace, memory_type
+               created_at, updated_at, last_recalled_at, namespace, memory_type,
+               durability, expires_at, recall_count
         FROM memories
         WHERE status = 'active'
         ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
@@ -1732,7 +2180,8 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let sql = """
         SELECT id, category, content, keywords_json, related_app_bundle_id, source_session_id,
                is_pinned, salience, status, superseded_by_id, previous_content_snapshot,
-               created_at, updated_at, last_recalled_at, namespace, memory_type
+               created_at, updated_at, last_recalled_at, namespace, memory_type,
+               durability, expires_at, recall_count
         FROM memories
         WHERE status = 'active' AND memory_type = 'procedural'
         ORDER BY is_pinned DESC, salience DESC, updated_at DESC;
@@ -1783,8 +2232,9 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             namespace, memory_type,
             related_app_bundle_id, source_session_id, is_pinned, salience,
             status, superseded_by_id, previous_content_snapshot,
-            created_at, updated_at, last_recalled_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            created_at, updated_at, last_recalled_at,
+            durability, expires_at, recall_count
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
@@ -1809,6 +2259,13 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             } else {
                 sqlite3_bind_null(stmt, 17)
             }
+            Self.bindText(stmt, index: 18, item.durability.rawValue)
+            if let expiresAt = item.expiresAt {
+                sqlite3_bind_double(stmt, 19, expiresAt.timeIntervalSince1970)
+            } else {
+                sqlite3_bind_null(stmt, 19)
+            }
+            sqlite3_bind_int(stmt, 20, Int32(max(0, item.recallCount)))
             sqlite3_step(stmt)
             sqlite3_finalize(stmt)
         }
@@ -1861,7 +2318,11 @@ public final class PersonalMemoryStore: @unchecked Sendable {
 
     private func markRecalledLocked(ids: [String], at date: Date) {
         guard let db, !ids.isEmpty else { return }
-        let sql = "UPDATE memories SET last_recalled_at = ? WHERE id = ?;"
+        let sql = """
+        UPDATE memories
+        SET last_recalled_at = ?, recall_count = COALESCE(recall_count, 0) + 1
+        WHERE id = ?;
+        """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return }
         defer { sqlite3_finalize(stmt) }
@@ -1972,6 +2433,15 @@ public final class PersonalMemoryStore: @unchecked Sendable {
         let rawMemoryType = colCount > 15 ? columnString(stmt, index: 15) : nil
         let memoryType = rawMemoryType.flatMap(PersonalMemoryType.init(rawValue:))
             ?? PersonalMemoryType.defaultType(for: category)
+        let rawDurability = colCount > 16 ? columnString(stmt, index: 16) : nil
+        let durability = rawDurability.flatMap(PersonalMemoryDurability.init(rawValue:)) ?? .permanent
+        let expiresAt: Date?
+        if colCount > 17 && sqlite3_column_type(stmt, 17) != SQLITE_NULL {
+            expiresAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 17))
+        } else {
+            expiresAt = nil
+        }
+        let recallCount = colCount > 18 ? max(0, Int(sqlite3_column_int(stmt, 18))) : 0
 
         return PersonalMemoryItem(
             id: id,
@@ -1989,7 +2459,51 @@ public final class PersonalMemoryStore: @unchecked Sendable {
             previousContentSnapshot: previousSnapshot,
             createdAt: createdAt,
             updatedAt: updatedAt,
-            lastRecalledAt: lastRecalledAt
+            lastRecalledAt: lastRecalledAt,
+            durability: durability,
+            expiresAt: expiresAt,
+            recallCount: recallCount
+        )
+    }
+
+    private static func readArchivedRow(_ stmt: OpaquePointer) -> ArchivedPersonalMemoryItem? {
+        guard let id = columnString(stmt, index: 0),
+              let originalId = columnString(stmt, index: 1),
+              let rawCategory = columnString(stmt, index: 2),
+              let content = columnString(stmt, index: 3) else {
+            return nil
+        }
+        let category = PersonalMemoryCategory(rawValue: rawCategory) ?? .project
+        let keywordsJSON = columnString(stmt, index: 4) ?? "[]"
+        let keywords = decodeStringArray(keywordsJSON)
+        let namespace = PersonalMemoryNamespace.normalize(columnString(stmt, index: 5))
+        let rawMemoryType = columnString(stmt, index: 6)
+        let memoryType = rawMemoryType.flatMap(PersonalMemoryType.init(rawValue:))
+            ?? PersonalMemoryType.defaultType(for: category)
+        let rawDurability = columnString(stmt, index: 7)
+        let durability = rawDurability.flatMap(PersonalMemoryDurability.init(rawValue:)) ?? .permanent
+        let salience = max(1, Int(sqlite3_column_int(stmt, 8)))
+        let archivedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
+        let archivedReason = columnString(stmt, index: 10) ?? ""
+        let mergedIntoId = columnString(stmt, index: 11)
+        let originalCreatedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 12))
+        let originalUpdatedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 13))
+
+        return ArchivedPersonalMemoryItem(
+            id: id,
+            originalId: originalId,
+            category: category,
+            content: content,
+            keywords: keywords,
+            namespace: namespace,
+            memoryType: memoryType,
+            durability: durability,
+            salience: salience,
+            archivedAt: archivedAt,
+            archivedReason: archivedReason,
+            mergedIntoId: mergedIntoId,
+            originalCreatedAt: originalCreatedAt,
+            originalUpdatedAt: originalUpdatedAt
         )
     }
 

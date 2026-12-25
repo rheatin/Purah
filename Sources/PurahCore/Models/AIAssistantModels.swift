@@ -757,6 +757,9 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
     public var cachedAssetPaths: [String]
     /// Quick Notes document ID bound as the co-edited Living Note for this session.
     public var pinnedNoteId: String?
+    /// When true, this thread never injects personal memory / core profile and never
+    /// extracts memories, episodic digests, or resonance echoes.
+    public var isIncognito: Bool
 
     public static let defaultChapterIdleInterval: TimeInterval = 2 * 3600
 
@@ -854,7 +857,8 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         messageCount: Int? = nil,
         cachedAnsweredModels: [String] = [],
         cachedAssetPaths: [String] = [],
-        pinnedNoteId: String? = nil
+        pinnedNoteId: String? = nil,
+        isIncognito: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -872,13 +876,14 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         self.cachedAnsweredModels = cachedAnsweredModels
         self.cachedAssetPaths = cachedAssetPaths
         self.pinnedNoteId = pinnedNoteId
+        self.isIncognito = isIncognito
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, messages, createdAt, updatedAt, isFavorite, providerKind
         case estimatedByteSize, cliSessionId, cliSessionExecutableId
         case rollingSummary, lastConsolidatedMessageCount, messageCount
-        case cachedAnsweredModels, cachedAssetPaths, pinnedNoteId
+        case cachedAnsweredModels, cachedAssetPaths, pinnedNoteId, isIncognito
     }
 
     public init(from decoder: Decoder) throws {
@@ -903,6 +908,7 @@ public struct AIChatSession: PurahStorableItem, Equatable, Sendable {
         self.cachedAnsweredModels = try container.decodeIfPresent([String].self, forKey: .cachedAnsweredModels) ?? []
         self.cachedAssetPaths = try container.decodeIfPresent([String].self, forKey: .cachedAssetPaths) ?? []
         self.pinnedNoteId = try container.decodeIfPresent(String.self, forKey: .pinnedNoteId)
+        self.isIncognito = try container.decodeIfPresent(Bool.self, forKey: .isIncognito) ?? false
     }
 }
 

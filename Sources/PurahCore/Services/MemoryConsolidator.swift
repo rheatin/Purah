@@ -568,20 +568,40 @@ public final class MemoryConsolidator: Sendable {
                 switch action {
                 case .noop:
                     continue
-                case .add(let category, let content, let keywords, let isCore):
+                case .add(let category, let content, let keywords, let isCore, let durability, let expiresInDays):
                     guard PersonalMemoryType.defaultType(for: category) == .procedural else {
                         continue
                     }
-                    result.append(.add(category: category, content: content, keywords: keywords, isCore: isCore))
-                case .supersede(let oldId, let category, let newContent, let keywords):
+                    result.append(.add(
+                        category: category,
+                        content: content,
+                        keywords: keywords,
+                        isCore: isCore,
+                        durability: durability,
+                        expiresInDays: expiresInDays
+                    ))
+                case .supersede(let oldId, let category, let newContent, let keywords, let durability, let expiresInDays):
                     guard scopedIds.contains(oldId),
                           PersonalMemoryType.defaultType(for: category) == .procedural else {
                         continue
                     }
-                    result.append(.supersede(oldId: oldId, category: category, newContent: newContent, keywords: keywords))
-                case .update(let targetId, let content, let keywords):
+                    result.append(.supersede(
+                        oldId: oldId,
+                        category: category,
+                        newContent: newContent,
+                        keywords: keywords,
+                        durability: durability,
+                        expiresInDays: expiresInDays
+                    ))
+                case .update(let targetId, let content, let keywords, let durability, let expiresInDays):
                     guard scopedIds.contains(targetId) else { continue }
-                    result.append(.update(targetId: targetId, content: content, keywords: keywords))
+                    result.append(.update(
+                        targetId: targetId,
+                        content: content,
+                        keywords: keywords,
+                        durability: durability,
+                        expiresInDays: expiresInDays
+                    ))
                 case .delete(let targetId):
                     guard scopedIds.contains(targetId) else { continue }
                     result.append(.delete(targetId: targetId))
@@ -848,18 +868,20 @@ public final class MemoryConsolidator: Sendable {
     {"actions": [ ... ]}
 
     Allowed action objects:
-    - {"type": "add", "category": "preference|profile|project|workflow|relationship|decision", "content": "concise durable fact", "keywords": ["k1", "k2"], "isCore": true|false}
-    - {"type": "update", "targetId": "<existing_id>", "content": "refined fact", "keywords": ["k1", "k2"]}
-    - {"type": "supersede", "oldId": "<existing_id>", "category": "preference|profile|project|workflow|relationship|decision", "newContent": "new fact replacing outdated fact", "keywords": ["k1", "k2"]}
+    - {"type": "add", "category": "preference|profile|project|workflow|relationship|decision", "content": "concise durable fact", "keywords": ["k1", "k2"], "isCore": true|false, "durability": "permanent|temporary", "expiresInDays": 14}
+    - {"type": "update", "targetId": "<existing_id>", "content": "refined fact", "keywords": ["k1", "k2"], "durability": "permanent|temporary", "expiresInDays": 14}
+    - {"type": "supersede", "oldId": "<existing_id>", "category": "preference|profile|project|workflow|relationship|decision", "newContent": "new fact replacing outdated fact", "keywords": ["k1", "k2"], "durability": "permanent|temporary", "expiresInDays": 14}
     - {"type": "delete", "targetId": "<existing_id>"}
     - {"type": "noop"}
 
     Strict rules:
-    1. Return {"actions": [{"type": "noop"}]} for transient questions, one-off debugging, translations, code explanations, or greetings.
-    2. Only store durable user preferences, personal profile facts, recurring workflows, key project architecture decisions, or explicit remember/forget requests.
-    3. Never store passwords, API keys, tokens, or secrets.
-    4. If a new fact contradicts an existing memory, emit "supersede" with oldId instead of duplicating.
-    5. Output raw JSON only, with no prose.
+    1. Quality over quantity (default to NOOP): Return {"actions": [{"type": "noop"}]} for transient questions, one-off debugging, transient task mechanics (e.g. "User asked to fix a button"), translations, code explanations, or greetings.
+    2. Only store genuinely valuable user preferences, personal profile facts, recurring workflows, relationships, key project architecture decisions, ongoing short-term initiatives, or explicit remember/forget requests.
+    3. Durability classification: Use "durability": "permanent" (default) for stable identity, preferences, relationships, recurring workflows, and lasting architecture decisions. Use "durability": "temporary" (and optional positive integer "expiresInDays") for ongoing short-term projects, deadlines, travel, or transient life situations. Omit "expiresInDays" when permanent.
+    4. Strict language lock: Write every memory's content in the EXACT language the user writes in (Chinese conversations -> Chinese memories, never English translations). Preserve code symbols, file paths, and product names verbatim.
+    5. Never store passwords, API keys, tokens, or secrets.
+    6. If a new fact contradicts an existing memory, emit "supersede" with oldId instead of duplicating.
+    7. Output raw JSON only, with no prose.
     """
 
     public static let interpreterConsolidationSystemPrompt = """
@@ -868,18 +890,19 @@ public final class MemoryConsolidator: Sendable {
     {"actions": [ ... ]}
 
     Allowed action objects:
-    - {"type": "add", "category": "preference|workflow", "content": "concise durable user stack/style rule", "keywords": ["k1", "k2"], "isCore": false}
-    - {"type": "update", "targetId": "<existing_id>", "content": "refined rule", "keywords": ["k1", "k2"]}
-    - {"type": "supersede", "oldId": "<existing_id>", "category": "preference|workflow", "newContent": "new rule", "keywords": ["k1", "k2"]}
+    - {"type": "add", "category": "preference|workflow", "content": "concise durable user stack/style rule", "keywords": ["k1", "k2"], "isCore": false, "durability": "permanent|temporary"}
+    - {"type": "update", "targetId": "<existing_id>", "content": "refined rule", "keywords": ["k1", "k2"], "durability": "permanent|temporary"}
+    - {"type": "supersede", "oldId": "<existing_id>", "category": "preference|workflow", "newContent": "new rule", "keywords": ["k1", "k2"], "durability": "permanent|temporary"}
     - {"type": "delete", "targetId": "<existing_id>"}
     - {"type": "noop"}
 
     Strict rules:
     1. NEVER summarize third-party input documents, pasted articles, or foreign codebases as user biography.
-    2. ONLY extract durable user preferences about explanation style, summary format, or the user's own stated coding stack/workflow conventions.
-    3. Return {"actions": [{"type": "noop"}]} when no durable user rule or preference is expressed.
-    4. Never store passwords, API keys, tokens, or secrets.
-    5. Output raw JSON only, with no prose.
+    2. Quality over quantity (default to NOOP): ONLY extract durable user preferences about explanation style, summary format, or the user's own stated coding stack/workflow conventions. Ignore transient task mechanics ("User asked to fix a button").
+    3. Strict language lock: Write every memory's content in the EXACT language the user writes in (Chinese conversations -> Chinese memories, never English translations). Preserve code symbols, file paths, and product names verbatim.
+    4. Return {"actions": [{"type": "noop"}]} when no durable user rule or preference is expressed.
+    5. Never store passwords, API keys, tokens, or secrets.
+    6. Output raw JSON only, with no prose.
     """
 
     public static func buildBatchConsolidationUserPrompt(
