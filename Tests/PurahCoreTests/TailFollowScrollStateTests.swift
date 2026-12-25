@@ -689,4 +689,258 @@ struct TailFollowScrollStateTests {
             )
         }
     }
+
+    // MARK: - Connecting… State Core Animation & Leave/Re-Enter Regression Tests
+
+    private static func extractTypeBlock(from source: String, declarationPrefix: String) -> String? {
+        guard let startRange = source.range(of: declarationPrefix) else { return nil }
+        var depth = 0
+        var sawOpenBrace = false
+        var idx = startRange.lowerBound
+        while idx < source.endIndex {
+            let ch = source[idx]
+            if ch == "{" {
+                depth += 1
+                sawOpenBrace = true
+            } else if ch == "}" {
+                depth -= 1
+                if sawOpenBrace && depth == 0 {
+                    return String(source[startRange.lowerBound...idx])
+                }
+            }
+            idx = source.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func stripLineComments(_ text: String) -> String {
+        text.components(separatedBy: .newlines)
+            .filter {
+                let trimmed = $0.trimmingCharacters(in: .whitespaces)
+                return !trimmed.hasPrefix("//") && !trimmed.hasPrefix("///")
+            }
+            .joined(separator: "\n")
+    }
+
+    @Test("AIShimmerSingleLineView and StreamingCursorPulseView avoid SwiftUI TimelineView, GeometryReader, and repeatForever")
+    func testConnectingAnimationViewsStayPureCoreAnimation() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let drawerURL = repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/AIAssistantDrawerView.swift")
+        let threadURL = repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/AIAssistantThreadView.swift")
+
+        let drawerSource = try String(contentsOf: drawerURL, encoding: .utf8)
+        let threadSource = try String(contentsOf: threadURL, encoding: .utf8)
+
+        let shimmerBlock = try #require(
+            Self.extractTypeBlock(from: drawerSource, declarationPrefix: "struct AIShimmerSingleLineView: View"),
+            "Could not locate AIShimmerSingleLineView in AIAssistantDrawerView.swift"
+        )
+        let shimmerCode = Self.stripLineComments(shimmerBlock)
+        #expect(!shimmerCode.contains("TimelineView"), "AIShimmerSingleLineView must not use TimelineView")
+        #expect(!shimmerCode.contains("GeometryReader"), "AIShimmerSingleLineView must not use GeometryReader")
+        #expect(shimmerCode.contains("PurahAIShimmerBarRepresentable"))
+
+        let cursorBlock = try #require(
+            Self.extractTypeBlock(from: threadSource, declarationPrefix: "private struct StreamingCursorPulseView: View"),
+            "Could not locate StreamingCursorPulseView in AIAssistantThreadView.swift"
+        )
+        let cursorCode = Self.stripLineComments(cursorBlock)
+        #expect(!cursorCode.contains("TimelineView"), "StreamingCursorPulseView must not use TimelineView")
+        #expect(!cursorCode.contains(".repeatForever"), "StreamingCursorPulseView must not use .repeatForever")
+        #expect(cursorCode.contains("PurahStreamingCursorPulseRepresentable"))
+    }
+
+    @Test("Leaving and re-entering AIAssistantDrawerView during Connecting… state renders non-black in Dark and Light modes")
+    @MainActor
+    func testAIAssistantDrawerConnectingLeaveAndReenterNotBlackScreenInDarkAndLightModes() throws {
+
+        for isDark in [true, false] {
+            let modeLabel = isDark ? "dark" : "light"
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("purah-connecting-reenter-\(modeLabel)-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            let suiteName = TestDefaults.uniqueName("ai_connecting_reenter_\(modeLabel)")
+            let defaults = TestDefaults.make(suiteName)
+            defer {
+                defaults.removePersistentDomain(forName: suiteName)
+                try? FileManager.default.removeItem(at: tempDir)
+            }
+
+            let storage = ScopedPluginStorage(pluginId: "ai_connecting_\(modeLabel)", defaults: defaults)
+            let fileStorage = PurahPluginFileStorage(pluginId: "ai_connecting_\(modeLabel)", customBaseDirectory: tempDir)
+            let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_connecting_\(modeLabel)", customStorage: fileStorage)
+            let memoryStore = PersonalMemoryStore(fileStorage: fileStorage)
+            let transcriptStore = AISessionTranscriptStore(fileStorage: fileStorage)
+            let store = PurahWorkspaceStore(userDefaults: defaults)
+            let state = AIAssistantPluginState(
+                storage: storage,
+                repository: repo,
+                memoryStore: memoryStore,
+                transcriptStore: transcriptStore
+            )
+            state.boundStore = store
+
+            // Exact Connecting… state: user sent "ping", assistant placeholder is empty with no reasoning yet.
+            state.sessions[0].messages = [
+                AIChatMessage(role: .user, content: "ping"),
+                AIChatMessage(role: .assistant, content: "", reasoningContent: nil)
+            ]
+            state.isStreaming = true
+            state.liveStatusText = "ai.status.connecting".localized
+
+            let mountController = DrawerMountController()
+            let drawerSize = CGSize(width: 410, height: 480)
+            let drawerShape = UnevenRoundedRectangle(
+                topLeadingRadius: 16,
+                bottomLeadingRadius: 16,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: 0,
+                style: .continuous
+            )
+            let appearance = try #require(NSAppearance(named: isDark ? .darkAqua : .aqua))
+
+            let hostedRoot = ToggleableDrawerHost(
+                mountController: mountController,
+                state: state,
+                store: store,
+                drawerSize: drawerSize,
+                drawerShape: drawerShape
+            )
+            .environment(\.colorScheme, isDark ? .dark : .light)
+            .environment(\.purahContextMenuEnabled, false)
+
+            let hostingView = NSHostingView(rootView: hostedRoot)
+            hostingView.frame = NSRect(origin: .zero, size: drawerSize)
+            hostingView.appearance = appearance
+
+            let window = NSWindow(
+                contentRect: NSRect(x: 120, y: 120, width: drawerSize.width, height: drawerSize.height),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = false
+            window.appearance = appearance
+            window.contentView = hostingView
+            defer { window.orderOut(nil) }
+
+            // 1. Initial mount in Connecting… state.
+            window.orderBack(nil)
+            hostingView.layoutSubtreeIfNeeded()
+            hostingView.displayIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+
+            // 2. Leave / collapse drawer while still Connecting… (detaches CA views from window).
+            mountController.isExpanded = false
+            hostingView.needsLayout = true
+            hostingView.layoutSubtreeIfNeeded()
+            hostingView.displayIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+
+            // 3. Re-enter / remount drawer while still Connecting… and pump multiple ticks.
+            mountController.isExpanded = true
+            for _ in 0..<4 {
+                hostingView.needsLayout = true
+                hostingView.layoutSubtreeIfNeeded()
+                hostingView.displayIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+
+            let rep = try #require(
+                hostingView.bitmapImageRepForCachingDisplay(in: hostingView.bounds),
+                "Failed to allocate bitmapImageRep for Connecting… re-entry in \(modeLabel) mode"
+            )
+            hostingView.cacheDisplay(in: hostingView.bounds, to: rep)
+
+            let width = rep.pixelsWide
+            let height = rep.pixelsHigh
+            #expect(width > 100 && height > 100)
+
+            let insetX = max(16, width / 12)
+            let insetY = max(16, height / 12)
+            var sampledCount = 0
+            var nonBlackCount = 0
+            var sumLuma: Double = 0
+            var sumSqLuma: Double = 0
+            var minChannel: Double = 255
+            var maxChannel: Double = 0
+
+            for y in stride(from: insetY, to: height - insetY, by: 2) {
+                for x in stride(from: insetX, to: width - insetX, by: 2) {
+                    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    let r = Double(color.redComponent) * 255.0
+                    let g = Double(color.greenComponent) * 255.0
+                    let b = Double(color.blueComponent) * 255.0
+                    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+                    sampledCount += 1
+                    if r > 12 || g > 12 || b > 12 {
+                        nonBlackCount += 1
+                    }
+                    sumLuma += luma
+                    sumSqLuma += luma * luma
+                    minChannel = min(minChannel, min(r, min(g, b)))
+                    maxChannel = max(maxChannel, max(r, max(g, b)))
+                }
+            }
+
+            #expect(sampledCount > 500)
+            let nonBlackRatio = Double(nonBlackCount) / Double(sampledCount)
+            let meanLuma = sumLuma / Double(sampledCount)
+            let variance = max(0, (sumSqLuma / Double(sampledCount)) - (meanLuma * meanLuma))
+            let channelSpread = maxChannel - minChannel
+
+            #expect(
+                nonBlackRatio > 0.35,
+                "\(modeLabel) mode drawer rendered mostly black after Connecting… leave & re-enter (nonBlackRatio=\(nonBlackRatio), meanLuma=\(meanLuma))"
+            )
+            #expect(
+                variance > 5.0,
+                "\(modeLabel) mode drawer has flat/black luminance variance after Connecting… leave & re-enter (variance=\(variance), meanLuma=\(meanLuma))"
+            )
+            #expect(
+                channelSpread > 30.0,
+                "\(modeLabel) mode drawer lacks visible RGB channel spread after Connecting… leave & re-enter (spread=\(channelSpread))"
+            )
+        }
+    }
+}
+
+@Observable
+@MainActor
+private final class DrawerMountController {
+    var isExpanded: Bool = true
+}
+
+private struct ToggleableDrawerHost: View {
+    @Bindable var mountController: DrawerMountController
+    @Bindable var state: AIAssistantPluginState
+    let store: PurahWorkspaceStore
+    let drawerSize: CGSize
+    let drawerShape: UnevenRoundedRectangle
+
+    var body: some View {
+        ZStack {
+            if mountController.isExpanded {
+                AIAssistantDrawerView(state: state, store: store)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(width: drawerSize.width, height: drawerSize.height)
+                    .liquidDrawerBackground(
+                        shape: drawerShape,
+                        accentColor: Color(hex: AIRolePreset.from(action: .ask).colorHex)
+                    )
+            } else {
+                Color.clear
+                    .frame(width: drawerSize.width, height: drawerSize.height)
+            }
+        }
+        .frame(width: drawerSize.width, height: drawerSize.height)
+    }
 }

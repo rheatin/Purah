@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuartzCore
 import UniformTypeIdentifiers
 import PurahCore
 
@@ -1354,13 +1355,17 @@ public struct AIAssistantThreadView: View {
             } label: {
                 Text("ai.incognito.exitAction".localized)
                     .font(tokens.bodyFont(size: 8.5, weight: .semibold))
-                    .foregroundColor(accent.adaptiveInk(for: colorScheme))
+                    .foregroundColor(isDark ? ink.opacity(0.96) : accent.adaptiveInk(for: colorScheme))
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
                         Capsule()
-                            .fill(accent.opacity(isDark ? 0.20 : 0.14))
+                            .fill(accent.opacity(isDark ? 0.34 : 0.16))
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(accent.opacity(isDark ? 0.62 : 0.38), lineWidth: tokens.geometry.borderWidth)
                     )
             }
             .buttonStyle(.plain)
@@ -3911,25 +3916,138 @@ struct AIAssistantComposerDockView: View {
 private struct StreamingCursorPulseView: View {
     let accentColor: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-            .fill(accentColor)
-            .frame(width: 6, height: 11)
-            .opacity(reduceMotion ? 0.85 : (pulsing ? 0.35 : 1.0))
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 0.6).repeatForever(autoreverses: true),
-                value: pulsing
-            )
-            .onAppear {
-                if !reduceMotion {
-                    pulsing = true
-                }
-            }
-            .onChange(of: reduceMotion) { _, newValue in
-                pulsing = !newValue
-            }
+        PurahStreamingCursorPulseRepresentable(
+            accentColor: accentColor,
+            isDark: colorScheme == .dark,
+            isAnimated: !reduceMotion
+        )
+        .frame(width: 6, height: 11)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct PurahStreamingCursorPulseRepresentable: NSViewRepresentable {
+    let accentColor: Color
+    let isDark: Bool
+    let isAnimated: Bool
+
+    func makeNSView(context: Context) -> StreamingCursorPulseLayerView {
+        let view = StreamingCursorPulseLayerView()
+        view.apply(accentColor: accentColor, isDark: isDark, isAnimated: isAnimated)
+        return view
+    }
+
+    func updateNSView(_ view: StreamingCursorPulseLayerView, context: Context) {
+        view.apply(accentColor: accentColor, isDark: isDark, isAnimated: isAnimated)
+    }
+}
+
+/// Pure Core Animation streaming cursor pulse. Transparent, click-through, and
+/// driven on the render server via `CABasicAnimation` without SwiftUI `.repeatForever`.
+private final class StreamingCursorPulseLayerView: NSView {
+    private let cursorLayer = CALayer()
+    private var isAnimated: Bool = true
+    private static let animationKey = "streamingCursorOpacityPulse"
+
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+
+        cursorLayer.cornerRadius = 1.5
+        cursorLayer.cornerCurve = .continuous
+        layer?.addSublayer(cursorLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(accentColor: Color, isDark: Bool, isAnimated: Bool) {
+        let resolvedCGColor = Self.resolveColor(accentColor, isDark: isDark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = NSColor.clear.cgColor
+        cursorLayer.backgroundColor = resolvedCGColor
+        CATransaction.commit()
+
+        self.isAnimated = isAnimated
+        syncAnimation()
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursorLayer.frame = bounds
+        CATransaction.commit()
+        syncAnimation()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            cursorLayer.removeAnimation(forKey: Self.animationKey)
+        } else {
+            syncAnimation()
+        }
+    }
+
+    private func syncAnimation() {
+        guard window != nil else {
+            cursorLayer.removeAnimation(forKey: Self.animationKey)
+            return
+        }
+
+        guard isAnimated else {
+            cursorLayer.removeAnimation(forKey: Self.animationKey)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            cursorLayer.opacity = 0.85
+            CATransaction.commit()
+            return
+        }
+
+        guard cursorLayer.animation(forKey: Self.animationKey) == nil else {
+            return
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursorLayer.opacity = 1.0
+        CATransaction.commit()
+
+        let anim = CABasicAnimation(keyPath: "opacity")
+        anim.fromValue = 1.0
+        anim.toValue = 0.35
+        anim.duration = 0.6
+        anim.autoreverses = true
+        anim.repeatCount = .infinity
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        anim.isRemovedOnCompletion = false
+        cursorLayer.add(anim, forKey: Self.animationKey)
+    }
+
+    private static func resolveColor(_ color: Color, isDark: Bool) -> CGColor {
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        var resolved = NSColor.clear.cgColor
+        let extract: () -> Void = {
+            let nsColor = NSColor(color)
+            resolved = (nsColor.usingColorSpace(.sRGB) ?? nsColor).cgColor
+        }
+        if let appearance {
+            appearance.performAsCurrentDrawingAppearance(extract)
+        } else {
+            extract()
+        }
+        return resolved
     }
 }
 
