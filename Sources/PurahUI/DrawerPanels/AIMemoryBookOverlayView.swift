@@ -44,6 +44,10 @@ public struct AIMemoryBookOverlayView: View {
     @State private var editingMemoryId: String? = nil
     @State private var editingContent: String = ""
 
+    @State private var filterStripContentMinX: CGFloat = 0
+    @State private var filterStripContentMaxX: CGFloat = 0
+    @State private var filterStripViewportWidth: CGFloat = 0
+
     @FocusState private var isSearchFocused: Bool
     @FocusState private var isAddFieldFocused: Bool
     @FocusState private var isEditFieldFocused: Bool
@@ -72,6 +76,33 @@ public struct AIMemoryBookOverlayView: View {
 
     private var isDark: Bool { tokens.isDark }
     private var ink: Color { tokens.hudPrimaryInk }
+
+    /// High-contrast label ink for solid primary-accent CTA pills.
+    /// Saturated accents (e.g. `#007AFF` / `#0A84FF` blue or `#FF5FA2` pink) read crispest with
+    /// pure white labels, while bright neon/silver fills (`#00F5D4`, `#D6D8DB`) fall back to
+    /// `contrastingSolidInk` (`#0D1117`) to preserve legibility across all theme packs.
+    private var solidAccentCTAInk: Color {
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        var resolvedSRGB: NSColor?
+        if let appearance {
+            appearance.performAsCurrentDrawingAppearance {
+                resolvedSRGB = NSColor(palette.primaryAccent).usingColorSpace(.sRGB)
+            }
+        } else {
+            resolvedSRGB = NSColor(palette.primaryAccent).usingColorSpace(.sRGB)
+        }
+        guard let srgb = resolvedSRGB else {
+            return .white
+        }
+        let components = HexColor.Components(
+            red: Double(srgb.redComponent),
+            green: Double(srgb.greenComponent),
+            blue: Double(srgb.blueComponent),
+            alpha: Double(srgb.alphaComponent)
+        )
+        let luminance = TagTintContrast.relativeLuminance(components)
+        return luminance < 0.45 ? .white : palette.primaryAccent.contrastingSolidInk
+    }
 
     private var filteredMemories: [PersonalMemoryItem] {
         guard selectedFilter != .chapters,
@@ -424,7 +455,7 @@ public struct AIMemoryBookOverlayView: View {
                         } label: {
                             Text("ai.memory.sleep.apply".localized)
                                 .font(tokens.bodyFont(size: 9, weight: .semibold))
-                                .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                                .foregroundColor(solidAccentCTAInk)
                                 .padding(.horizontal, 7.5)
                                 .padding(.vertical, 3)
                                 .background(
@@ -723,6 +754,14 @@ public struct AIMemoryBookOverlayView: View {
                     )
             )
 
+            let hasMeasuredStrip = filterStripViewportWidth > 0
+            let showLeadingFade = hasMeasuredStrip
+                ? (filterStripContentMinX < -1.5)
+                : (selectedFilter != .all)
+            let showTrailingFade = hasMeasuredStrip
+                ? (filterStripContentMaxX > filterStripViewportWidth + 1.5)
+                : (selectedFilter != .archive)
+
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
@@ -774,19 +813,59 @@ public struct AIMemoryBookOverlayView: View {
                             .id(filter)
                         }
                     }
-                    .padding(.trailing, 14)
+                    .background(
+                        GeometryReader { contentGeo in
+                            let frame = contentGeo.frame(in: .named("memoryBookFilterStrip"))
+                            Color.clear.preference(
+                                key: FilterStripContentBoundsKey.self,
+                                value: FilterStripContentBounds(minX: frame.minX, maxX: frame.maxX)
+                            )
+                        }
+                    )
+                }
+                .coordinateSpace(name: "memoryBookFilterStrip")
+                .background(
+                    GeometryReader { viewportGeo in
+                        Color.clear.preference(
+                            key: FilterStripViewportWidthKey.self,
+                            value: viewportGeo.size.width
+                        )
+                    }
+                )
+                .onPreferenceChange(FilterStripContentBoundsKey.self) { bounds in
+                    if abs(filterStripContentMinX - bounds.minX) > 0.5 {
+                        filterStripContentMinX = bounds.minX
+                    }
+                    if abs(filterStripContentMaxX - bounds.maxX) > 0.5 {
+                        filterStripContentMaxX = bounds.maxX
+                    }
+                }
+                .onPreferenceChange(FilterStripViewportWidthKey.self) { width in
+                    if abs(filterStripViewportWidth - width) > 0.5 {
+                        filterStripViewportWidth = width
+                    }
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .focusable(false)
                 .mask(
                     HStack(spacing: 0) {
+                        if showLeadingFade {
+                            LinearGradient(
+                                colors: [.clear, .black],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 10)
+                        }
                         Color.black
-                        LinearGradient(
-                            colors: [.black, .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: 14)
+                        if showTrailingFade {
+                            LinearGradient(
+                                colors: [.black, .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 14)
+                        }
                     }
                 )
                 .onAppear {
@@ -1175,7 +1254,7 @@ public struct AIMemoryBookOverlayView: View {
                                         .font(tokens.bodyFont(size: 9.5, weight: .semibold))
                                         .lineLimit(1)
                                 }
-                                .foregroundColor(canPlant ? palette.primaryAccent.contrastingSolidInk : tokens.hudSecondaryInk.opacity(0.5))
+                                .foregroundColor(canPlant ? solidAccentCTAInk : tokens.hudSecondaryInk.opacity(0.5))
                                 .padding(.horizontal, 8)
                                 .frame(height: 24)
                                 .background(
@@ -1492,7 +1571,7 @@ public struct AIMemoryBookOverlayView: View {
                 } label: {
                     Text("ai.memory.crystals.promoteConfirm".localized)
                         .font(tokens.bodyFont(size: 9, weight: .semibold))
-                        .foregroundColor(palette.primaryAccent.contrastingSolidInk)
+                        .foregroundColor(solidAccentCTAInk)
                         .lineLimit(1)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
@@ -1895,5 +1974,26 @@ public struct AIMemoryBookOverlayView: View {
         } else {
             return String(format: "ai.time.daysAgo".localized, seconds / 86400)
         }
+    }
+}
+
+private struct FilterStripContentBounds: Equatable, Sendable {
+    let minX: CGFloat
+    let maxX: CGFloat
+}
+
+private struct FilterStripContentBoundsKey: PreferenceKey {
+    static let defaultValue = FilterStripContentBounds(minX: 0, maxX: 0)
+
+    static func reduce(value: inout FilterStripContentBounds, nextValue: () -> FilterStripContentBounds) {
+        value = nextValue()
+    }
+}
+
+private struct FilterStripViewportWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
