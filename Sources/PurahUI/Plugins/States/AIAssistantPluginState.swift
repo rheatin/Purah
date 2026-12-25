@@ -4999,6 +4999,40 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     // MARK: - Model Discovery
+
+    /// True when the active HTTP/Ollama provider has a known fetched model catalog
+    /// and the user's currently configured model is not present in it.
+    public var isConfiguredModelUnavailable: Bool {
+        switch selectedProvider {
+        case .httpOpenAI, .httpAnthropic, .httpOllama:
+            let available = fetchedModels[selectedProvider] ?? []
+            guard !available.isEmpty else { return false }
+            let configured: String = {
+                switch selectedProvider {
+                case .httpOpenAI:
+                    return activeHTTPProfile(for: .openAICompatible).model
+                case .httpAnthropic:
+                    return activeHTTPProfile(for: .anthropic).model
+                case .httpOllama:
+                    return ollamaModel
+                default:
+                    return ""
+                }
+            }().trimmingCharacters(in: .whitespacesAndNewlines)
+            return !configured.isEmpty && !available.contains(configured)
+        case .appleIntelligence, .localCLI:
+            return false
+        }
+    }
+
+    private func persistFetchedModels() {
+        var rawModels: [String: [String]] = [:]
+        for (provider, models) in fetchedModels {
+            rawModels[provider.rawValue] = models
+        }
+        storage.setCodable(rawModels, forKey: "fetchedModels")
+    }
+
     public func availableModels(for provider: AIProviderKind) -> [String] {
         if let fetched = fetchedModels[provider], !fetched.isEmpty {
             return fetched
@@ -5064,11 +5098,7 @@ public final class AIAssistantPluginState: Sendable {
                     break
                 }
             }
-            var rawModels: [String: [String]] = [:]
-            for (p, m) in fetchedModels {
-                rawModels[p.rawValue] = m
-            }
-            storage.setCodable(rawModels, forKey: "fetchedModels")
+            persistFetchedModels()
             save()
             fetchModelsStatusMessage = "Found \(models.count) models"
         } catch {
@@ -6216,10 +6246,9 @@ public final class AIAssistantPluginState: Sendable {
                     onServedModel: { [weak self] served in
                         Task { @MainActor [weak self] in
                             guard let self else { return }
-                            // Attribution only. The auto-heal above owns the
-                            // setting; a server that reports a different model
-                            // than requested is telling us what answered, not
-                            // asking us to change what we send next time.
+                            // Attribution only. A server that reports a different model
+                            // than requested is telling us what answered, not asking us
+                            // to change the configured model for subsequent requests.
                             self.recordServedModel(
                                 served,
                                 provider: provider,
@@ -6248,6 +6277,7 @@ public final class AIAssistantPluginState: Sendable {
                         error,
                         forSession: targetSessionId,
                         assistantMsgId: assistantMsgId,
+                        provider: provider,
                         generation: generation
                     )
                 }
@@ -6441,6 +6471,7 @@ public final class AIAssistantPluginState: Sendable {
         _ error: Error,
         forSession sessionId: String,
         assistantMsgId: UUID,
+        provider: AIProviderKind? = nil,
         generation: Int
     ) {
         guard generation == streamGeneration else { return }
@@ -6448,6 +6479,12 @@ public final class AIAssistantPluginState: Sendable {
         liveStatusText = nil
         if error is CancellationError {
             return
+        }
+        if case AIAssistantError.modelNotFound(_, let availableModels) = error,
+           !availableModels.isEmpty {
+            let targetProvider = provider ?? selectedProvider
+            fetchedModels[targetProvider] = availableModels
+            persistFetchedModels()
         }
         if let preservedVisual = lastAttemptedVisualContext {
             liveScreenContext = preservedVisual

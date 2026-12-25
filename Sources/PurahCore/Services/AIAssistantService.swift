@@ -37,6 +37,7 @@ public enum AIAssistantError: LocalizedError, Sendable {
     case invalidEndpoint
     case missingApiKey(provider: String)
     case modelUnavailable(String)
+    case modelNotFound(model: String, availableModels: [String])
     case cliNotFound(executable: String)
     case invalidExecutablePath(String)
     case processExecutionFailed(exitCode: Int32, errorOutput: String)
@@ -51,6 +52,15 @@ public enum AIAssistantError: LocalizedError, Sendable {
             return "Missing API key for \(provider). Add it in AI Assistant settings."
         case .modelUnavailable(let reason):
             return "\(reason) Choose another AI provider in AI Assistant settings."
+        case .modelNotFound(let model, _):
+            if Thread.isMainThread {
+                return MainActor.assumeIsolated {
+                    String(format: "ai.error.modelNotFound".localized, model)
+                }
+            }
+            let template = LocalizationTables.english["ai.error.modelNotFound"]
+                ?? "Model \"%@\" is no longer available on this provider. Please switch to another model from the header menu."
+            return String(format: template, model)
         case .cliNotFound(let executable):
             return "CLI executable '\(executable)' not found. Choose an installed CLI in AI Assistant settings."
         case .invalidExecutablePath(let path):
@@ -1101,6 +1111,66 @@ public final class AIAssistantService {
         return mentionsTools && mentionsUnsupported
     }
 
+    /// Distinguishes an HTTP 404/400 indicating a missing or removed model from
+    /// an invalid endpoint URL or a tools/vision capability error.
+    public nonisolated static func isModelNotFoundResponse(
+        statusCode: Int,
+        responseBody: String,
+        requestedModel: String,
+        discoveredModels: [String]
+    ) -> Bool {
+        let trimmedModel = requestedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = responseBody.lowercased()
+
+        if statusCode == 404 || statusCode == 400 {
+            if lower.contains("model_not_found") || lower.contains("unknown_model") {
+                return true
+            }
+        }
+
+        if statusCode == 404 {
+            if !discoveredModels.isEmpty && !trimmedModel.isEmpty && !discoveredModels.contains(trimmedModel) {
+                return true
+            }
+            return bodyMentionsMissingModel(lower: lower, originalBody: responseBody, requestedModel: trimmedModel)
+        }
+
+        if statusCode == 400 {
+            if isToolsUnsupportedErrorBody(responseBody) {
+                return false
+            }
+            if lower.contains("image") || lower.contains("vision") || lower.contains("multimodal") {
+                return false
+            }
+            return bodyMentionsMissingModel(lower: lower, originalBody: responseBody, requestedModel: trimmedModel)
+        }
+
+        return false
+    }
+
+    private nonisolated static func bodyMentionsMissingModel(
+        lower: String,
+        originalBody: String,
+        requestedModel: String
+    ) -> Bool {
+        guard !lower.isEmpty else { return false }
+        if isToolsUnsupportedErrorBody(originalBody) {
+            return false
+        }
+        let mentionsModel = lower.contains("model")
+            || (!requestedModel.isEmpty && lower.contains(requestedModel.lowercased()))
+        guard mentionsModel else { return false }
+        return lower.contains("not found")
+            || lower.contains("does not exist")
+            || lower.contains("doesn't exist")
+            || lower.contains("no longer available")
+            || lower.contains("not available")
+            || lower.contains("not supported")
+            || lower.contains("unknown")
+            || lower.contains("invalid model")
+            || lower.contains("no such model")
+    }
+
     private nonisolated static func mergeOpenAIToolCalls(
         from rawToolCalls: [[String: Any]],
         into table: inout [Int: OpenAIToolCallAccumulator]
@@ -1164,7 +1234,7 @@ public final class AIAssistantService {
             throw AIAssistantError.invalidEndpoint
         }
 
-        var selectedModel = model?.isEmpty == false ? model! : (provider == .httpOllama ? "llama3.2" : "gpt-4o-mini")
+        let selectedModel = model?.isEmpty == false ? model! : (provider == .httpOllama ? "llama3.2" : "gpt-4o-mini")
 
         let effectiveSystemPrompt = systemPromptOverride ?? messages.last?.systemPromptOverride ?? messages.last?.quickAction?.buildSystemPrompt(targetLanguage: targetLanguage)
 
@@ -1254,7 +1324,7 @@ public final class AIAssistantService {
             request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
 
             func recoverableStatuses(allowToolsFallback: Bool, allowImageFallback: Bool) -> Set<Int> {
-                var statuses: Set<Int> = []
+                var statuses: Set<Int> = [400, 404]
                 if allowToolsFallback { statuses.insert(400) }
                 if allowImageFallback {
                     statuses.insert(400)
@@ -1265,29 +1335,25 @@ public final class AIAssistantService {
 
             var streamOutcome = try await openHTTPStream(
                 request,
-                allow404: round == 0,
                 capturedErrorStatuses: round == 0
                     ? recoverableStatuses(allowToolsFallback: sendingToolsThisRound, allowImageFallback: sentInlineImages)
-                    : []
+                    : [400, 404]
             )
 
-            // Only a model that the server does not know is healed, which OpenAI reports as 404.
-            if streamOutcome.statusCode == 404 && round == 0 {
-                let discoveredModels = try? await fetchAvailableModels(provider: provider, baseURL: endpoint ?? "", apiKey: apiKey ?? "")
-                if let fallbackModel = discoveredModels?.first, fallbackModel != selectedModel {
-                    DiagnosticLogger.shared.info("AI", "Auto-healing model error 404 from '\(selectedModel)' to '\(fallbackModel)'")
-                    selectedModel = fallbackModel
-                    bodyPayload["model"] = fallbackModel
-                    request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload)
-                    streamOutcome = try await openHTTPStream(
-                        request,
-                        allow404: false,
-                        capturedErrorStatuses: recoverableStatuses(
-                            allowToolsFallback: sendingToolsThisRound,
-                            allowImageFallback: sentInlineImages
-                        )
-                    )
+            // Never silently substitute another model on HTTP 404. Distinguish a missing/removed
+            // model from an invalid endpoint URL and surface an explicit model-not-found error.
+            if streamOutcome.statusCode == 404 {
+                let discovered = (try? await fetchAvailableModels(provider: provider, baseURL: endpoint ?? "", apiKey: apiKey ?? "")) ?? []
+                if Self.isModelNotFoundResponse(
+                    statusCode: 404,
+                    responseBody: streamOutcome.errorBody ?? "",
+                    requestedModel: selectedModel,
+                    discoveredModels: discovered
+                ) {
+                    DiagnosticLogger.shared.warn("AI", "Model '\(selectedModel)' not found (HTTP 404); discovered \(discovered.count) available models")
+                    throw AIAssistantError.modelNotFound(model: selectedModel, availableModels: discovered)
                 }
+                throw AIAssistantError.invalidResponse(statusCode: 404)
             }
 
             if streamOutcome.statusCode == 400
@@ -1300,12 +1366,25 @@ public final class AIAssistantService {
                 request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
                 streamOutcome = try await openHTTPStream(
                     request,
-                    allow404: false,
                     capturedErrorStatuses: recoverableStatuses(
                         allowToolsFallback: false,
                         allowImageFallback: sentInlineImages
                     )
                 )
+            }
+
+            // Some OpenAI-compatible gateways report removed or unknown models as HTTP 400.
+            // Checked after tools fallback and guarded against vision/tools errors.
+            if streamOutcome.statusCode == 400
+                && Self.isModelNotFoundResponse(
+                    statusCode: 400,
+                    responseBody: streamOutcome.errorBody ?? "",
+                    requestedModel: selectedModel,
+                    discoveredModels: []
+                ) {
+                let discovered = (try? await fetchAvailableModels(provider: provider, baseURL: endpoint ?? "", apiKey: apiKey ?? "")) ?? []
+                DiagnosticLogger.shared.warn("AI", "Model '\(selectedModel)' rejected with HTTP 400 model-not-found; discovered \(discovered.count) available models")
+                throw AIAssistantError.modelNotFound(model: selectedModel, availableModels: discovered)
             }
 
             if (streamOutcome.statusCode == 400 || streamOutcome.statusCode == 422)
@@ -1323,7 +1402,6 @@ public final class AIAssistantService {
                 let canStillFallbackTools = toolsEnabled && sendingToolsThisRound
                 streamOutcome = try await openHTTPStream(
                     request,
-                    allow404: false,
                     capturedErrorStatuses: recoverableStatuses(
                         allowToolsFallback: canStillFallbackTools,
                         allowImageFallback: false
@@ -1338,7 +1416,6 @@ public final class AIAssistantService {
                     request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
                     streamOutcome = try await openHTTPStream(
                         request,
-                        allow404: false,
                         capturedErrorStatuses: []
                     )
                 }
@@ -1655,7 +1732,7 @@ public final class AIAssistantService {
 
             request.httpBody = try JSONSerialization.data(withJSONObject: bodyPayload, options: [.sortedKeys])
 
-            let streamOutcome = try await openHTTPStream(request, allow404: false, capturedErrorStatuses: [])
+            let streamOutcome = try await openHTTPStream(request, capturedErrorStatuses: [])
             if streamOutcome.statusCode >= 400 {
                 throw AIAssistantError.invalidResponse(statusCode: streamOutcome.statusCode)
             }
@@ -1817,7 +1894,6 @@ public final class AIAssistantService {
 
     private func openHTTPStream(
         _ request: URLRequest,
-        allow404: Bool = false,
         capturedErrorStatuses: Set<Int> = []
     ) async throws -> HTTPStreamOutcome {
         var attempt = 0
@@ -1826,9 +1902,6 @@ public final class AIAssistantService {
             if let httpDataTransport {
                 let (data, http) = try await httpDataTransport(request)
                 if http.statusCode >= 400 {
-                    if allow404 && http.statusCode == 404 {
-                        return HTTPStreamOutcome(statusCode: 404, lines: nil, errorBody: nil)
-                    }
                     if capturedErrorStatuses.contains(http.statusCode) {
                         let body = String(data: data.prefix(4_096), encoding: .utf8) ?? ""
                         return HTTPStreamOutcome(statusCode: http.statusCode, lines: nil, errorBody: body)
@@ -1862,9 +1935,6 @@ public final class AIAssistantService {
                 return HTTPStreamOutcome(statusCode: 200, lines: stream, errorBody: nil)
             }
             if http.statusCode >= 400 {
-                if allow404 && http.statusCode == 404 {
-                    return HTTPStreamOutcome(statusCode: 404, lines: nil, errorBody: nil)
-                }
                 if capturedErrorStatuses.contains(http.statusCode) {
                     var errorBytes = Data()
                     for try await b in bytes {

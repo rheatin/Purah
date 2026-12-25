@@ -231,7 +231,8 @@ struct LocalizationTests {
             // +64: Alma Memory Evolution Wave C (Sleep consolidation preview, 30d Recycle Bin, 3-slot Focus Seeds & Candidate Nuclei, and Incognito thread controls).
             // +3: Recycle Bin manual purge controls (ai.memory.archive.purge, .emptyAll, .confirmEmpty).
             // +1: Eager AI timeline earlier-messages expansion pill (ai.timeline.showEarlier).
-            .traditionalChinese: 2275
+            // +3: Honest AI model-not-found error and unavailable model warning copy (ai.error.modelNotFound, ai.model.unavailableHint, ai.model.unavailableTooltip).
+            .traditionalChinese: 2278
         ]
 
         for (language, expected) in pinnedCoverage {

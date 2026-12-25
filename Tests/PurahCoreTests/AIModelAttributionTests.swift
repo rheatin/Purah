@@ -6,8 +6,8 @@ import Foundation
 
 /// The AI drawer used to say only which *provider* was configured, never which
 /// model answered. A provider string is not the answer to "who wrote this":
-/// OpenAI-compatible endpoints are routinely proxies, the auto-heal swaps the
-/// model after a 400/404, and a session outlives any single choice.
+/// OpenAI-compatible endpoints are routinely proxies, and a session outlives
+/// any single choice.
 @Suite("AI Model Attribution")
 @MainActor
 struct AIModelAttributionTests {
@@ -179,5 +179,193 @@ struct AIModelAttributionTests {
         #expect(!md.contains("**Models**"))
         // An empty attribution must not leave a dangling separator.
         #expect(!md.contains(" · )"))
+    }
+
+    // MARK: - Model-routing honesty (Zero silent model substitution)
+
+    @Test("isModelNotFoundResponse distinguishes removed models from bad URLs and tools/vision errors")
+    func testIsModelNotFoundResponseClassification() {
+        let catalog = ["amd-cloud/DeepSeek-V4.1-Flash", "auto/hy4.1-flash"]
+
+        // 404 + removed model with non-empty catalog -> true
+        #expect(AIAssistantService.isModelNotFoundResponse(
+            statusCode: 404,
+            responseBody: "",
+            requestedModel: "auto/hy4flash-free",
+            discoveredModels: catalog
+        ))
+
+        // 404 + model in catalog + generic URL error -> false
+        #expect(!AIAssistantService.isModelNotFoundResponse(
+            statusCode: 404,
+            responseBody: "404 page not found",
+            requestedModel: "auto/hy4.1-flash",
+            discoveredModels: catalog
+        ))
+
+        // 404 + empty catalog + body mentioning model_not_found -> true
+        #expect(AIAssistantService.isModelNotFoundResponse(
+            statusCode: 404,
+            responseBody: #"{"error":{"code":"model_not_found","message":"The requested model does not exist"}}"#,
+            requestedModel: "auto/hy4flash-free",
+            discoveredModels: []
+        ))
+
+        // 404 + empty catalog + generic 404 page -> false
+        #expect(!AIAssistantService.isModelNotFoundResponse(
+            statusCode: 404,
+            responseBody: "404 page not found",
+            requestedModel: "auto/hy4flash-free",
+            discoveredModels: []
+        ))
+
+        // 400 + model_not_found -> true
+        #expect(AIAssistantService.isModelNotFoundResponse(
+            statusCode: 400,
+            responseBody: #"{"error":{"code":"model_not_found","message":"Model does not exist"}}"#,
+            requestedModel: "auto/hy4flash-free",
+            discoveredModels: []
+        ))
+
+        // 400 + tools not supported -> false (must not interfere with tools fallback)
+        #expect(!AIAssistantService.isModelNotFoundResponse(
+            statusCode: 400,
+            responseBody: #"{"error":{"message":"tools not supported by this model"}}"#,
+            requestedModel: "auto/hy4.1-flash",
+            discoveredModels: []
+        ))
+
+        // 400 + vision/image unsupported -> false (must not interfere with OCR fallback)
+        #expect(!AIAssistantService.isModelNotFoundResponse(
+            statusCode: 400,
+            responseBody: #"{"error":{"message":"This model does not support image inputs"}}"#,
+            requestedModel: "auto/hy4.1-flash",
+            discoveredModels: []
+        ))
+    }
+
+    @Test("HTTP 404 on a removed model throws modelNotFound without silent substitution")
+    func testHTTP404NeverSilentlySubstitutesAnotherModel() async {
+        final class Counter: @unchecked Sendable {
+            var chatPostCount = 0
+        }
+        let counter = Counter()
+        let service = AIAssistantService(httpDataTransport: { request in
+            let url = request.url!
+            if url.path.hasSuffix("/chat/completions") {
+                counter.chatPostCount += 1
+                let body = Data(#"{"error":{"code":"model_not_found","message":"Model auto/hy4flash-free does not exist"}}"#.utf8)
+                let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+                return (body, response)
+            }
+            if url.path.hasSuffix("/models") {
+                let body = Data(#"{"data":[{"id":"auto/hy4.1-flash"},{"id":"amd-cloud/DeepSeek-V4.1-Flash"}]}"#.utf8)
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (body, response)
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+            return (Data(), response)
+        })
+
+        let settings = AISettingsSnapshot.resolve(
+            provider: .httpOpenAI,
+            cli: .claude,
+            openAIAPIKey: "test-key",
+            openAIBaseURL: "https://mock.gateway.local/v1",
+            openAIModel: "auto/hy4flash-free"
+        )
+        let request = AIExecutionRequest(
+            messages: [AIChatMessage(role: .user, content: "hi")],
+            settings: settings
+        )
+
+        do {
+            _ = try await service.streamChat(request)
+            Issue.record("Expected AIAssistantError.modelNotFound, but streamChat succeeded")
+        } catch let error as AIAssistantError {
+            guard case .modelNotFound(let model, let availableModels) = error else {
+                Issue.record("Expected .modelNotFound, got \(error)")
+                return
+            }
+            #expect(model == "auto/hy4flash-free")
+            #expect(availableModels == ["amd-cloud/DeepSeek-V4.1-Flash", "auto/hy4.1-flash"])
+            #expect(counter.chatPostCount == 1, "Must never silently retry chat completions with a different model")
+        } catch {
+            Issue.record("Expected AIAssistantError, got \(error)")
+        }
+    }
+
+    @Test("HTTP 404 on a bad endpoint URL preserves invalidResponse(statusCode: 404)")
+    func testHTTP404BadEndpointPreservesInvalidResponse() async {
+        let service = AIAssistantService(httpDataTransport: { request in
+            let url = request.url!
+            let body = Data("404 page not found".utf8)
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+            return (body, response)
+        })
+
+        let settings = AISettingsSnapshot.resolve(
+            provider: .httpOpenAI,
+            cli: .claude,
+            openAIAPIKey: "test-key",
+            openAIBaseURL: "https://mock.gateway.local/wrong-prefix",
+            openAIModel: "gpt-4o"
+        )
+        let request = AIExecutionRequest(
+            messages: [AIChatMessage(role: .user, content: "hi")],
+            settings: settings
+        )
+
+        do {
+            _ = try await service.streamChat(request)
+            Issue.record("Expected AIAssistantError.invalidResponse(statusCode: 404)")
+        } catch let error as AIAssistantError {
+            guard case .invalidResponse(let statusCode) = error else {
+                Issue.record("Expected .invalidResponse(404), got \(error)")
+                return
+            }
+            #expect(statusCode == 404)
+        } catch {
+            Issue.record("Expected AIAssistantError, got \(error)")
+        }
+    }
+
+    @Test("AIAssistantService source contains no silent 404 model auto-heal substitution")
+    func testNoSilent404AutoHealInServiceSource() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let servicePath = repoRoot
+            .appendingPathComponent("Sources/PurahCore/Services/AIAssistantService.swift")
+        let source = try String(contentsOf: servicePath, encoding: .utf8)
+        #expect(!source.contains("discoveredModels?.first"))
+        #expect(!source.contains("Auto-healing model error 404"))
+    }
+
+    @Test("AIAssistantError.modelNotFound formats a clear localized description with the missing model")
+    func testModelNotFoundErrorDescriptionAndLocalization() {
+        let error = AIAssistantError.modelNotFound(
+            model: "auto/hy4flash-free",
+            availableModels: ["auto/hy4.1-flash"]
+        )
+        let description = error.errorDescription ?? ""
+        #expect(description.contains("auto/hy4flash-free"))
+        #expect(!description.contains("ai.error.modelNotFound"))
+
+        let loc = TestDefaults.makeLocalizationManager("test_ai_model_not_found_loc")
+        for language in [AppLanguage.english, .chinese, .traditionalChinese] {
+            loc.currentLanguage = language
+            let formattedError = loc.formatted("ai.error.modelNotFound", string: "auto/hy4flash-free")
+            #expect(formattedError.contains("auto/hy4flash-free"))
+            #expect(formattedError != "ai.error.modelNotFound")
+
+            let hint = loc.localized("ai.model.unavailableHint")
+            #expect(hint != "ai.model.unavailableHint")
+
+            let tooltip = loc.formatted("ai.model.unavailableTooltip", string: "auto/hy4flash-free")
+            #expect(tooltip.contains("auto/hy4flash-free"))
+            #expect(tooltip != "ai.model.unavailableTooltip")
+        }
     }
 }
